@@ -591,31 +591,33 @@ def ask(db, run, name, tool, args, why) -> int | None:
 
 
 class Supervisor(threading.Thread):
-    """Keeps the tasks process (argv) running as a child in its own session while the collector runs: restarted
-    tasks.restart_seconds after it exits, doubling to tasks.restart_max_seconds (reset after a run that long);
-    terminated (SIGTERM, then SIGKILL) when stop is set."""
+    """Keeps one collector child (argv: the task runner, or the librarian with name="librarian") running in its own
+    session while the collector runs: restarted <name>.restart_seconds after it exits, doubling to
+    <name>.restart_max_seconds (reset after a run that long); terminated (SIGTERM, then SIGKILL) when stop is set."""
 
-    def __init__(self, argv, stop):
-        super().__init__(name="lucytop-tasks-supervisor", daemon=True)
-        self.argv, self.stop, self.proc, self.delays = list(argv), stop, None, []
+    def __init__(self, argv, stop, name="tasks"):
+        super().__init__(name=f"lucytop-{name}-supervisor", daemon=True)
+        self.argv, self.stop, self.proc, self.delays, self.child = list(argv), stop, None, [], name
 
     def run(self):
         delay = None
+        what = "runner" if self.child == "tasks" else "process"
         while not self.stop.is_set():
             began = time.monotonic()
             try:
                 self.proc = subprocess.Popen(self.argv, stdin=subprocess.DEVNULL, start_new_session=True)
             except OSError as exc:
-                print(f"tasks: could not start the runner: {exc}", file=sys.stderr, flush=True)
+                print(f"{self.child}: could not start the {what}: {exc}", file=sys.stderr, flush=True)
             while self.proc is not None and self.proc.poll() is None and not self.stop.wait(.2):
                 pass
             if self.stop.is_set():
                 break
-            first, most = float(lucy_config.get("tasks.restart_seconds")), float(lucy_config.get("tasks.restart_max_seconds"))
+            first = float(lucy_config.get(f"{self.child}.restart_seconds"))
+            most = float(lucy_config.get(f"{self.child}.restart_max_seconds"))
             delay = first if delay is None or time.monotonic()-began >= most else min(most, delay*2)
             self.delays.append(delay)
             if self.proc is not None:
-                print(f"tasks: runner exited ({self.proc.returncode}); restarting in {delay:g}s", file=sys.stderr, flush=True)
+                print(f"{self.child}: {what} exited ({self.proc.returncode}); restarting in {delay:g}s", file=sys.stderr, flush=True)
             self.stop.wait(delay)
         self._terminate()
 

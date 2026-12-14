@@ -1,0 +1,178 @@
+"""recall() (plan 29 Task 7): hybrid search (vectors ∥ FTS5, RRF, recency/importance boost) in the librarian over its
+socket, and the caller's keyword-only fallback when no librarian answers. Scratch HOME (autouse); fake embedders only."""
+import json
+import os
+import socket
+import threading
+import time
+
+import numpy as np
+import pytest
+
+import lucytop.knowledge.engine as lucy_engine
+import lucytop.knowledge.library as lucy_library
+import lucytop.knowledge.recall as lucy_recall
+import lucytop.plane.bus as lucy_bus
+
+DAY = 86400.0
+
+
+class ConceptEmbedder:
+    """Texts mean what their concept words mean: 'disk', 'full', 'storage' and 'low' all point one way, so a query and
+    a doc can be close by meaning while sharing no keyword."""
+    model, dim = "concept-384", 384
+    CONCEPTS = {"disk": 0, "full": 0, "storage": 0, "low": 0, "space": 0, "volume": 0,
+                "network": 1, "wifi": 1, "router": 1, "printer": 2, "paper": 2, "toner": 2}
+
+    def __init__(self):
+        self.calls = []
+
+    def embed(self, texts):
+        self.calls.append(list(texts))
+        out = np.zeros((len(texts), self.dim), dtype=np.float32)
+        for row, text in enumerate(texts):
+            for word in text.lower().split():
+                if word in self.CONCEPTS:
+                    out[row, self.CONCEPTS[word]] += 1
+            out[row, 10+(sum(map(ord, text)) % 300)] += 0.05   # a little of its own, so no two rows are equal
+            out[row] /= np.linalg.norm(out[row])
+        return out
+
+
+def put(db, emb, id, text, kind="manual", hard=0, at=None, importance=0.0, title=None):
+    doc = {"id": id, "ref": id, "kind": kind, "source": kind, "title": title or id, "hard": hard,
+           "at": time.time() if at is None else at, "importance": importance}
+    missing = lucy_library.upsert_doc(db, doc, [text], model=emb.model if emb else None)
+    if emb and missing:
+        lucy_library.put_vecs(db, emb.model, missing, emb.embed(list(lucy_library.texts(db, missing).values())))
+
+
+def engine_for(db, emb):
+    eng = lucy_engine.NumpyEngine(emb.model, emb.dim)
+    rows = db.execute("SELECT c.id, c.hash, c.kind, c.at, c.archived, c.hard, v.vec FROM chunks c JOIN vecs v "
+                      "ON v.hash=c.hash AND v.model=?", (emb.model,)).fetchall()
+    eng.add([lucy_recall.engine_id(r[0], r[1]) for r in rows], np.array([np.frombuffer(r[6], dtype=np.float32) for r in rows]),
+            [{"kind": r[2], "at": r[3], "archived": r[4], "hard": r[5]} for r in rows])
+    return eng
+
+
+@pytest.fixture
+def lib():
+    db = lucy_library.connect()   # <data folder>/knowledge.sqlite3 under the scratch HOME
+    yield db
+    db.close()
+
+
+def serve(db_path, emb, eng):
+    server = lucy_recall.Server(lambda request: lucy_recall.answer(request, db_path, emb, eng, threading.Lock()))
+    assert server.start(), server.error
+    return server
+
+
+def test_recall_hybrid_rrf_order(lib):
+    emb = ConceptEmbedder()
+    put(lib, emb, "m:df", "df reports disk full on a volume")            # meaning and keywords ("disk")
+    put(lib, emb, "m:quota", "storage low space")                          # meaning only (no query keyword)
+    put(lib, emb, "m:diskutil", "diskutil lists the disk partitions table")   # keyword "disk"
+    put(lib, emb, "m:lp", "printer paper toner")                           # neither
+    eng = engine_for(lib, emb)
+    server = serve(lucy_library.path(), emb, eng)
+    try:
+        hits = lucy_recall.recall("is my disk full", k=10)
+    finally:
+        server.stop()
+    assert lucy_recall.notice() == ""
+    why = {h["id"]: h["why"] for h in hits}
+    assert why["m:df"] == "both" and why["m:quota"] == "meaning" and why["m:diskutil"] in ("keywords", "both")
+    assert hits[0]["id"] == "m:df"                     # found both ways: RRF puts it first
+    assert "m:lp" not in why or why["m:lp"] == "meaning"
+    assert {"id", "kind", "ref", "title", "text", "score", "why", "at", "hard"} <= set(hits[0])
+    assert [h["score"] for h in hits] == sorted((h["score"] for h in hits), reverse=True)
+
+
+def test_recall_recency_boost_soft_only(lib, settings):
+    settings(knowledge__w_recency=1.0, knowledge__w_importance=0.0)
+    emb, now = ConceptEmbedder(), time.time()
+    put(lib, emb, "s:old", "disk full disk full", kind="memory", at=now-400*DAY)       # the better match, old
+    put(lib, emb, "s:new", "disk full warning today", kind="memory", at=now)            # a weaker match, fresh
+    put(lib, emb, "h:old", "disk full disk full volume", kind="manual", hard=1, at=now-400*DAY)
+    put(lib, emb, "h:new", "disk full manual page today", kind="manual", hard=1, at=now)
+    eng = engine_for(lib, emb)
+    soft = lucy_recall.search(lib, "disk full", emb, eng, kinds=["memory"], k=5, now=now)
+    assert [h["id"] for h in soft][:2] == ["s:new", "s:old"]       # fresh soft overtakes
+    hard = lucy_recall.search(lib, "disk full", emb, eng, kinds=["manual"], k=5, now=now)
+    assert [h["id"] for h in hard][:2] == ["h:old", "h:new"]       # hard: no recency term, the match decides
+    settings(knowledge__w_recency=0.0, knowledge__w_importance=1.0)
+    put(lib, emb, "h:imp", "disk full manual page today too", kind="manual", hard=1, at=now, importance=1.0)
+    eng = engine_for(lib, emb)
+    assert lucy_recall.search(lib, "disk full", emb, eng, kinds=["manual"], k=5, now=now)[0]["id"] == "h:imp"
+
+
+def test_recall_kinds_and_since_filters(lib):
+    emb, now = ConceptEmbedder(), time.time()
+    put(lib, emb, "a:disk", "Disk Utility disk app", kind="app", at=now-10*DAY)
+    put(lib, emb, "m:disk", "disk manual", kind="manual", at=now-10*DAY)
+    put(lib, emb, "e:disk", "disk full yesterday", kind="episode", at=now-DAY)
+    eng = engine_for(lib, emb)
+    got = lucy_recall.search(lib, "disk", emb, eng, kinds=["app"], k=10, now=now)
+    assert [h["id"] for h in got] == ["a:disk"]
+    got = lucy_recall.search(lib, "disk", emb, eng, since=now-2*DAY, k=10, now=now)
+    assert [h["id"] for h in got] == ["e:disk"]
+    lib.execute("UPDATE chunks SET archived=1 WHERE doc='e:disk'")
+    assert lucy_recall.search(lib, "disk", emb, eng, since=now-2*DAY, k=10, now=now) == []   # archived never returned
+    got = lucy_recall.search(lib, "disk", None, None, kinds=["manual", "app"], k=10, now=now)   # keyword-only librarian
+    assert {h["id"] for h in got} == {"a:disk", "m:disk"} and {h["why"] for h in got} == {"keywords"}
+
+
+def test_recall_falls_back_to_fts(lib):
+    put(lib, None, "m:ls", "ls lists directory contents")
+    put(lib, None, "m:cp", "cp copies files")
+    lib.close()
+    hits = lucy_recall.recall("list the directory contents")   # no librarian: nothing answers on recall.sock
+    assert [h["id"] for h in hits] == ["m:ls"]
+    assert all(h["why"] == "keywords" for h in hits)
+    assert lucy_recall.notice() == "keyword search only — the librarian isn't running"
+
+
+def test_recall_fallback_never_creates_the_library():
+    assert lucy_recall.recall("anything") == []
+    assert not lucy_library.path().exists()
+    assert lucy_recall.notice() == "keyword search only — the librarian isn't running"
+
+
+def test_query_terms_bounded():
+    terms = lucy_recall.terms("the a of how do I find the open port AND kill NEAR process OR thing please now 5432 x")
+    assert len(terms) <= 8 and "the" not in terms and "and" not in terms and "x" not in terms
+    assert lucy_recall.fts_query(terms).count('"') == 2*len(terms)
+    assert lucy_recall.terms("password=hunter2 secret") == lucy_recall.terms(lucy_recall.mask("password=hunter2 secret"))
+
+
+def test_hits_masked(lib):
+    put(lib, None, "m:tok", "export GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789 token setup")
+    lib.execute("UPDATE chunks SET text='token setup ghp_abcdefghijklmnopqrstuvwxyz0123456789'")   # even if stored raw
+    hits = lucy_recall.search(lib, "token setup", None, None, k=5)
+    assert hits and all("ghp_abcdefghijklmnopqrstuvwxyz" not in json.dumps(h) for h in hits)
+
+
+@pytest.mark.slow
+@pytest.mark.serial
+def test_recall_bounded_wait(lib, settings):
+    settings(knowledge__recall_wait=0.3, knowledge__fallback_wait=0.2)
+    put(lib, None, "m:ls", "ls lists directory contents")
+    path = lucy_recall.socket_path()
+    bound = path if lucy_bus.fits(path) else lucy_bus.fallback_dir(path)[0]/path.name
+    if bound != path:
+        lucy_bus.pointer(path).write_text(str(bound))
+    mute = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)   # accepts, reads, never answers
+    mute.bind(str(bound))
+    mute.listen(4)
+    try:
+        began = time.monotonic()
+        hits = lucy_recall.recall("directory contents")
+        took = time.monotonic()-began
+    finally:
+        mute.close()
+        os.unlink(bound)
+    assert took < 0.3+0.2+0.25, took
+    assert [h["why"] for h in hits] == ["keywords"]
+    assert lucy_recall.notice().startswith("keyword search only")

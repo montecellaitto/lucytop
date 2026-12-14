@@ -1,0 +1,826 @@
+"""The state of mind (design 26 §4.7, plan 29 Task 10, design 32 §4 and §15): the working memory of Lucy and Luke.
+
+`<data_dir>/mind.sqlite3` (WAL, 0600, its folder 0700) holds:
+- `nodes(id, kind, label, ref, created, last_seen, meta)`: `entity` nodes are perceptions of the machine keyed by the
+  collector's identity keys (`process:<pid>`, `port:tcp:<n>`, `service:<launchd label>`, `container:<name>`,
+  `project:<compose project>`, `image:<name>`, `path:<path>`, `setting:<key>`, `entity:<job>:<row key>` for other
+  state rows); `episode:<journal episode>`; `memory:<id>`;
+- `edges(src, dst, kind, weight, source, confidence, valid_from, valid_to, created_by, rel, text)`: structural `runs`,
+  `listens_on`, `serves`, `contains` from collector rows (facts `from` the collector: the latest reading wins), `mentions`
+  by rules, `co_occurs` (Hebbian `w += η(1-w)`), `similar` (the engine's top `mind.similar_k` ≥ `mind.similar`). `valid_to`
+  is set only when the collector no longer sees a thing; the closed edge is kept, never deleted (until pruned for the
+  cap). There is no belief revision: soft edges fade through pruning, facts through newer readings.
+  `rel` and `text` are an edge's statement roles (design 32 §4): an optional relation and its plain narrative face.
+  GRAMMAR SEAM: statement() makes the narrative today; at integration knowledge/grammar.py's render()/parse() plug in
+  there (and in edge_statement()), with no change to the tables (a lens, not a storage format: design 32 §15);
+- `activation(voice, node, a, t, tag)`: per voice (`lucy`, `luke`), decayed lazily `a·exp(-Δt/τ)` (`mind.tau_minutes`).
+
+ingest(event) turns bus events into perceptions, episodes, mentions and co-occurrences and seeds the voices: `lucy`
+from collector changes, executions (actions, task runs) and pane C turns; `luke` from the rest of the journal (pane CC
+turns, the owner's questions). tick() spreads each voice's new inputs 2 hops (`mind.hops`) over its top
+`mind.neighbours` open edges, damped by fan-out, stopping under `mind.spread_min`, never through `mind.stoplist` nodes.
+working_set()/render() give a voice's top `mind.working_set` nodes with a one-line statement and pointers (memory and
+concept ids). share() publishes `mind.share {from, to, nodes, reason}`; the receiver injects at `mind.share_gain`, tagged
+with the sender (never a confirmation). prune() keeps the file under `mind.max_mb`. Everything stored is masked; no
+model is ever called here."""
+import json
+import math
+import os
+import re
+import sqlite3
+import sys
+import threading
+import time
+from collections import deque
+from pathlib import Path
+
+import lucytop.core.config as lucy_config
+import lucytop.plane.store as lucy_store
+from lucytop.lazy.baseline import private
+
+FILE = "mind.sqlite3"
+VOICES = ("lucy", "luke")
+STRUCTURAL = ("runs", "listens_on", "serves", "contains")
+PRUNABLE = "COALESCE(status, '') NOT IN ('hypothesis', 'retired')"   # pruning never deletes hypotheses: the cap retires them
+SOFT = ("co_occurs", "similar", "mentions")   # soft statements: their weight fades (mind.edge_half_life_days) and they are pruned
+KINDS = ("entity", "episode", "memory", "concept", "idea")
+PERCEIVED = ("workloads", "system_jobs", "docker")   # jobs with structural parsers; workloads is a metric job: polled
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS nodes(id TEXT PRIMARY KEY, kind TEXT, label TEXT, ref TEXT, created REAL, last_seen REAL, meta TEXT);
+CREATE TABLE IF NOT EXISTS edges(src TEXT NOT NULL, dst TEXT NOT NULL, kind TEXT NOT NULL, weight REAL, source TEXT,
+  confidence REAL, valid_from REAL, valid_to REAL, created_by TEXT, rel TEXT, text TEXT, seen REAL, status TEXT,
+  pinned INTEGER DEFAULT 0);
+CREATE UNIQUE INDEX IF NOT EXISTS edges_open ON edges(src, dst, kind) WHERE valid_to IS NULL;
+CREATE INDEX IF NOT EXISTS edges_src ON edges(src, valid_to, weight);
+CREATE INDEX IF NOT EXISTS edges_dst ON edges(dst, valid_to, weight);
+CREATE INDEX IF NOT EXISTS edges_source ON edges(source, valid_to);
+CREATE TABLE IF NOT EXISTS activation(voice TEXT, node TEXT, a REAL, t REAL, tag TEXT, PRIMARY KEY(voice, node));
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+"""
+_PID = re.compile(r"\b(?:pid|PID)\s*[:#]?\s*(\d{1,7})\b")
+_PORT = re.compile(r"(?:\bport\s+|(?<=[\w\]*]):)(\d{1,5})\b", re.I)
+_PATH = re.compile(r"(?<![\w/~])(~?/[\w.@+-]+(?:/[\w.@+-]+)+)")
+_LABEL = re.compile(r"\b((?:com|org|io|net|homebrew|application)\.[\w-]+(?:\.[\w-]+)+)\b")
+_KEY = re.compile(r"\b([a-z][a-z0-9_]*(?:\.[a-z0-9_*]+){1,4})\b")
+_WORD = re.compile(r"[\w.@+-]+")
+
+
+def setting(key):
+    return lucy_config.get("mind."+key)
+
+
+def path():
+    return lucy_config.data_dir()/FILE
+
+
+def mask(text):
+    return lucy_store.mask_text(str(text))[0]
+
+
+def statement(subj, rel, obj):
+    """The narrative face of an edge: "subj rel obj". GRAMMAR SEAM (design 32, plan 29 Task 7b): at integration this
+    renders grammar.Statement(subj=..., rel=..., obj=..., from_=...) through grammar.render()/narrate()."""
+    return f"{subj} {rel.replace('_', ' ')} {obj}"
+
+
+def connect(file=None):
+    """A connection to mind.sqlite3 (created when missing) that the caller closes; the folder must be private."""
+    file = Path(file) if file else path()
+    root = file.parent
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not lucy_store.private_dir(root) or file.is_symlink():
+        raise PermissionError("Expected a private LucyTop data directory for the state of mind")
+    private(file)
+    db = sqlite3.connect(file, timeout=5, isolation_level=None, check_same_thread=False)
+    try:
+        db.execute("PRAGMA busy_timeout=5000")
+        db.execute("PRAGMA journal_mode=WAL")
+        db.executescript(SCHEMA)
+        have = {r[1] for r in db.execute("PRAGMA table_info(edges)")}   # files made before soft decay and the cap
+        for column, kind in (("seen", "REAL"), ("status", "TEXT"), ("pinned", "INTEGER DEFAULT 0")):
+            if column not in have:
+                db.execute(f"ALTER TABLE edges ADD COLUMN {column} {kind}")
+        db.execute("CREATE INDEX IF NOT EXISTS edges_status ON edges(status, valid_to)")
+        db.create_function("mind_decay", 3, edge_decay, deterministic=True)
+    except BaseException:
+        db.close()
+        raise
+    private(file)
+    return db
+
+
+def edge_decay(weight, seen, now):
+    """A soft edge's weight now: halved every mind.edge_half_life_days since it was last seen (reinforced)."""
+    if weight is None:
+        return 0.0
+    age = max(0.0, float(now)-float(seen or 0))
+    return float(weight)*0.5**(age/(86400*float(setting("edge_half_life_days"))))
+
+
+def decayed(a, t, now):
+    return float(a)*math.exp(-max(0.0, now-float(t))/(60*float(setting("tau_minutes"))))
+
+
+class Mind:
+    """The state of mind over one mind.sqlite3 connection (one owner thread: the librarian's mind loop), reading the
+    collector's store and journal through `state` (a state.sqlite3 connection, opened when first needed)."""
+
+    def __init__(self, db=None, state=None, clock=time.time, similar=None, publish=None, held=None):
+        self.db = db if db is not None else connect()
+        self._state, self.clock, self.similar = state, clock, similar
+        self.publish = publish            # (topic, payload) -> id; default lucy_store.publish on the state store
+        self.inputs = {v: {} for v in VOICES}   # voice -> {node: gain} injected since the last tick
+        self.seen = {}                    # job -> collected_at of the last reading perceived
+        self.recent = []                  # [(at, node)] mentioned lately, for co_occurs within mind.window_seconds
+        self.held = held or (lambda: ())  # () -> {(src, kind, dst)} an open plan, chain or Decision refers to (exempt from the cap)
+
+    def state(self):
+        if self._state is None:
+            self._state = lucy_store.open_db()
+        return self._state
+
+    def close(self):
+        self.db.close()
+
+    # -- writing -----------------------------------------------------------------------------------------------------
+    def node(self, id, kind, label, ref=None, now=None, **meta):
+        now = self.clock() if now is None else now
+        id, label = mask(id), mask(label)
+        got = self.db.execute("SELECT meta FROM nodes WHERE id=?", (id,)).fetchone()
+        if got is None:
+            self.db.execute("INSERT INTO nodes VALUES(?,?,?,?,?,?,?)",
+                            (id, kind, label, mask(ref or ""), now, now, json.dumps(lucy_store.mask(meta))))
+        else:
+            merged = {**json.loads(got[0] or "{}"), **lucy_store.mask(meta)}
+            merged.pop("gone", None)
+            renamed = self.db.execute("SELECT label FROM nodes WHERE id=?", (id,)).fetchone()[0] != label
+            self.db.execute("UPDATE nodes SET label=?, last_seen=?, meta=? WHERE id=?", (label, now, json.dumps(merged), id))
+            if renamed:   # the narrative of its open edges follows the better name (the latest reading wins)
+                for rowid, src, dst, kind, rel in self.db.execute("SELECT rowid, src, dst, kind, rel FROM edges WHERE "
+                                                                  "(src=? OR dst=?) AND valid_to IS NULL", (id, id)).fetchall():
+                    self.db.execute("UPDATE edges SET text=? WHERE rowid=?",
+                                    (mask(statement(self.label(src), rel or kind, self.label(dst))), rowid))
+        return id
+
+    def label(self, id):
+        row = self.db.execute("SELECT label FROM nodes WHERE id=?", (id,)).fetchone()
+        return row[0] if row else id
+
+    def edge(self, src, dst, kind, source, now=None, weight=1.0, confidence=1.0, created_by="collector", rel=None, hebbian=False,
+             status=None):
+        """Open (or strengthen) the edge src -kind-> dst. hebbian: weight += mind.eta·(1-weight) on an open one.
+        status "hypothesis" (a voice's or the model's uncertain belief, created_by the voice): not kept under
+        thought.hypotheses.min_conf, and the cap is checked on write (cap_hypotheses)."""
+        now = self.clock() if now is None else now
+        guess = status == "hypothesis"
+        if guess and float(confidence) < float(lucy_config.get("thought.hypotheses.min_conf")):
+            return False
+        row = self.db.execute("SELECT rowid, weight, seen FROM edges WHERE src=? AND dst=? AND kind=? AND valid_to IS NULL",
+                              (src, dst, kind)).fetchone()
+        if row is not None:
+            if hebbian:   # decayed first, then strengthened: an old link starts again from what is left of it
+                eta, w = float(setting("eta")), edge_decay(row[1], row[2], now)
+                self.db.execute("UPDATE edges SET weight=?, seen=? WHERE rowid=?", (w+eta*(1-w), now, row[0]))
+            elif kind in SOFT:
+                self.db.execute("UPDATE edges SET weight=MAX(mind_decay(weight, seen, ?), ?), seen=? WHERE rowid=?",
+                                (now, weight, now, row[0]))
+            return False
+        rel = rel or (kind if kind in STRUCTURAL+("mentions", "similar") else None)
+        text = mask(statement(self.label(src), rel or kind, self.label(dst)))
+        self.db.execute("INSERT INTO edges(src, dst, kind, weight, source, confidence, valid_from, valid_to, created_by, rel, "
+                        "text, seen, status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (src, dst, kind, float(setting("eta")) if hebbian else weight, source, confidence, now, None,
+                         created_by, rel, text, now, status))
+        if guess:
+            self.cap_hypotheses(now)
+        return True
+
+    def pin(self, src, dst, kind, on=True):
+        """Pin (or unpin) the open edge src -kind-> dst: a pinned hypothesis is never retired by the cap."""
+        self.db.execute("UPDATE edges SET pinned=? WHERE src=? AND dst=? AND kind=? AND valid_to IS NULL",
+                        (1 if on else 0, src, dst, kind))
+
+    # -- the uncertain-belief cap (design 32 §16) ----------------------------------------------------------------------
+    def cap_hypotheses(self, now=None):
+        """Retire open hypotheses under thought.hypotheses.min_conf, then the weakest (confidence × decayed strength,
+        oldest first) while a voice is over thought.hypotheses.max_per_voice or all are over thought.hypotheses.max.
+        Retired: status "retired" and closed (valid_to), so out of recall and the mind, kept in history, never deleted.
+        Pinned ones and those self.held() names are exempt. Checked on write; dreaming calls it too. Returns how many."""
+        now = self.clock() if now is None else now
+        cap, per_voice = int(lucy_config.get("thought.hypotheses.max")), int(lucy_config.get("thought.hypotheses.max_per_voice"))
+        least = float(lucy_config.get("thought.hypotheses.min_conf"))
+        held = {tuple(h) for h in (self.held() or ())}
+        rows = self.db.execute("SELECT rowid, src, kind, dst, created_by, confidence, weight, seen, valid_from, pinned "
+                               "FROM edges WHERE status='hypothesis' AND valid_to IS NULL").fetchall()
+        count, voices = len(rows), {}
+        for r in rows:
+            voices[r[4]] = voices.get(r[4], 0)+1
+        weakest = sorted((r for r in rows if not r[9] and (r[1], r[2], r[3]) not in held),
+                         key=lambda r: (float(r[5] or 0)*(edge_decay(r[6], r[7], now) if r[2] in SOFT else float(r[6] or 0)), r[8]))
+        retire = [r for r in weakest if float(r[5] or 0) < least]
+        for r in retire:
+            count, voices[r[4]] = count-1, voices[r[4]]-1
+        for r in weakest:
+            if r in retire:
+                continue
+            if (r[4] in VOICES and voices[r[4]] > per_voice) or count > cap:
+                retire.append(r)
+                count, voices[r[4]] = count-1, voices[r[4]]-1
+        if retire:
+            self.db.executemany("UPDATE edges SET status='retired', valid_to=? WHERE rowid=?", [(now, r[0]) for r in retire])
+        return len(retire)
+
+    def hypotheses(self):
+        """For the Knowledge row (Task 13): open hypotheses against the cap and how many were retired."""
+        per = dict(self.db.execute("SELECT created_by, COUNT(*) FROM edges WHERE status='hypothesis' AND valid_to IS NULL "
+                                   "AND created_by IN (?, ?) GROUP BY created_by", VOICES).fetchall())
+        return {"count": self.db.execute("SELECT COUNT(*) FROM edges WHERE status='hypothesis' AND valid_to IS NULL").fetchone()[0],
+                "max": int(lucy_config.get("thought.hypotheses.max")), "per_voice": {v: per.get(v, 0) for v in VOICES},
+                "max_per_voice": int(lucy_config.get("thought.hypotheses.max_per_voice")),
+                "retired": self.db.execute("SELECT COUNT(*) FROM edges WHERE status='retired'").fetchone()[0]}
+
+    # -- perceptions -------------------------------------------------------------------------------------------------
+    def _rows(self, job):
+        row = self.state().execute("SELECT collected_at, rows, extra FROM latest WHERE host=? AND job=?",
+                                   (lucy_store.local_host(), job)).fetchone()
+        if row is None:
+            return None, None
+        try:
+            return row[0], lucy_store.decode(row[1], row[2])
+        except (ValueError, KeyError, TypeError):
+            return row[0], None
+
+    def perceive(self, job, rows, at):
+        """Write the entities and structural edges one reading shows; close (valid_to) the edges and mark the nodes of
+        this job that it no longer shows. Returns (appeared node ids, gone node ids)."""
+        found, edges = {}, set()
+
+        def thing(id, label, ref=None, **meta):
+            if id in found:   # the same thing in several rows: keep the fuller label and ref, merge what is known
+                old_label, old_ref, old_meta = found[id]
+                label = old_label if label.startswith("pid ") else label
+                ref, meta = ref or old_ref, {**old_meta, **meta}
+            found[id] = (label, ref, meta)
+            return id
+        if job == "workloads":
+            self._workloads(rows, thing, edges)
+        elif job == "system_jobs":
+            for row in rows:
+                label, value = str(row[0]), str(row[1]) if len(row) > 1 else ""
+                if label.startswith("System · "):
+                    svc = thing(f"service:{label[9:]}", label[9:], type="service")
+                    m = re.match(r"PID (\d+)", value)
+                    if m:
+                        edges.add((svc, thing(f"process:{m[1]}", f"pid {m[1]}", type="process", pid=int(m[1])), "runs"))
+        elif job == "docker":
+            self._docker(rows, thing, edges)
+        else:
+            whole = [str(p) for p in ((lucy_config.get("history.volatile") or {}).get(job) or []) if "|" not in str(p)]
+            import fnmatch
+            for key, row in zip(lucy_store.row_keys(rows), rows):
+                if str(row[0]) in ("No visible entries",) or any(fnmatch.fnmatchcase(str(row[0]), p) for p in whole):
+                    continue
+                thing(f"entity:{job}:{key}", key, type="row")
+        source = f"collector:{job}"
+        appeared = []
+        with self.db:
+            before = {r[0]: json.loads(r[1] or "{}") for r in self.db.execute(
+                "SELECT id, meta FROM nodes WHERE json_extract(meta,'$.gone') IS NULL AND EXISTS "
+                "(SELECT 1 FROM json_each(nodes.meta, '$.jobs') WHERE value=?)", (job,))}
+            for id, (label, ref, meta) in found.items():
+                got = self.db.execute("SELECT meta FROM nodes WHERE id=?", (mask(id),)).fetchone()
+                jobs = sorted(set(json.loads(got[0] or "{}").get("jobs") or []) | {job}) if got else [job]
+                if mask(id) not in before:
+                    appeared.append(mask(id))
+                self.node(id, "entity", label, ref, at, **{**meta, "jobs": jobs})
+            gone = []
+            for id, meta in before.items():   # a thing is gone when no job that showed it shows it any more
+                if id in {mask(i) for i in found}:
+                    continue
+                meta["jobs"] = [j for j in meta.get("jobs") or [] if j != job]
+                if not meta["jobs"]:
+                    meta["gone"] = at
+                    gone.append(id)
+                self.db.execute("UPDATE nodes SET meta=? WHERE id=?", (json.dumps(meta), id))
+            gone.sort()
+            now_edges = {(mask(s), mask(d), k) for s, d, k in edges}
+            for rowid, s, d, k in self.db.execute("SELECT rowid, src, dst, kind FROM edges WHERE source=? AND valid_to IS NULL",
+                                                  (source,)).fetchall():
+                if (s, d, k) not in now_edges:
+                    self.db.execute("UPDATE edges SET valid_to=? WHERE rowid=?", (at, rowid))   # the thing disappeared
+            for s, d, k in sorted(now_edges):
+                self.edge(s, d, k, source, at)
+        self.seen[job] = at
+        return appeared, gone
+
+    def _workloads(self, rows, thing, edges):
+        labels = {}
+        for row in rows:
+            label, value = str(row[0]), str(row[1]) if len(row) > 1 else ""
+            m = re.fullmatch(r"(Program|TCP|User) (\d+)", label)
+            if not m:
+                continue
+            kind, pid = m[1], m[2]
+            if kind == "Program":
+                thing(f"process:{pid}", f"{os.path.basename(value) or value} (pid {pid})", value, type="process", pid=int(pid),
+                      name=os.path.basename(value) or value)
+            elif kind == "User":
+                labels[pid] = value
+                edges.add((thing(f"service:{value}", value, type="service"), thing(f"process:{pid}", f"pid {pid}", type="process",
+                                                                                     pid=int(pid)), "runs"))
+            else:
+                parts = value.split(" · ")
+                proc = thing(f"process:{pid}", f"{parts[0]} (pid {pid})", type="process", pid=int(pid), name=parts[0])
+                for addr in (parts[2].split(", ") if len(parts) > 2 else []):
+                    port = addr.rsplit(":", 1)[-1]
+                    if port.isdigit():
+                        p = thing(f"port:tcp:{port}", f"port {port}/tcp", type="port", port=int(port), proto="tcp")
+                        edges.add((proc, p, "listens_on"))
+                        if len(parts) > 3:
+                            edges.add((p, thing(f"service:{parts[3]}", parts[3], type="service"), "serves"))
+
+    def _docker(self, rows, thing, edges):
+        for rec in getattr(rows, "records", None) or []:
+            if not isinstance(rec, dict) or not rec.get("name"):
+                continue
+            box = thing(f"container:{rec['name']}", rec["name"], type="container")
+            if rec.get("image"):
+                edges.add((box, thing(f"image:{rec['image']}", rec["image"], type="image"), "runs"))
+            if rec.get("project"):
+                edges.add((thing(f"project:{rec['project']}", rec["project"], type="compose project"), box, "contains"))
+            if rec.get("state") == "running" and isinstance(rec.get("pid"), int) and rec["pid"] > 0:
+                edges.add((box, thing(f"process:{rec['pid']}", f"pid {rec['pid']}", type="process", pid=rec["pid"]), "runs"))
+            for port in sorted(set(re.findall(r":(\d+)->\d+/(tcp|udp)", str(rec.get("ports") or "")))):
+                edges.add((box, thing(f"port:{port[1]}:{port[0]}", f"port {port[0]}/{port[1]}", type="port",
+                                      port=int(port[0]), proto=port[1]), "listens_on"))
+        if not getattr(rows, "records", None):
+            for row in rows:
+                if str(row[0]).startswith("Container · "):
+                    thing(f"container:{row[0][12:]}", row[0][12:], type="container")
+
+    def resync(self, jobs=None):
+        """Perceive the latest reading of each job (after a bus gap or at start); nothing is injected."""
+        if jobs is None:
+            jobs = [r[0] for r in self.state().execute("SELECT job FROM latest WHERE host=?", (lucy_store.local_host(),))]
+            metric = set(lucy_config.get("collector.metric") or [])
+            jobs = [j for j in jobs if j in PERCEIVED or j not in metric]
+        for job in jobs:
+            at, rows = self._rows(job)
+            if rows is not None and self.seen.get(job) != at:
+                self.perceive(job, rows, at)
+
+    # -- mentions ----------------------------------------------------------------------------------------------------
+    def mentions(self, text, now=None):
+        """Node ids a text mentions by rule: known pids and ports, paths, launchd-style service labels already
+        perceived, LucyTop setting keys, and the labels of known entities. Unresolved terms stay words (no node)."""
+        text = mask(text)
+        found = []
+
+        def known(id):
+            if self.db.execute("SELECT 1 FROM nodes WHERE id=?", (id,)).fetchone():
+                found.append(id)
+        for pid in _PID.findall(text):
+            known(f"process:{pid}")
+        for port in _PORT.findall(text):
+            for (id,) in self.db.execute("SELECT id FROM nodes WHERE id IN (?, ?)", (f"port:tcp:{port}", f"port:udp:{port}")):
+                found.append(id)
+        for p in _PATH.findall(text):
+            if mask(p) == p and len(p) <= 300:
+                found.append(self.node(f"path:{p}", "entity", p, p, now, type="path"))
+        for label in _LABEL.findall(text):
+            known(f"service:{label}")
+        for key in _KEY.findall(text):
+            try:
+                lucy_config.get(key)
+            except (KeyError, TypeError):
+                continue
+            found.append(self.node(f"setting:{key}", "entity", key, key, now, type="setting"))
+        words = [w.strip(".").casefold() for w in _WORD.findall(text)]
+        grams = {" ".join(words[i:i+n]) for n in (1, 2, 3) for i in range(len(words)-n+1)}
+        grams = [g for g in grams if len(g) >= 3]
+        for start in range(0, len(grams), 500):
+            part = grams[start:start+500]
+            marks = ",".join("?"*len(part))
+            found += [r[0] for r in self.db.execute(
+                f"SELECT id FROM nodes WHERE kind='entity' AND json_extract(meta,'$.gone') IS NULL AND (lower(label) IN ({marks}) "
+                f"OR lower(json_extract(meta,'$.name')) IN ({marks})) ORDER BY last_seen DESC LIMIT ?", part+part+[int(setting("cooccur_max"))])]
+        return list(dict.fromkeys(found))
+
+    def cooccur(self, nodes, episode=None, now=None):
+        """Hebbian co_occurs among nodes seen together: the same episode, or within mind.window_seconds."""
+        now = self.clock() if now is None else now
+        window = float(setting("window_seconds"))
+        self.recent = [(t, n) for t, n in self.recent if now-t <= window]
+        together = list(dict.fromkeys(nodes))
+        if episode:
+            together += [r[0] for r in self.db.execute("SELECT dst FROM edges WHERE src=? AND kind='mentions' AND valid_to IS NULL "
+                                                       "ORDER BY valid_from DESC LIMIT ?", (episode, int(setting("cooccur_max"))))]
+        together += [n for _, n in reversed(self.recent)]
+        together = list(dict.fromkeys(together))[:int(setting("cooccur_max"))]
+        pairs = {tuple(sorted((a, b))) for a in dict.fromkeys(nodes) for b in together if a != b}
+        for src, dst in sorted(pairs):
+            self.edge(src, dst, "co_occurs", "mind", now, created_by="mind", hebbian=True)
+        self.recent += [(now, n) for n in dict.fromkeys(nodes)]
+
+    # -- events ------------------------------------------------------------------------------------------------------
+    def ingest(self, event):
+        """One bus event -> the node ids it touched (and the voices it seeds)."""
+        topic, payload = str(event.get("topic") or ""), event.get("payload")
+        payload = payload if isinstance(payload, dict) else {}
+        now = float(event.get("at") or self.clock())
+        if topic == "bus.gap":
+            self.resync()
+            return []
+        if topic.startswith("state.changed."):
+            job = topic[len("state.changed."):]
+            at, rows = self._rows(job)
+            if rows is None:
+                return []
+            appeared, gone = self.perceive(job, rows, at)
+            touched = appeared+gone
+            if touched and not payload.get("baseline"):
+                with self.db:
+                    self.cooccur(touched[:int(setting("cooccur_max"))], now=now)
+                self.inject("lucy", touched)
+            return touched
+        if topic.startswith("journal."):
+            return self._journal(payload, now)
+        if topic == "episode.ended":
+            id = f"episode:{payload.get('id')}"
+            with self.db:
+                if self.db.execute("SELECT 1 FROM nodes WHERE id=?", (mask(id),)).fetchone():
+                    self.node(id, "episode", self.label(mask(id)), now=now, ended=now)
+            return [mask(id)]
+        if topic.startswith("action.") or topic == "task.finished":
+            text = " ".join(str(v) for v in payload.values())
+            with self.db:
+                nodes = self.mentions(text, now)
+                self.cooccur(nodes, now=now)
+            self.inject("lucy", nodes)
+            return nodes
+        if topic.startswith("memory.") and payload.get("id"):
+            with self.db:
+                id = self.node(f"memory:{payload['id']}", "memory", str(payload.get("text") or payload["id"])[:200],
+                               now=now, memory=str(payload["id"]))
+                self._similar(id, str(payload.get("text") or ""), now)
+            return [id]
+        if topic == "mind.share":
+            to, sender = payload.get("to"), payload.get("from")
+            if to in VOICES and sender in VOICES and to != sender:
+                nodes = [n for n in (payload.get("nodes") or []) if isinstance(n, str)][:int(setting("working_set"))]
+                self.inject(to, nodes, float(setting("share_gain")), tag=f"from {sender}")
+                return nodes
+        return []
+
+    def _journal(self, payload, now):
+        row = self.state().execute("SELECT at, source, kind, episode, text, refs FROM journal WHERE id=?",
+                                   (payload.get("id"),)).fetchone()
+        if row is None:
+            return []
+        at, source, kind, episode, text, refs = row
+        try:
+            refs = json.loads(refs) if refs else {}
+        except ValueError:
+            refs = {}
+        pane = refs.get("pane") if isinstance(refs, dict) else None
+        voice = "lucy" if source in ("collector", "task") or (source == "lucy-claude" and pane == "C") else "luke"
+        with self.db:
+            ep = self.node(f"episode:{episode}", "episode", f"{source} {kind}: {text}"[:120], now=at, source=source) if episode else None
+            nodes = self.mentions(text or "", at)
+            for n in nodes:
+                if ep:
+                    self.edge(ep, n, "mentions", "journal", at, created_by="rules")
+            self.cooccur(nodes, ep, at)
+            if ep and self.db.execute("SELECT created FROM nodes WHERE id=?", (ep,)).fetchone()[0] == at:
+                self._similar(ep, text or "", at)
+        self.inject(voice, ([ep] if ep else [])+nodes)
+        return ([ep] if ep else [])+nodes
+
+    def _similar(self, id, text, now):
+        """similar edges from the engine's top mind.similar_k at cosine >= mind.similar (memory and episode nodes)."""
+        if self.similar is None or not text.strip():
+            return
+        try:
+            near = self.similar(text, int(setting("similar_k")))
+        except Exception:
+            return
+        for other, score in near[:int(setting("similar_k"))]:
+            other = mask(other)
+            if other != id and score >= float(setting("similar")) and other.split(":", 1)[0] in ("memory", "episode") and \
+                    self.db.execute("SELECT 1 FROM nodes WHERE id=?", (other,)).fetchone():
+                self.edge(id, other, "similar", "engine", now, weight=float(score), confidence=float(score), created_by="engine")
+
+    # -- activation --------------------------------------------------------------------------------------------------
+    def inject(self, voice, nodes, gain=None, tag=None, now=None):
+        """Raise each node's activation in voice by gain (mind.gain), capped at 1; spread on the next tick."""
+        if voice not in VOICES:
+            raise ValueError(f"unknown voice {voice!r}")
+        now = self.clock() if now is None else now
+        gain = float(setting("gain") if gain is None else gain)
+        most = int(setting("max_inputs"))
+        with self.db:
+            for n in list(dict.fromkeys(mask(x) for x in nodes))[:most]:
+                self._raise(voice, n, gain, now, tag)
+                if len(self.inputs[voice]) < most:
+                    self.inputs[voice][n] = max(gain, self.inputs[voice].get(n, 0))
+
+    def _raise(self, voice, node, amount, now, tag=None):
+        row = self.db.execute("SELECT a, t, tag FROM activation WHERE voice=? AND node=?", (voice, node)).fetchone()
+        a = min(1.0, (decayed(row[0], row[1], now) if row else 0.0)+amount)
+        self.db.execute("INSERT OR REPLACE INTO activation VALUES(?,?,?,?,?)",
+                        (voice, node, a, now, tag if tag is not None else (row[2] if row else None)))
+
+    def neighbours(self, node, now=None):
+        """[(neighbour, weight)] over the top mind.neighbours open edges either way (soft weights decayed to now), and
+        the node's fan-out."""
+        now = self.clock() if now is None else now
+        most = int(setting("neighbours"))
+        rows = []
+        for sql in ("SELECT dst, weight, kind, seen FROM edges WHERE src=? AND valid_to IS NULL ORDER BY weight DESC LIMIT ?",
+                    "SELECT src, weight, kind, seen FROM edges WHERE dst=? AND valid_to IS NULL ORDER BY weight DESC LIMIT ?"):
+            rows += [(n, edge_decay(w, t, now) if k in SOFT else float(w or 0))
+                     for n, w, k, t in self.db.execute(sql, (node, 2*most))]
+        rows.sort(key=lambda r: -r[1])
+        fan = self.db.execute("SELECT (SELECT COUNT(*) FROM edges WHERE src=? AND valid_to IS NULL)+"
+                              "(SELECT COUNT(*) FROM edges WHERE dst=? AND valid_to IS NULL)", (node, node)).fetchone()[0]
+        return rows[:most], fan
+
+    def _stopped(self):
+        stop = {str(s).casefold() for s in (setting("stoplist") or [])}
+        return stop
+
+    def tick(self, now=None):
+        """Spread each voice's inputs since the last tick, mind.hops hops; drop activations decayed under mind.floor."""
+        now = self.clock() if now is None else now
+        least, factor, hops = float(setting("spread_min")), float(setting("spread_factor")), int(setting("hops"))
+        stop = self._stopped()
+        labels = {}
+
+        def stopped(n):
+            if not stop:
+                return False
+            if n not in labels:
+                row = self.db.execute("SELECT label FROM nodes WHERE id=?", (n,)).fetchone()
+                labels[n] = (row[0] if row else "").casefold()
+            return n.casefold() in stop or labels[n] in stop
+        with self.db:
+            for voice in VOICES:
+                frontier, self.inputs[voice] = dict(self.inputs[voice]), {}
+                for _ in range(hops):
+                    nxt = {}
+                    for src, amount in frontier.items():
+                        if stopped(src):
+                            continue
+                        near, fan = self.neighbours(src, now)
+                        damp = 1.0/math.log2(2+fan)
+                        for dst, weight in near:
+                            push = amount*factor*float(weight or 0)*damp
+                            if push < least or stopped(dst):
+                                continue
+                            nxt[dst] = max(push, nxt.get(dst, 0))
+                    nxt = dict(sorted(nxt.items(), key=lambda kv: -kv[1])[:int(setting("max_inputs"))])
+                    for dst, push in nxt.items():
+                        self._raise(voice, dst, push, now)
+                    frontier = nxt
+                    if not frontier:
+                        break
+            floor = float(setting("floor"))
+            self.db.executemany("DELETE FROM activation WHERE voice=? AND node=?",
+                                [(v, n) for v, n, a, t in self.db.execute("SELECT voice, node, a, t FROM activation").fetchall()
+                                 if decayed(a, t, now) < floor])
+
+    # -- reading -----------------------------------------------------------------------------------------------------
+    def working_set(self, voice, n=None, now=None):
+        """The voice's top n (mind.working_set) nodes by decayed activation: [{id, kind, label, line, pointers, a, tag}]."""
+        if voice not in VOICES:
+            raise ValueError(f"unknown voice {voice!r}")
+        now = self.clock() if now is None else now
+        n = int(setting("working_set") if n is None else n)
+        rows = [(node, decayed(a, t, now), tag) for node, a, t, tag in
+                self.db.execute("SELECT node, a, t, tag FROM activation WHERE voice=?", (voice,))]
+        rows.sort(key=lambda r: -r[1])
+        out = []
+        for node, a, tag in rows[:n]:
+            got = self.db.execute("SELECT kind, label FROM nodes WHERE id=?", (node,)).fetchone()
+            kind, label = got if got else ("entity", node)
+            out.append({"id": node, "kind": kind, "label": label, "line": self._line(node, label),
+                        "pointers": self._pointers(node), "a": round(a, 4), "tag": tag})
+        return lucy_store.mask(out)
+
+    def _line(self, node, label):
+        cap = int(setting("line_chars"))
+        facts = [r[0] for r in self.db.execute(
+            "SELECT text FROM edges WHERE (src=? OR dst=?) AND valid_to IS NULL AND kind IN ('runs','listens_on','serves','contains') "
+            "ORDER BY valid_from DESC LIMIT 3", (node, node))]
+        line = " · ".join(facts) if facts else label
+        return line if len(line) <= cap else line[:cap-1]+"…"
+
+    def _pointers(self, node):
+        return [r[0] for r in self.db.execute(
+            "SELECT DISTINCT n.id FROM edges e JOIN nodes n ON n.id = CASE WHEN e.src=? THEN e.dst ELSE e.src END "
+            "WHERE (e.src=? OR e.dst=?) AND e.valid_to IS NULL AND n.kind IN ('memory','concept') LIMIT 3", (node, node, node))]
+
+    def render(self, voice, budget_bytes, now=None):
+        """The working set as plain lines within budget_bytes (masked; fencing is the hook's job, Task 11)."""
+        lines, used = [], 0
+        for item in self.working_set(voice, now=now):
+            line = f"- {item['label']}: {item['line']}" if item["line"] != item["label"] else f"- {item['label']}"
+            if item["pointers"]:
+                line += f" [{', '.join(item['pointers'])}]"
+            if item["tag"]:
+                line += f" ({item['tag']})"
+            size = len(line.encode())+1
+            if used+size > budget_bytes:
+                break
+            lines.append(line)
+            used += size
+        return "\n".join(lines)
+
+    def share(self, from_voice, to_voice, nodes, reason):
+        """Publish mind.share {from, to, nodes, reason} (pointers only); the receiver's ingest injects them."""
+        if from_voice not in VOICES or to_voice not in VOICES or from_voice == to_voice:
+            raise ValueError("share goes from one voice to the other")
+        payload = {"from": from_voice, "to": to_voice, "nodes": [mask(n) for n in nodes][:int(setting("working_set"))],
+                   "reason": mask(reason)[:200]}
+        if self.publish is not None:
+            return self.publish("mind.share", payload)
+        return lucy_store.publish(self.state(), "mind.share", from_voice, payload)
+
+    def on_recall(self, agent, hits):
+        """What an agent recalled joins its activation (design 26 §4.6 step 5): hits that are nodes already."""
+        if agent in VOICES:
+            ids = [h["id"] for h in hits if self.db.execute("SELECT 1 FROM nodes WHERE id=?", (h["id"],)).fetchone()]
+            if ids:
+                self.inject(agent, ids, float(setting("recall_gain")))
+
+    # -- the cap -----------------------------------------------------------------------------------------------------
+    def used_mb(self):
+        page, count, free = (self.db.execute(f"PRAGMA {p}").fetchone()[0] for p in ("page_size", "page_count", "freelist_count"))
+        return (count-free)*page/(1 << 20)
+
+    def _drop_nodes(self, ids, now):
+        """Delete nodes with their edges and activation, in the caller's transaction; their hypotheses are retired
+        instead (kept in history, never deleted)."""
+        for start in range(0, len(ids), 500):
+            part = ids[start:start+500]
+            marks = ",".join("?"*len(part))
+            for end in ("src", "dst"):
+                self.db.execute(f"UPDATE edges SET status='retired', valid_to=? WHERE {end} IN ({marks}) AND "
+                                f"status='hypothesis' AND valid_to IS NULL", [now]+part)
+                self.db.execute(f"DELETE FROM edges WHERE {end} IN ({marks}) AND {PRUNABLE}", part)
+            self.db.execute(f"DELETE FROM activation WHERE node IN ({marks})", part)
+            self.db.execute(f"DELETE FROM nodes WHERE id IN ({marks})", part)
+
+    def _batches(self, select, args, nodes=False, until_cap=False, now=None):
+        """Run select (rowids of edges, or node ids) in mind.prune_batch batches, deleting each; until_cap: only while over
+        mind.max_mb. Returns how many went."""
+        batch, gone = int(setting("prune_batch")), 0
+        while not until_cap or self.used_mb() > float(setting("max_mb")):
+            with self.db:
+                ids = [r[0] for r in self.db.execute(select+" LIMIT ?", (*args, batch))]
+                if nodes:
+                    self._drop_nodes(ids, now)
+                else:
+                    self.db.executemany("DELETE FROM edges WHERE rowid=?", [(i,) for i in ids])
+            gone += len(ids)
+            if len(ids) < batch:
+                break
+        return gone
+
+    def _exempt_nodes(self):
+        """A SQL condition on nodes.id: not an end of an open hypothesis the cap may not retire (pinned, or held by an
+        open plan, chain or Decision), so pruning never retires those through their node (design 32 §16)."""
+        held = {tuple(h) for h in (self.held() or ())}
+        ends = set()
+        for src, kind, dst, pinned in self.db.execute("SELECT src, kind, dst, pinned FROM edges WHERE status='hypothesis' "
+                                                      "AND valid_to IS NULL"):
+            if pinned or (src, kind, dst) in held:
+                ends |= {src, dst}
+        self.db.execute("CREATE TEMP TABLE IF NOT EXISTS exempt_nodes(id TEXT PRIMARY KEY)")
+        with self.db:
+            self.db.execute("DELETE FROM temp.exempt_nodes")
+            self.db.executemany("INSERT INTO temp.exempt_nodes VALUES(?)", [(n,) for n in ends])
+        return "id NOT IN (SELECT id FROM temp.exempt_nodes)"
+
+    def prune(self, now=None):
+        """Upkeep, every pass: soft edges whose decayed weight fell under mind.prune_weight, and things the collector
+        has not shown for mind.gone_days (with their edges and activation). Then, while over mind.max_mb, the oldest and
+        weakest first: closed edges, soft edges by decayed weight, ended episodes past mind.episode_days, then any node
+        the collector does not show now, least recently seen first. Each in mind.prune_batch short transactions.
+        Hypotheses are never deleted here: the cap (cap_hypotheses) retires them, and retired ones stay."""
+        now = self.clock() if now is None else now
+        soft = ",".join(f"'{k}'" for k in SOFT)
+        weak = float(setting("prune_weight"))
+        dropped = self._batches(f"SELECT rowid FROM edges WHERE kind IN ({soft}) AND mind_decay(weight, seen, ?)<? AND {PRUNABLE}",
+                                (now, weak))
+        keep = self._exempt_nodes()
+        dropped += self._batches(f"SELECT id FROM nodes WHERE json_extract(meta,'$.gone')<? AND {keep}",
+                                 (now-86400*float(setting("gone_days")),), nodes=True, now=now)
+        steps = ((f"SELECT rowid FROM edges WHERE valid_to IS NOT NULL AND {PRUNABLE} ORDER BY valid_to", (), False),
+                 (f"SELECT rowid FROM edges WHERE kind IN ({soft}) AND {PRUNABLE} ORDER BY mind_decay(weight, seen, ?), seen", (now,), False),
+                 (f"SELECT id FROM nodes WHERE kind='episode' AND json_extract(meta,'$.ended')<? AND {keep} ORDER BY last_seen",
+                  (now-86400*float(setting("episode_days")),), True),
+                 (f"SELECT id FROM nodes WHERE {keep} AND NOT (kind='entity' AND json_extract(meta,'$.gone') IS NULL AND "
+                  "json_array_length(COALESCE(json_extract(meta,'$.jobs'),'[]'))>0) ORDER BY last_seen", (), True))
+        for select, args, nodes in steps:
+            if self.used_mb() <= float(setting("max_mb")):
+                break
+            dropped += self._batches(select, args, nodes, until_cap=True, now=now)
+        return dropped
+
+
+class Loop(threading.Thread):
+    """The mind loop in the librarian: follows the bus, ingests, ticks on events and every mind.tick_seconds, polls the
+    perceived metric jobs (workloads) at most once a tick, resyncs after a bus gap, prunes to the cap."""
+    PATTERNS = ("state.changed.*", "journal.*", "episode.ended", "action.*", "task.finished", "mind.share", "memory.*")
+
+    def __init__(self, stop, similar=None):
+        super().__init__(name="lucytop-mind", daemon=True)
+        self.stop, self.similar, self.mind, self.ready = stop, similar, None, threading.Event()
+        self.recalls = deque(maxlen=100)   # (agent, hits) from the recall socket's thread, applied on this one
+        self.error, self.failing = "", 0
+        self.hypotheses = {}               # Mind.hypotheses() after the last upkeep, for the librarian's status
+
+    def recalled(self, agent, hits):
+        """Librarian.on_recall: queue what an agent recalled (the mind's connection belongs to this thread)."""
+        self.recalls.append((agent, [{"id": h.get("id")} for h in hits if isinstance(h, dict)]))
+
+    def status(self):
+        """"running", "retrying (<reason>)" after a failed step, or "stopped (<reason>)" once the thread has ended."""
+        if not self.is_alive():
+            return f"stopped ({self.error or 'not running'})"
+        return f"retrying ({self.error})" if self.failing else "running"
+
+    def _step(self, name, fn, *args):
+        """One step of the loop; an error is logged (masked) and counted, and the loop backs off, doubling from
+        mind.retry_seconds to mind.retry_max_seconds; a success resets it."""
+        try:
+            got = fn(*args)
+            self.failing = 0
+            return got
+        except Exception as exc:
+            self.failing += 1
+            self.error = mask(f"{name}: {type(exc).__name__}: {exc}")[:200]
+            print(f"mind {self.error}", file=sys.stderr, flush=True)
+            self.stop.wait(min(float(setting("retry_max_seconds")), float(setting("retry_seconds"))*2**(self.failing-1)))
+            return None
+
+    def _upkeep(self):
+        self.mind.prune()
+        with self.mind.db:
+            self.mind.cap_hypotheses()
+        self.hypotheses = self.mind.hypotheses()
+
+    def _close(self):
+        if self.mind is not None:
+            try:
+                self.mind.close()
+                if self.mind._state is not None:
+                    self.mind._state.close()
+            except Exception:
+                pass
+            self.mind = None
+
+    def _start(self):
+        import lucytop.plane.bus as lucy_bus
+        self.mind = Mind(similar=self.similar)
+        after = self.mind.state().execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
+        self.mind.resync()
+        return lucy_bus.Follower(self.PATTERNS, after=after)   # nothing published after the resync is missed
+
+    def run(self):
+        follower = None
+        try:
+            while follower is None and not self.stop.is_set():   # a store that cannot be opened yet: retry, backing off
+                follower = self._step("start", self._start)
+                if follower is None:
+                    self._close()
+            self.ready.set()
+            last_tick = last_prune = 0.0
+            while not self.stop.is_set():
+                events = follower.drain()
+                while self.recalls:
+                    self._step("recall", self.mind.on_recall, *self.recalls.popleft())
+                for e in events:
+                    try:
+                        self.mind.ingest(e)
+                    except Exception as exc:
+                        print(f"mind ingest failed: {mask(str(exc))}", file=sys.stderr, flush=True)
+                now = time.monotonic()
+                if events or now-last_tick >= float(setting("tick_seconds")):
+                    if now-last_tick >= float(setting("tick_seconds")):
+                        self._step("resync", self.mind.resync, [j for j in PERCEIVED if j in (lucy_config.get("collector.metric") or [])])
+                    self._step("tick", self.mind.tick)
+                    last_tick = now
+                if now-last_prune >= 60:
+                    self._step("prune", self._upkeep)
+                    last_prune = now
+                self.stop.wait(.5)
+            self.error = self.error if self.failing else "stopped with the librarian"
+        except BaseException as exc:
+            self.error = mask(f"{type(exc).__name__}: {exc}")[:200]
+            print(f"mind loop stopped: {self.error}", file=sys.stderr, flush=True)   # the thread ends; status() says why
+        finally:
+            if follower is not None:
+                follower.close()
+            self._close()
