@@ -435,7 +435,8 @@ def bottom_bar(compact):
     # Store the styles separately so their colour commas stay outside conditionals.
     for name,(_,bar) in tiers.items():
         main_call("set-option","-t","main","@bar_"+name,bar)
-    main_call("set-option","-go",lucy_statusline.WIDTH_OPTION,"0")   # until the status line sets it (never unset: a number)
+    if not main_call("show-options","-gqv",lucy_statusline.WIDTH_OPTION).strip().isdigit():
+        main_call("set-option","-g",lucy_statusline.WIDTH_OPTION,"0")   # until the status line sets it (never unset: a number)
     main_call("set-option","-t","main","status-format[0]",status_format(tiers))
     commands=[shlex.join(["if-shell","-F","#{==:#{mouse_status_range},"+lucy_statusline.DECISIONS+"}",lucy_statusline.click_action()])]
     for key,_,_,action in buttons:
