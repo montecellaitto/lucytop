@@ -469,7 +469,7 @@ def heard(db, key, reply):
         if plans.get(voice) in (None, plan) or EVIDENCE.search(reply):   # a changed position names its evidence
             plans[voice] = plan
             authors.setdefault(plan, voice)
-    final = next((line for line in reversed(reply.splitlines()) if line.strip()), "")
+    final = next((line for line in reversed(lucy_monologue.confidence(reply)[2].splitlines()) if line.strip()), "")   # a trailing confidence line (T4d) never hides agree:
     agree = AGREE.match(final)
     if agree and re.search(r"\bbecause:\s*\S", agree.group(2), re.I) and re.search(r"\bbut:\s*\S", agree.group(2), re.I):
         plan = agree.group(1).lower()

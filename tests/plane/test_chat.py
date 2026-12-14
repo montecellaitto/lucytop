@@ -86,7 +86,7 @@ def narrations():
         return [r[0] for r in db.execute("SELECT text FROM journal WHERE source='librarian' ORDER BY id")]
 
 
-@pytest.mark.parametrize("case", ["both", "luke_only", "f12", "owner_typing", "relay_fenced_blind", "agree", "self_agree",
+@pytest.mark.parametrize("case", ["both", "luke_only", "f12", "owner_typing", "relay_fenced_blind", "agree", "agree_confident", "self_agree",
                                   "agree_without_but", "owner_go", "changed_without_evidence", "no_agreement", "day_cap",
                                   "forged_owner_in_relay", "superseded"])
 def test_group_chat_delivers_and_reaches_consensus(case, monkeypatch):
@@ -157,6 +157,7 @@ def test_group_chat_delivers_and_reaches_consensus(case, monkeypatch):
             chat.say("go lucy", "mind")
         else:
             final = {"agree": "agree: quiet-logs because: it is the smallest change but: we lose some history",
+                     "agree_confident": "agree: quiet-logs because: smallest but: less history\nconfidence: high",   # T4d's last line
                      "self_agree": "agree: quiet-logs because: mine but: none",
                      "agree_without_but": "agree: quiet-logs because: fine"}[case]
             reply(lucy if case == "self_agree" else luke, "Sounds right.\n" + final)

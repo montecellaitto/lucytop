@@ -21,6 +21,7 @@ Ideas, unconfirmed, for C/W), and one line in the librarian's stream ("💡 … 
 task (reflect.queue_reflection: its own novelty gate, budget and F12), queued after the rule ideas are out."""
 import hashlib
 import json
+import sqlite3
 import time
 
 import lucytop.core.config as lucy_config
@@ -162,6 +163,12 @@ class Ideas:
 
     def _label(self, ref):
         """(mind node or None, label) of a recall hit, or None when it must not reach a voice (local_only)."""
+        try:
+            return self._label_of(ref)
+        except sqlite3.Error:
+            return None   # fail closed: a locked mind, memory store or library never aborts step() (what was heard is gone)
+
+    def _label_of(self, ref):
         row = self.mind.db.execute("SELECT label FROM nodes WHERE id=?", (mask(ref),)).fetchone()
         if ref.startswith("memory:"):
             if row:
