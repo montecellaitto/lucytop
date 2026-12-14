@@ -198,6 +198,14 @@ def test_share_injects_reduced_gain(mind, state, settings):
     assert next(i for i in mind.working_set("lucy") if i["id"] == "process:1")["a"] == pytest.approx(1.0, abs=1e-3)
     with pytest.raises(ValueError):
         mind.share("lucy", "lucy", ["process:1"], "echo")
+    settings(mind__gain=1.0, mind__inject_form="add")   # plan 46 T10a: a task's surprise σ scales its gain g·(0.3 + 0.7·σ)
+    with mind.db:
+        for pid in (2, 3):
+            mind.node(f"process:{pid}", "entity", f"worker (pid {pid})")
+    for pid, extra in ((2, {"surprise": 0.0}), (3, {})):
+        mind.ingest({"topic": "task.finished", "payload": {"run": "r", "name": "summ", "state": "done", "why": f"pid {pid}", **extra}})
+    got = {i["id"]: i["a"] for i in mind.working_set("lucy")}
+    assert got["process:2"] == pytest.approx(0.3, abs=1e-3) and got["process:3"] == pytest.approx(1.0, abs=1e-3)
 
 
 def test_prune_keeps_the_cap(mind, settings):

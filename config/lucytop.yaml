@@ -117,7 +117,7 @@ tasks:                       # the task runner (collector scope tasks, a child t
     subjects: 256            # subject rings kept per task (the least recently used is dropped)
     text_chars: 1000         # characters of each item embedded (masked first)
     max_skips: 10            # surprise (plan 46 T10a): never more than this many consecutive skips per task, then one real call (at most 10, in code); and at least one real call per task a day (in code)
-    identity: [port, pid, host, container]   # identity fields: an item like a recent one still runs when one of these changed (a dict item's key, or "<name> <value>" in its text: the same line, a different port)
+    identity: [port, host, container]   # identity fields: an item like a recent one still runs when one of these changed (a dict item's key, or "<name> <value>" in its text: the same line, a different port)
     norm: job                # the item key naming its collector job: a numeric field outside that job's norm p10–p90 (knowledge/norms.py) runs even when the item is like a recent one; empty: off
 librarian:                   # the librarian (collector scope librarian, a child the collector of scope all/service supervises when knowledge.enabled)
   restart_seconds: 5         # the collector restarts an exited librarian after this many seconds, doubling
