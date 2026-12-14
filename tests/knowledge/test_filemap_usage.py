@@ -288,7 +288,7 @@ def files_for_usage(fm):
 
 def mdls_out(fm, path, count, used):
     write(fm.tmp/"mdls"/str(path).replace("/", "_"),
-          f'kMDItemLastUsedDate = {used}\nkMDItemTextContent  = "{CONTENT}"\nkMDItemUseCount     = {count}\n')
+          f'kMDItemLastUsedDate = {used}\nkMDItemUseCount     = {count}\n')
 
 
 def score(fm, path):
@@ -324,6 +324,7 @@ def test_usage_score_combines_signals(fm):
     assert f"mdfind kMDItemUseCount >= 1 -onlyin {fm.home}" in log
     assert f"git -c core.fsmonitor= -c log.showSignature=false -C {fm.home/'repo'} log" in log
     assert "id_rsa" not in log and "/nowhere" not in log   # paths mdfind returns are re-vetted before mdls
+    assert f"mdls -name kMDItemUseCount -name kMDItemLastUsedDate {f['spot']}" in log and "kMDItemTextContent" not in log
     assert CONTENT not in dump(fm.db)
     # a later pass with no signals left zeroes the scores
     for name in ("mdfind.out", "git.out"):
@@ -331,6 +332,29 @@ def test_usage_score_combines_signals(fm):
     (fm.home/".zsh_history").unlink()
     lucy_index_usage.Usage().run(fm.db, None, now=NOW+400*day)
     assert score(fm, f["spot"]) == 0 and score(fm, f["shell"]) == 0
+
+
+def test_mdls_output_parsed_strictly():
+    date = "2026-12-01 10:00:00 +0000"
+    ok = lucy_index_usage.spotlight_fields(f"kMDItemLastUsedDate = {date}\nkMDItemUseCount     = 3\n")
+    assert ok[0] == 3 and ok[1] is not None
+    for out in (f"kMDItemLastUsedDate = {date}\nkMDItemUseCount = 3\nkMDItemUseCount = 999\n",   # a key twice voids it
+                "kMDItemUseCount = 999 and more text\n", "kMDItemUseCount = -5\n", "kMDItemUseCount = (null)\n"):
+        assert lucy_index_usage.spotlight_fields(out)[0] == 0, out
+    assert lucy_index_usage.spotlight_fields(f"notes: kMDItemUseCount = 999\n  kMDItemUseCount = 999\nkMDItemUseCount = 2\n")[0] == 2
+    assert lucy_index_usage.spotlight_fields("kMDItemLastUsedDate = soon\n")[1] is None
+
+
+def test_usage_mdls_injection_never_sets_a_score(fm):
+    f = files_for_usage(fm)
+    fm.run()
+    fm.settings.update({"knowledge.usage.w_journal": 0, "knowledge.usage.w_shell": 0, "knowledge.usage.w_git": 0})
+    write(fm.tmp/"mdfind.out", f"{f['spot']}\n{f['all']}\n")
+    write(fm.tmp/"mdls"/str(f["spot"]).replace("/", "_"),
+          'kMDItemDisplayName = "x"\nkMDItemUseCount = 999\n"README text\nkMDItemUseCount = 1\n')
+    write(fm.tmp/"mdls"/str(f["all"]).replace("/", "_"), 'Some text kMDItemUseCount = 999 inside\nkMDItemUseCount = (null)\n')
+    lucy_index_usage.Usage().run(fm.db, None, now=NOW)
+    assert score(fm, f["spot"]) == 0 and score(fm, f["all"]) == 0
 
 
 def test_usage_is_a_pass_in_the_registry(fm):

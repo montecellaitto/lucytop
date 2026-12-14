@@ -301,8 +301,6 @@
     "kMDItemUseCount",
     "-name",
     "kMDItemLastUsedDate",
-    "-name",
-    "kMDItemTextContent",
     "/FILE"
    ],
    "brew": [

@@ -2,6 +2,7 @@
 no docs. A Pass in the registry, not an Indexer: run(db, stop) -> {seen, changed, removed, errors}.
 
 score = w_spot · log1p(kMDItemUseCount) · aged(kMDItemLastUsedDate)       Spotlight: mdfind "used" per root, then mdls
+                                                                          (those two attributes only, never text content)
       + w_journal · Σ aged(entry time)       journal entries (within usage.days) whose refs name the path, once per entry
       + w_shell · Σ aged(line time)          path tokens in ~/.zsh_history and $HISTFILE (never whole lines)
       + w_git · changes · aged(file mtime)   `git log --name-only --since` in repos the file map found
@@ -9,8 +10,8 @@ aged(t) halves every knowledge.usage.half_life_days. A weight of 0 skips its sig
 
 Only rows already in the file map are scored (so excluded and never-read paths never are), and every path a tool, the
 journal or the history names is re-vetted by the guard's lexical check first. Tools run only through lucy_guard.run
-(fixed argv, own process group, bounded time and output, an empty private cwd); mdls's text content is parsed away,
-never kept. The history is read through the guard (its last knowledge.max_file_kb when longer), masked
+(fixed argv, own process group, bounded time and output, an empty private cwd); mdls is asked for the use count and
+last-used date only, and its output is parsed strictly (see spotlight_fields). The history is read through the guard (its last knowledge.max_file_kb when longer), masked
 (lucy_guard.clean), and only then split into tokens; only path tokens are looked at and nothing of a line is stored.
 A signal that fails (a missing tool, a store that cannot be read) is counted as an error and the others still count.
 Scores are written in one short transaction at the end; a stopped pass writes nothing."""
@@ -28,7 +29,9 @@ from lucytop.knowledge.indexers.base import is_dir, setting, stopper
 
 _ZSH = re.compile(r"^: (\d+):\d+;(.*)$")      # zsh extended history: ": <start>:<elapsed>;<command>"
 _SPLIT = re.compile(r"[\s;|&<>()`'\"=]+")     # shell words, roughly: a path token never spans these
-_FIELD = re.compile(r"(?m)^(kMDItemUseCount|kMDItemLastUsedDate)\s*=\s*(.*)$")
+_FIELD = re.compile(r"(kMDItemUseCount|kMDItemLastUsedDate) += +(\S.*?)\s*")
+_COUNT = re.compile(r"\d{1,9}")
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [+-]\d{4}")
 HISTORY = "~/.zsh_history"
 
 
@@ -69,19 +72,26 @@ def _strings(value):
 
 
 def spotlight_fields(out):
-    """(use count, last used time or None) from mdls output. The date is the first match and the count the last:
-    mdls prints attributes in name order, so text content (between them) can never stand in for either."""
-    found = _FIELD.findall(out)
-    count = next((v for k, v in reversed(found) if k == "kMDItemUseCount"), "")
-    used = next((v for k, v in found if k == "kMDItemLastUsedDate"), "")
-    try:
-        count = max(0, int(count.strip()))
-    except ValueError:
-        count = 0
-    try:
-        when = datetime.datetime.strptime(used.strip(), "%Y-%m-%d %H:%M:%S %z").timestamp()
-    except ValueError:
-        when = None
+    """(use count, last used time or None) from mdls output, strictly: only lines that are exactly
+    `kMDItemUseCount = <digits>` or `kMDItemLastUsedDate = <date>` (or `(null)`) count; every other line is ignored, and
+    a key seen twice voids the whole output (0, None). So no text, wherever it sits, can set a score."""
+    seen = {}
+    for line in out.split("\n"):
+        found = _FIELD.fullmatch(line)
+        if not found:
+            continue
+        key, value = found.groups()
+        if key in seen:
+            return 0, None
+        seen[key] = value
+    count, used = seen.get("kMDItemUseCount", ""), seen.get("kMDItemLastUsedDate", "")
+    count = int(count) if _COUNT.fullmatch(count) else 0
+    when = None
+    if _DATE.fullmatch(used):
+        try:
+            when = datetime.datetime.strptime(used, "%Y-%m-%d %H:%M:%S %z").timestamp()
+        except ValueError:
+            when = None
     return count, when
 
 
@@ -150,7 +160,7 @@ class Usage:
             except TimeoutError:
                 counts["errors"] += 1
                 continue
-            count, used = spotlight_fields(out)   # the text content mdls also prints is dropped here
+            count, used = spotlight_fields(out)
             if count:
                 scores[path] += w*math.log1p(count)*(aged(now-used, half) if used else 1.0)
 

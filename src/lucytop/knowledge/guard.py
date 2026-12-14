@@ -345,7 +345,7 @@ def path_text(path):
 _NAME = re.compile(r"[\w.+:-]+")
 _SINCE = re.compile(r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?Z?)?")
 QUERIES = {"used": "kMDItemUseCount >= 1", "recent": "kMDItemLastUsedDate >= $time.today(-30)"}   # mdfind shapes
-MDLS_NAMES = ("kMDItemUseCount", "kMDItemLastUsedDate", "kMDItemTextContent")
+MDLS_NAMES = ("kMDItemUseCount", "kMDItemLastUsedDate")   # usage metadata only: never kMDItemTextContent
 
 
 def _name(value):
