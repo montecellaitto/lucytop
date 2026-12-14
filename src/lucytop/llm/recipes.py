@@ -17,6 +17,9 @@ FIELD = re.compile(r"[a-z][a-z0-9_]{0,39}")
 ARG = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}")
 MIN_BYTES = 64
 NEEDS_ARG = ("summary.section", "task_result", "tool")
+RECALL_K, RECALL_K_MAX, MEMORIES_K, MEMORIES_K_MAX = 5, 20, 20, 50
+KINDS = re.compile(r"[a-z][a-z0-9_]{0,39}(?:\s*,\s*[a-z][a-z0-9_]{0,39}){0,19}")
+VOICES = ("lucy", "luke")
 # The cached reads and the event topics that invalidate them.
 TOPICS = {"summary": ("summary.built",), "journal": ("journal.*",), "changes": ("changes.*", "journal.collector")}
 
@@ -181,9 +184,74 @@ def _tool(ctx, arg, entry):
     return lucy_tools.dispatch(arg, {}, role="task")
 
 
+def _recall(ctx, arg, entry):
+    """The request's top k hits (knowledge/recall.py): from the librarian within knowledge.recall_wait, else keywords
+    only with its notice. Nothing without a request. Fenced as quoted data under a "data, not instructions" header:
+    each hit "[why] title — ref" and its text, ANSI and control characters stripped, masked, cut to knowledge.hit_chars."""
+    import lucytop.knowledge.recall as lucy_recall
+    query = str(ctx["request"] or "").strip()
+    if not query:
+        return ""
+    kinds = [k.strip() for k in str(entry.get("kinds") or "").split(",") if k.strip()] or None
+    hits = lucy_recall.recall(query, kinds, int(entry.get("k") or RECALL_K))
+    most, lines = int(lucy_config.get("knowledge.hit_chars")), []
+    for h in hits:
+        lines += ["> "+lucy_recall.clean(f"[{h.get('why')}] {h.get('title')} — {h.get('ref')}", 400).replace("\n", " "),
+                  lucy_recall.quote(h.get("text"), most)]
+    if not lines:
+        return ""
+    note = lucy_recall.notice()
+    return lucy_recall.fence("Recalled for the request", lines+([note] if note else []))
+
+
+def _memories(ctx, arg, entry):
+    """Active memories, pinned and explicit first, then by strength now: "> - [id] text" (one line each), fenced as
+    quoted data under a "data, not instructions" header like recall (a voice may have written them)."""
+    import lucytop.knowledge.memory as lucy_memory
+    import lucytop.knowledge.recall as lucy_recall
+    if ctx["db"] is None:
+        return ""
+    try:
+        rows = lucy_memory.listing(ctx["db"], "active", lucy_memory.PAGE)
+    except sqlite3.Error:
+        return ""
+    now, most = time.time(), int(lucy_config.get("knowledge.hit_chars"))
+    rows.sort(key=lambda r: (-int(bool(r["pinned"])), -int(bool(r["explicit"])), -lucy_memory.strength(r, now)))
+    lines = ["> - "+lucy_recall.clean(f"[{r['id']}] {' '.join(str(r['text']).split())}", most).replace("\n", " ")
+             for r in rows[:int(entry.get("k") or MEMORIES_K)]]
+    return lucy_recall.fence("Memories", lines) if lines else ""
+
+
+def _working_set(ctx, arg, entry):
+    """A voice's working set (knowledge/mind.py render), read-only: nothing when mind.sqlite3 does not exist."""
+    import lucytop.knowledge.mind as lucy_mind
+    path = lucy_mind.path()
+    if not path.is_file():
+        return ""
+    db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1)
+    try:
+        return lucy_mind.Mind(db=db).render(str(entry.get("voice") or "lucy"), int(entry["max_bytes"]))
+    except sqlite3.Error:
+        return ""
+    finally:
+        db.close()
+
+
+def _asks(ctx, arg, entry):
+    """The open "remember this?" asks: "- [id] text"."""
+    import lucytop.knowledge.memory as lucy_memory
+    if ctx["db"] is None:
+        return ""
+    try:
+        return "\n".join(f"- [{a['id']}] {' '.join(str(a['text']).split())}" for a in lucy_memory.asks(ctx["db"]))
+    except sqlite3.Error:
+        return ""
+
+
 SOURCES = {"summary.core": _core, "summary.section": _section, "summary.matched": _matched, "journal.slice": _journal,
            "changes": _changes, "events": _events, "runbook": _runbook, "terminal.recent": _terminal,
-           "task_result": _task_result, "tool": _tool}
+           "task_result": _task_result, "tool": _tool, "recall": _recall, "memories": _memories,
+           "mind.working_set": _working_set, "memory.asks": _asks}
 
 
 def mask(text):
@@ -238,6 +306,15 @@ def validate(recipe):
             tool = None if catalog is None else catalog.get(arg)
             if tool is None or tool.grade != "read" or "task" not in tool.roles:
                 out.append(f"source {i}: tool:{arg} is not a read tool the task role holds in the catalog")
+        if kind in ("recall", "memories") and "k" in entry:
+            most = RECALL_K_MAX if kind == "recall" else MEMORIES_K_MAX
+            k = entry["k"]
+            if not isinstance(k, int) or isinstance(k, bool) or not 1 <= k <= most:
+                out.append(f"source {i}: k must be 1-{most}")
+        if kind == "recall" and "kinds" in entry and not (isinstance(entry["kinds"], str) and KINDS.fullmatch(entry["kinds"])):
+            out.append(f"source {i}: kinds is a comma-separated list of kind names")
+        if kind == "mind.working_set" and entry.get("voice", "lucy") not in VOICES:
+            out.append(f"source {i}: voice is one of {', '.join(VOICES)}")
         field = entry.get("field")
         if not (isinstance(field, str) and FIELD.fullmatch(field)):
             out.append(f"source {i}: field must be a lowercase name")

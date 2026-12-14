@@ -969,18 +969,23 @@ guard = st.builds(lambda subj, rel, status, src: lucy_grammar.Statement(text="t"
                   st.sampled_from(lucy_grammar.STATUS+(None,)), st.sampled_from(PROVENANCE+("collector:docker", None)))
 
 
-@pytest.mark.xfail(strict=True, reason="code≠§F: act(step, Γ) is not built: plan 20's chains refuse the grammar operators "
-                                       "(kind_of, about, ...) until plan 29 enables them, so no step can be guarded by "
-                                       "statements yet and there is no gate to check (may_act itself is checked here)")
 @bounded(20)
-@given(st.lists(guard, max_size=5))
-def test_inv_2_only_trusted_facts_act(guards):
+@given(st.lists(guard, max_size=5), st.sampled_from(("read", "light", "heavy", "command")), st.booleans())
+def test_inv_2_only_trusted_facts_act(guards, grade, about):
+    """I2: act(step, Γ) happened ⇒ ∀σ∈Γ may_act(σ). chains.act is the gate every tool step under a grammar guard
+    passes; Γ must be non-empty, and an about-only guard (Γ empty) runs only a step below heavy."""
     import lucytop.llm.chains as lucy_chains
+    import lucytop.llm.tools as lucy_tools
     for g in guards:   # the predicate the gate must use
         assert lucy_grammar.may_act(g) == (g.formal() and g.status in ("fact", "confirmed")
                                            and source_of(g.from_) in TRUSTED)
-    # the gate: a step guarded by statements; today the condition is refused before anything runs
-    lucy_chains.parse_cond("${service} kind_of 'service'")
+    name = next(t.name for t in lucy_tools.CATALOG.values() if t.grade == grade)
+    acted = lucy_chains.act({"tool": name}, guards, about=about)
+    if acted:
+        assert all(lucy_grammar.may_act(g) for g in guards)
+    assert acted == (all(lucy_grammar.may_act(g) for g in guards) and
+                     (bool(guards) or (about and grade not in ("heavy", "command"))))
+    lucy_chains.parse_cond("${service} kind_of 'service'")   # the grammar operators are enabled
 
 
 @bounded(25)

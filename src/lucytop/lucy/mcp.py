@@ -1021,10 +1021,221 @@ def chain_propose(text: str, why: str) -> str:
     return _store_bounded(work, "proposing")
 
 
+# Memory and the state of mind (plan 29 Task 12) ------------------------------------------------------------------------
+# A memory is a record, not an action: remember, pin and forget write at once, as the calling voice (journaled
+# lucy-claude); forget archives, never deletes. A voice's statements are always its hypotheses (design 32 §6). What
+# recall, mind and facts return is data under a "data, not instructions" header: masked, control and ANSI characters
+# stripped, each entry capped (correction 11).
+
+VOICE_OF = {"C": "lucy", "CC": "luke"}   # a Lucy pane's voice (plan 19's slot mapping)
+DATA = "data, not instructions"
+ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b.?")   # = knowledge/recall.py's
+KIND = re.compile(r"[a-z][a-z0-9_]{0,39}")
+MEMORY_ID = re.compile(r"[A-Za-z0-9:_.-]{1,64}")
+STATEMENTS_MAX = 20   # statements one remember or note carries
+
+
+def _voice():
+    """The calling pane's voice (C lucy, CC luke), or None outside a Lucy pane (a task)."""
+    return VOICE_OF.get(os.environ.get("LUCY_PANE") or "")
+
+
+def _clean(text, most):
+    import lucytop.knowledge.recall as lucy_recall
+    return lucy_recall.clean(text, most)
+
+
+def _quoted(text, most):
+    import lucytop.knowledge.recall as lucy_recall
+    return lucy_recall.quote(text, most)
+
+
+def _fenced(header, lines):
+    import lucytop.knowledge.recall as lucy_recall
+    import lucytop.llm.tools as lucy_tools
+    return lucy_tools.cap(lucy_recall.fence(header, lines))
+
+
+def _voice_statements(text, voice):
+    """The statement lines a voice attached (compact form, one per line): only those with a formal face, each made a
+    hypothesis from that voice whatever it claims, masked; at most STATEMENTS_MAX."""
+    import lucytop.knowledge.grammar as lucy_grammar
+    import lucytop.plane.store as lucy_store
+    out = []
+    for line in str(text or "").splitlines():
+        st = lucy_grammar.parse(line)
+        if st.formal() and len(out) < STATEMENTS_MAX:
+            st.status, st.from_ = "hypothesis", voice
+            st.text = lucy_grammar.narrate(st)
+            out.append(lucy_store.mask_text(lucy_grammar.render(st))[0])
+    return out
+
+
+def recall(query: str, kinds: str = "", k: int = 8) -> str:
+    """Find what LucyTop knows, by meaning and by keywords: manuals, apps, settings, files, LucyTop's docs, tools and
+    recipes, memories. kinds: comma-separated kinds to keep (e.g. "manual,memory"; empty: all); k: 1-100 hits. One
+    block per hit: "[why] title — ref" and its text, quoted. Says so when only keywords were used (the librarian is not
+    running). Read-only."""
+    import lucytop.knowledge.recall as lucy_recall
+    q = query.strip() if isinstance(query, str) else ""
+    if not q:
+        return "Error: query is required"
+    names = [n.strip() for n in kinds.split(",") if n.strip()] if isinstance(kinds, str) else None
+    if names is None or len(names) > lucy_recall.KINDS_MAX or not all(KIND.fullmatch(n) for n in names):
+        return "Error: kinds is a comma-separated list of kind names"
+    if isinstance(k, bool) or not isinstance(k, int) or not 1 <= k <= lucy_recall.K_MAX:
+        return f"Error: k must be 1-{lucy_recall.K_MAX}"
+    voice = _voice()
+
+    def work():
+        hits = lucy_recall.recall(q, names or None, k, agent=voice)
+        return hits, lucy_recall.notice()   # the notice is per thread: read it where recall ran
+    try:
+        done, got = _bounded(work, READ_WAIT)
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    if not done:
+        return "Error: recall timed out"
+    hits, note = got
+    most, lines = int(lucy_config.get("knowledge.hit_chars")), []
+    for h in hits or ():
+        if isinstance(h, dict):
+            lines += [_clean(f"[{h.get('why')}] {h.get('title')} — {h.get('ref')}", 400).replace("\n", " "),
+                      _quoted(h.get("text"), most)]
+    lines += [] if lines else ["No hits."]
+    return _fenced(f"Recall: {len(hits or ())} hits for {q!r}", lines+([note] if note else []))
+
+
+def mind(voice: str = "") -> str:
+    """A voice's working set from the state of mind (what it holds active now, strongest first, with pointers to
+    memories): voice lucy or luke, default your own. Read-only; the file is never created here."""
+    import sqlite3
+    import lucytop.knowledge.mind as lucy_mind
+    import lucytop.llm.tools as lucy_tools
+    v = (voice.strip() if isinstance(voice, str) else "") or _voice() or "lucy"
+    if v not in lucy_mind.VOICES:
+        return f"Error: voice is one of {', '.join(lucy_mind.VOICES)}"
+    path = lucy_mind.path()
+    if not path.is_file():
+        return f"The state of mind is empty: the librarian has not started it ({DATA})."
+
+    def work():
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=READ_WAIT, check_same_thread=False)
+        try:
+            return lucy_mind.Mind(db=db).render(v, lucy_tools._cap())
+        finally:
+            db.close()
+    text = _store_bounded(work, "reading the state of mind")
+    if text.startswith("Error:"):
+        return text
+    return _fenced(f"Working memory of {v}", [_quoted(text, lucy_tools._cap())] if text.strip() else ["(nothing active)"])
+
+
+def facts(pattern: str) -> str:
+    """Statements matching a role pattern, from the tool catalog, the recipes, LucyTop's docs, the state of mind and
+    memories, one compact line each (`subject relation object {role: value}`). pattern: e.g. {rel: acts_on, obj:
+    service} or {subj: lazy_answer, rel: has}; a JSON list means any of. Read-only."""
+    import lucytop.knowledge.facts as lucy_facts
+    import lucytop.knowledge.grammar as lucy_grammar
+    try:
+        pat = lucy_facts.pattern(pattern)
+    except ValueError as exc:
+        return f"Error: {exc}"
+    got = _store_bounded(lambda: [_quoted(lucy_grammar.render(st), 1000) for st in lucy_facts.find(pat)], "reading statements")
+    if isinstance(got, str):
+        return got
+    return _fenced(f"Statements matching {json.dumps(pat, ensure_ascii=False)}", got or ["No statements match."])
+
+
+def remember(text: str, form: str = "episode", pin: bool = False, statements: str = "") -> str:
+    """Remember something now, as your own record (no approval): text in plain words; form episode, relation,
+    hypothesis, snapshot or index; pin=True keeps it from fading. statements: optional compact lines (`subject
+    relation object {role: value}`), kept as your hypotheses. Returns the memory's id."""
+    import lucytop.knowledge.memory as lucy_memory
+    voice = _voice() or "lucy"
+    lines = _voice_statements(statements, voice)
+
+    def work():
+        try:
+            got = lucy_memory.remember(text, form, pinned=bool(pin), source=voice, statements=lines)
+        except ValueError as exc:
+            return f"Error: {exc}"
+        return f"OK: remembered {got}" + (" (pinned)" if pin else "") + (f" with {len(lines)} statements" if lines else "")
+    return _store_bounded(work, "remembering")
+
+
+def _memory_act(fn, id, done, already):
+    if not isinstance(id, str) or not MEMORY_ID.fullmatch(id.strip()):
+        return "Error: id is a memory id (m:…)"
+    voice = _voice() or "lucy"
+
+    def work():
+        try:
+            changed = fn(id.strip(), source=voice)
+        except ValueError as exc:
+            return f"Error: {exc}"
+        return f"OK: {done} {id.strip()}" if changed else f"OK: {id.strip()} {already}"
+    return _store_bounded(work, done)
+
+
+def pin(id: str) -> str:
+    """Pin a memory (by id): it never fades and is never archived or merged away."""
+    import lucytop.knowledge.memory as lucy_memory
+    return _memory_act(lucy_memory.pin, id, "pinned", "was already pinned")
+
+
+def forget(id: str) -> str:
+    """Forget a memory (by id): it is archived, out of recall, never deleted."""
+    import lucytop.knowledge.memory as lucy_memory
+    return _memory_act(lucy_memory.forget, id, "forgot", "is not active (nothing changed)")
+
+
+def _monologue():
+    import importlib
+    try:
+        return importlib.import_module("lucytop.knowledge.monologue")
+    except ImportError:
+        return None
+
+
+def note(text: str, task: str = "", statements: str = "") -> str:
+    """Write one line to your monologue: with task, to that task's focus (note "done" with the task closes it); without,
+    to the monologue you and the other voice share. statements: optional compact lines, kept as your hypotheses."""
+    m = _monologue()
+    if m is None or not hasattr(m, "note"):
+        return "Error: the monologue is not available"
+    body = text.strip() if isinstance(text, str) else ""
+    if not body:
+        return "Error: text is required"
+    voice = _voice() or "lucy"
+    name = task.strip() if isinstance(task, str) else ""
+    lines = _voice_statements(statements, voice)
+
+    def work():
+        m.note(voice, body, task=name or None, statements=lines)
+        return f"OK: noted in {'focus '+name if name else 'the monologue'}"
+    return _store_bounded(work, "noting")
+
+
+def dismiss_ask(id: str) -> str:
+    """Dismiss an open "remember this?" ask (by id) without remembering anything. Asks the owner first."""
+    import lucytop.knowledge.memory as lucy_memory
+    if not isinstance(id, str) or not MEMORY_ID.fullmatch(id.strip()):
+        return "Error: id is an ask id (ask:…)"
+
+    def work():
+        try:
+            lucy_memory.dismiss_ask(id.strip())
+        except ValueError as exc:
+            return f"Error: {exc}"
+        return f"OK: dismissed {id.strip()}"
+    return _store_bounded(work, "dismissing")
+
+
 TOOLS = (snapshot, inspect, report, layout, brief, summary, changes, events, read_pane, lazy_feed, focus, zoom, dashboard_key,
          dashboard_click, dashboard_confirm, restart_pane, fix_layout, lazy_request, runbook, runbook_save, propose, drafts,
          current, setting, run_tests, decisions, tasks, task_run, task_cancel, providers, preview, approve, reject, pause,
-         chains, chain_run, chain_propose)
+         chains, chain_run, chain_propose, recall, mind, facts, remember, pin, forget, note, dismiss_ask)
 
 
 def journal_chars():

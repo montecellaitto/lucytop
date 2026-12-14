@@ -385,3 +385,31 @@ def test_tool_statements_from_catalog():
     # Statements only describe tools: none of them makes a tool act, and a grant is still the catalog's call.
     assert not any(g.may_act(st) for st in got)
     assert lucy_tools.check_grant(["read_file"]) and g.tool_statements({}) == []
+
+
+def test_recipe_steps_as_statements():
+    """Design 32 §12: a recipe is a named sequence of steps and each step is a statement (context recipes, chains,
+    runbook recipes), generated in code; they describe only (never may_act) and read back from their compact form."""
+    ctx = g.recipe_statements("lazy_answer", [{"source": "summary.matched", "field": "machine_reference", "max_bytes": 24000},
+                                              {"source": "recall", "field": "recall", "k": 5, "max_bytes": 4096}], "context")
+    chain = g.recipe_statements("fix_port", [{"tool": "inspect", "args": {"query": "${port}"}, "as": "who"},
+                                             {"if": "${who} kind_of 'database'", "then": [{"tool": "restart_pane"}],
+                                              "else": [{"stop": "not a database"}]}], "chain")
+    book = g.recipe_statements("Find what holds a file open", "1. inspect(query) for the pid\n2. read_pane C\nnot a tool",
+                               "runbook", tools=("inspect", "read_pane", "zoom"))
+    for st in ctx+chain+book:
+        assert st.formal() and st.text.endswith(".") and not g.may_act(st)
+        back = g.parse(g.render(st))
+        assert (back.subj, back.rel, back.obj) == (st.subj, st.rel, st.obj), g.render(st)
+    lines = [g.render(s) for s in ctx]
+    assert lines[0] == "lazy_answer is_a recipe {from: recipe:lazy_answer, status: fact, kind: context}"
+    assert "lazy_answer has source recall {from: recipe:lazy_answer, status: fact, field: recall, k: 5, max_bytes: 4096}" in lines
+    rendered = [g.render(s) for s in chain]
+    assert "fix_port is_a recipe {from: recipe:fix_port, status: fact, kind: chain}" in rendered
+    assert "step 1 uses inspect {from: recipe:fix_port, in: fix_port, status: fact, as: who}" in rendered
+    assert "step 2 follows step 1 {from: recipe:fix_port, in: fix_port, status: fact}" in rendered
+    assert any(s.subj == "step 2" and s.rel == "checks" and "kind_of" in s.extra["cond"] for s in chain)
+    assert "step 2.then.1 uses restart_pane {from: recipe:fix_port, in: fix_port, status: fact}" in rendered
+    assert [(s.subj, s.rel, s.obj) for s in book if s.rel == "uses"] == \
+        [("find_what_holds_a_file_open", "uses", "inspect"), ("find_what_holds_a_file_open", "uses", "read_pane")]
+    assert g.match(ctx[2], {"rel": "has", "obj": "source recall"}) and g.recipe_statements("x", [], "context")[1:] == []

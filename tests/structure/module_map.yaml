@@ -51,6 +51,7 @@ lucy_llm_canary.py: src/lucytop/llm/canary.py           # new in plan 20 Task 4:
 lucy_llm_recipes.py: src/lucytop/llm/recipes.py         # new in plan 20 Task 7: context recipes, sources, preview
 lucy_tools.py: src/lucytop/llm/tools.py                 # new in plan 20 Task 5 (no flat-layout file): the tool catalog (a security list)
 lucy_grammar.py: src/lucytop/knowledge/grammar.py  # new in plan 29 Task 7b: statements (narrative and formal face), compact form, narrators
+lucy_facts.py: src/lucytop/knowledge/facts.py  # new in plan 29 Task 12: statements across stores (facts tool), chain grammar operators, the held provider
 lucy_chains.py: src/lucytop/llm/chains.py               # new in plan 20 Task 12: tool chains (conditions, loops), approved as shortcuts
 # collector jobs
 lucy_metrics.py: src/lucytop/jobs/metrics.py

@@ -43,6 +43,7 @@ CLUSTER = "memory.cluster."     # state meta, one row per cluster: {"c": centroi
 MERGE = "memory.merge"          # state meta: cluster ids noted as merge candidates (dreaming looks at them first)
 DIRTY = "memory.clusters_dirty"  # state meta: set when members left their clusters; dreaming recomputes the centroids
 MAX_SOURCES = 50                # newest sources kept per memory
+MAX_STATEMENTS = 20             # statements one memory carries
 LINK_DISCOUNT = 0.5
 FIELD_CHARS = 200
 PAGE = 500                      # memories read per page by archive_decayed               # longest id, kind or ref of an item in a memory.novel event             # a linked memory's score in expand(): its hit's score times the link weight times this
@@ -99,8 +100,13 @@ def strength(row, now=None):
     return s*math.exp(-age*math.log(2)/(max(float(row["half_life"] or _cfg("half_life_days")), 1e-6)*86400))
 
 
+VOICES = ("lucy", "luke")      # a voice's own records journal as lucy-claude (the pane's source)
+
+
 def _journal_source(source):
     source = str(source)
+    if source in VOICES:
+        return "lucy-claude"
     return source if source in lucy_journal.SOURCES else "task" if source.startswith("task") else "user"
 
 
@@ -143,14 +149,17 @@ def _form(form):
     return form
 
 
-def remember(text, form="episode", pinned=False, source="owner", links=(), *, ask=None, db=None, now=None) -> str:
+def remember(text, form="episode", pinned=False, source="owner", links=(), *, ask=None, db=None, now=None,
+             statements=()) -> str:
     """The owner's (or a voice's on the owner's word) memory, written at once: masked, explicit, journaled kind finding.
-    links: (dst, kind) pairs or {to, kind} dicts. ask: the memory_asks row this answers. Returns the new id."""
+    links: (dst, kind) pairs or {to, kind} dicts. ask: the memory_asks row this answers. statements: its formal face,
+    compact lines kept in hints["statements"] (masked; design 32 §4). Returns the new id."""
     text, form = _text(text), _form(form)
     now = time.time() if now is None else now
+    hints = {"statements": [_clean(s) for s in statements][:MAX_STATEMENTS]} if statements else None
     with _db(db) as d:
         with d:
-            id = _insert(d, text, form, pinned=pinned, explicit=True, sources=[source], now=now)
+            id = _insert(d, text, form, pinned=pinned, explicit=True, sources=[source], now=now, hints=hints)
             for l in links:
                 dst, kind = (l.get("to"), l.get("kind")) if isinstance(l, dict) else l
                 _link(d, id, dst, kind, 1.0, "", now)
@@ -160,9 +169,9 @@ def remember(text, form="episode", pinned=False, source="owner", links=(), *, as
     return id
 
 
-def pin(id, db=None, now=None) -> bool:
+def pin(id, db=None, now=None, source="owner") -> bool:
     """Pinned memories never decay and are never archived by upkeep or merged away. The strength is frozen at its
-    decayed value now (design 33 §F.2 pin): pinning never raises it."""
+    decayed value now (design 33 §F.2 pin): pinning never raises it. source: who pinned it (journal)."""
     now = time.time() if now is None else now
     with _db(db) as d:
         with d:
@@ -172,7 +181,7 @@ def pin(id, db=None, now=None) -> bool:
             if r["pinned"]:
                 return False
             d.execute("UPDATE memories SET pinned=1, strength=? WHERE id=?", (strength(r, now), id))
-            lucy_journal.record_now(d, "user", "finding", f"pinned {id}", refs={"memory": id})
+            lucy_journal.record_now(d, _journal_source(source), "finding", f"pinned {id}", refs={"memory": id})
     return True
 
 
@@ -180,9 +189,10 @@ OWNER = ("owner", "user")   # who `forget` treats as the owner's own word
 
 
 def forget(id, db=None, source="owner") -> bool:
-    """Archive (never delete) an active memory; True when it changed. The owner's explicit forget wins over a pin: it
-    archives a pinned memory too, journaled as the owner's. Anyone else's (a voice's, a task's) forget of a pinned
-    memory is refused (ValueError, nothing written) (design 33 §F.2 archive)."""
+    """Archive (never delete) an active memory; True when it changed. The owner's explicit forget (an owner door, e.g.
+    Lazy's `forget <id>`) wins over a pin: it archives a pinned memory too, journaled as an owner action. Anyone
+    else's (a voice's, a task's) forget of a pinned memory is refused (ValueError, nothing written) (design 33 §F.2
+    archive)."""
     owner = str(source) in OWNER
     with _db(db) as d:
         with d:
@@ -190,12 +200,11 @@ def forget(id, db=None, source="owner") -> bool:
             if r is None:
                 raise ValueError(f"no memory {id}")
             if r["pinned"] and not owner:
-                raise ValueError(f"{id} is pinned: only the owner forgets it")
+                raise ValueError(f"{id} is pinned: only the owner forgets it (forget {id} in Lazy)")
             if d.execute("UPDATE memories SET status='archived' WHERE id=? AND status='active'", (id,)).rowcount != 1:
                 return False
-            lucy_journal.record_now(d, _journal_source(source), "finding",
-                                    f"forgot {id}" + (" (pinned; the owner's forget)" if r["pinned"] else ""),
-                                    refs={"memory": id})
+            lucy_journal.record_now(d, _journal_source(source), "action" if r["pinned"] else "finding",
+                                    f"{'owner forgot pinned' if r['pinned'] else 'forgot'} {id}", refs={"memory": id})
     return True
 
 

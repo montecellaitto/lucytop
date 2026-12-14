@@ -574,3 +574,102 @@ def tool_statements(catalog):
     for st in out:
         st.text = _cap(_mask(narrate(st)), MAX_TEXT)
     return out
+
+
+def _recipe_steps(steps, name, at, out):
+    """The statements of one block of chain steps (`step <n> uses <tool>`, `step <n> checks condition`, ...), each
+    following the one before it in the same block."""
+    prev = None
+    for i, step in enumerate(steps if isinstance(steps, list) else []):
+        if len(out) >= MAX_STATEMENTS or not isinstance(step, dict):
+            return
+        here = f"{at}.{i+1}" if at else str(i+1)
+        subj, src = f"step {here}", f"recipe:{name}"
+        say = lambda rel, obj, **extra: out.append(Statement(text="", subj=subj, rel=rel, obj=obj, from_=src, in_=name,
+                                                             status="fact", extra={k: v for k, v in extra.items() if v}))
+        if "tool" in step:
+            say("uses", _value_text(step["tool"]), **({"as": _value_text(step["as"])} if step.get("as") else {}))
+        elif "if" in step or "while" in step:
+            say("checks", "condition", cond=_value_text(step.get("if", step.get("while"))))
+        elif "for_each" in step:
+            say("loops_over", _value_text(step["for_each"]))
+        elif "set" in step:
+            say("sets", _value_text(step["set"]))
+        elif "stop" in step:
+            say("stops", "run")
+        if prev is not None:
+            out.append(Statement(text="", subj=subj, rel="follows", obj=prev, from_=src, in_=name, status="fact"))
+        prev = subj
+        for branch in ("then", "else", "do"):
+            if isinstance(step.get(branch), list):
+                _recipe_steps(step[branch], name, f"{here}.{branch}", out)
+
+
+def recipe_statements(name, steps, kind, tools=()):
+    """A recipe as statements (design 32 §12), generated, never hand-written: `<name> is_a recipe {kind}` and one
+    statement per step. kind "context": steps are a context recipe's sources (`<name> has source <source> {field, k,
+    max_bytes, ...}`); "chain": a chain's steps (`step <n> uses <tool> {in: <name>}`, `step <n> follows step <n-1>`,
+    nested blocks as `step <n>.then.<m>`); "runbook": the recipe's text, which uses each tool of `tools` it names
+    (`<name> uses <tool>`, in the order the text names them). All `from: recipe:<name>`: they describe, never act."""
+    subj = _identifier(str(name)) if kind == "runbook" else _value_text(name)
+    if not subj:
+        return []
+    src = f"recipe:{subj}"
+    out = [Statement(text="", subj=subj, rel="is_a", obj="recipe", from_=src, status="fact", extra={"kind": _value_text(kind)})]
+    if kind == "context":
+        for entry in itertools.islice(steps or [], MAX_STATEMENTS-1):
+            if isinstance(entry, dict) and entry.get("source"):
+                extra = {_identifier(str(k)): _value_text(v) for k, v in itertools.islice(entry.items(), MAX_ROLES)
+                         if k != "source" and _identifier(str(k))}
+                out.append(Statement(text="", subj=subj, rel="has", obj=f"source {_value_text(entry['source'])}",
+                                     from_=src, status="fact", extra=extra))
+    elif kind == "chain":
+        _recipe_steps(steps, subj, "", out)
+    elif kind == "runbook":
+        text = str(steps or "")
+        found = sorted((m.start(), t) for t in tools for m in [re.search(rf"(?<![\w]){re.escape(str(t))}(?![\w])", text)] if m)
+        for _, tool in found[:MAX_STATEMENTS-1]:
+            out.append(Statement(text="", subj=subj, rel="uses", obj=_value_text(tool), from_=src, status="fact"))
+    out = out[:MAX_STATEMENTS]
+    for st in out:
+        st.text = _cap(_mask(narrate(st)), MAX_TEXT)
+    return out
+
+
+_FENCE = re.compile(r"^```\s*statements\s*$")
+_TERM = r'(?:"[^"\n]{1,200}"|[A-Za-z0-9_][\w.:/@+-]{0,199})'
+COMPACT = re.compile(rf"{_TERM} (?:not )?(?:{'|'.join(CORE)}) {_TERM} \{{[^{{}}\n]*\}}")   # a plain line's whole form
+
+
+def md_statements(text, source, learned=None):
+    """The statements a Markdown document carries (design 32 §12): the lines of each ```statements fenced block (the
+    fence at the start of a line) and, outside any fence, only lines that are wholly the formal compact form (`subject
+    relation object {role: value}`: one-token or quoted terms, a core relation, a role block); everything else stays
+    narrative. Each is a `hypothesis` `from: <source>` (doc:<path>), whatever status or source a line claims: a
+    document is not evidence that may act (design 33 §F, I2/I3). Lines after the `learned` heading (the runbook's
+    Learned recipes, written by a voice) are that voice's hypotheses instead: (heading, voice)."""
+    out, fence, inside, voice = [], None, False, None
+    for line in str(text or "").splitlines():
+        if learned and line.strip() == learned[0]:
+            voice = learned[1]
+        bare = line.rstrip()
+        if fence is None and _FENCE.match(bare):
+            fence, inside = "statements", True
+            continue
+        if bare.startswith("```"):
+            fence = None if fence is not None else "other"
+            inside = False
+            continue
+        if fence == "other" or not bare.strip():
+            continue
+        if not inside and not COMPACT.fullmatch(bare):
+            continue
+        st = parse(bare.strip())
+        if not st.formal():
+            continue
+        st.from_, st.status = voice or source, "hypothesis"
+        st.text = narrate(st)
+        out.append(st)
+        if len(out) >= MAX_STATEMENTS:
+            break
+    return out

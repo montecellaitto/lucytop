@@ -249,8 +249,10 @@ def test_condition_not_and_grouping(settings):
 
 @pytest.mark.parametrize("cond", ["(1 == 1", "1 == 1)", "1 === 1", "1 eq 1", "${x} matches '" + "a"*201 + "'",
                                   "${x} matches '(unclosed'", "${x}", "${x} ==", "`id` == 1", "$(id) == 1",
-                                  "${x} kind_of 'disk'", "count(${x}) > 1", "${x} was-is 'a'", "any(${x})",
-                                  "in(${x}, 'a')", "${x} has 'a'", "1 == 1 and", "${x} is purple"])
+                                  "${x} was-is 'a'", "in(${x}, 'a')", "1 == 1 and", "${x} is purple",
+                                  "${x} kind_of", "any(${x} where)", "count(${x} where it) > 1",
+                                  "${x} kind_of 'a' in", "${x} kind_of 'a' was was", "it == 1", "${x}'s == 1",
+                                  "${x} kind_of 'a' in 'b' in 'c'"])
 def test_condition_parse_errors_refused_at_validate(cond):
     with pytest.raises(ValueError):
         chains.parse_cond(cond)
@@ -258,9 +260,134 @@ def test_condition_parse_errors_refused_at_validate(cond):
     assert problems and any("if" in p for p in problems)
 
 
-def test_grammar_operators_named_in_refusal():
-    with pytest.raises(ValueError, match="kind_of.*not available"):
-        chains.parse_cond("${x} kind_of 'disk'")
+class FakeFacts:
+    """Records what the grammar operators asked; answers from a small table (subject, relation, object, in, tense)."""
+    def __init__(self, rows=(), about=()):
+        self.rows, self.about_hits, self.asked = list(rows), set(about), []
+
+    def _hit(self, x, rel, y, in_=None, tense="is"):
+        self.asked.append((x, rel, y, in_, tense))
+        return any(r[:3] == (str(x), rel, str(y)) and (in_ is None or r[3] == in_) and r[4] == tense for r in self.rows)
+
+    def kind_of(self, x, y, in_=None, tense="is"):
+        return self._hit(x, "is_a", y, in_, tense)
+
+    def part_of(self, x, y, in_=None, tense="is"):
+        return self._hit(x, "part_of", y, in_, tense)
+
+    def has(self, x, y, in_=None, tense="is"):
+        return self._hit(x, "has", y, in_, tense)
+
+    def about(self, x, y):
+        self.asked.append((x, "about", y))
+        return (str(x), str(y)) in self.about_hits
+
+    def possession(self, x, attr, in_=None, tense="is"):
+        self.asked.append((x, "'s", attr, in_, tense))
+        return next((r[2].split(" ", 1)[1] for r in self.rows if r[0] == str(x) and r[1] == "has" and r[2].startswith(attr+" ")), None)
+
+
+def test_grammar_operators_enabled():
+    """Design 32 §5 with plan 29's store: kind_of, has, part_of, possession ('s), about, the quantifiers any/all/count
+    (with `where it …`), the context `in` and the tense `was`/`is`. Parsed by hand, never eval; answered by the facts
+    object (statements that may act), never by a model."""
+    f = FakeFacts([("pg", "is_a", "database", None, "is"), ("redis", "is_a", "cache", None, "is"),
+                   ("box", "has", "port 5432", "host:gpu", "is"), ("app.py", "part_of", "web", None, "was"),
+                   ("mysql", "is_a", "database", None, "is")], about={("man:lsof", "ports")})
+    v = {"x": "pg", "xs": json.dumps(["pg", "redis", "mysql"]), "c": "box", "f": "app.py", "p": "web", "lines": "pg\nredis"}
+    ev = lambda e: chains.evaluate(e, v, facts=f)
+    assert ev("${x} kind_of 'database'") and not ev("${x} kind_of 'cache'")
+    assert ev("count(${xs} where it kind_of 'database') == 2") and ev("count(${xs}) > 2") and ev("count(${lines}) == 2")
+    assert ev("any(${xs} where it kind_of 'cache')") and not ev("all(${xs} where it kind_of 'database')")
+    assert ev("all(${xs} where it is text)") and ev("any(${xs})") and not ev("any(${xs} where it == 'nope')")
+    assert ev("${c} has 'port 5432' in 'host:gpu'") and not ev("${c} has 'port 5432' in 'host:cpu'")
+    assert ev("${c}'s port == 5432") and ev("${c}'s colour is null")
+    assert ev("${f} part_of ${p} was") and not ev("${f} part_of ${p}") and not ev("${f} part_of ${p} is")
+    assert ev("${f} part_of ${p} in 'x' was") is False and ("app.py", "part_of", "web", "x", "was") in f.asked
+    assert ev("'man:lsof' about 'ports'") and not ev("'man:ls' about 'ports'")
+    assert ev("not ${x} kind_of 'cache' and (${x} kind_of 'database' or 1 == 2)")
+    assert ev("'docker' in ${xs}") is False   # membership `in` is unchanged
+    assert chains.validate(make([{"if": "count(${xs} where it kind_of 'database') > 1", "then": [{"stop": "x"}]}],
+                                inputs={"xs": "[]"}), "lucy") == []
+    with pytest.raises(ValueError, match="it"):
+        chains.parse_cond("it kind_of 'a'")   # `it` only inside a quantifier
+
+
+def test_grammar_quantifier_items_bounded(settings):
+    settings(**{"chains.max_iterations": 3})
+    f = FakeFacts()
+    with pytest.raises(ValueError, match="max_iterations"):
+        chains.evaluate("any(${xs} where it kind_of 'a')", {"xs": json.dumps(list(range(10)))}, facts=f)
+    assert len(f.asked) <= 3
+
+
+def test_about_never_sole_guard_on_heavy_step(calls):
+    heavy = [{"tool": "t_heavy", "args": {"path": "/x"}}]
+    for cond in ("${x} about 'disk full'", "${x} about 'a' or 1 == 1", "not ${x} about 'a'"):
+        problems = chains.validate(make([{"if": cond, "then": heavy}], inputs={"x": "a"}), "lucy")
+        assert any("about" in p and "sole guard" in p for p in problems), cond
+        problems = chains.validate(make([{"while": cond, "do": heavy}], inputs={"x": "a"}), "lucy")
+        assert any("sole guard" in p for p in problems), cond
+    for cond, steps in (("${x} about 'disk' and ${x} kind_of 'disk'", heavy), ("${x} about 'disk'", [{"tool": "t_echo"}])):
+        assert chains.validate(make([{"if": cond, "then": steps}], inputs={"x": "a"}), "lucy") == [], cond
+
+
+def test_chain_kind_of_from_indexed_facts(calls):
+    """End to end: a fact from an indexed document (may act) drives the branch; a voice's hypothesis never does."""
+    import lucytop.knowledge.library as lucy_library
+    with lucy_library.connect() as kdb:
+        lucy_library.upsert_doc(kdb, {"id": "lucytop:docs/x.md", "kind": "lucytop", "source": "lucytop", "ref": "x", "title": "x",
+                                      "hard": 1, "version": "1", "meta": {"statements": [
+                                          "postgres is_a database {from: index:docs/x.md, status: fact}",
+                                          "redis is_a database {from: luke, status: hypothesis}"]}}, ["x"])
+    c = make([{"if": "${x} kind_of 'database'", "then": [{"stop": "a database"}], "else": [{"stop": "not one"}]}],
+             inputs={"x": ""})
+    assert run(c, {"x": "postgres"}).log[-1] == "a database"
+    assert run(c, {"x": "redis"}, run_id="r2").log[-1] == "not one"
+    assert run(c, {"x": "mysql"}, run_id="r3").log[-1] == "not one"
+
+
+def test_act_gate_only_trusted_facts_act(calls):
+    """Design 33 §F act(step, Γ) (I2): a step under a grammar guard acts only when Γ is non-empty and every statement
+    in it may act; about may guard alone only a step below heavy."""
+    import random
+    import lucytop.knowledge.grammar as g
+    good = [g.parse(t) for t in ("pg is_a database {from: collector, status: fact}",
+                                 "pg is_a database {from: index:apps, status: confirmed}",
+                                 "pg is_a database {from: owner, status: fact}")]
+    bad = [g.parse(t) for t in ("pg is_a database {from: lucy, status: hypothesis}",
+                                "pg is_a database {from: luke, status: fact}", "pg is_a database {from: model, status: fact}",
+                                "pg is_a database {from: doc:docs/x.md, status: fact}",
+                                "pg is_a database {from: collector, status: hypothesis}", "pg is a database")]
+    rng = random.Random(7)
+    for _ in range(300):
+        gamma = rng.sample(good, rng.randint(0, 3)) + rng.sample(bad, rng.randint(0, 2))
+        assert chains.act({"tool": "t_echo"}, gamma) == (bool(gamma) and all(g.may_act(x) for x in gamma)), gamma
+    assert chains.act({"tool": "t_echo"}, [], about=True) and chains.act("t_light", [], about=True)
+    assert not chains.act({"tool": "t_heavy"}, [], about=True) and not chains.act({"tool": "t_echo"}, [])
+
+
+def test_chain_step_under_grammar_guard_gated_by_act(calls, monkeypatch):
+    """A tool step under a grammar guard runs only on statements that may act: a trusted fact runs it; a guard that
+    holds on no statement (a negation) is refused; and if the facts ever answered from an untrusted statement, act()
+    still refuses the step."""
+    import lucytop.knowledge.facts as lucy_facts
+    import lucytop.knowledge.grammar as g
+    import lucytop.knowledge.library as lucy_library
+    with lucy_library.connect() as kdb:
+        lucy_library.upsert_doc(kdb, {"id": "apps:pg", "kind": "apps", "source": "apps", "ref": "x", "title": "x", "hard": 1,
+                                      "version": "1", "meta": {"statements": [
+                                          "postgres is_a database {from: index:apps, status: fact}"]}}, ["x"])
+    step = [{"tool": "t_echo", "args": {"text": "go"}, "as": "out"}]
+    assert run(make([{"if": "${x} kind_of 'database'", "then": step}], inputs={"x": ""}), {"x": "postgres"}).status == "done"
+    assert [kw["text"] for n, kw in calls if n == "t_echo"] == ["go"]
+    res = run(make([{"if": "not ${x} kind_of 'database'", "then": step}], inputs={"x": ""}), {"x": "mysql"}, run_id="r2")
+    assert res.status == "failed" and "refused" in res.log[-1]
+    loose = g.parse("mysql is_a database {from: lucy, status: hypothesis}")
+    monkeypatch.setattr(lucy_facts.Facts, "kind_of", lambda self, x, y, in_=None, tense="is": self.used.append(loose) or True)
+    res = run(make([{"if": "${x} kind_of 'database'", "then": step}], inputs={"x": ""}), {"x": "mysql"}, run_id="r3")
+    assert res.status == "failed" and "refused" in res.log[-1]
+    assert [kw["text"] for n, kw in calls if n == "t_echo"] == ["go"]
 
 
 def test_results_masked_and_capped(calls, settings):
