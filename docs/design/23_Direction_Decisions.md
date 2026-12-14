@@ -594,3 +594,56 @@ This is an owner-approved exception to "experience becomes a memory only through
   - **The stream of consciousness (Thoughts)** is the **narrative voice that guides consciousness**: intentions, noticing, reasoning, and where focus moves next ("focus → memories about postgres"). It steers attention. It is not a log of tool calls.
   - **Action happens on the bus:** Lucy and Luke *doing* things (recall, memory and Stacks writes, proposals, Decisions, handoffs, tool calls) are bus events attributed to them, shown in the Bus chat as Lucy/Luke speaking beside the Collector.
   - **"Everything goes through consciousness"** therefore means: focus is guided by the stream, and every act is visible on the bus. Nothing is unseen in either.
+- (owner, Dec 14: "lucy and luke can both draw from memory, their own stream, the stack and the bus, and can write to the bus, stack, their own stream and both to memory, as can the librarian; the collector can write to the bus but the librarian should summarize for the stream of consciousness/bus, make it readable; lucy and luke can query the db or collector if exact things are needed" … "the collector writes to the dbs and is read by the librarian for storage in memories, attention and stacks when needed, but stacks are like books and journals and projects, not logs") **Who reads and writes what.**
+  - **Collector:** writes the stores (and publishes events to the bus). It never writes memories, Stacks or a stream.
+  - **Librarian:** reads the collector's stores and moves what's needed into **attention** (the mind), **memories** (through the gate or a Decision) and, only when warranted, **Stacks**. It makes collector activity readable for the Bus chat and the stream.
+  - **Lucy and Luke:** read memories, **their own** stream, Stacks and the bus. They query the store or collector tools for exact facts. They write to the bus (their actions), Stacks, their own stream and memories (with the existing memory rules).
+  - **Stacks are books, journals and projects, never logs.** No raw collector data, readings or event dumps go into Stacks. A page holds curated, readable knowledge. Machine history stays in the store, where it is queried.
+  - (owner, Dec 14: "announces on bus but librarian writes summaries and raw is not really shown") **Placed in the beta:**
+    1. A separate stream per voice (the owner's "their own stream"), replacing the shared monologue. The voices talk to each other on the bus.
+    2. **The Bus chat shows the librarian's readable summaries of collector activity**, rule-based and model-free by default, with a novelty-gated model summary in the background. Raw collector events are not shown in the Bus pane. Raw stays available only for debugging (`--bus tail`, and the `T` raw toggle off the main path).
+- (owner, Dec 14: "LucyTop's own theory of mind should be things that are in stacks and memories") **The voices learn how their own mind works from Stacks and memories, not from code or prompts alone.**
+  - **A book in Stacks:** `books/how-our-mind-works.md` (plus pages as needed), author owner. It describes the model the owner set:
+    - attention, focus and consciousness;
+    - the stream as the narrative voice that guides;
+    - acting on the bus;
+    - Stacks → mind → memory;
+    - who reads and writes what;
+    - Stacks are books, journals and projects, not logs;
+    - the bicameral roles (Luke advises, Lucy acts);
+    - the safety lines.
+    It's seeded from `config/data/stacks/seed/` on first start (or when missing), versioned, and editable by the owner. The voices may only propose changes, as it's owner-authored.
+  - **Theory of others** lives in `people/`: the owner's profile (preferences, how they decide), under the people/ rules.
+  - **Seed memories:** a few short, pinned memories with source owner, each linking to its book page (e.g. "my focus is guided by my stream; my acts are on the bus"). They're seeded from config. Further memories form through the normal gist path as the book is used.
+  - **Kinds:** `books/` and `journals/` join the Stacks kinds (config), in the owner's words "books and journals and projects". Journals are the voices' dated, curated reflections, not logs.
+  - The voices' prompts point to the book rather than restating it.
+- (owner, Dec 14: "links are weak ... just references written into the memory or stack and expressed through semantic connection which is realized explicitly in the state of mind graph and stream and consciousness") **Links are weak.**
+  - A link is only a reference written in the text of a memory or page (`[[memory:<id>]]`, `[[stack:<page>]]`).
+  - Connection between things is semantic (embedding similarity) and is realized explicitly only in the state-of-mind graph, the stream and attention.
+  - There are no stored link records, no confirm or remove workflow, and the librarian writes no links into memories or pages. Its "auto-linking" is the mind's similarity and mention edges, which it already maintains.
+  - Sets are pages whose members are references, with membership read from them.
+  - This supersedes the Dec 14 two-way links and auto-link amendments.
+- (owner, Dec 14: "pages are dynamic however and can be appended to and written to and updated and things removed that are not relevant ... this is done by cross referencing with other things in the stack, memory and attention to create cohesive, self-consistent concepts") **Pages are living documents.**
+  - **Change:** the voices and the librarian append to, rewrite and prune pages by cross-referencing related pages, memories, attention and trusted facts, so each page stays one cohesive, self-consistent concept.
+  - **Kept:** removed text stays in the page's history (git): pruned, never lost. References are preserved unless the target itself is irrelevant.
+  - **Who may revise directly:** non-owner pages, versioned, journaled, shown on the bus with the diff, and revertable in one key.
+  - **Proposals only:** owner-authored pages, `instructions/`, and people/ bodies through a cloud model (local model only).
+  - **Contradictions:** trusted facts win. A page claim they contradict is updated or marked; otherwise the conflict is noted in the page.
+  - **Mechanism:** it rides the existing dreaming tidy step, idle-gated, novelty-gated, F12-paused. No new mechanism.
+- (owner, Dec 14: "luke and lucy can also work to abstract concepts and make memories and stack and use simile and analogies or examples") **Abstraction, analogy and examples.**
+  - **What the voices make:** Lucy and Luke (and dreaming's existing reflect and label steps) can abstract concepts from related items into **concept pages** (Stacks kind `concepts/`). A concept page holds:
+    - a short definition;
+    - **examples** that cite real memories, pages or facts;
+    - **analogies and similes** ("X is like Y because …");
+    - counter-examples where known.
+  - **Memories:** a concept's gist becomes a memory through the normal path.
+  - **Statements:** analogies and examples are statements in the grammar (`like` with `because`; `example_of`), always hypotheses and never `may_act`.
+  - **In the mind:** they are soft edges that decay like any other.
+  - **Mechanism:** existing reflection, labels, Stacks writes and the gist. No new mechanism.
+- (owner, Dec 14: "but some parts of stack docs are static hard truths") **Fixed parts of pages.**
+  - **Marking:** a page, or a block in it, can be marked **fixed**. A whole page uses `fixed: true` in front matter; a block uses a ```fixed fence.
+  - **Who can mark or edit fixed text:** only the owner. A voice or the librarian can only propose a change to it.
+  - **The librarian's coherence revisions:** never touch fixed text, and must conform to it.
+  - **The owner's fixed statements are hard truths:** facts that may act, like the owner's other statements. In the mind they're hard and don't decay, like pinned memories.
+  - **Conflicts:** if a trusted collector fact contradicts a fixed truth, nothing changes automatically; it comes to the owner as a Decision.
+  - **Seeds:** the seed book's core model is shipped as fixed.

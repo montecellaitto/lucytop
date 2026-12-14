@@ -59,3 +59,19 @@ The open questions in 41 §4 were taken with the recommended defaults, all of wh
 6. Plan 42 is written now and built after fw1b, in the beta.
 | B20–B29 | New-user UX tester, run 1 (early findings, main before fw1a) | tester notes | **B20 (blocker):** Escape then a quick letter lands on a raw internal pane showing "bus socket path too long". **B21:** an unexplained ⚠ appears from Escape/Enter on Home. **B22:** dead voice panes need a friendly sign-in or recovery card. **B23:** raw exceptions reach the screen (`LookupError`). **B24:** Top CPU/RAM come last in the Compute zoom; answer first. **B25:** ports have no listening state or filter. **B26:** "⚖ 1" is cryptic. **B27:** approval details are raw JSON, and "done" is ambiguous. **B28:** no visible focus indicator. **B29:** Settings reads as a raw config dump, with no descriptions or units. All into fw1b (guidance). |
 | B30–B38 | UX tester run 1: full report (scratchpad/ux/runs/20261214-101153/report.md) | tester | **B30:** Home tiles go stale silently while "LIVE" still shows (4m, 26m, 28m old). Keep them fresh, or dim them and say "stale". **B31:** three AIs (Lucy, Luke, Lazy) and nothing explains them; F4 and F9 just retitle one dead pane. Add a one-line intro each, and a sign-in path. **B32:** one key map. D means Dashboard on Home but Report in a zoom; "S show serial" sits next to "s stop"; F2 must always go to the grid; k/K both read "kill". **B33:** pause is nearly invisible. The button should become "▶ Resume", with a banner saying what's paused, and the F-key bar must not lose items while paused. **B34:** units and internals. One unit style (GiB vs GB), units on memory, no pager file paths or "(END)", the activity log not as JSON, help lines not cut off. Show what context a question carries (the CPU question silently carried "Target: Calculator"). **B35:** in the Mind window Esc doesn't exit, and the session seemed to freeze. Lead with a plain summary; repeated "mind_reflect failed" lines are folded and explained. **B36:** F7 Logs did nothing from the terminal pane. **B37:** "[restart] restart the Connections pane to apply" gives no way to do it. Offer the action, or apply live. **B38:** help says "seven panels" while there are nine tiles. Running apps lists LucyTop's own helpers. "What uses my disk" doesn't lead to folders (the `H` tree isn't discoverable from the Storage tile). |
+
+## Next release point: Beta 2 (owner Dec 14: "define the next release point so I can test")
+**Contents:**
+1. fw2: fast scrolling, pop-out, busy indicators, plus the soak tools (freeze log, F12 timing test, daily tokens, `--audit`).
+2. Plan 42: Stacks and Initiative, with every amendment.
+3. Plan 44: the readable mind. The Mind window reads "in mind → thinking → happening", with a focus card, per-voice streams as a dialogue, the librarian's readable "Happening" summaries, and the owner steering attention (f focus, p keep, x let go, ? ask). Its model draws on the bicameral mind, global workspace, memory and attention models, and problem solving.
+
+**Release checklist** (before the owner tests):
+- full gate green;
+- e2e on a scratch socket;
+- `--audit` clean on a scratch copy;
+- a new-user tester rerun with no blockers and no raw defaults;
+- the in-place upgrade verified;
+- a "what's new / what to try" note.
+
+The repo gets the tag `beta-2`. After the owner tests it, the 3-day soak (beta exit) runs on Beta 2.
