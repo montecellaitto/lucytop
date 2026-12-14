@@ -186,11 +186,16 @@ class Mind:
         """Open (or strengthen) the edge src -kind-> dst. hebbian: weight += mind.eta·(1-weight) on an open one.
         The edge is a statement (design 32): roles of, for_, in_, not_ go with it; what the collector perceives is a
         `fact` `from: collector`. status "hypothesis" (a voice's or the model's uncertain belief, created_by the voice):
-        not kept under thought.hypotheses.min_conf, and the cap is checked on write (cap_hypotheses)."""
+        not kept under thought.hypotheses.min_conf, and the cap is checked on write (cap_hypotheses). A `fact` or
+        `confirmed` statement from anyone but the collector, an index or the owner (grammar.ACTORS) is refused
+        (ValueError, nothing written). The ends are masked like every node id."""
         now = self.clock() if now is None else now
         if set(roles)-set(ROLES):
             raise TypeError(f"unknown statement roles {sorted(set(roles)-set(ROLES))}")
         status = status or ("fact" if created_by == "collector" else None)
+        if status in ("fact", "confirmed") and lucy_grammar._source(created_by) not in lucy_grammar.ACTORS:
+            raise ValueError(f"a {status} comes only from {', '.join(lucy_grammar.ACTORS)}, not {created_by!r}")
+        src, dst = mask(src), mask(dst)
         guess = status == "hypothesis"
         if guess and float(confidence) < float(lucy_config.get("thought.hypotheses.min_conf")):
             return False
@@ -218,7 +223,7 @@ class Mind:
     def pin(self, src, dst, kind, on=True):
         """Pin (or unpin) the open edge src -kind-> dst: a pinned hypothesis is never retired by the cap."""
         self.db.execute("UPDATE edges SET pinned=? WHERE src=? AND dst=? AND kind=? AND valid_to IS NULL",
-                        (1 if on else 0, src, dst, kind))
+                        (1 if on else 0, mask(src), mask(dst), kind))
 
     # -- the uncertain-belief cap (design 32 §16) ----------------------------------------------------------------------
     def cap_hypotheses(self, now=None):
@@ -327,7 +332,8 @@ class Mind:
             for rowid, s, d, k in self.db.execute("SELECT rowid, src, dst, kind FROM edges WHERE source=? AND valid_to IS NULL",
                                                   (source,)).fetchall():
                 if (s, d, k) not in now_edges:
-                    self.db.execute("UPDATE edges SET valid_to=? WHERE rowid=?", (at, rowid))   # the thing disappeared
+                    self.db.execute("UPDATE edges SET valid_to=MAX(?, valid_from) WHERE rowid=?", (at, rowid))   # the thing
+                    # disappeared; a reading older than the edge (out of order) never closes it before it opened
             for s, d, k in sorted(now_edges):
                 self.edge(s, d, k, source, at)
         self.seen[job] = at
