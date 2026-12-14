@@ -180,7 +180,8 @@ start and on every resize, so this should be rare.
    Enter for the detail, `a` approve, `x` reject (each asks `⚠ …?`).
 3. Only on the commander's order for that one item: `approve(id, expect)` or `reject(id, expect)`, expect = its exact
    title or its `h:` tag from decisions() (a mismatch is refused, nothing is decided). Each asks the commander. Commands
-   (▶) are never approved through Lucy; a draft whose target changed is refused ("Changed since this draft").
+   (▶), memory proposals and model actions (⬇) are never approved through Lucy (refused: the commander approves them
+   in Decisions); a draft whose target changed is refused ("Changed since this draft").
 4. A task waiting on a ⚙ request resumes once it is decided; one left unanswered expires after `actions.ttl_seconds` and
    the run finishes with "not approved in time". Nothing a task asked for ever runs without the commander.
 
