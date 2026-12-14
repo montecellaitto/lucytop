@@ -465,26 +465,25 @@ def baseline(mind_db, name, now=None):
     return (round(sum(vals)/len(vals), 4) if len(vals) >= want else None), len(vals)
 
 
-def compute(now=None, state=None, mind_db=None, similar=None, names=NAMES, since=None) -> dict:
+def compute(now=None, state=None, mind_db=None, similar=None, names=NAMES) -> dict:
     """{name: {name, value, n, baseline, days, target, ok, reason}} (see the module doc). state: a state.sqlite3
-    connection (else one is opened); mind_db: a mind.sqlite3 connection (else a read-only one, or none yet). since:
-    the window starts there instead (self-tuning counts the samples since a change; SCAN still bounds each read)."""
+    connection (else one is opened); mind_db: a mind.sqlite3 connection (else a read-only one, or none yet)."""
     if state is None:
         with lucy_store.connect() as own:
-            return compute(now, own, mind_db, similar, names, since)
+            return compute(now, own, mind_db, similar, names)
     own = None
     if mind_db is None:
         import lucytop.knowledge.mind as lucy_mind
         mind_db = own = lucy_mind.read_only()
     try:
-        return _compute(time.time() if now is None else float(now), state, mind_db, similar, names, since)
+        return _compute(time.time() if now is None else float(now), state, mind_db, similar, names)
     finally:
         if own is not None:
             own.close()
 
 
-def _compute(now, state, mind_db, similar, names, since=None):
-    since = now-float(setting("window_days"))*DAY if since is None else float(since)
+def _compute(now, state, mind_db, similar, names):
+    since = now-float(setting("window_days"))*DAY
     raw = _existing(state, mind_db, since, now) if set(names) & set(NAMES[:8]) else {}
     new = {"recall_usefulness": lambda: _usefulness(mind_db, since, now),
            "resurrection": lambda: _resurrection(state, mind_db, since, now, similar),
@@ -505,6 +504,53 @@ def _compute(now, state, mind_db, similar, names, since=None):
         out[name] = {"name": name, "value": value, "n": int(n), "baseline": base, "days": days,
                      "target": targets(name), "ok": _ok(name, value, base), "reason": reason}
     return out
+
+
+def _count(db, sql, args):
+    if db is None:
+        return 0
+    return db.execute(f"SELECT COUNT(*) FROM (SELECT 1 FROM {sql} LIMIT {SCAN})", args).fetchone()[0]
+
+
+# The rows that are new evidence for a signal, each with its own timestamp in [since, now] (self-tuning's pacing).
+# compute()'s n is not that: several of its counts are running totals or the whole store. A signal with no timestamped
+# source of its own takes its nearest one; one without any counts 0 (never more than it saw).
+SAMPLES = {
+    **{n: ("mind", "need_curve WHERE at>=? AND at<=?", "settled")   # turns: a voice's recalled top items, settled
+       for n in ("anticipation_hit", "working_set_hit", "recall_usefulness")},
+    "near_duplicate_share": ("state", "memories WHERE created>=? AND created<=?", "now"),   # new candidate items
+    "singleton_share": ("state", "memories WHERE created>=? AND created<=?", "now"),
+    "reuse": ("state", "memories WHERE last_used>=? AND last_used<=?", "now"),             # memories used since
+    "resurrection": ("state", "memories WHERE status='archived' AND COALESCE(last_used, created, 0)>=? AND "
+                              "COALESCE(last_used, created, 0)<=?", "now"),               # archived after use since
+    "established_contradictions": ("state", "memory_links WHERE kind='contradicts' AND at>=? AND at<=?", "now"),
+}
+
+
+def samples(names, since, now=None, state=None, mind_db=None) -> dict:
+    """{name: rows of new evidence for the signal taken in [since, now]} (SAMPLES; tick_p95_ms: this process's ticks;
+    any other signal 0), each count bounded by SCAN. state / mind_db as compute()."""
+    now = time.time() if now is None else float(now)
+    if state is None:
+        with lucy_store.connect() as own:
+            return samples(names, since, now, own, mind_db)
+    own = None
+    if mind_db is None:
+        import lucytop.knowledge.mind as lucy_mind
+        mind_db = own = lucy_mind.read_only()
+    try:
+        out = {}
+        for name in names:
+            if name == "tick_p95_ms":
+                out[name] = min(SCAN, sum(1 for at, _ in list(TICKS) if since <= at <= now))
+                continue
+            where, sql, until = SAMPLES.get(name, (None, None, None))
+            db = state if where == "state" else mind_db if _has(mind_db, "need_curve") else None
+            out[name] = _count(db, sql, (since, _settled(now) if until == "settled" else now)) if sql else 0
+        return out
+    finally:
+        if own is not None:
+            own.close()
 
 
 def record(db, now=None, values=None, similar=None, state=None):

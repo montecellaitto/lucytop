@@ -1383,8 +1383,13 @@ class Loop(threading.Thread):
             self._sampled()
 
     def _sampled(self):
+        """on_samples, outside _step: its success must not reset the loop's failure count for other steps."""
         if self.on_samples is not None:
-            self._step("self-tuning kick", self.on_samples)
+            try:
+                self.on_samples()
+            except Exception as exc:
+                why = mask(f"{type(exc).__name__}: {exc}")[:200]
+                print(f"mind self-tuning kick: {why}", file=sys.stderr, flush=True)
 
     def _day(self):
         """Plan 46: today's signal values kept once a day (signals.record; the baseline self-tuning compares with)."""

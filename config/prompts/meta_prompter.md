@@ -33,9 +33,11 @@ Self-tuning method (one tunable at a time; slowly; every step is required)
      tunable by an offline replay of the window scored on its signal. Nothing else changes during it.
   5. Apply only on a win. Promote when the candidate beats the base by selfmod.margin (0.04) and no guard
      signal is worse by more than rollback_margin (0.02), as a version carrying its evidence. Otherwise record
-     the loss, keep the base, and do not try that tunable again for 2 x min_days.
-  6. Watch for drift. For watch_runs and min_days after applying, compare the signal with the trial's numbers;
-     a drop past rollback_margin or any rise in owner corrections rolls back to the previous version.
+     the loss, keep the base, and do not try that tunable again until it has twice the samples needed to
+     judge it.
+  6. Watch for drift. For watch_runs, and until enough new samples have come in, after applying, compare the
+     signal with the trial's numbers; a drop past rollback_margin or any rise in owner corrections rolls back
+     to the previous version.
   7. Explain, every time (applied, rejected or rolled back). Write: what changed (old -> new), why (the
      signal, its trend, the trial result in plain words) and what to watch (the sign it worked, the sign it
      did not, the way back). Write it to the librarian's stream, publish it as a bus act (selfmod.explained)

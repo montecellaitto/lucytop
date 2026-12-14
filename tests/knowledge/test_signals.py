@@ -94,6 +94,11 @@ def test_each_signal_on_a_seeded_store(stores, name, value, n, ok):
     assert (got["value"], got["n"], got["ok"]) == (pytest.approx(value), n, ok)
     assert got["reason"] == lucy_signals.NO_HISTORY and got["baseline"] is None
     assert set(SEEDED_NAMES) == set(lucy_signals.NAMES)
+    # self-tuning's new samples since a change: only rows stamped in [since, now], never compute()'s running totals
+    since = {"near_duplicate_share": 1, "singleton_share": 1, "reuse": 1, "established_contradictions": 1,
+             "anticipation_hit": 4, "working_set_hit": 4, "recall_usefulness": 4, "tick_p95_ms": 4}.get(name, 0)
+    assert lucy_signals.samples((name,), NOW-1.5*DAY, NOW, state, mind) == {name: since}
+    assert lucy_signals.samples((name,), NOW, NOW+60, state, mind) == {name: 0}
     if name == "false_skips":   # the owner's weekly sample: stable within a week, bounded, the verdicts with it
         sample = lucy_signals.skip_sample(state, NOW, n=2)
         assert sample == lucy_signals.skip_sample(state, NOW+60, n=2) and len(sample) == 2

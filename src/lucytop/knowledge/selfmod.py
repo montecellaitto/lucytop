@@ -11,17 +11,17 @@ Decisions of what to promote (trials, probes, rollback) are T10's trial.py; this
 Self-tuning (plan 46 T3, design 45 §3, 45a §2): a tunable may now apply itself, the owner's new exception (23). tune(name)
 checks the scope FIRST (a name outside TUNABLES never reaches a replay), then the freeze, F12, the pacing by evidence
 (owner: "a continuous improvement and application"): a name changes again only once its last change has
-selfmod.tune.min_samples new samples of its SIGNAL (T1's counts; a loss holds it for twice that); the owner's
+selfmod.tune.min_samples new samples of its SIGNAL (signals.samples; a loss holds it for twice that); the owner's
 selfmod.tune.min_days by CLASS, selfmod.tune.per_day and the trials' cooldown_days / max_per_week bind only when set
 (0, the default, is no limit); and the tunable's SIGNAL (too few samples or under 7 days of baseline: nothing is
-tried). Besides dreaming, kick() runs one pass in the background when T1 writes new samples (idle-gated, coalesced). It replays the need-curve window (trial.replay) with the current
-value and one step toward the tunable's research prior (PRIOR) until a trial toward it loses, then one step either way
-(the signal's gradient; so too at the prior), and applies only a
-winner, as a selfmod:<name> version (op promote, via tune) carrying its evidence and its explanation in one transaction.
-Every explanation goes through knowledge/explain.py (plan 46 T4): the librarian's stream, the selfmod.explained bus act
-and, after the transaction, the Stacks journal journals/librarian.md.
-watch_tune() rolls the change back (selfmod.rollback, explained) when its signal drops past selfmod.rollback_margin or
-owner corrections rise. Every outcome (applied, kept, rolled back, skipped) is explained; a skip once per reason."""
+tried). Besides dreaming, kick() runs one pass in the background when T1 writes new samples (idle-gated, coalesced). It
+replays the need-curve window (trial.replay) with the current value and one step toward the tunable's research prior
+(PRIOR) until a trial toward it loses, then one step either way (the signal's gradient; so too at the prior), and
+applies only a winner, as a selfmod:<name> version (op promote, via tune) carrying its evidence and its explanation in
+one transaction. Every explanation goes through knowledge/explain.py (plan 46 T4): the librarian's stream, the
+selfmod.explained bus act and, after the transaction, the Stacks journal journals/librarian.md. watch_tune() rolls the
+change back (selfmod.rollback, explained) when its signal drops past selfmod.rollback_margin or owner corrections rise.
+Every outcome (applied, kept, rolled back, skipped) is explained; a skip once per reason."""
 import fnmatch
 import itertools
 import json
@@ -64,7 +64,8 @@ CLASS = MappingProxyType({**{n: "thresholds" for n in TUNABLES if ".thresholds."
                                                  "memory.half_life_days", "memory.repeat_uses",
                                                  "memory.established_successes", *KNOWLEDGE)}})
 # How long an effect needs to show, per class (45a §2.3). Never a pace (changes are paced by evidence,
-# selfmod.tune.min_samples): only the cap of a watch whose signal cannot be read, so a dead signal never holds it forever.
+# selfmod.tune.min_samples): only the cap of a watch whose signal cannot be read, so a dead signal never holds it
+# forever.
 WATCH_DAYS = MappingProxyType({"fast": 3, "thresholds": 7, "slow": 28})
 # A whole-number tunable whose max_step x range is under 1 moves by exactly 1, never more (ruling, 23): only for a code
 # range of at most COUNT_RANGE_MAX and only in the slow class; nothing moves while max_step is 0.
@@ -576,15 +577,15 @@ def per_day():
 
 
 def min_samples(name):
-    """New samples of name's SIGNAL its last change needs before name may change again (selfmod.tune.min_samples.<signal>,
-    45a §2.3; else signals.min_samples, the need-curve fit's own minimum)."""
+    """New samples of name's SIGNAL its last change needs before name may change again
+    (selfmod.tune.min_samples.<signal>, 45a §2.3; else signals.min_samples, the need-curve fit's own minimum)."""
     got = _limit(f"selfmod.tune.min_samples.{SIGNAL[name]}", int)
     return got or _limit("signals.min_samples", int)
 
 
 def new_samples(name, since, now, signals=None):
-    """Samples of name's SIGNAL taken after since (signals.compute's n over [since, now]); 0 when now is before since
-    (a clock gone back: the stored stamp still counts). signals(now, names, since) -> readings (tests)."""
+    """Samples of name's SIGNAL taken after since (signals.samples: timestamped rows in [since, now]); 0 when now is
+    before since (a clock gone back: the stored stamp still counts). signals(now, names, since) -> readings (tests)."""
     if now <= since:
         return 0
     sig = SIGNAL[name]
@@ -614,8 +615,9 @@ def _tput(db, **changes):
 def paced(db, name, now, signals=None):
     """Why name may not change at now (None: it may), from stored timestamps only (a clock that jumped back still
     counts a newer stamp as recent): its last version without min_samples(name) new samples of its signal (or within
-    the owner's min_days); a lost replay without twice that; and, only when the owner set them (0 is no limit), per_day()
-    self-tuned changes in the last 24 h and the trials' selfmod.cooldown_days and max_per_week over every promotion."""
+    the owner's min_days); a lost replay without twice that; and, only when the owner set them (0 is no limit),
+    per_day() self-tuned changes in the last 24 h and the trials' selfmod.cooldown_days and max_per_week over every
+    promotion."""
     days, need = min_days(name), min_samples(name)
     last = db.execute("SELECT MAX(created) FROM versions WHERE kind=?", (KIND+name,)).fetchone()[0]
     if last is not None:
@@ -623,7 +625,7 @@ def paced(db, name, now, signals=None):
             return f"{name} changed under {days:g} days ago ({CLASS[name]} class)"
         got = new_samples(name, float(last), now, signals)
         if got < need:
-            return f"{name}'s last change has {got} new {SIGNAL[name]} samples (needs {need})"
+            return f"{name}'s last change waits for {need} new {SIGNAL[name]} samples"   # the count: numbers
     lost = _lost(db, name)
     lost = lost.get("at") if lost else None
     if lost is not None:
@@ -631,7 +633,7 @@ def paced(db, name, now, signals=None):
             return f"{name} lost a replay under {2*days:g} days ago"
         got = new_samples(name, float(lost), now, signals)
         if got < 2*need:
-            return f"{name} lost a replay; {got} new {SIGNAL[name]} samples since (needs {2*need})"
+            return f"{name} lost a replay and waits for {2*need} new {SIGNAL[name]} samples"
     most = per_day()
     if most:
         n = db.execute("SELECT COUNT(*) FROM versions WHERE kind LIKE ? AND created>? AND "
@@ -662,8 +664,11 @@ def _blocked(db, name, now, signals=None):
 
 
 def _read_signals(now, names, since=None):
+    """signals.compute's readings; with since, {name: {"n": new samples since}} (signals.samples)."""
     import lucytop.knowledge.signals as lucy_signals
-    return lucy_signals.compute(now, names=tuple(names), since=since)
+    if since is not None:
+        return {k: {"n": n} for k, n in lucy_signals.samples(tuple(names), since, now).items()}
+    return lucy_signals.compute(now, names=tuple(names))
 
 
 def _signals(signals, now, name):
@@ -730,7 +735,7 @@ def tune(name, now=None, window=None, signals=None):
     """One self-tuning attempt on tunable name (see the module doc): ("applied" | "kept" | "skipped", numbers).
     ValueError, before anything else (no replay, no store read), when name is outside TUNABLES. window: replay rows
     (default: trial.need_window); signals(now, names, since=None) -> {name: signals.compute reading} (default:
-    signals.compute; since: the new samples since a change)."""
+    signals.compute; with since, {name: {"n": new samples since}} from signals.samples)."""
     if name not in TUNABLES:
         raise ValueError(f"{name!r} is outside self-modification's scope")
     import lucytop.knowledge.trial as lucy_trial
@@ -743,6 +748,8 @@ def tune(name, now=None, window=None, signals=None):
         return got
     with lucy_store.connect() as db:
         why = _blocked(db, name, now, counting)
+        if counted:   # the live count stays out of the reason (a skip is said once per reason)
+            numbers["samples"] = [(got.get(SIGNAL[name]) or {}).get("n") for got in counted.values()][-1]
         if why is None:
             sig, got, corrections = _signals(signals, now, name)
             numbers.update(value=got.get("value"), n=got.get("n"), baseline=got.get("baseline"),
@@ -791,7 +798,8 @@ def tune(name, now=None, window=None, signals=None):
 
     def guard(db):   # inside apply's transaction, the write lock held: pacing and the watch re-read, the watch written
         import lucytop.knowledge.trial as lucy_trial
-        why = paced(db, name, now, lambda _at, _names, since=None: counted.get(since) or {}) or ("another change is still watched" if _tmeta(db).get("watch") else None)
+        why = paced(db, name, now, lambda _at, _names, since=None: counted.get(since) or {}) \
+            or ("another change is still watched" if _tmeta(db).get("watch") else None)
         if why:
             raise ValueError(why)
         lucy_trial._put(db, TUNE, {**_tmeta(db), "watch": {**watch, "version": _next(db, KIND+name)}})
@@ -846,9 +854,9 @@ class _tune_lock:
 def watch_tune(now=None, signals=None):
     """The watch on the newest self-tuned change: ("rolled back" | "watching" | "over" | None, numbers). Its signal
     worse than at apply by more than selfmod.rollback_margin (signals.worse), or owner corrections higher, rolls it back
-    exactly (rollback, explained); once the signal has min_samples(name) new samples since the change (and the owner's
-    min_days, if set) the watch is over (explained). An unreadable signal is unknown, never good: the watch goes on (said
-    once) until twice that, or at most 2 x the class's WATCH_DAYS, then ends explained. Works while frozen."""
+    exactly (rollback, explained); once the signal has min_samples(name) new samples since the change (and the
+    owner's min_days, if set) the watch is over (explained). An unreadable signal is unknown, never good: the watch goes
+    on (said once) until twice that, or at most 2 x the class's WATCH_DAYS, then ends explained. Works while frozen."""
     import lucytop.knowledge.signals as lucy_signals
     now = time.time() if now is None else float(now)
     with lucy_store.connect() as db:
