@@ -420,6 +420,8 @@ def decide(db, id, verb, by) -> str:
     a = get(db, id)
     if a is None:
         raise ValueError("no such action")
+    if a.kind in LUCY_REFUSED and by == "lucy-prompt":   # hotfix: a voice never decides these, approve or reject
+        raise ValueError(f"{verb} " + {"command": "commands", "memory": "memories", "model": "model actions", "service": "service actions"}[a.kind] + " in Lucy Control")
     if verb == "reject":
         reject(db, id, by)
         if a.kind == "draft":
@@ -435,8 +437,6 @@ def decide(db, id, verb, by) -> str:
             except (ValueError, TypeError):
                 pass
         return f"rejected #{id} {a.kind}: {a.title}"
-    if a.kind in LUCY_REFUSED and by == "lucy-prompt":
-        raise ValueError("approve " + {"command": "commands", "memory": "memories", "model": "model actions", "service": "service actions"}[a.kind] + " in Lucy Control")
     if a.kind in AT_ONCE:
         if a.kind not in OWNER and _blocked(db):
             raise ValueError(WAITING)

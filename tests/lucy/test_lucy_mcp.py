@@ -619,10 +619,12 @@ def test_lucy_decisions_approve_reject():
     with store.connect() as db:
         assert actions.get(db, t).state == "proposed" and actions.get(db, c).state == "proposed"
     assert lucy_mcp.approve(t, tag.upper()).startswith("OK")
-    assert lucy_mcp.reject(c, "list tmp").startswith("OK")
+    assert "reject commands in Lucy Control" in lucy_mcp.reject(c, "list tmp")   # hotfix: never decided by a voice
     assert lucy_mcp.approve(99999, "x").startswith("Error")
     with store.connect() as db:
         assert (actions.get(db, t).decided_by, actions.get(db, t).state) == ("lucy-prompt", "approved")
+        assert actions.get(db, c).state == "proposed"
+        actions.decide(db, c, "reject", "control")
         assert actions.get(db, c).state == "rejected"
     assert f"#{t}" not in lucy_mcp.decisions("proposed") and f"#{c}" in lucy_mcp.decisions("all")
 

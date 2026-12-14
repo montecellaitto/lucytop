@@ -130,7 +130,7 @@ def test_voice_never_reaches_unfreeze():
             out = lucy_mcp.dashboard_confirm("console")
             assert out.startswith("Error") and "could not be read" in out, out    # fail closed
     # o on the Self-modification row: refused (and unreadable: refused); Down before it is sent, o never
-    for keys in ("o", ["Down", "o"], "xo"):
+    for keys in ("o", ["Down", "o"], "xo", "a", "x", "A"):   # hotfix: a/x/A on an owner-only Decision row too
         with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux(owner="1", calls=calls)), mock.patch("time.sleep"):
             out = lucy_mcp.dashboard_key("console", keys)
             assert out.startswith("Error") and "commander" in out, (keys, out)
