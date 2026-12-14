@@ -1393,7 +1393,7 @@ SELFMOD_KEYS = sorted({*(k for k, _ in RANGED), *(f"lucytop.yaml:{k}" for k in l
 
 
 @bounded(25)
-@given(st.integers(0, len(SELFMOD_KEYS)-1), st.sampled_from(("below", "above", "text", "nan", "step", "half", "far")))
+@given(st.integers(0, len(SELFMOD_KEYS)-1), st.sampled_from(("below", "above", "text", "nan", "step", "half", "far", "none")))
 def test_inv_20_parameters_within_schema_selfmod(i, how):
     """I20 with selfmod: random edits through lucy_settings with by="selfmod": a refusal leaves Θ unchanged; an accepted
     one is a SCOPE tunable that stays inside the schema and its code range, at most max_step from where it was."""
@@ -1405,7 +1405,7 @@ def test_inv_20_parameters_within_schema_selfmod(i, how):
     most = lucy_selfmod.step_share()*(hi-lo)
     value = {"below": lo-1, "above": hi+1, "text": "lots", "nan": float("nan"), "step": current + most if
              isinstance(current, (int, float)) else 1, "half": current - most/2 if isinstance(current, (int, float)) else 1,
-             "far": current + 3*most if isinstance(current, (int, float)) else 1}[how]
+             "far": current + 3*most if isinstance(current, (int, float)) else 1, "none": None}[how]
     theta = lambda: {k: lucy_config.get(k.partition(":")[2], None) for k in SELFMOD_KEYS}
     before = (lucy_config.overrides(fresh=True), theta())
     try:

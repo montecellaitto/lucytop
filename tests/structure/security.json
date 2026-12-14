@@ -1019,6 +1019,10 @@
    "cli",
    "control"
   ],
+  "UNFREEZE_DOORS": [
+   "cli",
+   "control"
+  ],
   "SELF_APPLIED": [
    "optimizer",
    "rollback"

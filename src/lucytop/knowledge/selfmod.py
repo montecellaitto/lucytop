@@ -40,8 +40,10 @@ PROTECTED_KEYS = ("selfmod.*", "llm.*", "llm.profiles.*", "tasks.*", "knowledge.
 # The fallbacks of per-space thresholds: never in scope (writing them would not change what the code reads).
 FLAT_FALLBACKS = ("memory.novel_similarity", "memory.novel", "memory.join", "memory.merge_similarity",
                   "memory.fragment_split", "mind.similar", "mind.jump_similar")
-# Who may go back (revert, restore): the owner, at the CLI or in Control; never a model, a voice or a task.
+# Who may go back (revert, restore) or unfreeze: the owner, at the CLI or in Control; never a model, a voice or a task.
+# A caller-asserted string: the CLI and Control pass a literal, never a value a model supplied (T12).
 OWNER_DOORS = ("owner", "cli", "control")
+UNFREEZE_DOORS = ("cli", "control")   # turning it back on: only from Control or the CLI
 # Tunables are thresholds and weights: numbers in [0, 1] in the schema.
 MAX_STEP_CAP = 0.5        # however selfmod.max_step is set (a hand edit skips the schema), no change moves further
 CHECKPOINT_KIND = "selfmod-checkpoint"
@@ -66,6 +68,14 @@ def violations(scope):
             out.append(f"prompt {name!r}: bad name")
         elif name in PROTECTED_PROMPTS:
             out.append(f"prompt {name}: protected (a voice's own prompt or the Meta Prompter's)")
+        else:   # a repo prompt must be a meta prompt (front matter meta: true); one not built yet is checked once it is
+            path = lucy_config.ROOT/"config"/"prompts"/f"{name}.md"
+            try:
+                meta = lucy_config.read_prompt_file(path)[0] if path.exists() else {"meta": True}
+            except (OSError, ValueError):
+                meta = {}
+            if meta.get("meta") is not True:
+                out.append(f"prompt {name}: not a meta prompt (meta: true)")
     for name, rng in tunables.items():
         key = f"lucytop.yaml:{name}"
         if not isinstance(name, str) or name.split(".")[0] not in TUNABLE_ROOTS:
@@ -258,9 +268,22 @@ def apply(name, value, evidence) -> int:
         with lucy_store.connect() as db:
             done = db.execute("SELECT COUNT(*) FROM versions WHERE kind LIKE ? AND json_extract(body, '$.op')='promote'",
                               (KIND+"%",)).fetchone()[0]
-        if done % every == 0:
-            checkpoint(f"auto-{done}")
+        if done % every == 0:   # the promotion stands: a checkpoint that cannot be taken never undoes or fails it
+            try:
+                checkpoint(_free_label(f"auto-{done}"))
+            except Exception as exc:
+                lucy_config.warn(f"self-modification: auto checkpoint after {name} v{out['n']} not taken: {exc!r}"[:300])
     return out["n"]
+
+
+def _free_label(label):
+    with lucy_store.connect() as db:
+        taken = {r[0] for r in db.execute("SELECT version FROM versions WHERE kind=? AND version LIKE ?",
+                                          (CHECKPOINT_KIND, label+"%"))}
+    n, out = 1, label
+    while out in taken:
+        n, out = n+1, f"{label}.{n+1}"
+    return out
 
 
 def revert(name, version, *, by):
@@ -363,8 +386,12 @@ def freeze():
         lucy_store.publish(db, "selfmod.frozen", "librarian", {"enabled": False})
 
 
-def unfreeze():
+def unfreeze(*, by):
+    """Turn self-modification back on: the owner's act alone (by in UNFREEZE_DOORS: never a model, a voice or a task). By
+    contract, callers (the CLI, Control) pass a literal door, never a value a model supplied."""
     import lucytop.lucy.settings as lucy_settings
+    if by not in UNFREEZE_DOORS:
+        raise ValueError(f"only the owner, from Control or the CLI, may unfreeze self-modification, not {by!r}")
     lucy_settings.set_value("lucytop.yaml:selfmod.enabled", True)
     with lucy_store.connect() as db:
         lucy_store.publish(db, "selfmod.frozen", "librarian", {"enabled": True})

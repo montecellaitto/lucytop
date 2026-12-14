@@ -91,6 +91,7 @@ def security():
                                   "PROTECTED_KEYS": list(selfmod.PROTECTED_KEYS), "MAX_STEP_CAP": selfmod.MAX_STEP_CAP,
                                   "WRITERS": [w for w in settings.WRITERS],
                                   "FLAT_FALLBACKS": list(selfmod.FLAT_FALLBACKS), "OWNER_DOORS": list(selfmod.OWNER_DOORS),
+                                  "UNFREEZE_DOORS": list(selfmod.UNFREEZE_DOORS),
                                   "SELF_APPLIED": list(load("lucy_actions.py").SELF_APPLIED)}}
 
 

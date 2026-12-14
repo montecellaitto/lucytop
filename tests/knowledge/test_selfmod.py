@@ -267,7 +267,7 @@ def test_freeze_stops_promotion():
     assert lucy_selfmod.read(NAME) == value
     lucy_selfmod.revert(NAME, n, by="owner")   # going back still works while frozen
     assert "memory" not in overrides().get("lucytop.yaml", {})
-    lucy_selfmod.unfreeze()
+    lucy_selfmod.unfreeze(by="control")
     assert lucy_config.get("selfmod.enabled") is True
 
 
@@ -335,3 +335,116 @@ def test_going_back_is_owner_only():
     assert not [n for n in names if any(w in n for w in ("selfmod", "revert", "restore", "checkpoint", "freeze"))]
     for door in lucy_selfmod.OWNER_DOORS:
         assert door not in ("lucy-prompt", "task", "selfmod")
+
+
+# Review fix round (k3-review.md I1, I2, unfreeze) ---------------------------------------------------------------------
+
+def _state():
+    """Everything a self-applied change touches: the overrides, the prompt override files, versions, actions, events."""
+    with lucy_store.connect() as db:
+        tables = tuple(tuple(map(tuple, db.execute(f"SELECT * FROM {t} ORDER BY rowid").fetchall()))
+                       for t in ("versions", "actions", "events"))
+    folder = lucy_config.data_dir()/"prompts"
+    files = tuple(sorted((p.name, p.read_bytes()) for p in folder.glob("*.md"))) if folder.exists() else ()
+    return overrides(), files, tables
+
+
+@pytest.mark.parametrize("frozen", (False, True))
+def test_selfmod_none_value_is_refused(frozen):
+    if frozen:
+        lucy_selfmod.freeze()
+    before = _state()
+    for key in ("lucytop.yaml:" + NAME, "lucytop.yaml:mind.gain"):
+        with pytest.raises(ValueError):
+            lucy_settings.set_value(key, None, by="selfmod")
+        with pytest.raises(ValueError):
+            lucy_selfmod.apply(key.partition(":")[2], None, {})
+    for value in (None, 7, b"text", ["x"]):
+        with pytest.raises((ValueError, TypeError)):
+            lucy_settings.set_prompt("memory_propose", value, by="selfmod")
+    assert _state() == before   # nothing written
+
+
+def _fail_on(topic):
+    real = lucy_store.publish
+
+    def publish(db, t, *a, **k):
+        if t == topic:
+            raise RuntimeError(f"publish {t} failed")
+        return real(db, t, *a, **k)
+    return publish
+
+
+@pytest.mark.parametrize("what", ("tunable", "prompt"))
+@pytest.mark.parametrize("where", ("settings.changed", "selfmod.promoted", "write", "after commit"))
+def test_selfmod_write_is_atomic_with_its_version(what, where):
+    """A failure at the event publish or the file write leaves no version, action or event and the file as it was; a
+    failure after the commit leaves the whole change standing. Either way the newest version is what is on disk, and
+    revert round-trips."""
+    from unittest import mock
+    name = NAME if what == "tunable" else "memory_propose"
+    value = step(NAME, 0.5) if what == "tunable" else prompt_text(name, "Be brief.")
+    prior = lucy_selfmod._override(name)
+    before = _state()
+    real_record = lucy_settings._record
+
+    def record_then_fail(*a, **k):
+        real_record(*a, **k)
+        raise OSError("closing the store failed")
+    patch = {"settings.changed": mock.patch.object(lucy_store, "publish", _fail_on("settings.changed")),
+             "selfmod.promoted": mock.patch.object(lucy_store, "publish", _fail_on("selfmod.promoted")),
+             "write": mock.patch.object(lucy_config, "write_private", side_effect=OSError("disk full")),
+             "after commit": mock.patch.object(lucy_settings, "_record", record_then_fail)}[where]
+    with patch, pytest.raises((RuntimeError, OSError)):
+        lucy_selfmod.apply(name, value, {})
+    lucy_config.reset()
+    if where != "after commit":
+        assert _state() == before and lucy_selfmod._override(name) == prior and lucy_selfmod.versions(name) == []
+        n = lucy_selfmod.apply(name, value, {})   # and it applies cleanly afterwards
+    else:
+        n = lucy_selfmod.versions(name)[-1]["version"]   # committed: the change stands with its version
+        with lucy_store.connect() as db:
+            assert db.execute("SELECT COUNT(*) FROM events WHERE topic='selfmod.promoted'").fetchone()[0] == 1
+            assert db.execute("SELECT COUNT(*) FROM actions WHERE decided_by='selfmod'").fetchone()[0] == 1
+    newest = lucy_selfmod.versions(name)[-1]
+    assert lucy_selfmod._override(name) == (True, newest.get("text", newest.get("value")))
+    lucy_selfmod.revert(name, n, by="owner")
+    assert lucy_selfmod._override(name) == prior
+
+
+def test_restore_publish_failure_rolls_back_everything():
+    from unittest import mock
+    lucy_selfmod.checkpoint("zero")
+    lucy_selfmod.apply(NAME, step(NAME, 0.5), {})
+    lucy_selfmod.apply("memory_fragment", prompt_text("memory_fragment", "Split less."), {})
+    before = _state()
+    with mock.patch.object(lucy_store, "publish", _fail_on("settings.changed")), pytest.raises(RuntimeError):
+        lucy_selfmod.restore("zero", by="owner")
+    lucy_config.reset()
+    assert _state() == before
+    lucy_selfmod.restore("zero", by="owner")
+    assert lucy_selfmod._override(NAME) == (False, None) and lucy_selfmod._override("memory_fragment") == (False, None)
+
+
+def test_unfreeze_only_from_control_or_the_cli():
+    lucy_selfmod.freeze()
+    for who in (None, "owner", "selfmod", "lucy", "luke", "lucy-prompt", "lazy", "task", "model", "chain", "librarian"):
+        with pytest.raises((ValueError, TypeError)):
+            lucy_selfmod.unfreeze(**({} if who is None else {"by": who}))
+        assert lucy_config.get("selfmod.enabled") is False
+    # nothing a model, a voice, a task or a chain runs can reach it: no MCP tool (any profile), catalog or task tool
+    import lucytop.llm.tools as lucy_tools
+    import lucytop.lucy.mcp as lucy_mcp
+    names = [fn.__name__ for fn in lucy_mcp.TOOLS] + [fn.__name__ for fn in lucy_mcp.native_tools()] \
+        + [fn.__name__ for fn in lucy_mcp.task_tools((), "r")] + list(lucy_tools.CATALOG)
+    assert not [n for n in names if "freeze" in n or "selfmod" in n]
+    import inspect
+    import lucytop.llm.chains as lucy_chains
+    import lucytop.plane.tasks as lucy_tasks
+    for module in (lucy_mcp, lucy_tools, lucy_chains, lucy_tasks):   # MCP, the catalog, chains and the task runner
+        assert "unfreeze" not in inspect.getsource(module) and "selfmod" not in inspect.getsource(module)
+    lucy_selfmod.unfreeze(by="cli")
+    assert lucy_config.get("selfmod.enabled") is True
+    lucy_selfmod.freeze()
+    lucy_selfmod.unfreeze(by="control")
+    assert lucy_config.get("selfmod.enabled") is True

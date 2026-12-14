@@ -1635,6 +1635,7 @@
   "SCOPE",
   "TUNABLES",
   "TUNABLE_ROOTS",
+  "UNFREEZE_DOORS",
   "apply",
   "check_scope",
   "checkpoint",

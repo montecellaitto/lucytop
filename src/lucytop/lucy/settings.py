@@ -109,10 +109,13 @@ def _drop_leaf(tree, dotted):
     return True
 
 
-def _record(db, kind, body, text, topic, payload, keys=None, also=None):
+def _record(db, kind, body, text, topic, payload, keys=None, also=None, committed=None):
     """One versions row (the newest is the active one), one control journal row, one event.
     keys: for settings, the "<file>:<dotted>" keys this change touched, so undo reverts only those.
-    also(db): more writes in the same transaction (guarded self-modification records its version there)."""
+    also(db): more writes in the same transaction (guarded self-modification records its version there); then the event
+    is published inside that transaction too, so the change's version, action and event commit together or not at all.
+    committed: a dict marked {"done": True} the moment that transaction commits (a caller rolls its files back only
+    before then)."""
     now = time.time()
     if kind.startswith("prompt:"):  # prompts keep their line breaks; a version that hit redaction is flagged and cannot be restored
         stored, redacted = lucy_store.mask_text(body)
@@ -126,7 +129,11 @@ def _record(db, kind, body, text, topic, payload, keys=None, also=None):
         journal(db, text, at=now)
         if also is not None:
             also(db)
-    lucy_store.publish(db, topic, "control", payload)
+            lucy_store.publish(db, topic, "control", payload, commit=False)
+    if committed is not None:
+        committed["done"] = True
+    if also is None:
+        lucy_store.publish(db, topic, "control", payload)
 
 
 def journal(db, text, kind="setting", at=None):
@@ -156,22 +163,25 @@ def _selfmod_scope():
 
 
 def _selfmod_tunable(key, value, step):
-    """The by="selfmod" gate for a setting: a SCOPE tunable, valid for the schema, inside its code range and (step) on,
-    from an in-range value and at most selfmod.max_step of the range away. value None (back to the repo default) passes
-    the scope check only."""
+    """The by="selfmod" gate for a setting: a SCOPE tunable, valid for the schema, inside its code range. A step (a
+    promotion, step=True): only while selfmod.enabled, only a concrete value (never None: removing an override is going
+    back, selfmod_restore's alone), from an in-range value and at most selfmod.max_step of the range away; every check
+    runs, none returns early. Going back (step=False): None means no override, the repo default."""
     sm = _selfmod_scope()
     relpath, name = _split(key) if isinstance(key, str) else (None, None)
     if relpath != "lucytop.yaml" or name not in sm.SCOPE["tunables"]:
         raise ValueError(f"{key}: outside self-modification's scope")
+    if step and not sm.enabled():
+        raise ValueError("self-modification is frozen (selfmod.enabled is false)")
     if value is None:
+        if step:
+            raise ValueError(f"{key}: a self-applied change needs a value (only the owner may go back to the default)")
         return None
     value = validate(key, value)
     lo, hi = sm.SCOPE["tunables"][name]
     if not lo <= value <= hi:
         raise ValueError(f"{key}: {value} is outside self-modification's range {lo}..{hi}")
     if step:
-        if not sm.enabled():
-            raise ValueError("self-modification is frozen (selfmod.enabled is false)")
         current = sm.read(name)   # what the code uses (a per-space threshold's flat fallback applied)
         if isinstance(current, bool) or not isinstance(current, (int, float)) or not lo <= current <= hi:
             raise ValueError(f"{key}: the current value {current!r} is outside self-modification's range {lo}..{hi}")
@@ -199,12 +209,14 @@ def set_value(key, value, by=None, also=None):
     before = copy.deepcopy(current)
     _set_leaf(current.setdefault(relpath, {}), dotted, value)
     _store(current)
+    committed = {}   # versions, action and event in: the change stands, whatever fails after that
     try:
         with lucy_store.connect() as db:
             _record(db, "settings", json.dumps(lucy_store.mask(current)), f"{key} = {value}" + (" (self-modification)" if by else ""),
-                    "settings.changed", {"key": key, "value": value, **({"by": by} if by else {})}, [key], also=also)
+                    "settings.changed", {"key": key, "value": value, **({"by": by} if by else {})}, [key], also=also,
+                    committed=committed)
     except BaseException:
-        if by is not None:
+        if by is not None and not committed:
             _store(before)
         raise
     return {"key": key, "value": value, "effective": _effective(key)}
@@ -482,17 +494,20 @@ def set_prompt(name, text, by=None, also=None):
     _writer(by)
     if by is not None:
         _selfmod_prompt(name, step=True)
-        if isinstance(text, str):
-            text = lucy_store.mask_text(text)[0]
+        if not isinstance(text, str):
+            raise ValueError(f"prompt {name}: a self-applied change needs text")
+        text = lucy_store.mask_text(text)[0]
     check_prompt(name, text)
     old = _prompt_raw(name)
     _write(_prompt_path(name), lucy_config.prompt_file_text(text))
+    committed = {}
     try:
         with lucy_store.connect() as db:
             _record(db, f"prompt:{name}", text, f"prompt {name} changed" + (" (self-modification)" if by else ""),
-                    "settings.changed", {"key": f"prompt:{name}", "chars": len(text), **({"by": by} if by else {})}, also=also)
+                    "settings.changed", {"key": f"prompt:{name}", "chars": len(text), **({"by": by} if by else {})}, also=also,
+                    committed=committed)
     except BaseException:
-        if by is not None:
+        if by is not None and not committed:
             _put_prompt(name, old)
         raise
 
@@ -526,6 +541,7 @@ def selfmod_restore(values, prompts, note, *, by, also=None):
             _set_leaf(current.setdefault("lucytop.yaml", {}), name, value)
     old = {name: _prompt_raw(name) for name in texts}
     keys = [f"lucytop.yaml:{name}" for name in checked]
+    committed = False
     try:
         if checked:
             _store(current)
@@ -548,12 +564,15 @@ def selfmod_restore(values, prompts, note, *, by, also=None):
                 journal(db, note, at=now)
                 if also is not None:
                     also(db)
-            lucy_store.publish(db, "settings.changed", "control", {"key": "selfmod", "keys": keys, "prompts": sorted(texts)})
+                lucy_store.publish(db, "settings.changed", "control", {"key": "selfmod", "keys": keys,
+                                                                        "prompts": sorted(texts)}, commit=False)
+            committed = True   # files, versions, action and event all in: nothing after this rolls the files back
     except BaseException:
-        if checked:
-            _store(before)
-        for name, raw in old.items():
-            _put_prompt(name, raw)
+        if not committed:
+            if checked:
+                _store(before)
+            for name, raw in old.items():
+                _put_prompt(name, raw)
         raise
     return {"values": checked, "prompts": sorted(texts)}
 
