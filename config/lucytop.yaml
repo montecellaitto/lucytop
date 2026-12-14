@@ -185,6 +185,8 @@ ui:
       - "Click a tile's ▸ title (or double-click it) to zoom it; the wheel scrolls a tile with +N more; the buttons below press their keys."
       - "Processes: F3 → a row with a PID → t stop · k kill; or I (the Inspector) → a process → t stop · K kill. Each asks ⚠ first and re-checks the process live."
     buttons: {open: Zoom, dashboard: Dashboard, monitor: Monitor, inspect: Inspect, tree: Tree, find: Find, ask: Ask Lucy, help: Help}   # the footer's buttons, verb -> label, in order; each shows the key ui.keys binds to the verb (F1 for help) and a click on it presses that key
+  status:                     # the status line (plane/statusline.py)
+    decisions_words: "⚖ {n} to approve ({key})"   # B26: ⚖ n in words beside the long bar when both fit ({n} the count, {key} Lucy Control's F-key); narrower bars keep "⚖ n"
   marks_timeout: 0.5          # seconds one tmux call setting the status marks (⏸ PAUSED, ⚖ n decisions) may take; best-effort
   icons: {draft: "✎", tool: "⚙", model: "⬇", command: "▶", rollback: "↺", shortcut: "★", optimizer: "◆", memory: "✦", service: "⏻"}   # action kind icons
   icons_ascii: {draft: D, tool: T, model: M, command: ">", rollback: R, shortcut: "*", optimizer: O, memory: Y, service: S}   # the same where the terminal lacks those glyphs

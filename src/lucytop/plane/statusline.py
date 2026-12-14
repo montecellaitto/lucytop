@@ -28,6 +28,8 @@ DECISIONS = "decisions"   # the status range a click on ⚖ reports (#{mouse_sta
 # that voice in the window's AI column as F4/F9 do. Status-line clicks are the owner's mouse only: no MCP path.
 PAUSE = "P"
 WIDTH_OPTION = "@lucy_status_w"   # its drawn width (+1): the bar picks a tier that leaves room for it (cli.status_format)
+WIDE_OPTION, WIDE_WIDTH_OPTION = "@lucy_status_wide", "@lucy_status_wide_w"   # B26: the same line with ⚖ n in words
+# (ui.status.decisions_words), shown beside the long bar when both fit; its width is "unset" (never chosen) until set
 VOICES = {"C": "Lucy", "CC": "Luke"}   # handoff key (= the bar's range) -> the voice's name
 
 
@@ -44,11 +46,25 @@ def _values(db):
     return ("⏸ PAUSED" if lucy_pause.state(db) else ""), decisions
 
 
-def line(db, marks=None):
-    """The status line's text (tmux markup) from the store."""
+def words(decisions):
+    """B26: the ⚖ n mark in words (ui.status.decisions_words: {n} the count, {key} Lucy Control's F-key), colour kept."""
+    import re
+    import lucytop.core.keys as lucy_keys
+    form = str(lucy_config.get("ui.status.decisions_words"))
+    key = lucy_keys.fkey("control") or "F8"
+    return re.sub(r"⚖ (\d+)", lambda m: form.format(n=m.group(1), key=key), decisions)
+
+
+def line(db, marks=None, wide=False):
+    """The status line's text (tmux markup) from the store; wide: ⚖ n in words (words())."""
     import lucytop.plane.handoff as lucy_handoff
     import lucytop.plane.store as lucy_store
     paused, decisions = marks or _values(db)
+    if wide and decisions:
+        try:
+            decisions = words(decisions)
+        except Exception:
+            pass
     parts = [lucy_store.local_host()]
     if decisions:
         parts.append(f"#[range=user|{DECISIONS}]{decisions}#[norange]")
@@ -114,11 +130,11 @@ def refresh(db=None, changed_only=False, file=None) -> None:
             import lucytop.plane.store as lucy_store
             with closing(lucy_store.open_db(file, create=False)) as own:
                 marks = _values(own)
-                text = write(own, marks)
+                text, wide = write(own, marks), line(own, marks, wide=True)
         else:
             marks = _values(db)
-            text = write(db, marks)
-        values = (*marks, text)
+            text, wide = write(db, marks), line(db, marks, wide=True)
+        values = (*marks, text, wide)
         socket = target_socket()
         if socket is None:
             return None
@@ -126,7 +142,8 @@ def refresh(db=None, changed_only=False, file=None) -> None:
             return None
         got = _run([lucy_config.tmux(), "-L", socket, "set-option", "-g", "@lucy_paused", values[0], ";",
                     "set-option", "-g", "@lucy_decisions", values[1], ";", "set-option", "-g", "@lucy_status", text,
-                    ";", "set-option", "-g", WIDTH_OPTION, str(width(text)+1)],
+                    ";", "set-option", "-g", WIDTH_OPTION, str(width(text)+1),
+                    ";", "set-option", "-g", WIDE_OPTION, wide, ";", "set-option", "-g", WIDE_WIDTH_OPTION, str(width(wide)+1)],
                    capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=float(lucy_config.get("ui.marks_timeout")))
         if getattr(got, "returncode", 1) == 0:
             _last[socket] = values

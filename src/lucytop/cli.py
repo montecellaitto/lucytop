@@ -453,6 +453,7 @@ def bottom_bar(compact):
         main_call("set-option","-t","main","@bar_"+name,bar)
     if not main_call("show-options","-gqv",lucy_statusline.WIDTH_OPTION).strip().isdigit():
         main_call("set-option","-g",lucy_statusline.WIDTH_OPTION,"0")   # until the status line sets it (never unset: a number)
+    main_call("set-option","-g",lucy_statusline.WIDE_WIDTH_OPTION,"9999")   # words only once the status line set them (B26)
     main_call("set-option","-t","main","status-format[0]",status_format(tiers))
     commands=[shlex.join(["if-shell","-F","#{==:#{mouse_status_range},"+lucy_statusline.DECISIONS+"}",lucy_statusline.click_action()])]
     for key,_,_,action in buttons:
@@ -486,9 +487,11 @@ def status_format(tiers):
     # host, ⚖ n, tasks, voices, ⏸) sits at the right end.
     # A tier is chosen only when the status line (@lucy_status_w, its drawn width) fits beside it, so ⏸ and the voice
     # marks at its end are never cut off (and stay clickable).
-    room=lambda n:"#{e|>=:#{client_width},#{e|+:"+str(n)+",#{"+lucy_statusline.WIDTH_OPTION+"}}}"
+    # B26: beside the long bar, when both fit, the status line with ⚖ n in words (@lucy_status_wide); else ⚖ n.
+    room=lambda n,option=lucy_statusline.WIDTH_OPTION:"#{e|>=:#{client_width},#{e|+:"+str(n)+",#{"+option+"}}}"
     return ("#{?"+room(tiers["long"][0])+",#{E:@bar_long},"
-            "#{?"+room(tiers["short"][0])+",#{E:@bar_short},#{E:@bar_tiny}}}"+STATUS)
+            "#{?"+room(tiers["short"][0])+",#{E:@bar_short},#{E:@bar_tiny}}}"+STATUS_ALIGN+
+            "#{?"+room(tiers["long"][0],lucy_statusline.WIDE_WIDTH_OPTION)+",#{"+lucy_statusline.WIDE_OPTION+"},#{@lucy_status}} ")
 
 
 # Scripts that moved into src/lucytop (Task 14; the root shims went in Stage 3). A pane whose start command still names
@@ -510,7 +513,8 @@ def upgrade_command(start):
     return new if new!=words else None
 
 
-STATUS = "#[align=right,default]#{@lucy_status} "   # the status line kept by plane/statusline.py (host, ⚖ n, tasks, voices, ⏸ PAUSED)
+STATUS_ALIGN = "#[align=right,default]"
+STATUS = STATUS_ALIGN+"#{@lucy_status} "   # the status line kept by plane/statusline.py (host, ⚖ n, tasks, voices, ⏸ PAUSED)
 
 
 def lucy_title():
