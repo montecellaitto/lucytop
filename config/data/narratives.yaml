@@ -279,6 +279,12 @@ sources:
   bus.llm.call:
     prose: true
     say: ["${profile} asked ${provider} ${model}: ${outcome} in ${ms} ms", "${profile} asked ${provider}: ${outcome}"]
+  bus.llm.offline:
+    prose: true
+    say: ["${line}", "the AI provider is unavailable"]
+  bus.llm.online:
+    prose: true
+    say: ["${line}", "the AI provider is available again"]
   bus.ui.freeze:
     prose: true
     say: ["the ${view} view froze for ${ms} ms (${phase})", "a view froze"]

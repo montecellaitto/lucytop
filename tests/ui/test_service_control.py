@@ -296,8 +296,13 @@ def test_voices_only_propose(fake, agent, monkeypatch):
     with lucy_store.connect() as db:
         (a,) = actions.listing(db, kinds="service")
         assert a.payload == {"label": LABEL, "domain": GUI, "action": "restart", "expected": "running"}
-        with pytest.raises(ValueError, match="in Lucy Control"):
-            actions.decide(db, a.id, "approve", "lucy-prompt")
+        for verb in ("approve", "reject"):   # hotfix: a voice never decides it either way
+            with pytest.raises(ValueError, match="in Lucy Control"):
+                actions.decide(db, a.id, verb, "lucy-prompt")
+        import lucytop.ui.sections.decisions as decisions
+        rows = decisions.Decisions()
+        rows.data, rows.find = {}, lambda key: a if key == a.id else None
+        assert rows.owner_only(a.id) and not rows.owner_only("nope")   # the console marks the row owner-only
         assert "restart done" in actions.decide(db, a.id, "approve", "control")
     assert fake.changes() == [f"launchctl kickstart -k {GUI}/{LABEL}"]
     # a system daemon: a command Decision holding the sudo line, typed into Lazy only after the owner's approval

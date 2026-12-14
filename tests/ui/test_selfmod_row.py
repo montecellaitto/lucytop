@@ -123,14 +123,14 @@ def test_voice_never_reaches_unfreeze():
                  guard_tmux("", clipped, owner="1", calls=calls),                    # mark lost, the row flag still holds
                  guard_tmux("", earlier, calls=calls)):                              # the screen's own ⚠ line names it
         with mock.patch("lucytop.lucy.mcp.tmux", side_effect=tmux), mock.patch("time.sleep"):
-            out = lucy_mcp.dashboard_confirm("console")
+            out = lucy_mcp.dashboard_confirm("console", QUESTION)
             assert out.startswith("Error") and "commander" in out, out
     for tmux in (guard_tmux(QUESTION, clipped, fail=True, calls=calls), guard_tmux(QUESTION, clipped, owner_fail=True, calls=calls)):
         with mock.patch("lucytop.lucy.mcp.tmux", side_effect=tmux), mock.patch("time.sleep"):
-            out = lucy_mcp.dashboard_confirm("console")
+            out = lucy_mcp.dashboard_confirm("console", QUESTION)
             assert out.startswith("Error") and "could not be read" in out, out    # fail closed
     # o on the Self-modification row: refused (and unreadable: refused); Down before it is sent, o never
-    for keys in ("o", ["Down", "o"], "xo"):
+    for keys in ("o", ["Down", "o"], "xo", "a", "x", "A"):   # hotfix: a/x/A on an owner-only Decision row too
         with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux(owner="1", calls=calls)), mock.patch("time.sleep"):
             out = lucy_mcp.dashboard_key("console", keys)
             assert out.startswith("Error") and "commander" in out, (keys, out)
@@ -143,7 +143,7 @@ def test_voice_never_reaches_unfreeze():
         assert lucy_mcp.dashboard_key("console", "o").startswith("OK")
     with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux("⚠ stop process 12?", "⚠ y/n? stop process 12?\n")), \
             mock.patch("time.sleep"):
-        assert lucy_mcp.dashboard_confirm("console").startswith("OK")
+        assert lucy_mcp.dashboard_confirm("console", "stop process 12?").startswith("OK")
     assert "toggle" in lucy_keys.OWNER_ROW_REFUSED and lucy_keys.lookup("control", "o") == "toggle"
 
 

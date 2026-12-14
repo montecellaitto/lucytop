@@ -24,6 +24,7 @@
 
 - **See and act on anything from one place:** every process, service, port, disk, app, model, task and AI thought, in plain words, by keyboard or mouse, from Home and Lucy Control. Dense detail stays, and raw data is always one key away.
 - **The owner is in charge:** nothing an AI writes applies itself, except the exceptions the owner chose. Those are self-modification within its scope, automatic memories, and, from Beta 2, parameter tuning within code ranges. Each exception is visible, explained and reversible. The voices propose; the owner decides.
+- **A person you talk with:** Lucy and Luke are its two-chamber mind and the librarian its metacognition, offering ideas as the conversation moves (owner, Dec 14).
 - **A mind you can read and steer:** Lucy acts, Luke advises, and the librarian reflects. Their thinking reads like a conversation, and their focus, ideas and doubts are on screen in plain sentences. The owner can confirm an idea, correct it, or set it aside.
 - **Calm and cheap:** it never freezes, no read waits on a model, and background AI spends tokens only on something new or surprising.
 
@@ -58,6 +59,7 @@ Beta 2 is the build the owner tests and then soaks. It has to prove three things
 6. **One self-tuning dry run** on a scratch copy, which produces one explained journal entry and can be reverted.
 7. **The security summary** lists every boundary changed since `beta-1`. That includes the Stacks lists, the SCOPE widening and the narrow `knowledge` carve-out; nothing is loosened outside them.
 8. **The in-place upgrade is verified,** and a one-page "what's new / what to try" note is written.
+9. **The group chat draws on Initiative's budgets:** at the 42 × 44 merge, `chat.spend(voice)` (44 T4b) is wired to Initiative's nudge and act budgets, and a merge test proves a chat round spends them and stops when they are spent (design partner, Dec 14).
 
 Then the repo is tagged **`beta-2`** and handed to the owner.
 

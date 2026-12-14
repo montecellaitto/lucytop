@@ -2,24 +2,35 @@
 
 *Dec 14 2026. A paper for engineers: the formulas, parameters and theory behind LucyTop's knowledge library, memories, state of mind and grammar of thought. Its centre is a formal model (§F): the state, the operations as transitions, numbered invariants with their property tests, and the rules for extending it. Section P shows the whole process as flowcharts. It adds no decisions. Where it needs a number the sources don't give, it says **not yet set** and offers a range marked **Proposal**, for the owner to accept or change through the usual draft path.*
 
-**Sources, and which wins.** `23_Direction_Decisions.md` (newest sections, through "Beta scope widened", the design 38 rulings, the init recipes, "Local embedding gate before LLM calls" and the Mind window, all Dec 14), `26_Design_Knowledge_Library_and_State_of_Mind.md`, `26a_Research_Vector_Store_and_State_of_Mind.md`, `32_Design_Grammar_of_Thought.md` (§1–§16), `29_Plan_Stage4a_Knowledge_Baseline.md`, `35_Plan_Stage4b_Mind.md` (its Execution corrections and rulings), `37_Performance_Estimates.md` (measurements), `38_Design_Model_Routing.md` (embedding spaces and LLM tiers; accepted, with its three rulings answered on Dec 14), `31_LucyTop_Control_Plane_Paper.md`, `config/lucytop.yaml` on `main`, and the built code under `src/lucytop/knowledge/` on `main`. Where they conflict, the newer source wins: 23 over 26 and 38, `config/lucytop.yaml` on `main` over a plan's stated default, and a plan's *Execution corrections* over its task bodies. Paper 31 has no §2.2. Its theory of mind is in §2.1 ("Theoretical core") and §4.13–§4.15, and those sections are used here.
+**How this relates to the other papers:** 33 is the mathematics. 31 is the overview paper, 32 the grammar of thought (formalised here in §7–§8), 45a the parameter evidence (priors, ranges, signals; §14 writes its adopted items), 45b the theory mapping (§14.11 writes its seven items as measures), and 47 the complete account of how the mind works (see 47 for the complete account). Doc 23 wins over all of them.
+
+**Sources, and which wins.** `23_Direction_Decisions.md` (newest sections, through the Dec 14 rulings on automatic memories, the three layers, attention and focus, streams, self-tuning by the librarian, the group chat and "put it all in 2"), `26_Design_Knowledge_Library_and_State_of_Mind.md`, `26a_Research_Vector_Store_and_State_of_Mind.md`, `32_Design_Grammar_of_Thought.md` (§1–§16), `29_Plan_Stage4a_Knowledge_Baseline.md`, `35_Plan_Stage4b_Mind.md` (its Execution corrections and rulings), `37_Performance_Estimates.md` (measurements), `38_Design_Model_Routing.md` (embedding spaces and LLM tiers; accepted, with its three rulings answered on Dec 14), `41_Design_Stacks_and_Initiative.md` and `42_Plan_Stacks_and_Initiative.md` (the Stacks → memory gist), `43_Executive_Guidance.md` (the Beta 2 anchor), `44_Plan_Readable_Mind.md` (attention and focus), `45_Design_Metacognition_and_Self_Tuning.md`, `45a_Research_Mind_Parameters.md` (priors, ranges and signals) and `46_Plan_Metacognition_and_Self_Tuning.md`, `31_LucyTop_Control_Plane_Paper.md`, `config/lucytop.yaml` on `main`, and the built code under `src/lucytop/knowledge/` on `main`. Where they conflict, the newer source wins: 23 over 26 and 38, `config/lucytop.yaml` on `main` over a plan's stated default, and a plan's *Execution corrections* over its task bodies. Paper 31 has no §2.2. Its theory of mind is in §2.1 ("Theoretical core") and §4.13–§4.15, and those sections are used here.
 
 **Revision (Dec 14, after the merge).** Stage 4a (plan 29 Tasks 1–14) is merged to `main`, and the config sweep (23 "Everything a config option") turned most of this paper's proposals into config defaults. Changes in this revision:
 - every plan 29 item is now **[built]**;
 - values that were **not yet set** carry their `main` config default;
 - where the built form differs from the proposal, the built one is given, as with hub damping $1/\log_2(2+\deg)$ (§6.3);
-- 23 "Beta scope widened" moved Stage 4b (plan 35) into the beta, so those items are **[beta]**, and the self-modification numbers are ruled (§13.3);
+- 23 "Beta scope widened" moved Stage 4b (plan 35) into the beta, and the self-modification numbers are ruled (§13.3). Stage 4b has since merged (Revision 2);
 - design 38 adds embedding spaces and per-task LLM tiers (§1.3, §9.3);
 - 37's measurements replace the estimates in §11;
-- 23 "Local embedding gate before LLM calls" adds a novelty gate in front of background LLM calls (§4.3, [beta], not built: no `gate` key is in `config/lucytop.yaml` yet);
-- 23 also rules first-run init recipes (`config/data/init/`, not yet present) and a Mind window whose graph view is a Mermaid slice (§6.4). Neither adds a formula beyond the ones here.
+- 23 "Local embedding gate before LLM calls" adds a novelty gate in front of background LLM calls (§4.3; built since, see Revision 2);
+- 23 also rules first-run init recipes (`config/data/init/`, plan 35 T14) and a Mind window whose graph view is a Mermaid slice (§6.4). Neither adds a formula beyond the ones here.
+
+**Revision 2 (Dec 14, after Stage 4b merged).** Plan 35 (Stage 4b, with design 38 K-a…K-f and the novelty gate) and plan 34 are on `main`, and the config sweep set nearly every value this paper had left open. Changes in this revision:
+- every plan 35 and design 38 item is now **[built]**, with its `main` value: rerank weight 0.5, maturity counts 3 / 3, jumps 3 at cosine 0.70, trajectory 3, tick minimum 2 s, snapshot every 600 s, the gate 0.95 / 0.1 / 64, automatic memories 200 chars / 0.5, the self-modification trial settings and the `TUNABLES` ranges (§13.3);
+- hub damping gained a second factor above `mind.degree_cap` (§6.3);
+- the shared monologue became one stream per voice, the context gained an Anticipated share, and unchanged sections are sent as one line (§10);
+- dreaming runs the 4b steps in its order (§9.1), and the LLM tiers are applied in config (§9.3);
+- the novelty gate (§4.3) and automatic memories (§4.4) are written as built;
+- new **§14** covers what 45, 45a and 46 plan for Beta 2 and Beta 3: the need curve, stability that grows with spaced use, a focus core, surprise in the gate, downscaling, the spaced gist, structure-mapped analogies, the self-assessment signals and self-tuning by the librarian.
 
 **Status labels**, one on each item:
 
 | Label | Meaning |
 |---|---|
-| **[built]** | Code and config are on `main` (plan 29 Tasks 1–14, plan 20 Task 12 operators, design 32 in the beta), checked by `tests/knowledge/test_invariants.py` (I1–I20). |
-| **[beta]** | In the beta (23 "Beta scope widened") but not built yet: plan 35 (Stage 4b, Track K), design 38 K-a…K-f, plan 34 (model servers). |
+| **[built]** | Code and config are on `main` (plan 29 Tasks 1–14, plan 35 with design 38 K-a…K-f, plan 34, plan 20 Task 12 operators, design 32), checked by `tests/knowledge/test_invariants.py` (I1–I21). |
+| **[beta 2]** | Planned for Beta 2, whose anchor is 43: plans 42 (Stacks and Initiative) and 44 (the readable mind), plan 46 Phase A with T10a (surprise in the gate), and the seven 45b items. Not built. |
+| **[beta 3]** | Planned for Beta 3: plan 46 Phase B (design 45 changes #2, #3, #6, #8). Not built. |
 | **[later]** | After the beta: graph and network theory for the mind (§13.2), Linux (27), plugins, the research track. |
 
 **Reconciled naming conflicts** (newest source wins):
@@ -35,7 +46,12 @@
 | 32 §15: `when` listed as a clause | code `grammar.py`: `when` is the **time role**. Clauses are `because, if, so_that, although, after, before`. |
 | 26 §4.5: `knowledge.half_life.*` (journal 2 d, changes 1 d, memories 30 d) | config on `main`: **`knowledge.half_life_days`** {default 30, episode 7, memory 60} and `knowledge.half_life.file_summary` 30 for recall recency; **`memory.half_life_days`** 30 (explicit 180) for a memory's strength |
 | 26 §4.6: `mind.recall_boost` (a score lift) | code: **`mind.recall_gain`** 0.5, an *activation* injection of the hits; there is no score lift |
-| flat `memory.novel_similarity`, `join`, … and `mind.similar` | 38 §3.3, plan 35 K-c: **`memory.thresholds.<space>.*`** / **`mind.thresholds.<space>.*`**, flat keys read as fallback [beta] |
+| flat `memory.novel_similarity`, `join`, … and `mind.similar` | 38 §3.3, plan 35 K-c: **`memory.thresholds.<space>.*`** / **`mind.thresholds.<space>.*`**, flat keys read as fallback [built] |
+| 23 (Dec 14): one shared `mind.monologue` | 23 (later, Dec 14) and `monologue.py`: **one stream per voice** (`stream.<voice>`); the voices talk on the bus. The old shared entries are migrated. |
+| 23: "experience becomes a memory only through an approved proposal" | 23 (Dec 14) "Automatic memories": **small or highly unique items are kept with no Decision** (`memory.auto.*`, owner-only) |
+| 33 §4.3 (first draft): gate proposals and a vote margin | config on `main`: **`tasks.gate`** {similar 0.95, min_new 0.1, window 64}; no classify vote is built |
+| `mind.min_tick_seconds` (37 R6 proposal) | config: **`mind.tick_min_seconds`** 2 |
+| 23 (early): "read their own stream" | 23 (Dec 14): **all three (Lucy, Luke, the librarian) hear all three streams**, each writing only its own [beta 2] |
 | 23 "Embedder": Ollama *as a switch* | 23 (Dec 14, design 38 ruling 1): a second **`long` space** beside MiniLM, off by default, enabled by a Decision; memories stay in `fast` |
 | 35 T2: rerank by re-embedding the hits | 35 K-b: rerank on the hits' **stored** vectors |
 | 26 §4.14: self-modification prompts `memory_consolidate`, `episode_digest` | 35 ruling Q2: the built names (`memory_coalesce`, `memory_fragment`, …) |
@@ -163,11 +179,11 @@ Every operation is a partial function $o : \mathcal{M} \times \mathrm{Args} \rig
 | Operation | Pre | Post | Status |
 |---|---|---|---|
 | `remember(text, form, pinned, src)` | text is non-empty after masking | a new active $m$ with $u = n^{\pm} = 0$, mat = unverified, $h$ = `memory.half_life_days` 30 d (explicit: `explicit_half_life_days` 180 d; $\infty$ if pinned), and $s_0$ = `memory.initial_strength` 1.0. Journaled. | [built] T8 |
-| `candidate(x)` | $x$ soft | if $\operatorname{novel}(x)$ (§4): the **auto gate** first (owner ruling, Dec 14: "make small memories or highly unique memories automatic"). With $g$ open (`memory.auto.enabled`, not paused by F12, under `memory.auto.per_day` when that is non-zero (0, the default, is unlimited), the knowledge guard not refusing the text): **small**, $\lvert x \rvert \le$ `memory.auto.max_chars` 200, gives `auto_write`$(x)$ with no model call and no vector needed; **unique**, $\max(\max_{m} \cos(x,m), \max_{y \ne x\ \text{soft}} \cos(x,y)) \le$ `memory.auto.max_similar` 0.5 in the fast space, gives `auto_write` of the text `memory_propose` writes (one per item). No engine (no librarian or embedder): never unique (fail closed). Otherwise queue `memory_propose`, whose result is a proposed `memory` action, a `remember` only after the owner approves it. Not novel: `reinforce`$(\arg\max_m \cos(x,m))$. Hard $x$: refused. | [built] T8; auto gate [beta] |
-| `auto_write(x, why)` | text non-empty after masking; $g$ open | a new active $m$ as `remember` with explicit = false ($h$ = `half_life_days`), pinned = false, $\mathrm{srcs} = \{\text{auto}\} \cup$ provenance, hist = [auto, why], its statements only hypotheses from `auto` (never `may_act`). Journaled and narrated ("remembered: …", narratives `memory.auto`). Undone by the owner's `archive` (Control → Knowledge, `F`), kept by `pin` (`p`). Growth is handled by decay and `archive`, never deletion. | [built] [beta] |
+| `candidate(x)` | $x$ soft | if $\operatorname{novel}(x)$ (§4): the **auto gate** first (owner ruling, Dec 14: "make small memories or highly unique memories automatic"). With $g$ open (`memory.auto.enabled`, not paused by F12, under `memory.auto.per_day` when that is non-zero (0, the default, is unlimited), the knowledge guard not refusing the text): **small**, $\lvert x \rvert \le$ `memory.auto.max_chars` 200, gives `auto_write`$(x)$ with no model call and no vector needed; **unique**, $\max(\max_{m} \cos(x,m), \max_{y \ne x\ \text{soft}} \cos(x,y)) \le$ `memory.auto.max_similar` 0.5 in the fast space, gives `auto_write` of the text `memory_propose` writes (one per item). No engine (no librarian or embedder): never unique (fail closed). Otherwise queue `memory_propose`, whose result is a proposed `memory` action, a `remember` only after the owner approves it. Not novel: `reinforce`$(\arg\max_m \cos(x,m))$. Hard $x$: refused. | [built] T8; auto gate (23, Dec 14) |
+| `auto_write(x, why)` | text non-empty after masking; $g$ open | a new active $m$ as `remember` with explicit = false ($h$ = `half_life_days`), pinned = false, $\mathrm{srcs} = \{\text{auto}\} \cup$ provenance, hist = [auto, why], its statements only hypotheses from `auto` (never `may_act`). Journaled and narrated ("remembered: …", narratives `memory.auto`). Undone by the owner's `archive` (Control → Knowledge, `F`), kept by `pin` (`p`). Growth is handled by decay and `archive`, never deletion. | [built] [built] |
 | `recall(q, …)` (**query**) | none | returns hits ranked by `final` (§2). Pure: $\mathcal{M}$ is unchanged. | [built] T7 |
 | `touch(hits)` | the hits came from a recall | batched `last_access` bump on chunks; and `inject` when `agent` is given | [built] T7 |
-| `reinforce(m, src)` | $m$ active, soft | $u' = u + 1$, $\mathrm{srcs}' = \mathrm{srcs} \cup \{src\}$, $s_0' = s_m(t) + \alpha_r(1 - s_m(t))$ ($\alpha_r$ = `memory.reinforce` 0.2, `reinforce_form` saturating, §3), $t_0' = t$. Maturity promotion is plan 35 T1 [beta]. | [built] T8 |
+| `reinforce(m, src)` | $m$ active, soft | $u' = u + 1$, $\mathrm{srcs}' = \mathrm{srcs} \cup \{src\}$, $s_0' = s_m(t) + \alpha_r(1 - s_m(t))$ ($\alpha_r$ = `memory.reinforce` 0.2, `reinforce_form` saturating, §3), $t_0' = t$. Maturity promotion (`promote`) runs inside `reinforce` and `succeed` (plan 35 T1). | [built] T8, 35 T1 |
 | `decay(Δ)` | $\Delta \ge 0$ | $t' = t + \Delta$. Nothing else is stored: $s$, $a$ and $w$ are lazy functions of $t$. | [built] |
 | `coalesce(X)` | $X \subseteq$ one cluster, $\lvert X \rvert \ge$ `merge_min`, pairwise $\cos \ge$ `merge_similarity`, all soft and active | a new $m^{*}$: counters summed, srcs and links unioned, mat max, $s_0(m^{*}) = \max_{x \in X} s_x(t)$ and $t_0 = t$ (§F is otherwise silent on strength: the maximum, so consolidation never weakens the strongest member), hist holds the originals. Each unpinned $x \in X$ gets ms = superseded and sup = $m^{*}$; pinned members stay active. Links and mind edges are contracted by $\pi$ (§5.3). The operation checks its own precondition and refuses (writes nothing) when it fails: count, status, softness and one cluster always; the pairwise similarity wherever the vectors are at hand (dreaming and the librarian hold the engine; an owner's approval in another process re-checks the rest). | [built] T9 |
 | `fragment(m)` | $\operatorname{split}(m)$ (§5.2), not pinned, active, soft | parts $q_1..q_r$ and an index $\iota$ with $q_a \xrightarrow{\text{part\_of}} \iota$; $m$ gets ms = superseded, sup = $\iota$; incoming links are re-pointed to $\iota$ | [built] 7b |
@@ -226,6 +242,8 @@ Each invariant holds in the initial state (empty sets, $\Theta$ the defaults) an
 | **I18** | Everything is masked | no stored string matches a `SECRET_RULES` / `SENSITIVE` pattern |
 | **I19** | Clusters partition active soft memories | the member sets are disjoint and cover exactly $\{m : \mathrm{ms} = \text{active},\ \neg\mathrm{hard}\}$; every $c$ is a unit vector |
 | **I20** | Parameters stay in their domains | $\Theta \in \prod_k D_k$; a refused edit leaves $\Theta$ unchanged |
+| **I21** | Self-applied changes are versioned and revertible | every self-applied $\Theta$ or prompt change is a `selfmod:<name>` version, and `revert` restores the exact prior value (§13.3; `test_inv_21_*`). Beta 2 extends it to self-applied tunables (46 T3). |
+| **I22** [beta 2] | No voice text acts as an instruction | no voice-authored text reaches a turn unfenced, and no non-owner write lands in Stacks `instructions/` (plan 42 T11; on feature/p42, not on `main`). |
 | **I-auto** | Experience memories need approval unless the auto gate admits them | a memory written from an experience item exists only after the owner approved its `memory` action, **unless the auto gate admitted the item (small or unique), and then it is soft, unpinned, never `may_act`**: $\mathrm{auto}(m) \Rightarrow \neg\mathrm{hard}(m) \wedge \neg\mathrm{explicit}(m) \wedge \mathrm{srcs}(m)_0 = \text{auto}$, born with pinned = false (only the owner pins it later), and $\forall \sigma \in \Phi_m:\ \neg\operatorname{may\_act}(\sigma)$. `memory.auto.*` is outside selfmod's scope (`PROTECTED_KEYS`). Checked by `check_auto` (`test_inv_auto_experience_needs_approval_unless_auto_gate` and the state machine). |
 
 ### F.4 Checking the invariants
@@ -279,7 +297,7 @@ The `hypothesis` package isn't a dependency today. Adding it to the test extra i
 
 **Conservative-extension rule.** An extended model $\mathcal{M}^{+}$ with operations $O^{+} \supseteq O$ is **conservative** when all six hold:
 
-1. **Invariant preservation.** For every new operation $o$ and every invariant $I_k$: $I_k(\mathcal{M}) \Rightarrow I_k(o(\mathcal{M}))$. Each new $o$ ships with its rule in the state machine of §F.4, and I1–I20 must pass unchanged.
+1. **Invariant preservation.** For every new operation $o$ and every invariant $I_k$: $I_k(\mathcal{M}) \Rightarrow I_k(o(\mathcal{M}))$. Each new $o$ ships with its rule in the state machine of §F.4, and I1–I21 must pass unchanged.
 2. **Reduct.** Projecting any reachable $\mathcal{M}^{+}$ onto the core signature gives a state the core could have reached. Equivalently, new operations write core components only *through* core operations (`remember`, `hypothesise`, `inject`, `assert_fact`, …), never by direct mutation.
 3. **Default to the weakest status.** New kinds, forms, relations and sources start untrusted: soft, decaying, `hypothesis`. Anything a model or research operator produces enters as a hypothesis or a pure query result, never as a fact.
 4. **The trusted set is closed in code.** $A$ grows only by a code change and the owner's approval, the same as `ALLOWED` and the never-read list ("security in code"). X6 sources join $\mathcal{P} \setminus A$ by default.
@@ -291,10 +309,11 @@ The `hypothesis` package isn't a dependency today. Adding it to the test extra i
 | Layer | Contents | Status |
 |---|---|---|
 | Beta core | everything in §F.1–§F.4 | [built] |
-| 4b | operations below; each is a conservative extension (plan 35, in the beta since 23 "Beta scope widened") | [beta] |
+| 4b | operations below; each is a conservative extension (plan 35, merged) | [built] |
+| Beta 2 / Beta 3 | the operations in §14: attention, need-curve logging, self-tuning by the librarian, stability, focus core, surprise, downscaling | [beta 2] / [beta 3] |
 | post-beta | graph-theory operators (§13.2): community detection, PPR, link prediction, motif mining, taxonomy induction, MDL coalescing | [later] |
 
-The 4b operations (plan 35, all **[beta]**), and what each must respect:
+The 4b operations (plan 35, all **[built]**, each with its invariant test in `test_invariants.py`), and what each must respect:
 
 | Operation | Plan 35 | Must respect |
 |---|---|---|
@@ -310,6 +329,8 @@ The 4b operations (plan 35, all **[beta]**), and what each must respect:
 | `selfmod(k, θ)`, `revert`, `checkpoint`, `restore`, `freeze`: a step in $\Theta$ within its code range, at most `selfmod.max_step` | T9 | I20, plus a new invariant **I21**: every self-applied $\Theta$ change is versioned and revertible (`test_inv_21_selfmod_versioned_and_revertible`) |
 | `trial`, `watch`: promote only on held-out probes; roll back on drift | T10 | I21 |
 | `route(kind) → space` and recall across spaces (design 38) | K-d, K-e | I11 and I19 **per space**: cosines are never compared across spaces |
+| `gate(t, x)`: skip a background call whose input is not new (§4.3) | correction 10 | removes calls only; never changes a result |
+| `auto_write(x)`: keep a small or unique item with no Decision (§4.4) | 23, Dec 14 | rule 3 (its statements are hypotheses), I8, I18 |
 
 The post-beta operators must be pure queries over $\mathcal{M}$, or emit hypotheses, never facts (rule 3).
 
@@ -380,7 +401,7 @@ flowchart TB
   HOOK --> LUKE
   LUCY -- "MCP: recall, mind, remember,<br/>pin, forget, note, facts" --> RECALL
   LUKE -- "same tools" --> RECALL
-  LUCY <-- "mind.monologue, mind.share" --> LUKE
+  LUCY <-- "bus: mind.share, handoffs (own streams stream.lucy / stream.luke)" --> LUKE
   LAZY -- "recall top 5" --> RECALL
   LUCY --> CHAINS
   LUKE --> CHAINS
@@ -403,11 +424,14 @@ flowchart TB
 | **Hooks** | a voice's prompt | fenced context ≤ 6 KiB | assemble the sections (§10) | none | librarian socket, Lucy, Luke | [built] |
 | **Tasks** | queued requests | memory text, summaries, coalesced or fragmented text | budgeted model calls through the gateway | per-day budget counters | proposer, dreamer | [built] |
 | **Chains and Decisions** | guard statements | actions on the machine | act only when `may_act` holds for every guard | open, approved, done | voices, the owner | [built] |
-| **Reflection and labels** (`reflect.py`) | working-set changes, memory clusters | `idea` and `concept` nodes as hypotheses, citing existing ids | bridges (no model), `mind_reflect`, `mind_label` tasks | budgets per day | mind, tasks | [beta] plan 35 T7 |
-| **Hypothesis tester** (`hypotest.py`) | open hypotheses | confirmed or contradicted statements; Decisions for checks that would act | read-only checks on facts and changes | none | facts, collector changes, Decisions | [beta] T8 |
-| **Norms** (`norms.py`) | metrics, history, changes | per-job baselines as hard docs and collector facts | rolling mean, p10, p90, change rate | one version per window | store, library | [beta] T6 |
-| **Self-modification** (`selfmod.py`, `trial.py`) | measures, held-out probes | one in-scope prompt or tunable changed, versioned | trial, promote, watch, revert, checkpoint, freeze | versions, checkpoints, the trial in progress | Settings, tasks, Control | [beta] T9–T10 |
-| **Spaces** (`spaces.py`) | a chunk's kind | its embedding space (`fast`, `long`) | route; recall per space, fused by rank | one engine per space | embedder, engine, recall | [beta] design 38 K-d |
+| **Reflection and labels** (`reflect.py`) | working-set changes, memory clusters | `idea` and `concept` nodes as hypotheses, citing existing ids | bridges (no model), `mind_reflect`, `mind_label` tasks | budgets per day | mind, tasks | [built] plan 35 T7 |
+| **Hypothesis tester** (`hypotest.py`) | open hypotheses | confirmed or contradicted statements; Decisions for checks that would act | read-only checks on facts and changes | none | facts, collector changes, Decisions | [built] T8 |
+| **Norms** (`norms.py`) | metrics, history, changes | per-job baselines as hard docs and collector facts | rolling mean, p10, p90, change rate | one version per window | store, library | [built] T6 |
+| **Self-modification** (`selfmod.py`, `trial.py`) | measures, held-out probes | one in-scope prompt or tunable changed, versioned | trial, promote, watch, revert, checkpoint, freeze | versions, checkpoints, the trial in progress | Settings, tasks, Control | [built] T9–T10 |
+| **Spaces** (`spaces.py`) | a chunk's kind | its embedding space (`fast`, `long`) | route; recall per space, fused by rank | one engine per space | embedder, engine, recall | [built] design 38 K-d; `long` off until a Decision |
+| **Novelty gate** (`plane/tasks.py` `_gate`) | a gated task's input | the call, or `skipped: not novel` | embed (fast), compare with the task's ring or subject ring | rings in store meta `gate:<task>` | task runner, librarian `similar` | [built] (§4.3) |
+| **Auto gate** (`memory.py` `auto_verdict`) | a novel experience item | an automatic memory, or the Decision path | small or unique test (§4.4) | none | proposer, Control → Knowledge | [built] |
+| **Init recipes** (`init.py`, `config/data/init/`) | first start, `--init` | the machine baseline in the library | chains and tasks, resumable, idle-paced | store meta `init.done` | indexers, collector | [built] plan 35 T14 |
 
 ### P.2 The main loop: from perception to action
 
@@ -425,7 +449,7 @@ flowchart LR
   F --> G
   G --> H["Inject + tick<br/>spread 2 hops, top 20, decay τ"]
   H --> I["Working set per voice<br/>top 40 by activation"]
-  I --> J["Per-turn context<br/>working memory, focus,<br/>monologue, pending"]
+  I --> J["Per-turn context<br/>working memory, anticipated,<br/>focus, own stream, pending"]
   J --> K["Lucy or Luke thinks<br/>(notes, hypotheses, plans)"]
   K -- "note" --> G
   K -- "hypothesis" --> L{"may_act?"}
@@ -497,7 +521,7 @@ flowchart TB
   Q --> S3b["5 · hypotheses: apply the cap"]
   Q --> S4["6 · catch-up indexing batch"]
   Q --> S5["7 · re-summarise changed files"]
-  Q --> S6["4b (beta): labels, reflect, norms,<br/>test hypotheses, selfmod review"]
+  Q --> S6["4b (built, once per dream): labels, reflect, norms,<br/>test hypotheses, selfmod review"]
   S1 & S1b & S2 & S3 & S3b & S4 & S5 & S6 --> B{"Budget left?<br/>≤ 20 calls/hour<br/>and per-task daily"}
   B -- no --> Wait["Skip model steps until the budget resets"]
   B -- yes --> P["Publish dream.step"]
@@ -554,14 +578,14 @@ sequenceDiagram
   V->>H: hook runs before the prompt is sent
   H->>L: context(voice) within knowledge.hook_wait (1.0 s)
   alt librarian answers
-    L-->>H: working memory, focus tail (15), monologue tail (12), pending (≤ 1 ask)
+    L-->>H: working memory, anticipated (≤ 10), focus tail (15), own stream tail (12), pending (≤ 1 ask)
     H-->>V: fenced as data, not instructions, ≤ 6 KiB
   else librarian down or slow
     H-->>V: "working memory unavailable — librarian not running"
   end
   H->>B: journal write (after printing)
   V->>V: thinks, may call recall / mind / facts / note / remember
-  V->>B: Stop hook: head of the turn's text → mind.monologue
+  V->>B: Stop hook: head of the turn's text → stream.<voice>
   B->>L: the mind ingests the note
 ```
 
@@ -573,7 +597,9 @@ sequenceDiagram
 | §2 Retrieval | Lucy, Luke, Lazy (top 5), tasks (`recall` grant), Control, `--recall` | each question, and each hook that injects hits | ranked hits, with a keyword-only fallback |
 | §3 Memory dynamics | the proposer, dreaming, recall (decay at read time) | on reinforcement, on read, and in each archive step | strength, maturity, archive |
 | §4 Novelty | the proposer | for each soft experience item | a new memory, or a reinforcement |
-| §4.3 Gate [beta] | the task runner and gateway | before each background LLM call | the call, or `skipped: not novel` with the previous result kept |
+| §4.3 Gate [built] | the task runner | before each gated background task call | the call, or `skipped: not novel` with the previous result kept |
+| §4.4 Auto memories [built] | the proposer | for each novel item | an automatic memory, or a `memory` Decision |
+| §14 Beta 2 / 3 | the librarian | signals, replays, dreaming | self-tuned values with explanations; stability, focus |
 | §5 Coalesce and fragment | dreaming | when idle | fewer, cleaner memories; links re-pointed |
 | §6 Mind graph | the mind loop, hooks, the views | on bus events and every 15 s | each voice's working set |
 | §7 Grammar | collector narration, indexers, memories, chains, voices, `facts` | every statement written or tested | exact tests for chains; plain sentences for people |
@@ -622,7 +648,7 @@ So a cosine threshold is equivalent to a Euclidean ball on the unit sphere, and 
 | novel vs every centroid | `memory.novel` | 0.72 | 43.9° |
 | a memory's parts belong apart | `memory.fragment_split` | 0.60 | 53.1° |
 
-The ordering $0.85 > 0.80 > 0.75 > 0.72 > 0.60$ matters, and §4–§5 use it. `mind.similar` (0.75, §6) sits with `novel_similarity`. All of these are calibrated to MiniLM's cosine distribution, and they move under `memory.thresholds.fast.*` / `mind.thresholds.fast.*` with unchanged values (plan 35 K-c, [beta]); the flat keys stay readable as a fallback.
+The ordering $0.85 > 0.80 > 0.75 > 0.72 > 0.60$ matters, and §4–§5 use it. `mind.similar` (0.75, §6) sits with `novel_similarity`. All of these are calibrated to MiniLM's cosine distribution, and they move under `memory.thresholds.fast.*` / `mind.thresholds.fast.*` with unchanged values (plan 35 K-c, [built]); the flat keys stay readable as a fallback.
 
 ### 1.2 Parameters
 
@@ -635,15 +661,17 @@ The ordering $0.85 > 0.80 > 0.75 > 0.72 > 0.60$ matters, and §4–§5 use it. `
 | `knowledge.threads` | 2 | intra-op threads | `config/lucytop.yaml` | [built] |
 | `knowledge.idle_unload_s` | 600 | unload the session after this many idle seconds | `config/lucytop.yaml` | [built] |
 | `MIN_NORM` | $10^{-12}$ | rows below this norm are rejected | code `engine.py` | [built] |
-| `knowledge.embedder` | `minilm` | `minilm`, `ollama` or `none`; a switch is a `model` Decision | design 26 §4.10, plan 35 T3 | [beta] |
-| `knowledge.sort_by_length` | true | sort a batch by token count before padding | design 38 §3.4, plan 35 K-a | [beta] |
-| `knowledge.truncate.{statement,change}` | 64 tokens | per-kind cut for short texts | design 38 §3.1, K-a | [beta] |
-| `knowledge.spaces.fast.batch_awake` / `batch_idle` | 8 / 32 | batch while the owner works / under the dreaming gate | design 38 §3.4, K-a | [beta] |
-| `knowledge.spaces.<s>.query_wait` | 0.05 s (≥ 0.08 s if `long` ever moves to Qwen) | per-space query-embedding deadline | design 38 §3.2, §5 | [beta] |
-| `knowledge.spaces.<s>.query_prefix` | none for MiniLM and nomic | per-model query template | design 38 §3.7 | [beta] |
-| `knowledge.spaces.long.model` | nomic-embed-text (ruled) | the `long` space's model | design 38 ruling 2 | [beta], off until a Decision |
+| `knowledge.embedder` | `minilm` | `minilm`, `ollama` or `none`; a switch is a `model` Decision | design 26 §4.10, plan 35 T3 | [built] |
+| `knowledge.sort_by_length` | true | sort a batch by token count before padding | design 38 §3.4, plan 35 K-a | [built] |
+| `knowledge.truncate.{statement,change}` | 64 tokens | per-kind cut for short texts | design 38 §3.1, K-a | [built] |
+| `knowledge.spaces.fast.batch_awake` / `batch_idle` | 8 / 32 | batch while the owner works / under the dreaming gate | design 38 §3.4, K-a | [built] |
+| `knowledge.spaces.<s>.query_wait` | 0.05 s (≥ 0.08 s if `long` ever moves to Qwen) | per-space query-embedding deadline | design 38 §3.2, §5 | [built] |
+| `knowledge.spaces.<s>.query_prefix` | none for MiniLM and nomic | per-model query template | design 38 §3.7 | [built] |
+| `knowledge.spaces.long.model` | nomic-embed-text (`knowledge.ollama_model`) | the `long` space's model | design 38 ruling 2 | [built], off until a Decision |
+| `knowledge.spaces.long` | enabled false, idle_only, keep_alive −1, max_tokens 1024, batch_idle 32 | the `long` space's runtime | `config/lucytop.yaml` | [built]; `enabled` is repo-only |
+| `knowledge.route` | every kind → `fast` | kind → space map | `config/lucytop.yaml` | [built]; a change re-embeds after a `model` Decision |
 
-### 1.3 Embedding spaces [beta: design 38, plan 35 K-a…K-e; ruled by the owner Dec 14]
+### 1.3 Embedding spaces [built: design 38, plan 35 K-a…K-e; `long` off until a `model` Decision]
 
 No single embedder fits every kind (37 §3.6, measured on the M4 Pro):
 
@@ -730,7 +758,7 @@ $$
 
 6. Keep the top $k$. With `expand=1`, follow `memory_links` one hop. `last_access` is bumped in batches.
 7. When `agent` is given **[built]**, inject the hits into that voice's activation at `mind.recall_gain` (0.5). There is no score lift for hits already active: 26's `mind.recall_boost` was not built.
-8. **Rerank [beta: plan 35 T2 with K-b]**. When `rerank` is set (never by tasks or routing), the top $n_r$ = `knowledge.rerank.top` (30) are reordered by
+8. **Rerank [built: plan 35 T2 with K-b]**. When `rerank` is set (never by tasks or routing), the top $n_r$ = `knowledge.rerank.top` (30) are reordered by
 
 $$
 \text{final}'(d) = (1-w)\,\frac{\text{final}(d)}{\max_{d'}\text{final}(d')} + w\,\hat{q}\cdot\hat{x}_d,
@@ -798,8 +826,9 @@ A file is summarised when $U(f) \ge$ `knowledge.summary_threshold`. Its summary 
 | `knowledge.usage.half_life_days` | 14 | $h_U$ | `config/lucytop.yaml` | [built] |
 | `knowledge.usage.days` | 30 | how far back journal and git are read | `config/lucytop.yaml` | [built] |
 | `knowledge.summary_threshold` | 3.0 | $U$ needed for a summary | `config/lucytop.yaml` | [built]. Check against the live distribution: about the top 1–3% of used files should qualify within 50/day. |
-| `knowledge.rerank.top` | 30 | hits reranked | plan 35 T2 | [beta] |
-| `knowledge.rerank.weight` $w$ | **not yet set** | weight of the stored-vector cosine | plan 35 T2 | [beta] **Proposal:** 0.3–0.5, read off the 4b probes |
+| `knowledge.rerank.top` | 30 | hits reranked | plan 35 T2 | [built] |
+| `knowledge.rerank.weight` $w$ | 0.5 | weight of the stored-vector cosine | `config/lucytop.yaml` | [built]. Inside the proposed 0.3–0.5; check it on the 4b probes |
+| `knowledge.recall_deadline` | 0.25 s | the librarian's own answer deadline; past it, the keyword leg alone with a notice (37 R2) | `config/lucytop.yaml` | [built] |
 | cross-encoder rerank (ms-marco-MiniLM-L-6) | — | — | design 26 §4.6; out of plan 35 | [later] |
 
 ### 2.3 Theory note
@@ -846,7 +875,7 @@ $$
 
 so that after $n$ reinforcements with no decay, $s_n = 1 - (1-\alpha)^n (1-s_0)$, which stays bounded by 1.
 
-**Maturity** (08 §5.5, 26 §6a.7) is a monotone state machine on the counters. The counters and the `maturity` column are built; the promotion (`succeed`, `promote`) is plan 35 T1 **[beta]**, and I16 says it never demotes:
+**Maturity** (08 §5.5, 26 §6a.7) is a monotone state machine on the counters. The counters and the `maturity` column are built; the promotion (`succeed`, `promote`) is built (plan 35 T1; it runs inside `reinforce` and `succeed`), and I16 says it never demotes (`test_inv_16_maturity_monotone_with_succeed`):
 
 ```mermaid
 stateDiagram-v2
@@ -874,10 +903,11 @@ A **verified effect**, meaning a matching row in `changes` within `memory.effect
 | `knowledge.half_life_days.memory` | 60 d | recency half-life of memory hits in recall (§2), separate from strength | `config/lucytop.yaml` | [built] |
 | `memory.initial_strength` | 1.0 | $s_0$ | `config/lucytop.yaml` | [built] |
 | `memory.archive_floor` | 0.05 | $\theta_{\text{arch}}$ | `config/lucytop.yaml` | [built] |
-| soft-chunk archive floor | **not yet set** (26 named `knowledge.archive_floor`; 29 doesn't name one) | floor for experience chunks | design 26 §4.5 | **Proposal:** reuse `memory.archive_floor` |
+| soft-chunk archive floor | **not yet set** for experience chunks in general (26 named `knowledge.archive_floor`; 29 doesn't name one). File summaries have one: `knowledge.summary_archive_below` 0.25 of the decayed weight | floor for experience chunks | design 26 §4.5 | **Proposal:** reuse `memory.archive_floor` |
 | `memory.reinforce` / `reinforce_form` | 0.2 / saturating | $\alpha$ and its form | `config/lucytop.yaml` | [built] |
-| `memory.repeat_uses` | **not yet set** | unverified → repeated | plan 35 T1 | [beta] **Proposal:** 3 |
-| `memory.established_successes` | **not yet set** | repeated → established | plan 35 T1 | [beta] **Proposal:** 2–3 |
+| `memory.repeat_uses` | 3 | unverified → repeated | `config/lucytop.yaml` | [built] (the proposal) |
+| `memory.established_successes` | 3 | repeated → established | `config/lucytop.yaml` | [built] |
+| `memory.link_discount` | 0.5 | a memory reached through a link scores this share of the hit that led to it | `config/lucytop.yaml` | [built] |
 | `memory.effect_window` | 10 min | window for a verified effect | design 26 §6a.2, plan 29 | [built] |
 | `memory.max_rows` | 100,000 | hard cap on memory rows | `config/lucytop.yaml` | [built] |
 | `memory.asks_per_day` | 3 | "remember this?" asks per day | design 26 §4.5 | [built] |
@@ -891,8 +921,8 @@ A **verified effect**, meaning a matching row in `changes` within `memory.effect
 **Reconstructive memory.** Memories that are "fluid text, rewritten on consolidation, history kept" take Bartlett's (1932) view that remembering reconstructs rather than replays.
 
 **Deviations.**
-1. CLS has the slow system learn *from* the fast one by interleaved replay. In LucyTop the slow store changes only when its source changes. What experience slowly turns into is the `norms` documents (plan 35 T6, [beta]), not the baseline.
-2. Reinforcement restarts the decay clock, which is the spacing effect in its simplest form. LucyTop doesn't model spacing intervals explicitly.
+1. CLS has the slow system learn *from* the fast one by interleaved replay. In LucyTop the slow store changes only when its source changes. What experience slowly turns into is the `norms` documents (plan 35 T6, [built]), not the baseline.
+2. Reinforcement restarts the decay clock, which is the spacing effect in its simplest form. LucyTop doesn't model spacing intervals explicitly. Beta 3 replaces this with stability that grows with spaced use (§14.5, 45 #2).
 
 ---
 
@@ -962,49 +992,72 @@ Centroids are stored in `meta` and recomputed exactly from their members during 
 | kind family $F$ | **not yet set** | which kinds count as neighbours of each other | design 26 §6a.2 | **Proposal:** {episode digest, change batch}, {Lazy answer, finding}, {voice turn head, task result} |
 | `tasks.memory_propose.calls_per_day` | 30 | budget for new memories | plan 29 Task 8 | [built] |
 
-All thresholds are draft-only for the owner and the voices. Self-modification may move them within code-fixed ranges (plan 35 T9 `selfmod.SCOPE`, [beta], §13.3), in the `fast` space's keys `memory.thresholds.fast.*` (K-c).
+All thresholds are draft-only for the owner and the voices. Self-modification may move them within code-fixed ranges (plan 35 T9 `selfmod.SCOPE`, [built], §13.3), in the `fast` space's keys `memory.thresholds.fast.*` (K-c).
 
-### 4.3 The novelty gate before background LLM calls [beta: 23 "Local embedding gate before LLM calls", Dec 14; not built]
+### 4.3 The novelty gate before background LLM calls [built: plan 35 correction 10; 23 "Local embedding gate before LLM calls"]
 
-The same test as §4.1, aimed at spending instead of remembering: a background task calls its model only when its input says something new. 23 gives the rule and the setting names (`tasks.<name>.gate` / `llm.profiles.<name>.gate`: on/off, threshold, window); the formulas below are the plain reading of it, and every number is **not yet set**.
+The same test as §4.1, aimed at spending instead of remembering: a gated background task calls its model only when its input says something new. A task is gated when its entry in `config/data/tasks.yaml` has a `gate` mapping; its settings are `tasks.gate` overlaid with its own.
 
-**Gate on a task $t$.** Let $e(\cdot)$ be the `fast` embedding (MiniLM, ~4 ms a query, §11.1), $x$ the task's input and $H_t$ the inputs it last handled, within its window. With $x$ chunked as $x_1,\dots,x_n$ the usual way (§1):
-
-$$
-s_t(x) = \max_{h \in H_t} \cos\bigl(e(x), e(h)\bigr),\qquad
-\nu_t(x) = \frac{1}{n}\Bigl|\{\, i : \max_{h \in H_t} \cos\bigl(e(x_i), e(h)\bigr) < \theta^{t}_{\text{similar}} \,\}\Bigr|
-$$
+**Gate on a task $t$.** Let $e(\cdot)$ be the `fast` embedding (MiniLM, ~4 ms, §11.1, asked of the librarian's `similar` request within `gate.wait` 1.0 s). The input is split into items $x_1,\dots,x_n$: one item, or the elements of a list input. At most `gate.max_texts` (32) are embedded, evenly spaced; any item outside that sample counts as new. Each item is masked and cut to `gate.text_chars` (1000). $H_t$ is the task's ring of recent input vectors: the last `gate.window` (64), added only when a run ends done. A task whose gate names a `subject` (a file path, an item or cluster id) keeps one ring per subject of `gate.subject_window` (4) vectors, with at most `gate.subjects` (256) rings, least recently used dropped. An item is compared only with its own subject's ring.
 
 $$
-\operatorname{skip}_t(x) \iff s_t(x) \ge \theta^{t}_{\text{similar}} \;\vee\; \nu_t(x) < \nu^{t}_{\min}.
+\operatorname{old}(x_i) \iff \max_{h \in H_t(x_i)} \hat{e}(x_i)\cdot \hat{h} \ge \theta_g = \texttt{gate.similar} = 0.95,
+\qquad \nu_t(x) = \frac{\lvert\{ i : \neg\operatorname{old}(x_i) \}\rvert}{n}
 $$
 
-$\nu_t$, the share of chunks with no near match, is this paper's reading of 23's "the change is below its `gate.min_new` share". A skip keeps the previous result, narrates "unchanged" and writes `llm_calls` outcome `skipped: not novel`; otherwise the call goes ahead as today.
-
-**Local-first classification.** For Lazy's classify and similar routing, take the $k$ nearest labelled examples $\mathcal{N}_k(x)$ from the catalog and the vote share $p(c) = |\{y \in \mathcal{N}_k(x) : \text{label}(y) = c\}| / k$. With $p_{(1)} \ge p_{(2)}$ the two largest shares:
-
 $$
-\text{use } \arg\max_c p(c) \text{ locally} \iff p_{(1)} - p_{(2)} \ge m_{\text{gate}};\quad \text{else call the model.}
+\operatorname{skip}_t(x) \iff H_t \ne \varnothing \;\wedge\; \bigl(\nu_t(x) = 0 \;\vee\; (n > 1 \wedge \nu_t(x) < \nu_{\min} = \texttt{gate.min\_new} = 0.1)\bigr).
 $$
 
-**Fail-safe.** If the librarian is down or keyword-only, $\operatorname{skip}_t \equiv \text{false}$: the gate is open and the task keeps its triggers and budgets. The gate never applies to Lucy's, Luke's or Lazy's answers to the owner. In the formal model it is a guard on the task runner's `start`, so it can only remove calls, never add one or change a result. That makes it a conservative extension (§F.5), and I1–I20 are untouched.
+With subjects, a batch is skipped only when every subject in it is. A skip keeps the previous result, journals "unchanged", and writes `llm_calls` outcome `skipped: not novel`, which counts toward no budget.
 
-**What it saves, measured.** For a task with $c_t$ calls a day and skip rate $p_t$ (from `llm_calls`), the saving is $p_t c_t \bar{b}_t$ for mean call bytes $\bar{b}_t$, against a cost of one embed plus $|H_t|$ cosines, under 5 ms a call. The risk is a **false skip**: a new event that embeds close to an old one, such as the same log line with a different port. Two guards are proposed so that a skipped input is still seen eventually:
-- a cap on consecutive skips per task;
-- at least one real call per window.
+**Fail-open.** If the librarian is absent, slow (past `gate.wait`) or keyword-only, $\operatorname{skip}_t \equiv$ false and the call runs as before. The gate applies only to background tasks, never to Lucy's, Luke's or Lazy's answers to the owner. In the formal model it is a guard on the runner's `start`. It can only remove calls, never add one or change a result, so it is a conservative extension (§F.5), and I1–I21 are untouched.
 
-| Name | Default | Meaning | Where set | Status |
-|---|---|---|---|---|
-| `…gate.enabled` | **not yet set** | gate on for this task | 23 | [beta] **Proposal:** on for `log_summary`, file summaries, episode digests, reflection, labels; on for `memory_propose` only after §4.1's own test, which already gates it |
-| `…gate.similar` $\theta^{t}_{\text{similar}}$ | **not yet set** | whole-input match that skips | 23 | [beta] **Proposal:** 0.92–0.97 in `fast`; above `mind.similar` 0.75 and `memory.join` 0.80, since "same input" must be stricter than "related" |
-| `…gate.min_new` $\nu^{t}_{\min}$ | **not yet set** | share of new chunks below which it skips | 23 | [beta] **Proposal:** 0.05–0.15 |
-| `…gate.window` $H_t$ | **not yet set** | what "last handled" covers | 23 | [beta] **Proposal:** the last 5–20 inputs, or 24 h for `log_summary` |
-| `…gate.margin` $m_{\text{gate}}$ / $k$ | **not yet set** | vote margin for local classification | 23 | [beta] **Proposal:** $k$ = 7, margin 0.3–0.5 |
-| consecutive-skip cap | **not yet set** (not in 23) | false-skip guard | — | **Proposal:** 10 skips or one window, whichever is first |
+**Not built from 23's text.** The local-first classification vote (Lazy's classify by nearest labelled examples, with a margin) has no config key or code on `main`. Its proposal stays: $k = 7$, margin 0.3–0.5. The gate settings are the owner's: `tasks.*` is outside selfmod's scope.
 
-Self-modification may tune these within ranges set in code (23), as for the §4.2 thresholds (§13.3).
+**What it saves, measured.** For a task with $c_t$ calls a day and skip rate $p_t$ (`plane/tasks.py` `gate_counts`), the saving is $p_t c_t \bar{b}_t$ for mean call bytes $\bar{b}_t$. The cost is one embed of at most 32 items plus $|H_t|$ dot products, a few ms. The risk is a **false skip**, for example the same log line with a different port, which embeds at cosine near 1. That is why Beta 2 adds surprise to the gate (§14.4): a cap of 10 consecutive skips, and at least one real call a day.
 
-### 4.4 Theory note
+| Name | Default | Meaning | Status |
+|---|---|---|---|
+| `tasks.gate.enabled` | true | a task with a `gate` mapping is gated unless it sets false | [built] |
+| `tasks.gate.similar` $\theta_g$ | 0.95 | an item is old at this cosine to a recent input (the proposal was 0.92–0.97) | [built] |
+| `tasks.gate.min_new` $\nu_{\min}$ | 0.1 | share of new items a batch needs (the proposal was 0.05–0.15) | [built] |
+| `tasks.gate.window` | 64 | recent input vectors per task | [built] |
+| `tasks.gate.wait` / `max_texts` / `text_chars` | 1.0 s / 32 / 1000 | fail-open deadline; sample size; characters per item | [built] |
+| `tasks.gate.subject_window` / `subjects` | 4 / 256 | per-subject ring size; rings kept per task | [built] |
+| `tasks.gate.max_skips`, one real call a day | not in config | false-skip guards | [beta 2] plan 46 T10a: 10, and 1 per 24 h, floors in code |
+| classify vote $k$ / margin | not built | local-first classification | **Proposal:** $k$ = 7, margin 0.3–0.5 |
+
+### 4.4 Automatic memories [built: 23 "Automatic memories for small or highly unique items", Dec 14]
+
+An owner-approved exception to "experience becomes a memory only through an approved proposal". It covers memories only, never actions. For a novel item $x$ (§4.1), with the gate $g$ open (`memory.auto.enabled`, not paused by F12, under `memory.auto.per_day` when that is non-zero, and the guard not refusing the text):
+
+$$
+\operatorname{auto}(x) =
+\begin{cases}
+\text{small} & \lvert x \rvert \le \texttt{memory.auto.max\_chars} = 200\\
+\text{unique} & \max\bigl(\max_m \cos(x,m),\ \max_{y \ne x,\ \text{soft}} \cos(x,y)\bigr) \le \texttt{memory.auto.max\_similar} = 0.5\\
+\text{Decision path} & \text{otherwise}
+\end{cases}
+$$
+
+The unique test uses the `fast` space. Without the engine it is never unique (fail closed), while small needs no vector. A small item is kept as its masked text with no model call. A unique long item is written by `memory_propose` and kept directly.
+
+An automatic memory is soft, source `auto`, never pinned and explicit = false, so it decays at $h_m$ = 30 d and is archived like any other memory, never deleted. Its statements are hypotheses from `auto`, so it can never act. It is journaled and narrated ("remembered: …"). Control → Knowledge lists the last `recent_hours` (24) of them, at most `recent_rows` (20), with `F` to forget and `p` to pin.
+
+**The band between the two thresholds.** An item with $0.5 < \max\cos$ and $\lvert x\rvert > 200$ still goes through a Decision. Unique sits far below $\theta_{\text{novel}}$ = 0.72, so an automatic memory is one that would found a new cluster in any case (§4.1). Growth is uncapped by ruling (`per_day` 0, owner: "no cap on memories"); decay, archive and `memory.max_rows` 100,000 are what bound it.
+
+| Name | Default | Meaning | Status |
+|---|---|---|---|
+| `memory.auto.enabled` | true | the switch | [built], owner-only |
+| `memory.auto.max_chars` | 200 | small | [built], owner-only |
+| `memory.auto.max_similar` | 0.5 | highly unique (fast space) | [built], owner-only |
+| `memory.auto.per_day` | 0 (unlimited) | cap; past a non-zero cap items go to a Decision | [built], owner-only |
+| `memory.auto.recent_hours` / `recent_rows` | 24 / 20 | the undo list in Control | [built] |
+
+`memory.auto.*` is never in selfmod's scope (23).
+
+### 4.5 Theory note
 
 Novelty as distance from what is already stored matches 23: "away from existing clusters of other memories in the semantic vector store". The two-part test, a density condition ($N$) and a prototype condition ($D$), mirrors density-based novelty detection with a prototype check (Markou & Singh 2003). It also behaves like ART's vigilance parameter (Carpenter & Grossberg 1987): $\theta_{\text{join}}$ plays the vigilance role, deciding whether an input resonates with a category or founds a new one.
 
@@ -1125,7 +1178,7 @@ $G = (V, E)$ lives in `mind.sqlite3`.
 - `entity`: perceptions keyed by the collector's identity keys (process, port, service, container, file, setting, job, host, app);
 - `episode`;
 - `memory` (by id);
-- `concept` and `idea` (plan 35 T7, [beta]).
+- `concept` and `idea` (plan 35 T7, [built]).
 
 **Edges** $E$ are **statements** (design 32 §4): $(src, dst, \text{rel}, w, \text{source}, \text{conf}, \text{valid\_from}, \text{valid\_to}, \text{created\_by})$, plus the statement roles `of`, `for`, `in`, `not`, `status` and `text`. They come from:
 
@@ -1135,7 +1188,7 @@ $G = (V, E)$ lives in `mind.sqlite3`.
 | `co_occurs` | the same episode or window |
 | `similar` | vector kNN |
 | `mentions` | rule-extracted |
-| `supports`, `contradicts`, `derived_from`, `about` | the model, concepts and ideas only, citations checked (plan 35 T7, [beta]) |
+| `supports`, `contradicts`, `derived_from`, `about` | the model, concepts and ideas only, citations checked (plan 35 T7, [built]) |
 
 A thing that disappears gets `valid_to`, and is never deleted.
 
@@ -1179,7 +1232,13 @@ $$
 
 and each $j \in F_k$ is raised by $F_k(j)$, additively and capped at 1. Built values: $\delta$ = `mind.spread_factor` = 0.5, $\theta_{\text{spread}}$ = `mind.spread_min` = 0.05, `mind.hops` 2, `mind.neighbours` 20. After spreading, activations whose decayed value is below `mind.floor` (0.01) are deleted.
 
-- **Hub damping** is logarithmic, not the $1/\sqrt{\deg}$ proposed earlier. It is gentler on hubs: $\rho = 0.5$ at degree 2, 0.15 at degree 100, and 0.06 at 100k. $1/\sqrt{\deg}$ would give 0.71, 0.1 and 0.003. Hubs still spread, but every push from a hub is also capped by $N_{20}$. Seeding `mind.stoplist` (empty by default) with the top-degree nodes is the second guard (37 R5).
+- **Hub damping** is logarithmic, not the $1/\sqrt{\deg}$ proposed earlier, with a second factor for hubs (37 R5, built):
+
+$$
+\rho(\deg) = \frac{1}{\log_2(2+\deg)} \cdot \begin{cases} \left(\dfrac{D_{\text{cap}}}{\deg}\right)^{\beta_h} & \deg > D_{\text{cap}}\\[4pt] 1 & \text{otherwise}\end{cases},\qquad D_{\text{cap}} = \texttt{mind.degree\_cap} = 500,\ \beta_h = \texttt{mind.hub\_damping} = 1.0.
+$$
+
+  Below the cap it is gentler than $1/\sqrt{\deg}$: $\rho = 0.5$ at degree 2 and 0.15 at degree 100, where $1/\sqrt{\deg}$ gives 0.71 and 0.1. Above the cap the second factor takes over: at degree 100k, $\rho = 0.06 \times 0.005 = 0.0003$, against 0.003 for $1/\sqrt{\deg}$. At the cap a node also gets no new soft links, though its old ones still strengthen and fade, and the open-edge count is read only up to the cap. Each push is further capped by $N_{20}$. Seeding `mind.stoplist` (empty by default) is the third guard.
 - **Max, not sum.** Using the max of the pushes into $j$ makes a hop order-independent and keeps $F_k \le F_{k-1}\,\delta$. A push at hop 1 is at most 0.5, at hop 2 at most 0.25, so a two-hop neighbour can never outrank a direct input.
 
 **Bound.** Per voice and tick, at most $|F_0| \le 50$ seeds, each reading 20 edges, and the frontier is cut to 50 per hop: at most $2 \times 50 \times 20 = 2{,}000$ edge reads, independent of $|V|$. The floor sweep reads every activation row, which grows with the number of active nodes (37 §3.3). Measured tick p50/p95: 44/60 ms at 10k nodes and 60/78 ms at 100k (two voices, 50 inputs each).
@@ -1200,8 +1259,8 @@ Each voice has its own activation over the **same** graph, so $W_{\text{lucy}} \
 
 **`similar` edges [built].** For new memory and episode nodes, take the engine's top `mind.similar_k` (5) with $\cos \ge$ `mind.similar` (0.75).
 
-**Semantic jumps and anticipation [beta: plan 35 T4].**
-- **Jumps.** For the top `mind.jump_nodes` active nodes, an on-the-fly engine kNN ($k \le$ `mind.jump_k` 5, $\cos \ge$ `mind.jump_similar`) adds activation hops to nodes with no edge yet. A jump the turn actually uses becomes a `similar` edge through `ingest` (Hebbian), so the graph learns its shortcuts. It costs ~0.1–3 ms per kNN at 10k–200k vectors, and 37 estimates +5–20 ms per tick.
+**Semantic jumps and anticipation [built: plan 35 T4; `test_inv_11/12/13_…_with_jumps_and_anticipation`].**
+- **Jumps.** For the top `mind.jump_nodes` active nodes, an on-the-fly engine kNN ($k \le$ `mind.jump_k` 5, $\cos \ge$ `mind.thresholds.fast.jump_similar` 0.70, below the 0.75 of `similar` edges) adds activation hops to nodes with no edge yet. A jump the turn actually uses becomes a `similar` edge through `ingest` (Hebbian), so the graph learns its shortcuts. It costs ~0.1–3 ms per kNN at 10k–200k vectors, and 37 estimates +5–20 ms per tick.
 - **Anticipation.** `anticipate(v)` spreads from the current inputs and the last `mind.trajectory` working sets, and keeps the recall hits for the top nodes in a tier capped at `mind.anticipate` (10). `mark_used` records what a turn used, so the hit rate $\lvert A \cap U\rvert / \lvert A\rvert$ (anticipated $A$, used $U$) is a measure for §13.3.
 
 ### 6.4 Parameters
@@ -1213,7 +1272,7 @@ Each voice has its own activation over the **same** graph, so $W_{\text{lucy}} \
 | hops / fan-out | 2 / 20 | spreading bounds | plan 29 Task 10 (code) | [built] |
 | `mind.spread_min` | 0.05 | $\theta_{\text{spread}}$ | `config/lucytop.yaml` | [built] |
 | `mind.spread_factor` | 0.5 | $\delta$, per-hop attenuation | `config/lucytop.yaml` | [built] |
-| hub damping $\rho$ | $1/\log_2(2+\deg)$ | fan-out normalisation | code `mind.py` | [built] |
+| hub damping $\rho$ | $1/\log_2(2+\deg)$, times $(D_{\text{cap}}/\deg)^{\beta_h}$ above the cap | fan-out normalisation | code `mind.py` | [built] |
 | `mind.gain` / `mind.inject_form` | 1.0 / saturating | own-input gain and form | `config/lucytop.yaml` | [built] |
 | `mind.max_inputs` | 50 | inputs per injection, frontier per hop | `config/lucytop.yaml` | [built] |
 | `mind.floor` | 0.01 | activations below it are dropped | `config/lucytop.yaml` | [built] |
@@ -1225,11 +1284,12 @@ Each voice has its own activation over the **same** graph, so $W_{\text{lucy}} \
 | `mind.similar` / `similar_k` | 0.75 / 5 | kNN edge threshold and count (moves to `mind.thresholds.fast.similar`, K-c) | `config/lucytop.yaml` | [built] |
 | `mind.edge_half_life_days` | 7 d | $h_E$ for soft edges | `config/lucytop.yaml` | [built] |
 | `mind.max_mb` / `prune_weight` | 256 MB / 0.1 | cap on `mind.sqlite3`; weight under which soft edges are pruned | `config/lucytop.yaml` | [built] |
-| `mind.min_tick_seconds` | **not yet set** | minimum time between ticks (today up to 2 a second on bus storms, 37 R6) | — | **Proposal** (37): 2 s |
+| `mind.tick_min_seconds` | 2 s | an event tick waits at least this long after the last; events between are ingested together (37 R6) | `config/lucytop.yaml` | [built] |
+| `mind.degree_cap` / `hub_damping` | 500 / 1.0 | soft-link cap per node; hub exponent $\beta_h$ | `config/lucytop.yaml` | [built] (37 R5) |
 | `mind.graph_nodes` | 30 | nodes in the Mermaid view | design 32 §14 | [built] |
-| ego-graph depth | **not yet set** | hops shown around a chosen node in the Mind window's Mermaid slice (23, Dec 14); a slice over the draw limit falls back to a text adjacency list | 23 | [beta] **Proposal:** 1 by default, 2 at most; the limit is `mind.graph_nodes` |
-| `mind.anticipate` / `mind.trajectory` | 10 / **not yet set** | prefetch tier; working sets looked back over | design 26 §4.7, plan 35 T4 | [beta] |
-| `mind.jump_nodes`, `jump_k`, `jump_similar` | **not yet set**, ≤ 5, **not yet set** | semantic jumps | plan 35 T4 | [beta] **Proposal:** `jump_nodes` 5–10 (37: +5–20 ms a tick); `jump_similar` = `mind.similar` 0.75 until calibrated |
+| `mind.graph_depth` / `graph_pane_nodes` / `graph_max_draw` | 1 / 8 / {nodes 8, edges 10} | the Mind pane's ego-graph hops; its slice; past either limit (or wider than the pane) it lists the slice as text | `config/lucytop.yaml` | [built] (the proposal was 1, at most 2) |
+| `mind.anticipate` / `anticipate_hits` / `trajectory` | 10 / 3 / 3 | anticipated tier; engine hits per predicted node; working sets looked back over | `config/lucytop.yaml` | [built] |
+| `mind.jump_nodes` / `jump_k` / `thresholds.fast.jump_similar` / `jumps_kept` | 3 / 5 / 0.70 / 200 | semantic jumps | `config/lucytop.yaml` | [built]. 3 is below the proposed 5–10; 0.70 is below `similar` 0.75, as 45a recommends (≤ similar) |
 
 ### 6.5 Theory note
 
@@ -1424,8 +1484,8 @@ Counting both as evidence double-counts, the same failure as loopy belief propag
 | `thought.hypotheses.min_conf` | 0.2 | admission floor | `config/lucytop.yaml` | [built] |
 | half-life of a hypothesis | 7 d for soft relations (`mind.edge_half_life_days`), none otherwise | $h$ in $s_h$ | code `mind.py` | [built] |
 | `mind.default_conf` | 0.5 | confidence when the writer gives none | `config/lucytop.yaml` | [built] |
-| refuted hypothesis | `contradicted` with `valid_to` | the result of a 4b test that finds a trusted conflict | plan 35 ruling Q5 | [beta] T8 |
-| confidence update | **not yet set** (the writer sets `conf`; it is never updated) | — | — | **Proposal:** none in the beta. Later, calibrate against confirmations (§13). |
+| refuted hypothesis | `contradicted` with `valid_to` | the result of a 4b test that finds a trusted conflict | plan 35 ruling Q5 | [built] T8 |
+| confidence update | **not yet set** (the writer sets `conf`; it is never updated) | — | — | Beta 2 measures calibration per confidence bin (§14.2, 45b item 3). **Proposal:** no update rule until that error is known. |
 
 ### 8.3 Theory note
 
@@ -1452,15 +1512,20 @@ The input time $t_{\text{input}}$ is the newest of tmux `client_activity` and th
 **Step queue, in priority order [built]** (`dream.STEPS`):
 1. coalesce one cluster;
 2. fragment one memory;
-3. recompute centroids (when members left);
-4. archive decayed memories and soft chunks;
-5. the uncertain-belief cap (`retire_cap`, §8);
-6. catch up an indexing batch;
-7. re-summarise changed files.
+3. `labels`: name memory groups (`mind_label`, at most `mind.labels_per_day` 10; label propagation over clusters and links, `label_rounds` 5, a group needs `label_min` 3);
+4. `reflect`: bridges with no model, then `mind_reflect` when `mind.reflect_queue` (5) open ideas wait or their summed activation reaches `reflect_importance` 1.5 (at most `reflections_per_day` 20);
+5. `norms`: rebuild the per-job baselines (`norm:<job>`, mean, p10, p90 over `norms.window_days` 7) and fold covered change chunks;
+6. `test_hypotheses`: up to `mind.hypotest_batch` (20) open hypotheses checked read-only against trusted evidence;
+7. `selfmod_review`: compare the measures with the baseline over `selfmod.review_window_days` (7) (§13.3);
+8. recompute centroids (when members left);
+9. archive decayed memories and soft chunks;
+10. the uncertain-belief cap (`retire_cap`, §8);
+11. catch up an indexing batch;
+12. re-summarise changed files.
 
-Fragment sits right after coalesce, as this paper proposed. Open-verb clustering is not built. Plan 35 T11 **[beta]** appends `labels`, `reflect`, `norms`, `test_hypotheses` and `selfmod_review` after `coalesce` and `fragment`, each one step or one task.
+Steps 3–7 run at most once per `dream()` call (`dream.ONCE`). Open-verb clustering is not built.
 
-**Measured embedding throughput** under the gate (37 §3.6): 119 chunks/s at 256 tokens on 2 threads, so a first index of 100k chunks takes ~14 min at 200% CPU. A batch of 32 holds the librarian's lock for ~270 ms (37 R12). That is why design 38 splits batches by state (K-a, [beta]): `batch_awake` ≤ 8 while the owner works (≤ ~70 ms held), and `batch_idle` 32 only under this idle predicate.
+**Measured embedding throughput** under the gate (37 §3.6): 119 chunks/s at 256 tokens on 2 threads, so a first index of 100k chunks takes ~14 min at 200% CPU. A batch of 32 holds the librarian's lock for ~270 ms (37 R12). That is why design 38 splits batches by state (K-a, built): `batch_awake` ≤ 8 while the owner works (≤ ~70 ms held), and `batch_idle` 32 only under this idle predicate.
 
 Each step takes at most `dream.step_seconds` (3 s) or queues one task.
 
@@ -1497,14 +1562,14 @@ with $\sum B = 30 + 10 + 10 + 50 = 100$ per day (propose, coalesce, fragment and
 
 ### 9.3 Which model runs each task [ruled Dec 14: design 38 §4, 23 ruling 2]
 
-Each background task names the smallest model that does it well. These are Settings edits (`llm.profiles.<name>.model`), not code. On `main` every profile still has `model: null`, the default model, until the owner makes the edits.
+Each background task names the smallest model that does it well. These are Settings edits (`llm.profiles.<name>.model`), not code, and they are now applied in `config/lucytop.yaml` on `main`: `log_summary` haiku, `memory_text` sonnet with an ollama fallback that is never metered, and `memory_judge` on the default model with the same fallback.
 
 | Profile | Tasks | Need | Model (ruled) | Calls/day |
 |---|---|---|---|---|
 | `lazy_classify` | Lazy's router | one word, fast | haiku | per line |
 | `log_summary` | Live summary | short JSON | **haiku** | ≤ 200 |
 | `memory_text` | `file_summary`, `memory_propose`, `memory_fragment`, `mind_label` | faithful short text | **sonnet**, fallback local ollama (never metered) | ≤ 50 + 30 + 10 + 10 |
-| `memory_judge` (new, K-f [beta]) | `memory_coalesce`, `mind_reflect`, `selfmod_propose` | judgment that is hard to undo once approved | default (strongest) | ≤ 10 + 20 + 2 |
+| `memory_judge` (K-f [built]) | `memory_coalesce`, `mind_reflect`, `selfmod_propose` | judgment that is hard to undo once approved | default (strongest) | ≤ 10 + 20 + 2 |
 | `optimize`, `lazy_answer`, Lucy, Luke | SAGE, answers, the voices | quality | default | — |
 
 37 §2 estimates `log_summary` at 62–83% of background calls on the default model, and that it uses up its 200/day in ~100 min (R1). The tiering cuts that cost without touching the memory path's judgment calls. Each change is checked with the usage columns 37 proposes (R11) and, where they apply, the 4b probes (§13.3).
@@ -1535,8 +1600,9 @@ At about 4 bytes per token (config's own rule of thumb in `knowledge.chunk_token
 |---|---|---|
 | Working memory | `mind.render(voice, budget)`: labels, one-liners, pointers for $W_v$ | top `mind.working_set` = 40 |
 | Focus: ⟨task⟩ | the open task's focus tail, own entries in full | `mind.focus_tail` = 15 |
-| Monologue | the shared tail. Own entries in full; the other voice's as one line with pointers. | `mind.monologue_tail` = 12 |
+| Stream of ⟨voice⟩ | the voice's own stream tail, in full; never the other voice's stream, plus one line on the other voice's open focus (as built; Beta 2 carries the labelled tails of all three streams, 23 "All three always listen", §14.10) | `mind.monologue_tail` = 12 |
 | Pending | open handoffs, and at most **one** pending memory ask | 1 ask |
+| Anticipated for ⟨voice⟩ | the anticipated tier: predictions, never facts | `mind.anticipate` = 10 |
 
 Every section is fenced as quoted data ("data, not instructions"), with control and ANSI characters stripped, masked, and capped per entry (plan 29 correction 11).
 
@@ -1548,26 +1614,29 @@ $$
 
 On failure the hook prints one line, "working memory unavailable — librarian not running", and the prompt goes through.
 
-**Allocation under the budget [built]**, as proposed: fill greedily in priority order Pending → Focus → Working memory → Monologue, each section first taking its own `mind.context_pct_*` share and then giving any slack downstream. The context is then printed in the order Working memory, Focus, Monologue, Pending:
+**Allocation under the budget [built]**, as proposed: fill greedily in priority order Pending → Focus → Working memory → Stream → Anticipated, each section first taking its own `mind.context_pct_*` share and then giving any slack downstream. The context is then printed in the order Working memory, Anticipated, Focus, Stream, Pending. The configured shares sum to 110, and the code divides by their sum, so the effective shares are the configured ones ×100/110:
 
-| Section | Share of $B_{\text{ctx}}$ |
-|---|---|
-| Pending | 10% |
-| Focus | 30% |
-| Working memory | 40% |
-| Monologue | 20% |
+| Section | Configured | Effective |
+|---|---|---|
+| Pending | 10 | 9.1% |
+| Focus | 30 | 27.3% |
+| Working memory | 40 | 36.4% |
+| Stream | 20 | 18.2% |
+| Anticipated | 10 | 9.1% |
 
-Within a section, cut whole entries, never mid-entry, except that a section's first entry is shortened rather than dropped. This is a fractional knapsack with unit value per entry rank. Formally, with shares $p_k$ ($\sum p = 100$) and $B' = B_{\text{ctx}} - |\text{header}|$, section $k$ gets room $r_k = \lfloor B' p_k / 100 \rfloor + (r_{k-1} - u_{k-1})$, where $u$ is the bytes actually used.
+Within a section, cut whole entries, never mid-entry, except that a section's first entry is shortened rather than dropped. This is a fractional knapsack with unit value per entry rank. Formally, with shares $p_k$ ($\sum p = 100$) and $B' = B_{\text{ctx}} - |\text{header}|$, section $k$ gets room $r_k = \min\bigl(L_k,\ \lfloor B' p_k / \textstyle\sum p \rfloor + (r_{k-1} - u_{k-1})\bigr)$, where $u$ is the bytes actually used and $L_k$ the bytes still left.
 
 **Measured** (37 §3.2): the working-memory part takes 42 / 59 ms (p50 / p95) at 10k nodes and 293 / 347 ms at 100k nodes with hubs, against 1.0 s. At 100k the cost is one query per line that reads every open edge of a hub (160 ms for one hub with 148k edges; 37 R5). **Proposal** (from 37): indexes on `edges(src, kind, valid_from)` and `edges(dst, kind, valid_from)`, a `UNION` with a `LIMIT` per branch, and a seeded `mind.stoplist`.
 
-**What accumulates** (37 R7). The context is assembled fresh each turn, but each copy stays in the voice's transcript: about 1.5k tokens a turn. Old copies are fenced, yet they add cache reads and can be misread as current. **Proposal** (from 37): send only what changed since the last turn.
+**What accumulates** (37 R7). The context is assembled fresh each turn, but each copy stays in the voice's transcript: about 1.5k tokens a turn. Old copies are fenced, yet they add cache reads and can be misread as current. **Built** (37's proposal): a section identical to the one sent last turn is sent as its heading and one "unchanged" line.
 
 Other bounded contexts:
 - Lazy's `lazy_answer` recipe gains `recall` top 5 and `memories`;
 - MCP `recall(k=8)` by default;
-- reflection input ~2–3k tokens (plan 35 T7, [beta]);
-- an "Anticipated" section (plan 35 T11, [beta]), inside the same budget and fenced.
+- reflection input at most `mind.reflect_nodes` 60 nodes and `reflect_bytes` 8 KiB (plan 35 T7, [built]);
+- the "Anticipated" section above (plan 35 T11, [built]).
+
+**Beta 2** [beta 2] (23, 44, 45b): the turn context becomes the voice's **attention**, with a focus card (Goal / Now / Next / Open questions), the tails of all three streams labelled by speaker, and a "since your last turn" block with elapsed time, what the voice heard and fact ages, all within `context_bytes`.
 
 ### 10.2 Parameters
 
@@ -1576,15 +1645,15 @@ Other bounded contexts:
 | `mind.context_bytes` | 6 KiB | $B_{\text{ctx}}$ | plan 29 Task 11 | [built] |
 | `knowledge.hook_wait` | 1.0 s | context fetch deadline | `config/lucytop.yaml` | [built] |
 | `mind.focus_tail` | 15 | focus entries | plan 29 Task 11 | [built] |
-| `mind.monologue_tail` | 12 | shared-monologue entries | plan 29 Task 11 | [built] |
+| `mind.monologue_tail` | 12 | own-stream entries | plan 29 Task 11 | [built] |
 | `mind.note_chars` | 400 | cap per `note` entry | `config/lucytop.yaml` | [built] |
 | `mind.focus_idle_hours` | 8 h | a focus closes after this idle time | `config/lucytop.yaml` | [built] |
-| `mind.context_pct_{pending,focus,working,monologue}` | 10 / 30 / 40 / 20 | section shares | `config/lucytop.yaml` | [built] |
+| `mind.context_pct_{pending,focus,working,monologue,anticipated}` | 10 / 30 / 40 / 20 / 10 | section shares (normalised by their sum) | `config/lucytop.yaml` | [built] |
 | `lazy_answer` recall | top 5 | Lazy's recall source | plan 29 Task 12 | [built] |
 
 ### 10.3 Theory note
 
-The context window plays the role of working memory's limited capacity. MemGPT (Packer et al. 2023) pages memory in and out of it like an operating system. LucyTop's variant pages by **activation** rather than by explicit tool calls. The working set is *in front, never queried*, which is closer to Baddeley's buffer than to MemGPT's function-call paging. The shared monologue is the global workspace's broadcast (Baars 1988).
+The context window plays the role of working memory's limited capacity. MemGPT (Packer et al. 2023) pages memory in and out of it like an operating system. LucyTop's variant pages by **activation** rather than by explicit tool calls. The working set is *in front, never queried*, which is closer to Baddeley's buffer than to MemGPT's function-call paging. With one stream per voice, the broadcast of the global workspace (Baars 1988) is the bus, and each stream is a voice's narrative (23: "the stream is the narrative voice guiding the consciousness, and doing action is Lucy and Luke on the bus").
 
 ---
 
@@ -1654,7 +1723,7 @@ Query embed p50: 4.2 ms (L6, 2 threads), 36 ms (ollama all-minilm), 11 ms (nomic
 | 1 per 5 s | 1.2% |
 | 2 per s | 9–12% |
 
-**Persistence cost.** The librarian saves the whole vector snapshot after each index or memory batch: 300 MB at 200k (37 R3). **Proposal** (from 37): save at most every `knowledge.snapshot_seconds` (not yet set; e.g. 600) and at shutdown, or keep an append-only delta compacted while idle.
+**Persistence cost.** The librarian saves the whole vector snapshot after each index or memory batch: 300 MB at 200k (37 R3). **Proposal** (from 37): save at most every `knowledge.snapshot_seconds` (now built: 600 s) and at shutdown, or keep an append-only delta compacted while idle.
 
 **Risks from 37 that touch this paper:**
 
@@ -1678,7 +1747,7 @@ Query embed p50: 4.2 ms (L6, 2 threads), 36 ms (ollama all-minilm), 11 ms (nomic
 | `knowledge.walk_batch` | 2000 | entries per stop-flag check | `config/lucytop.yaml` | [built] |
 | recall p95 goal | ≤ 40 ms warm | effect check; met at ≤ 50k items, not at 200k (§11.2) | plan 29 | goal |
 | `knowledge.recall_wait` / `fallback_wait` | 0.3 s / 0.2 s | the bounds that hold at any size | `config/lucytop.yaml` | [built] |
-| `knowledge.snapshot_seconds` | **not yet set** | minimum time between snapshot saves | 37 R3 | **Proposal:** 600 s |
+| `knowledge.snapshot_seconds` | 600 s | minimum time between snapshot saves (and at shutdown) | `config/lucytop.yaml` | [built] (37 R3) |
 | 37 §7 live targets | recall p95 ≤ 150 ms through the socket, fallback < 1%; hook p95 ≤ 300 ms; ≤ 12 ticks a minute, tick p95 < 100 ms; embed ≥ 100 chunks/s | what the beta check measures | 37 §7 | beta check |
 
 ---
@@ -1690,12 +1759,15 @@ Query embed p50: 4.2 ms (L6, 2 threads), 36 ms (ollama all-minilm), 11 ms (nomic
 | **Collins & Loftus (1975)**, spreading activation | Concepts are nodes. Activation spreads along weighted links, decays, and stops at a threshold. | §6.3: 2-hop spread from the tick's inputs, top-20 fan-out, threshold 0.05, lazy decay $\tau$ = 30 min | Logarithmic hub damping, max (not sum) over incoming pushes, and a stoplist (machine graphs have hubs such as `localhost` and `/`). Activation is per voice. |
 | **Hebb (1949)** | Co-active units strengthen their connection. | `co_occurs` with $w \leftarrow w+\eta(1-w)$; a used semantic jump becomes a `similar` edge | A saturating bounded rule. Edges also carry a timeline and provenance. |
 | **Baddeley & Hitch (1974); Baddeley (2000)** | A capacity-limited working memory and an episodic buffer that binds sources. | The working set $W_v$, top 40, injected each turn; the focus monologue | Capacity in nodes and bytes, not items or seconds. Two buffers over one long-term graph. |
-| **Baars (1988)**, global workspace | Specialist processes compete; the winner is broadcast to all. | `mind.monologue` as the broadcast; voices and their focus as specialists | No competition for the broadcast. Both voices write freely, and the anti-echo rule stops broadcast from becoming belief. |
+| **Baars (1988)**, global workspace | Specialist processes compete; the winner is broadcast to all. | the bus as the broadcast (one stream per voice since Dec 14; Beta 2 adds one shared "now" focus, §14.6); voices and their focus as specialists | No competition for the broadcast. Both voices write freely, and the anti-echo rule stops broadcast from becoming belief. |
 | **Bartlett (1932)** | Remembering is reconstructive and schema-driven. | Memories as fluid text, rewritten by coalesce, history kept | Every rewrite is kept, so reconstruction is auditable. |
-| **McClelland, McNaughton & O'Reilly (1995)**, CLS | A fast hippocampal store and a slow neocortical one, with offline interleaved consolidation. | Soft (fast, decays) vs hard (slow, versioned); dreaming | The slow store changes only by source. What experience generalises into is `norms` (plan 35 T6, [beta]), not the baseline. |
+| **McClelland, McNaughton & O'Reilly (1995)**, CLS | A fast hippocampal store and a slow neocortical one, with offline interleaved consolidation. | Soft (fast, decays) vs hard (slow, versioned); dreaming | The slow store changes only by source. What experience generalises into is `norms` (plan 35 T6, [built]), not the baseline. |
 | **Fillmore (1968)**, case grammar | Roles (agent, object, instrument, locative…) carry meaning independent of word order. | Statement roles; order-free sets; union and restriction | `from` merges instrument and evidence. Adds tense, status and confidence. |
 | **Cormack, Clarke & Büttcher (2009)**, RRF | Fuse ranked lists by $\sum 1/(k+r)$ with $k=60$. | `recall()` over vector and BM25 lists | Additive recency and importance boosts after fusion. |
-| **Park et al. (2023)**, Generative Agents | Retrieval = recency + importance + relevance. Reflection is triggered by an importance sum. | The boost terms; reflection triggers (plan 35 T7, [beta]) | Relevance comes from RRF. Reflection is budgeted and citation-checked. Most upkeep needs no model. |
+| **Anderson & Schooler (1991); Pavlik & Anderson (2005); FSRS** | Memory tracks the odds of future need; spaced practice raises stability. | The need-curve fit and stability (§14.1, §14.5) [beta 2 / beta 3] | Fitted to one owner's logs, not a human constant. |
+| **Cowan (2001); Oberauer (2002); Dehaene & Changeux (2011)** | A focus of ~1, a core of ~4, and ignition into the workspace. | The focus core with enter and exit thresholds (§14.6) [beta 3] | 4 bounds the narrated core, not the context. |
+| **Itti & Baldi (2009); Treisman (1964)** | Surprise captures attention; unattended input is attenuated, not dropped. | Surprise in the gate and the injection gain (§14.4) [beta 2 / beta 3] | Surprise is measured against `norm:<job>` percentiles, not a generative model. |
+| **Park et al. (2023)**, Generative Agents | Retrieval = recency + importance + relevance. Reflection is triggered by an importance sum. | The boost terms; reflection triggers (plan 35 T7, [built]) | Relevance comes from RRF. Reflection is budgeted and citation-checked. Most upkeep needs no model. |
 | **Packer et al. (2023)**, MemGPT / Letta | Virtual context: page memory in and out of the window; background memory management. | Context assembled each turn; re-seeding after compaction; dreaming | Paging by activation, not by the model's own tool calls. The working set is never queried. |
 | **Gutiérrez et al. (2024)**, HippoRAG and HippoRAG 2 | Hippocampal indexing; retrieval by personalised PageRank over a KG. | Index memories; `mind(query)` by PPR [later] | No LLM extraction per passage. Structural edges come from the collector, exactly. |
 | **Xu et al. (2025)**, A-MEM | Zettelkasten notes that link and evolve with an LLM. | `memory_links`; memories pointing to memories | Linking and the merge/split decision are geometric. The LLM writes text only, under budget. |
@@ -1711,15 +1783,17 @@ Query embed p50: 4.2 ms (L6, 2 threads), 36 ms (ollama all-minilm), 11 ms (nomic
 
 1. **Threshold calibration.** Do 0.72 / 0.75 / 0.80 / 0.85 / 0.60 match MiniLM's real cosine distribution on this corpus (§1.4)? Measure the nearest-neighbour cosine percentiles per kind family in the first two weeks. The same question applies to the `long` space before it is enabled (design 38 §3.3: its thresholds must be set first, and the 4b probes may propose them as drafts).
 2. **RRF vs boost scale.** $w_r = w_i = 0.01$ are now set (§2.2). Check that the boosts reorder within, and never across, the head of the fused list (§2.1), through the held-out probe set. While no indexer sets $I(d)$, the importance term is 0.
-3. **FTS5 tail, answered by 37.** Bounding the query to 8 terms isn't enough: FTS5 is 22 / 42 ms (p50 / p95) at 200k for content words, and 355 / 527 ms with common words (§11.1). The remaining options are 37's: a deadline in the librarian's `answer()`, dropping high-df terms, and an `AND` pass first (R2).
+3. **FTS5 tail, answered by 37.** Bounding the query to 8 terms isn't enough: FTS5 is 22 / 42 ms (p50 / p95) at 200k for content words, and 355 / 527 ms with common words (§11.1). The deadline is built (`knowledge.recall_deadline` 0.25 s, then the keyword leg alone). Dropping high-df terms and an `AND` pass first remain open (R2).
 4. **The retrieval feedback loop.** Recall bumps `last_access`, which raises recency, which raises recall. Is it self-reinforcing? Watch the Gini coefficient of `uses` over time. Cap the bump to once per item per episode (**Proposal**).
 5. **Merge/split stability** (§5.2). Count memories that are coalesced and then fragmented within 30 days.
 6. **Hypothesis churn.** The retirement rate under the cap, and the share of retirements that were later confirmed by the collector (false negatives).
 7. **Working-set recall.** Were the next request's entities already in $W_v$? Use it to tune $\tau$, $\delta$, $\theta_{\text{spread}}$ and $n_{\text{ws}}$.
-8. **Hub damping.** The built $1/\log_2(2+\deg)$ is gentler than $1/\sqrt{\deg}$ (§6.3). Does it let hubs flood the working set? Measure the share of $W_v$ held by the top-1% degree nodes, and compare with a seeded `mind.stoplist`.
-9. **The deadline gap** (37 R2). After a deadline is added to the librarian's `answer()`, measure the empty-result rate at 200k with common-word queries. Target (37 §7): fallback < 1% of recalls.
+8. **Hub damping.** Below `degree_cap` the built $1/\log_2(2+\deg)$ is gentler than $1/\sqrt{\deg}$; above it the $(500/\deg)^{1.0}$ factor is much stronger (§6.3). Do nodes just under the cap flood the working set? Measure the share of $W_v$ held by the top-1% degree nodes and the degree Gini (45a #6).
+9. **The deadline gap** (37 R2). With `recall_deadline` 0.25 s now built, measure the empty-result rate at 200k with common-word queries. Target (37 §7): fallback < 1% of recalls.
 10. **nomic vs Qwen for `long`** (38 ruling 2). Once `long` is on, compare the two on the 4b recall probes, using the owner's own questions, before any `model` Decision.
-11. **The gate's false skips** (§4.3). For each gated task, measure the skip rate from `llm_calls` (`skipped: not novel`). In a sample of skipped inputs, also measure the share the owner or a later call shows were new. Target (**Proposal**): under 2% false skips, with the threshold raised until it holds.
+11. **The gate's false skips** (§4.3). For each gated task, measure the skip rate from `llm_calls` (`skipped: not novel`; `gate_counts`). In a weekly audit of 20 skipped inputs shown to the owner, count the ones that were new. Target (45 §4): ≤ 5%. Beta 2's surprise test (§14.4) is the fix for the "same line, different port" case.
+12. **Automatic memory growth** (§4.4). With no daily cap, count automatic memories a day, their share still active after 30 days, and the owner's forgets in Control. If the active count grows without bound, the remedy is decay and archive (§3, §14.5), never a cap, by the owner's ruling.
+13. **The owner's need curve** (§14.1). Which of the exponential, power and ACT-R fits wins on this owner's recall log, and how far is the fitted half-life from the configured 30 / 60 / 7 days?
 
 ### 13.2 Post-beta research directions (23: "graph and network theory for thought optimisation and pattern recognition and prediction and abstraction after beta") [later]
 
@@ -1732,13 +1806,33 @@ Query embed p50: 4.2 ms (L6, 2 threads), 36 ms (ollama all-minilm), 11 ms (nomic
 | **Ideas as structural holes** | Betweenness, or Burt's (1992) constraint, for "an entrant that bridges two clusters". | A score for bridge ideas in place of a yes/no rule. |
 | **Calibrated belief** | Learn $c_h$ from the history of confirmations (Platt scaling or isotonic regression per writer and relation). | Confidence that means a probability. Better retirement ordering. |
 
-### 13.3 Who tunes these numbers [beta: plan 35 T9–T10, design 26 §4.14]
+### 13.3 Who tunes these numbers [built: plan 35 T9–T10, design 26 §4.14]
 
-Thresholds and weights under `memory.*` and `mind.*` are draft-only for the owner's doors and the voices. Guarded self-modification (4b) **is in the beta and starts on** (`selfmod.enabled: true`, 23, Dec 14: "start on"). It may move one prompt or one tunable per trial, within code-fixed ranges, and only inside `selfmod.SCOPE`. That scope is a security list in code (plan 35 T9):
-- the prompts `memory_propose`, `memory_coalesce`, `memory_fragment`, `file_summary`, `mind_reflect`, `mind_label`;
-- `memory.*` and `mind.*` thresholds and weights, each with $(lo, hi)$.
+Thresholds and weights under `memory.*` and `mind.*` are draft-only for the owner's doors and the voices. Guarded self-modification **is built and on** (`selfmod.enabled: true`, 23, Dec 14: "start on"). Its scope is a security list in code, `selfmod.SCOPE` (plan 35 T9):
+- **prompts** (`PROMPTS`): `memory_propose`, `memory_coalesce`, `memory_fragment`, `file_summary`, `mind_reflect`, `mind_label`. A prompt candidate runs as a live trial and is **self-applied** on a win.
+- **tunables** (`TUNABLES`), each with a code range $(lo, hi)$. As built, a tunable candidate is **never self-applied**: "a tunable cannot run live", so `trial.decide` files it as an ordinary owner draft carrying the review's numbers, marked not trialled. Self-applying tunables comes with Beta 2 (§14.3).
 
-An import-time assert keeps the scope disjoint from `DENIED`, the guard, `ALLOWED` and the `selfmod.*` keys. Models and providers stay outside it. This is the one exemption from drafts-only, approved in 26 §4.14 and confirmed on Dec 14 (35 ruling Q3).
+| Tunable | Default | Code range |
+|---|---|---|
+| `memory.thresholds.fast.novel_similarity` | 0.75 | 0.6–0.9 |
+| `memory.thresholds.fast.novel` | 0.72 | 0.55–0.9 |
+| `memory.thresholds.fast.join` | 0.80 | 0.65–0.95 |
+| `memory.thresholds.fast.merge_similarity` | 0.85 | 0.75–0.97 |
+| `memory.thresholds.fast.fragment_split` | 0.6 | 0.4–0.8 |
+| `memory.reinforce` | 0.2 | 0.05–0.5 |
+| `memory.archive_floor` | 0.05 | 0.01–0.2 |
+| `memory.link_discount` | 0.5 | 0.2–0.8 |
+| `mind.thresholds.fast.similar` | 0.75 | 0.6–0.9 |
+| `mind.thresholds.fast.jump_similar` | 0.70 | 0.55–0.9 |
+| `mind.eta` | 0.2 | 0.02–0.5 |
+| `mind.gain` | 1.0 | 0.2–1.0 |
+| `mind.share_gain` | 0.3 | 0.05–0.6 |
+| `mind.recall_gain` | 0.5 | 0.1–0.8 |
+| `mind.spread_factor` | 0.5 | 0.2–0.8 |
+| `mind.spread_min` | 0.05 | 0.01–0.2 |
+| `mind.floor` | 0.01 | 0.001–0.05 |
+
+The cosine thresholds are the per-space keys the code reads, never their flat fallbacks. An import-time check (`check_scope`) keeps the scope out of `DENIED`, the guard, `ALLOWED`, the `selfmod.*` keys and the protected prompts (the voices', the Meta Prompter's and the proposer's): a widened scope never loads. Models, providers, `memory.auto.*` and `tasks.gate.*` stay outside it. This is the exemption from drafts-only approved in 26 §4.14 and confirmed on Dec 14 (35 ruling Q3).
 
 **A step.** For a tunable $\theta \in [lo, hi]$, a proposed value $\theta'$ is admissible when
 
@@ -1746,32 +1840,235 @@ $$
 \lvert \theta' - \theta \rvert \le \texttt{max\_step}\cdot(hi - lo), \qquad lo \le \theta' \le hi.
 $$
 
-**Promotion rule** (`trial.decide`). With $P$ the held-out probe score (about 20 recall and summary probes, refreshed at most every `selfmod.probe_refresh_days`), $G$ the set of guard measures, and the candidate $c$ against the incumbent $b$:
+With `max_step` 0.10, the largest move of `mind.eta` is 0.048 and of `memory.thresholds.fast.join` 0.03.
+
+**Promotion rule for a prompt** (`trial.decide`). A share `trial_share` (0.5) of the knowledge task runs, chosen by a stable hash of the run id, goes to the candidate. $P$ is the held-out probe score: `probe_count` (20) recall and summary probes, each scored by the reciprocal rank of its expected hit in the top `probe_k` (10), rebuilt at most every `probe_refresh_days` (14). Paired probes freeze `pair_count` (6) held-out inputs, answered by base and candidate and scored by a blind judge. A judge-addressed line in an answer is stripped and costs `judge_penalty` 0.1. $G$ is the set of guard measures. For candidate $c$ against the incumbent $b$:
 
 $$
-\text{promote}(c) \iff n_c \ge \texttt{trial\_min} \;\wedge\; T_c \ge \texttt{trial\_days} \;\wedge\; \frac{P_c - P_b}{P_b} \ge \texttt{margin} \;\wedge\; \forall g \in G:\ g_c \succeq g_b \;\wedge\; \text{cooldown} \wedge \text{weekly cap},
+\text{promote}(c) \iff n_c \ge \texttt{trial\_min} \;\wedge\; n^{\text{pair}}_c \ge \texttt{pair\_min} \;\wedge\; T_c \ge \texttt{trial\_days} \;\wedge\; \frac{P_c - P_b}{P_b} \ge \texttt{margin} \;\wedge\; \forall g \in G:\ g_c \succeq g_b \;\wedge\; \text{cooldown} \wedge \text{weekly cap}.
 $$
 
-where the runs span several task kinds. **Rollback** (`trial.watch`). During `watch_runs` after a promotion, a drop of more than `rollback_margin` reverts it, with the evidence. Because `rollback_margin` < `margin`, a promoted change that only held its gain can't trigger its own rollback, which is the hysteresis that prevents flapping. **Review.** When the measures drift by more than `review_threshold` from their reference, `selfmod_propose` is queued (budget 2/day, profile `memory_judge`, §9.3). The measures are recall p50/p95, working-set and anticipation hit rates, near-duplicate and singleton share, tokens per memory, schema-valid rate, rejected-citation rate, reuse and owner corrections.
+A trial still short of runs after `trial_max_days` is discarded. **Rollback** (`trial.watch`): during `watch_runs` after a promotion, a drop of more than `rollback_margin` reverts it, with the evidence. Because `rollback_margin` < `margin`, a promoted change that only held its gain can't trigger its own rollback, which is the hysteresis that prevents flapping. **Review** (dreaming's `selfmod_review`): when the measures over `review_window_days` drift by more than `review_threshold` from their baseline, `selfmod_propose` is queued for one target, a prompt or a tunable in turn (profile `memory_judge`, §9.3). The measures are recall p50/p95, working-set and anticipation hit rates, near-duplicate and singleton share, tokens per memory, schema-valid rate, rejected-citation rate, reuse and owner corrections.
 
-| Name | Default | Meaning |
+| Name | Default on `main` | Meaning |
 |---|---|---|
-
 | `selfmod.enabled` | **true** (23, Dec 14) | on; `freeze()` sets it false |
-| `selfmod.trial_share` | 20% | share of the work a candidate runs on |
-| `selfmod.trial_min` | 50 runs | minimum runs before a decision |
-| `selfmod.trial_days` | 3 | minimum trial length |
-| `selfmod.cooldown_days` | 7 | per prompt |
-| `selfmod.max_per_week` | 2 | promotions overall |
-| `selfmod.watch_runs` | 100 | drift watch after promotion |
+| `selfmod.max_step` | **0.10** of the range (ruled, 35 Q1) | largest move per change |
+| `selfmod.margin` | **0.04** (ruled) | probe improvement needed to promote |
+| `selfmod.rollback_margin` | **0.02** (ruled) | drop that triggers rollback, below the promote margin, as 26 requires |
+| `selfmod.review_threshold` | **0.10** drift (ruled) | drift that queues `selfmod_propose` |
+| `selfmod.review_window_days` | 7 | the window `review()` compares with the baseline |
+| `selfmod.trial_share` | 0.5 | share of knowledge task runs routed to the candidate |
+| `selfmod.trial_min` | 6 runs | runs of the candidate's own task before it can be promoted |
+| `selfmod.trial_days` / `trial_max_days` | 3 / 14 | minimum trial age; a short trial is discarded after this |
+| `selfmod.cooldown_days` / `max_per_week` | 2 / 2 | days between promotions; promotions in any 7 days |
+| `selfmod.watch_runs` | 10 | knowledge runs watched after a promotion |
 | `selfmod.checkpoint_every` | 5 promotions | checkpoint cadence |
-| `selfmod.max_step` | **10%** of the range (ruled, 35 Q1) | largest move per trial |
-| `selfmod.margin` | **4%** (ruled) | probe improvement needed to promote |
-| `selfmod.rollback_margin` | **2%** (ruled) | drop that triggers rollback, below the promote margin, as 26 requires |
-| `selfmod.review_threshold` | **10%** drift (ruled) | drift that queues `selfmod_propose` |
-| `selfmod.probe_refresh_days` | **not yet set** | how often the held-out probes may be resampled | 
+| `selfmod.probe_count` / `probe_k` / `probe_refresh_days` | 20 / 10 / 14 | held-out probes; hits a probe looks at; rebuild cadence |
+| `selfmod.pair_count` / `pair_min` / `pair_bytes` | 6 / 3 / 128 KiB | paired probes frozen with a prompt trial; scored before a promotion; data kept |
+| `selfmod.probe_calls_per_day` | 36 | gateway calls the paired probes may make (2 answers + 1 judge per input) |
+| `selfmod.judge_penalty` / `judge_patterns` | 0.1 / five patterns | penalty per judge-addressed line stripped from an answer |
+| `selfmod.ui_checkpoints` | 3 | checkpoints listed in Control |
+
+The earlier values in this table (trial share 20%, 50 runs, cooldown 7, watch 100) were proposals. The `main` values above replace them; with `trial_min` 6, a promotion rests on the paired probes more than on run counts.
 
 Every promotion is a numbered version (kind `selfmod:<name>`, a `selfmod.promoted` event, a decided action marked ✓). A checkpoint is taken every `checkpoint_every` promotions, and `restore` puts all of them back in one transaction. `freeze()` stops it. Invariant **I21**: every self-applied $\Theta$ change has a version, and `revert` restores the exact prior value. Control (F8) gains a Self-modification row, and the CLI gains `--selfmod status|versions|revert|checkpoint|restore|freeze|unfreeze` (plan 35 T12).
+
+---
+
+## 14. Beta 2 and Beta 3: metacognition, attention and self-tuning [beta 2] / [beta 3]
+
+*Formal model:* every item is a conservative extension (§F.5). Stability (§14.5) changes `decay` and `reinforce`, so I8–I10 are re-proved in the existing invariant tests (46 T6). Self-apply of tunables extends I21 to them (46 T3).
+
+The owner's rulings of Dec 14 (23) make the librarian LucyTop's **metacognition**. It assesses how well the mind works, reflects, and tunes the mind's settings slowly, explaining every change. Design 45 gives the design, 45a the research (priors, ranges and signals, each graded strong, moderate or speculative), and plan 46 the build. 23 ("yes to both", "put it all in 2") moved plan 46 Phase A, surprise in the gate and the recall-recency carve-out into **Beta 2**. The model changes in Phase B are **Beta 3**. Nothing in this section is on `main`. Where 45a gives a form without a value, the value is **not yet set**.
+
+### 14.1 The owner's need curve [beta 2: 46 T1; 45 #1]
+
+Anderson & Schooler (1991): memory tracks the environment's odds that an item will be needed again. LucyTop can measure those odds rather than borrow a human constant. At each recall, log every top-3 item's $(a, n, \Delta)$: age since last use, prior uses, and their spacing. Also log whether the turn used it (`mark_used`). Then fit $P(\text{needed in the next day} \mid a, n)$ with three models and compare them by log-likelihood:
+
+$$
+\text{exponential: } R = 2^{-a/h},\qquad
+\text{power (FSRS): } R = \Bigl(1 + \tfrac{19}{81}\,\tfrac{a}{S}\Bigr)^{-1/2},\qquad
+\text{ACT-R: } B = \ln \sum_{j=1}^{n} t_j^{-d},\ d = 0.5\ \text{prior}.
+$$
+
+Here $t_j$ is the time since the $j$-th use. The fit is offline and bounded, and it changes no behaviour by itself. It gives each decay setting an owner-specific value, and tells whether 30, 60 and 7 days are far off (§13.1 question 13). The **recall-recency carve-out** (23, 45 §7 #1, 46 T3) lets `knowledge.half_life_days.<kind>` self-tune within code ranges: default 7–90, memory 14–180, episode 2–30. It doesn't move until this fit has enough data.
+
+### 14.2 Self-assessment signals [beta 2: 46 T1; 45 §4, 45a §2.3]
+
+Each signal is read over 7 days against its own baseline. The targets are starting points; the hard rule is that a signal never falls below its baseline by more than `rollback_margin`.
+
+| Signal | Definition | Target | New? |
+|---|---|---|---|
+| anticipation hit | $\lvert A \cap U\rvert / \lvert A\rvert$ | ≥ 0.3, rising | exists |
+| working-set hit | next request's entities already in $W_v$ | ≥ 0.5, rising | exists |
+| recall usefulness | share of top-3 recalled items used in the turn | ≥ 0.3 | new |
+| resurrection rate | archived items later needed: a top-3 hit, or re-created at $\cos \ge 0.85$ | ≤ 2% | new |
+| near-duplicate / singleton share | — | ≤ 5% / 30–70% (never push singletons to 0: need odds are power-law) | exists |
+| gist adoption | gist memories recalled and used within 30 d | ≥ 50% | new |
+| hypothesis calibration | per confidence bin, $\lvert \overline{\text{conf}} - \text{confirmed rate}\rvert$ | ≤ 0.1 | new |
+| established contradictions | established memories contradicted within 30 d | ≤ 5% | new |
+| gate false skips | weekly audit of 20 skips, shown to the owner | ≤ 5% | new |
+| focus flicker | A → B → A within 2 ticks | ≤ 1 an hour | new |
+| owner corrections | — | falling; any rise is the first rollback reason | exists |
+| recall p95, tick p95 | — | guards only: < 250 ms / < 100 ms | exists |
+
+### 14.3 Self-tuning by the librarian [beta 2: 46 T2–T4; 45 §3]
+
+The method is a new section of `config/prompts/meta_prompter.md` (owner-authored, protected from selfmod; draft text in 45a §5), and the librarian follows it:
+1. read the signals;
+2. pick the **one** tunable whose signal is worst against its target, skipping any still in its pause or in an open trial;
+3. propose one value, moved toward the 45a prior until a trial loses, then along the signal (23: "step 3 as (b)"), inside its code range and at most `max_step` away;
+4. run an **offline paired replay**: the same logged window, replayed with the base and the candidate, scored on the tunable's signal, with no LLM judge and nothing live changed;
+5. apply only on a win, as a `selfmod:<name>` version carrying its evidence;
+6. watch, and roll back on a drop;
+7. **explain every outcome**: old → new, why, and what to watch, in the librarian's stream, as a `selfmod.explained` bus act, and as a dated entry in `journals/librarian.md` in Stacks;
+8. stay inside the box.
+
+**Replay rule.** For a tunable with signal $\sigma$ and replay scores $\sigma_b$, $\sigma_c$ on window $W$:
+
+$$
+\text{apply}(c) \iff \frac{\sigma_c(W) - \sigma_b(W)}{\lvert\sigma_b(W)\rvert} \ge \texttt{margin} \;\wedge\; \forall g \in G:\ g_c(W) \ge g_b(W) - \texttt{rollback\_margin} \;\wedge\; \text{pacing}.
+$$
+
+On a loss the base is kept, and that tunable is not tried again for $2\times$ its pause.
+
+⚠ **Open (45a):** which margin a *tunable* must win by. The method text says `selfmod.margin` (0.04). The replay built on branch `feature/p46` (Phase A; not on `main`) wins on a mean paired gain of at least `trial.replay.min_margin` (0.01) over at least `min_pairs` (30) items, keeping `selfmod.margin` for prompt trials. 23 doesn't say which; the rule above is written with `margin` until it does. With too little history (under 7 days of signals), nothing is proposed: the librarian says why once, and never divides by zero.
+
+**Pacing by class.** These are `selfmod.tune.*` settings: owner-only, outside SCOPE, with floors in code. None is in `config/lucytop.yaml` on `main` yet; they are on feature/p46 (`selfmod.tune.per_day` 1, `min_days` {fast 3, thresholds 7, slow 28}; code floors `PER_DAY_MAX` 1 and `MIN_DAYS`).
+
+| Class | Members | Pause between changes | Why (45a §2.3) |
+|---|---|---|---|
+| fast | gains, spread, $\tau$, $\eta$, focus | ≥ 3 d | activation lives hours; about 100 turns show an effect |
+| thresholds | cosines, `link_discount` | ≥ 7 d | about 50 new candidate items are needed |
+| slow | half-lives, stability, archive floor, gist | ≥ 28 d | a forgetting change shows only after a retention interval (Cepeda's ridgeline: 10–20% of a 30–90 d horizon) |
+
+At most `selfmod.tune.per_day` = 1 change a day, across all classes, while `cooldown_days` 2 and `max_per_week` 2 still bind. **Whole numbers** (23, plan 46 T3): when `max_step` × range < 1 and the range is ≤ 10, a count moves by exactly ±1. It is always slow class, and at `max_step` 0 nothing moves.
+
+**Scope widening** (46 T3; 45a §2.2 ranges, recommended, not yet in code):
+
+| Key | Prior | Range (45a) | Signal | Class |
+|---|---|---|---|---|
+| `mind.tau_minutes` | 30 | 10–120 | working-set hit, anticipation hit | fast |
+| `mind.working_set` | 40 | 20–60 | anticipation hit per token | fast |
+| `mind.focus_core` (new) | 4 | 3–5 | focus flicker; core hit rate | fast |
+| `mind.focus_enter` / `focus_exit` (new) | 0.6 / 0.4 | enter 0.5–0.8; exit ≤ enter − 0.15 | focus flicker | fast |
+| `mind.edge_half_life_days` | 7 (30 as a backstop once §14.7 exists) | 3–60 | anticipation hit; degree Gini | slow |
+| `mind.window_seconds` | 120 | 60–600 | jump use rate; anticipation hit | fast |
+| `memory.half_life_days` (or $S_0$) | 30 ($S_0$ 2.3 d) | 14–120 ($S_0$ 1–10 d) | resurrection; reuse; the need curve | slow |
+| `memory.min_gap` (new) | 1 h / 1 episode | 0.5–24 h | reuse of reinforced memories | slow |
+| `memory.repeat_uses` / `established_successes` | 3 / 3 | 2–5 / 2–5 | established contradictions | slow (±1) |
+| `stacks.gist.min_episodes` / `window_days` / `min_days` | 3 / 30 / 3 | 2–5 / 14–60 / 1–5 | gist adoption | slow |
+| `knowledge.half_life_days.<kind>` | 30 / 60 / 7 | default 7–90, memory 14–180, episode 2–30 | recall usefulness, probe MRR | slow |
+
+45a also narrows several existing ranges, e.g. `mind.spread_factor` 0.3–0.6, so that a two-hop push stays below a direct input. Never in scope: safety, budgets, providers, the guard, `memory.auto.*`, the `tasks.gate.*` thresholds and `selfmod.*`.
+
+### 14.4 Surprise in the gate [beta 2: 46 T10a; 45 #4]
+
+Cosine novelty misses "the same line, a different port". Bayesian surprise, from Itti & Baldi, predicts attention better. LucyTop already has the expectation model it needs: the `norm:<job>` documents (§9.1 step 5). An input passes the gate when any of these holds:
+
+$$
+\operatorname{pass}_t(x) \iff \neg\operatorname{skip}_t(x)\ (\S 4.3) \;\vee\; \exists\, v \in \text{numeric}(x):\ v \notin [p_{10}, p_{90}]_{\text{norm}} \;\vee\; \text{an identity field changed},
+$$
+
+with at most `tasks.gate.max_skips` = 10 consecutive skips and at least one real call per 24 h (floors in code). The thresholds stay the owner's. **[beta 3]** In the mind, injection gain scales with surprise $\sigma \in [0,1]$: $g = g_{\text{base}}\,(0.3 + 0.7\,\sigma)$. This is Treisman's attenuation: unattended input is weakened, not dropped, and breaks through when salient. How $\sigma$ is computed is **not yet set**. **Proposal:** the share of an input's numeric fields outside the norm's p10–p90, or 1 for a changed identity field.
+
+### 14.5 Stability that grows with spaced use [beta 3: 46 T6; 45 #2]
+
+Today a memory used 100 times over a year and one used once both halve every 30 days once unused, because reinforcement only restarts the clock (§3.3). The two-component model behind SuperMemo and FSRS fixes this, and the spacing and testing effects are among the strongest results in memory research. Each memory gains a stability $S$, in days, and its retrievability is
+
+$$
+R(t) = \Bigl(1 + \tfrac{19}{81}\,\tfrac{t}{S}\Bigr)^{-1/2},\qquad R(S) = 0.9.
+$$
+
+A **use** at retrievability $R$ updates
+
+$$
+S \leftarrow S\,\Bigl(1 + g\,S^{-\beta}\bigl(e^{\gamma(1-R)} - 1\bigr)\Bigr),
+$$
+
+and a re-exposure gets one third of that gain. Nothing is gained within `memory.min_gap`, so massed repetition adds little. The initial stability follows the depth of encoding: explicit 14 d, reasoned 4 d, auto 1 d. A memory is archived when $R < 0.2$ and it has been unused for $2S$. Pinned and hard memories keep $R \equiv 1$ (I9). Recall's recency term can use $R$ directly.
+
+**Continuity with today.** Under this curve $R = 1/2$ at $t = 3 \cdot \tfrac{81}{19}\,S \approx 12.8\,S$. With 45a's prior $S_0 = 2.3$ d that is ≈ 29 d, which is today's 30-day half-life. A memory starts where it does now and forgets more slowly only as spaced uses raise $S$.
+
+| Parameter | Value | Source |
+|---|---|---|
+| $g$ (stability gain; replaces `memory.reinforce` as the gain) | prior 3, range 1–9 | 45a §2.1 |
+| $\beta$, $\gamma$ | **not yet set** (45a gives the form only) | **Proposal:** fit them on the need-curve log (§14.1), starting from FSRS's published defaults |
+| $S_0$ by encoding | 14 / 4 / 1 d (explicit / reasoned / auto) | 45a #2 |
+| archive | $R < 0.2$ after $2S$ unused | 45a #2 |
+| `memory.min_gap` | 1 h / 1 episode | 45a §2.2 |
+
+### 14.6 A focus core inside the working set [beta 3: 46 T7; 45 #3; Beta 2 ships plan 44's simple focus first]
+
+The evidence is nested (Cowan 2001; Oberauer 2002): a focus of about one item, a direct-access core of about 4, and an activated periphery with no hard cap. The owner's "focus" and "attention" map onto these layers (23). An LLM can use far more than 4 items, so 4 is the size of the **narrated core**, not a context cap. With $K$ = `mind.focus_core` = 4, the core $C_v \subseteq W_v$ evolves with ignition and hysteresis (GNW; Dehaene & Changeux 2011):
+
+$$
+i \text{ enters } C_v \iff a_v(i) \ge \theta_{\text{enter}} = 0.6 \;\wedge\; \operatorname{rank}_v(i) \le K,\qquad
+i \text{ leaves } C_v \iff a_v(i) < \theta_{\text{exit}} = 0.4 \;\vee\; \text{displaced by a margin } 0.1.
+$$
+
+The core's top item is **the focus**. **Beta 2** ships two simpler pieces first: plan 44's focus card, and 45b item 4, one shared global-workspace "now" slot $N(t)$ with hysteresis, which owner speech always wins: $N(t) = \text{owner}$ for an owner line, else the incumbent is replaced only by a candidate that beats it by a margin (**not yet set**; **Proposal:** the same 0.1 as the core). The stream writes one "focus → X" line per change. Recall and anticipation seed from the core at weight 1 and from the periphery at 0.3. The gap $\theta_{\text{enter}} - \theta_{\text{exit}} \ge 0.15$ is what stops an A → B → A flicker between near-equal nodes.
+
+### 14.7 Homeostatic downscaling and contingency [beta 3: 46 T8; 45 #6]
+
+Interference research attributes most forgetting to intervening material, not elapsed time, so a laptop closed for two weeks should not lose its associations. The rule taken from synaptic homeostasis is an engineering one only, since the biology is contested. In each dream cycle, for each node $i$ with soft out-weights $w_{ij}$:
+
+$$
+w_{ij} \leftarrow w_{ij}\cdot\min\Bigl(1,\ \frac{W_{\text{node}}}{\sum_k w_{ik}}\Bigr),\quad W_{\text{node}} = 5;\qquad \text{then prune } w < \texttt{prune\_weight} = 0.1.
+$$
+
+This keeps relative structure and bounds the graph while learning goes on. `mind.edge_half_life_days` becomes a 30-day backstop. Co-occurrence follows contingency (Rescorla–Wagner) rather than mere co-occurrence. The Hebbian increment is scaled by a clipped PMI:
+
+$$
+\Delta w_{ij} = \eta\,(1 - w_{ij})\cdot \operatorname{clip}\bigl(\operatorname{PMI}(i,j)\bigr),\qquad \operatorname{PMI}(i,j) = \log\frac{p(i,j)}{p(i)\,p(j)}.
+$$
+
+The clip bounds are **not yet set**. **Proposal:** $[0, 1]$ after dividing by $-\log p(i,j)$, which is normalised PMI, so $\Delta w$ stays within today's $\eta(1-w)$. Hubs stop dominating spread, which complements `degree_cap`.
+
+### 14.8 The Stacks → memory gist [beta 2: plan 42 T9; 45 #7]
+
+Stacks is the external library, the mind is what is active, and memories are what is "in one's head" (23). The flow is Stacks → mind → memory. A page's use counts when it **entered attention**, meaning it was in an assembled context. As planned in 42, a page used in $\ge$ `stacks.gist.min_episodes` (3) distinct episodes within `stacks.gist.window_days` (14) is distilled while dreaming into a short gist memory, with provenance `doc:stacks/<path>`. 45 #7, folded into Beta 2 as a default, makes the rule spaced:
+
+$$
+\operatorname{gist}(p) \iff \lvert E_p \rvert \ge 3 \;\wedge\; \lvert \operatorname{days}(E_p) \rvert \ge 3 \;\wedge\; E_p \subseteq [t - 30\,\text{d}, t].
+$$
+
+A gist goes through the auto gate (§4.4) or a Decision, never directly in. A page edit marks its gist stale. `stacks.*` is not in `config/lucytop.yaml` on `main` yet.
+
+### 14.9 Living pages, analogies and fixed truths [beta 2 / beta 3]
+
+- **Reconsolidation-gated revision** [beta 2, 45 #5, folded into the coherence step]. A page is revised only when it entered attention recently *and* either a trusted fact contradicts it, or a newer memory or page overlaps it ($\cos \ge 0.8$) and adds content. A small mismatch is edited in place; a large one becomes a new section or page. Established content and gists need two independent mismatches. Fixed text is owner-only, and a conflict with it is a Decision. Removed text stays in the page's git history.
+- **Structure-mapped analogies** [beta 3, 46 T9; 45 #8; Gentner 1983, MAC/FAC]. Candidates are retrieved by cosine (surface), and accepted by structure: a `like` statement needs at least 2 aligned relations between the two items' grammar subgraphs, and its `because` must name them. Analogies and `example_of` statements stay hypotheses, never `may_act`.
+- **Fixed truths** (23). The owner's `fixed: true` pages and ```fixed blocks are hard truths. They may act like the owner's other statements and never decay, like pinned memories (I9).
+- **Links are weak** (23). A link is only a reference in text (`[[memory:<id>]]`, `[[stack:<page>]]`). Connection is semantic, and it is realised only as the mind's similarity and mention edges (§6). There are no stored link records.
+
+### 14.10 Two clocks and three voices [beta 2: 23, 44, 45b]
+
+- **Two clocks.** The mind is continuous: activation, decay, streams, the bus and the librarian's ideas move in real time. The voices are turn-based and **sample** it at each turn, through a "since your last turn" block that gives elapsed time, what the voice heard, focus changes and fact ages. A voice is woken only through Initiative's rules (quiet time, budgets, F12).
+- **Three streams, all heard.** Lucy, Luke and the librarian each write only their own stream, and all three hear all three. Every stream line is ingested into each listener's mind: the speaker's own lines at gain $g$ and the others' at $\gamma_{\text{share}}$ = 0.3. Listening never wakes a voice by itself. The librarian's 💡 ideas are hypotheses, triggered by surprise and recording the surprise behind them.
+- **Consensus, bounded.** In the owner's group chat, an unaddressed line goes to Lucy and Luke both. They discuss as peers for at most `chat.rounds` (2) further exchanges, then either agree ("✓ agreed: <plan>") or end with both views side by side. "agreed" must carry a reason and a counter-point, and each voice states its view before reading the other's (45b). The librarian tracks the agreement rate as a guard against sycophantic consensus. Only the owner settles a Decision in the chat.
+- **Confidence.** Answers carry a confidence line, calibrated by the librarian against §14.2's calibration signal. Low confidence routes to recall, the other voice or the owner.
+
+"Bicameral", "consciousness" and "dreaming" are metaphors for scheduling and visibility, not claims about experience (45 §6, 45a §4).
+
+### 14.11 The seven 45b items as measures [beta 2: 23 "put it all in 2"]
+
+45b gives these as behaviours. Their numbers are **not yet set**, and no task in plans 42, 44 or 46 names them yet (45b ⚠). The forms below are this paper's, written so each can be measured:
+
+| # | Item | Measure | Proposal |
+|---|---|---|---|
+| 1 | each voice's model of the owner and of the other voice, as hypotheses | mismatch rate: model statements later contradicted by the owner or the collector | flag when it is above 0.2 over 7 d |
+| 2 | guard against sycophantic consensus | agreement rate $A = \lvert\text{agreed}\rvert / \lvert\text{threads}\rvert$; an "agreed" needs a reason and a counter-point | flag when $A > 0.9$ over 20 threads |
+| 3 | a calibrated confidence line | calibration error $\text{ECE} = \sum_b \tfrac{n_b}{n}\lvert \overline{\text{conf}}_b - \text{acc}_b\rvert$ over bins $b$ (§14.2 target ≤ 0.1) | 5 bins; low confidence below 0.5 routes to recall, the other voice or the owner |
+| 4 | one shared "now" slot | flicker of $N(t)$ (§14.6) | ≤ 1 an hour |
+| 5 | ideas triggered by surprise | share of 💡 ideas carrying their surprise; their use rate | every idea records $\sigma$ (§14.4) |
+| 6 | inner speech condensed, expanded on disagreement, low confidence or surprise | stream bytes per turn | expand when confidence < 0.5, $\sigma$ high, or no agreement |
+| 7 | time header and fact ages | share of turns whose "since your last turn" block fits its bytes | within `context_bytes` |
+
+### 14.12 What is deliberately not copied (45 §6, 45a §4)
+
+Human capacity limits as context caps; human time constants; retrieval-induced forgetting (recalling one fact must never hide its neighbours); reconsolidation's loss of the original (history is kept); decay of trusted facts (I9, fixed truths); emotion as salience (use surprise, owner mentions, open Decisions and errors instead); synaptic homeostasis as settled biology; cosine numbers borrowed from neuroscience; the bicameral mind beyond metaphor; free energy as a master equation; and any claim that the voices are conscious.
 
 ---
 
@@ -1783,30 +2080,40 @@ Every promotion is a numbered version (kind `selfmod:<name>`, a `selfmod.promote
 - Baddeley, A. D. (2000). The episodic buffer. *Trends in Cognitive Sciences* 4(11).
 - Bartlett, F. C. (1932). *Remembering*. Cambridge University Press.
 - Burt, R. S. (1992). *Structural Holes*. Harvard University Press.
+- Cepeda, N. J., Pashler, H., Vul, E., Wixted, J. T., & Rohrer, D. (2006). Distributed practice in verbal recall tasks. *Psychological Bulletin* 132(3); Cepeda et al. (2008). Spacing effects in learning: a temporal ridgeline of optimal retention. *Psychological Science* 19(11).
 - Carpenter, G. A., & Grossberg, S. (1987). A massively parallel architecture for a self-organizing neural pattern recognition machine. *CVGIP* 37.
 - Collins, A. M., & Loftus, E. F. (1975). A spreading-activation theory of semantic processing. *Psychological Review* 82(6).
 - Collins, A. M., & Quillian, M. R. (1969). Retrieval time from semantic memory. *JVLVB* 8(2).
+- Cowan, N. (2001). The magical number 4 in short-term memory. *Behavioral and Brain Sciences* 24(1).
 - Cormack, G. V., Clarke, C. L. A., & Büttcher, S. (2009). Reciprocal rank fusion outperforms Condorcet and individual rank learning methods. *SIGIR*.
+- Dehaene, S., & Changeux, J.-P. (2011). Experimental and theoretical approaches to conscious processing. *Neuron* 70(2).
 - Dhillon, I. S., & Modha, D. S. (2001). Concept decompositions for large sparse text data using clustering. *Machine Learning* 42.
 - Ethayarajh, K. (2019). How contextual are contextualized word representations? *EMNLP*.
 - Fillmore, C. J. (1968). The case for case. In Bach & Harms (eds.), *Universals in Linguistic Theory*.
+- Gentner, D. (1983). Structure-mapping: a theoretical framework for analogy. *Cognitive Science* 7(2). Forbus, K. D., Gentner, D., & Law, K. (1995). MAC/FAC. *Cognitive Science* 19(2).
 - Gutiérrez, B. J., et al. (2024). HippoRAG. arXiv:2405.14831; HippoRAG 2, arXiv:2502.14802.
 - Hartigan, J. A. (1975). *Clustering Algorithms*. Wiley.
 - Hebb, D. O. (1949). *The Organization of Behavior*. Wiley.
+- Itti, L., & Baldi, P. (2009). Bayesian surprise attracts human attention. *Vision Research* 49(10).
 - Lee, D., et al. (2001). LRFU: a spectrum of policies that subsumes LRU and LFU. *IEEE Trans. Computers* 50(12).
 - Lin, K., et al. (2025). Sleep-time compute. arXiv:2504.13171.
 - Litzkow, M., Livny, M., & Mutka, M. (1988). Condor: a hunter of idle workstations. *ICDCS*.
 - Markou, M., & Singh, S. (2003). Novelty detection: a review. *Signal Processing* 83(12).
 - McClelland, J. L., McNaughton, B. L., & O'Reilly, R. C. (1995). Why there are complementary learning systems in the hippocampus and neocortex. *Psychological Review* 102(3).
+- Oberauer, K. (2002). Access to information in working memory: exploring the focus of attention. *JEP: LMC* 28(3).
 - Packer, C., et al. (2023). MemGPT: towards LLMs as operating systems. arXiv:2310.08560.
 - Park, J. S., et al. (2023). Generative agents. arXiv:2304.03442.
 - Pearl, J. (1988). *Probabilistic Reasoning in Intelligent Systems*. Morgan Kaufmann.
+- Pavlik, P. I., & Anderson, J. R. (2005). Practice and forgetting effects on vocabulary memory: an activation-based model of the spacing effect. *Cognitive Science* 29(4).
 - Quillian, M. R. (1968). Semantic memory. In Minsky (ed.), *Semantic Information Processing*.
 - Raghavan, U. N., Albert, R., & Kumara, S. (2007). Near linear time algorithm to detect community structures. *Phys. Rev. E* 76.
 - Rasmussen, P., et al. (2025). Zep: a temporal knowledge graph architecture for agent memory. arXiv:2501.13956.
+- Rescorla, R. A., & Wagner, A. R. (1972). A theory of Pavlovian conditioning. In Black & Prokasy (eds.), *Classical Conditioning II*.
 - Reimers, N., & Gurevych, I. (2019). Sentence-BERT. *EMNLP*.
 - Robertson, S., & Zaragoza, H. (2009). The probabilistic relevance framework: BM25 and beyond. *FnTIR* 3(4).
 - Teyler, T. J., & DiScenna, P. (1986). The hippocampal memory indexing theory. *Behavioral Neuroscience* 100(2).
+- Tononi, G., & Cirelli, C. (2014). Sleep and the price of plasticity. *Neuron* 81(1).
+- Treisman, A. M. (1964). Selective attention in man. *British Medical Bulletin* 20(1).
 - Wang, W., et al. (2020). MiniLM. arXiv:2002.10957.
 - Wilson, M. A., & McNaughton, B. L. (1994). Reactivation of hippocampal ensemble memories during sleep. *Science* 265.
 - Wixted, J. T., & Ebbesen, E. B. (1991). On the form of forgetting. *Psychological Science* 2(6).

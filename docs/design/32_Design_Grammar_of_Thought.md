@@ -4,6 +4,16 @@
 - *one grammar for storage, chains and the voices ("all to all");*
 - *a fixed formal core plus open verbs, each used "where it fits".*
 
+**How this relates to the other papers:** 32 is the grammar of thought. 31 is the overview paper, 33 the mathematics (§7–§8 formalise this note: `may_act`, closure, contradiction, the hypothesis cap), 45a the parameter evidence, 45b the theory mapping, and 47 the complete account of how the mind works. Doc 23 wins over all of them.
+
+> **Updated Dec 14 (see 23).** The grammar itself is unchanged and built. What changed around it:
+> - **Streams, not one monologue.** Each voice writes only its own stream (Lucy, Luke, and the librarian as a third voice, metacognition), the owner speaks into an owner stream ("You") through owner-only doors, and all three voices hear all streams. Where this note says "the monologue", read "the streams".
+> - **Stream and bus have different roles.** A stream is the narrative voice that guides attention (intentions, noticing, reasoning, where focus goes next). Acts (recall, writes, proposals, Decisions, handoffs, tool calls) are bus events attributed to the voice. Statements appear in both.
+> - **Analogies and examples** are statements: `x like y {because: …}` and `x example_of y`, always hypotheses, never `may_act` (23 "Abstraction, analogy and examples"; core relations on feature/p42, `grammar.HYPOTHESES_ONLY`).
+> - **Fixed truths.** The owner's fixed parts of Stacks pages are owner statements: hard, `may_act`, and they don't decay. A trusted collector fact that contradicts one changes nothing by itself; it comes to the owner as a Decision (23 "Fixed parts of pages"). Other page text stays `from: doc:<path>` hypotheses (§12).
+> - **Consensus is not evidence.** When Lucy and Luke agree in the conversation with the owner, that settles what to do, never what is true (§6). The librarian's ideas, including those triggered by surprise, are hypotheses (23; 45b item 5).
+> - **Links are weak.** A link is a reference written in the text (`[[memory:<id>]]`, `[[stack:<page>]]`); connection is semantic and is realised in the state-of-mind graph, the streams and attention. There are no stored link records beyond the mind's edges (23 "Links are weak").
+
 ## 1. The idea in one paragraph
 
 Every thought in LucyTop is a **statement** with two faces:
@@ -31,7 +41,7 @@ The collector, the indexers, the librarian, the chains and the two voices all re
 
 - **Terms** are entity ids (the mind's nodes: a process, a port, a file, an app, a memory) or literal values with their field context (the paper's `^`: `port 5432`, not a bare `5432`).
 - **Order doesn't matter.** A statement is a set of role-tagged terms, as in Latin. Merging two statements about the same subject is a union, and splitting one is taking subsets.
-- **Compact notation** for logs, the monologue and prompts, one line each:
+- **Compact notation** for logs, the streams and prompts, one line each:
   `postgres is_a database {from: collector@12:01, in: host:local, when: is}`
   `lucy restarted nginx {for: owner, from: journal#4812, when: was}`
 
@@ -41,7 +51,8 @@ The collector, the indexers, the librarian, the chains and the two voices all re
   - `is_a`, `has`, `part_of`, `same_as`;
   - possession through `of`;
   - the existing memory links: `about`, `supports`, `contradicts`, `derived_from`, `follows`;
-  - the structural edges design 26 already plans: `runs`, `listens_on`, `serves`, `contains`.
+  - the structural edges design 26 already plans: `runs`, `listens_on`, `serves`, `contains`;
+  - *(added Dec 14, Beta 2, plan 42 T4b)* `like` and `example_of` for analogies and examples, hypotheses only.
 - **Open verbs:** any other verb phrase (`restarted`, `depends_on`, `slows_down`, `bounced`). The model supplies their meaning from context.
 - **Clustering:** while dreaming, the librarian groups open verbs that mean the same thing and maps each group to a core relation or a canonical verb. A mapping is a soft statement (`bounced same_as restarted`). Chains use only core relations, plus mappings the owner approved in Decisions.
 
@@ -71,9 +82,9 @@ They're answered only from statements whose status is `fact` or `confirmed` (§6
 
 - **Who writes statements:**
   - The collector and indexers write `fact` statements, from evidence.
-  - The owner writes `fact`.
+  - The owner writes `fact`, including the fixed parts of Stacks pages (23, Dec 14).
   - The voices and the model write `hypothesis`, with a confidence.
-- **Confirmation:** a hypothesis becomes `confirmed` only through a statement whose `from` is the collector, an index or the owner. Two voices agreeing confirms nothing (design 26's anti-echo rule, now a grammar rule on `from`).
+- **Confirmation:** a hypothesis becomes `confirmed` only through a statement whose `from` is the collector, an index or the owner. Two voices agreeing confirms nothing (design 26's anti-echo rule, now a grammar rule on `from`). This holds for the consensus in the group chat too (updated Dec 14, see 23): an `agreed` between Lucy and Luke starts work; it never confirms a statement.
 - **Contradiction:** a newer `fact` that contradicts an older one sets the old one's `valid_to` and marks it `contradicted`. It is kept, never deleted.
 - **Acting:** a chain step, condition or Decision acts only on `fact` or `confirmed` statements. The model's common sense interprets and proposes; it never authorises.
 
@@ -114,9 +125,10 @@ Most of the work lands in tasks that **aren't built yet**, so it changes their c
 - **Plain language is always a valid statement.** A thought may be text only: the formal face is optional everywhere. Nothing requires a statement to parse, and a tool that receives a statement it can't parse keeps it as narrative.
 - **Notation:** whatever reads best. The compact form in §2 (`subject relation object {role: value}`) is the choice: short, few tokens, and readable without a key. No special symbols.
 - **The stream of consciousness is readable now.** The plane's thinking is never a black box. Every thought is a line the owner can read, follow and search:
-  - **What it shows:** monologue notes, focus notes, statements written by any source, working-set changes, shares between voices, hypotheses raised, confirmed or contradicted, dreaming steps and memory proposals.
+  - **What it shows:** stream notes, focus notes, statements written by any source, working-set changes, shares between voices, hypotheses raised, confirmed or contradicted, dreaming steps and memory proposals.
   - **The line format:** `time · voice/source · compact statement or sentence · from`, one per line, as text.
-  - **Following it live:** `lucytop.py --thoughts [--voice lucy|luke] [--since 30m] [--follow]`. It reads the bus and the journal, and never calls a model.
+  - **Following it live:** `lucytop.py --thoughts [--voice V] [--since 30m] [--follow]` (shown as a chat by speaker; `--raw` as written). It reads the bus and the journal, and never calls a model.
+  - *(Updated Dec 14, see 23.)* The speakers are Lucy, Luke, the Librarian and You (the owner stream). Acts show on the bus, not in the stream. The voices' own lines are condensed by default and expanded on disagreement, low confidence or surprise (45b item 6, Beta 2); what the owner sees is still the text as written, never a model summary. The Bus pane shows the librarian's rule-based summaries of collector activity; raw collector events stay one key away.
   - **In the window:** as a live view (`<data folder>/views/thoughts.md`, under leaf `--watch`), and as a row in Lucy Control.
   - **Shown as written:** masked as everything else is, and capped per line. Nothing is summarised by a model before the owner sees it.
 
@@ -185,7 +197,7 @@ The narrator is source-agnostic. A result is a list of **records** (nested dicts
 
 The state of mind is already a graph: its nodes are things, memories, ideas and concepts, and with design 32 its edges are statements. So it can be shown the way it is:
 - **A live graph view** (`<data folder>/views/mind.md`, Mermaid, under leaf `--watch`), rewritten on mind events and never on a timer:
-  - it shows a voice's working set (top `mind.graph_nodes`, default 30) and the statements between those nodes;
+  - it shows a voice's working set (top `mind.graph_nodes`, default 30; the Mind window's pane draws `mind.graph_pane_nodes`, 8) and the statements between those nodes;
   - edges are labelled with the relation;
   - a node is marked by status: `fact` solid, `hypothesis` dashed, `contradicted` crossed;
   - activation is shown as weight, and the other voice's shared items are tagged.

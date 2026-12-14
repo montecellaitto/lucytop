@@ -95,12 +95,14 @@ def test_scope_excludes_security_lists():
         meta = lucy_config.read_prompt_file(path)[0]
         if path.stem in prompts:
             assert meta.get("meta") is True, path.stem
-    for voice in ("lucytop_claude", "lucy_control_claude", "lazy_agent", "lazy_intent", "meta_prompter", "selfmod_propose"):
+    for voice in ("lucytop_claude", "lucy_control_claude", "lazy_agent", "lazy_intent", "meta_prompter", "selfmod_propose",
+                  *lucy_selfmod.OWNER_PROMPTS):
         assert voice not in prompts and voice in lucy_selfmod.PROTECTED_PROMPTS
     # widened to a security list: the check refuses it, and so does the import itself
     widened = [{"prompts": prompts+("lucytop_claude",), "tunables": tunables},
                {"prompts": prompts+("lucy_control_claude",), "tunables": tunables},
                {"prompts": prompts+("meta_prompter",), "tunables": tunables},
+               {"prompts": prompts+("laws",), "tunables": tunables},
                {"prompts": prompts, "tunables": {**tunables, "selfmod.max_step": (0.0, 1.0)}},
                {"prompts": prompts, "tunables": {**tunables, "selfmod.enabled": (0, 1)}},
                {"prompts": prompts, "tunables": {**tunables, "claude.model": (0, 1)}},

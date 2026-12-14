@@ -2,7 +2,7 @@
 
 One cached file, <data folder>/status.line, holds the right end of the status bar on both windows: the host, `⚖ n`
 Decisions (yellow when one expires soon, red when a deletes action waits; a click opens Lucy Control → Decisions),
-the task runner (running ▸ and queued …), Lucy and Luke busy or idle, and `⏸ PAUSED`. refresh() writes it and, in one
+the task runner (running ▸ and queued …), Lucy and Luke busy, idle or offline (B48: their provider unavailable), and `⏸ PAUSED`. refresh() writes it and, in one
 tmux call bounded by ui.marks_timeout, sets the global options @lucy_status (that text), @lucy_paused ("⏸ PAUSED" or
 empty) and @lucy_decisions ("⚖ n", coloured, empty at 0; F8 reads it) on LucyTop's socket. Best-effort: never raises,
 never starts a tmux server.
@@ -22,7 +22,7 @@ import lucytop.core.config as lucy_config
 
 _run = subprocess.run
 TOPICS = ("action.*", "pause.*", "task.*", "episode.ended", "plan.handoff", "plan.result", "journal.lucy-claude",   # a voice's turn starts (busy)
-          "journal.lazy", "dream.*", "knowledge.progress", "llm.call")   # B10: background work in words (work())
+          "journal.lazy", "dream.*", "knowledge.progress", "llm.call", "llm.offline", "llm.online")   # B10: background work in words (work())
 WORK_OPTION, WORK_WIDTH_OPTION = "@lucy_work", "@lucy_work_w"   # B10: the background work in plain words, shown left of
 # the status line only when the bar's chosen tier leaves room for it (cli.status_format): it never drops a button
 DECISIONS = "decisions"   # the status range a click on ⚖ reports (#{mouse_status_range})
@@ -78,9 +78,15 @@ def line(db, marks=None, wide=False):
         running = queued = None
     if running or queued:
         parts.append(f"tasks {running or 0}▸ {queued or 0}…")
+    try:   # B48: while the voices' provider is unavailable they are offline, never "idle"
+        import lucytop.llm.offline as lucy_offline
+        offline = str(lucy_config.get("llm.offline.voice")) if lucy_offline.down(db) else None
+    except Exception:
+        offline = None
     for key, name in ((lucy_handoff.LUCY_KEY, "Lucy"), (lucy_handoff.LUKE_KEY, "Luke")):
         try:
-            parts.append(f"#[range=user|{key}]{name} {'busy' if lucy_handoff.busy(db, key) else 'idle'}#[norange]")
+            state = offline or ('busy' if lucy_handoff.busy(db, key) else 'idle')
+            parts.append(f"#[range=user|{key}]{name} {state}#[norange]")
         except Exception:
             continue
     if paused:

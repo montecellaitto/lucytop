@@ -52,6 +52,30 @@ def surface(file):
     return sorted(n for n in names if not n.startswith("_"))
 
 
+def _sandbox(mode):
+    """Lucy's sandbox block under claude.lucy.sandbox = mode."""
+    panes = load("lucy_panes.py")
+    from unittest import mock
+    get = panes.lucy_config.get
+    with mock.patch.object(panes.lucy_config, "get", lambda k, *a, **kw: mode if k == "claude.lucy.sandbox" else get(k, *a, **kw)):
+        return panes.sandbox_settings() or {}
+
+
+def _sandbox_keys(mode):
+    block = _sandbox(mode)
+    return {k: sorted(v) if isinstance(v, dict) else v for k, v in sorted(block.items())
+            if k in ("filesystem", "network")} | {"top": sorted(block)}
+
+
+def _default_sandbox_mode(panes):
+    """The mode an unset or unknown claude.lucy.sandbox gives, and the one lucytop.yaml ships."""
+    from unittest import mock
+    get = panes.lucy_config.get
+    with mock.patch.object(panes.lucy_config, "get", lambda k, *a, **kw: "?" if k == "claude.lucy.sandbox" else get(k, *a, **kw)):
+        unknown = panes.sandbox_mode()
+    return unknown if unknown == panes.sandbox_mode() else [unknown, panes.sandbox_mode()]
+
+
 def security():
     """The security boundaries as data, so a move can be proven to change none of them."""
     term, panes, mcp, cfg, secrets, claude, cat, guard = (load(m) for m in ("lazy_terminal.py", "lucy_panes.py", "lucy_mcp.py",
@@ -65,6 +89,22 @@ def security():
             "ALLOWED": list(panes.ALLOWED),
             "LUKE_ALLOWED": list(panes.LUKE_ALLOWED),   # plan 36 T5: Luke (CC), owner-approved = Lucy's list
             "luke_flags": list(panes.LUKE_FLAGS),       # plan 36 T5: Luke's sandbox flags (no native tools)
+            # hotfix: shell calls a voice never runs unprompted (ask rules in --settings); this interpreter shown as PYTHON
+            "voice_shell_ask": [r.replace(panes.PYTHON, "PYTHON") for r in panes.VOICE_SHELL_ASK],
+            # what a voice may not change unprompted (Edit asks; guard and strict: sandbox denyWrite), besides the root
+            # launchers, the venv, the data folder and a worktree's git dirs; strict adds strict_home (hotfix 3, owner)
+            "voice_protected": {"whole_checkout": panes.protected_paths()[0] == (os.path.realpath(panes.lucy_config.ROOT), True),
+                                "home": list(panes.PROTECTED_HOME), "strict_home": list(panes.STRICT_HOME)},
+            # hotfix: Lucy's shell sandbox per mode: what must hold, and which keys exist (no exclusions; strict: no
+            # unix-socket allow). Hotfix 3 (owner): guard is the default, strict was
+            "voice_sandbox": {"strict": dict(panes.SANDBOX_STRICT),
+                              "strictAllowlist": _sandbox("strict").get("network", {}).get("strictAllowlist"),
+                              "keys": _sandbox_keys("strict"),
+                              "default": _default_sandbox_mode(panes),
+                              "superseded": {"default": "strict"},
+                              "guard": {"write": list(panes.GUARD_WRITE),
+                                        "network": _sandbox("guard").get("network"),
+                                        "keys": _sandbox_keys("guard")}},
             "luke_tools": sorted(fn.__name__ for fn in mcp.luke_tools()),
             "DENIED": list(cfg.DENIED),
             "always_ask": [n for n in tools if "mcp__lucytop__"+n not in panes.ALLOWED],
@@ -90,11 +130,14 @@ def security():
                                           "git": guard.TOOLS["git"]("/REPO", "2000-01-01")}},
             "KEY_GUARD": {"DESTRUCTIVE": sorted(keys.DESTRUCTIVE), "CONFIRM_YES": sorted(keys.CONFIRM_YES),
                           "VOICE_REFUSED": sorted(keys.VOICE_REFUSED), "MCP_NAMED_KEYS": sorted(mcp.NAMED_KEYS),   # plan 36: the key guard
-                          "RESERVED": sorted(keys.RESERVED)},
+                          "RESERVED": sorted(keys.RESERVED),
+                          "OWNER_ROW_REFUSED": sorted(keys.OWNER_ROW_REFUSED),   # hotfix: approve/reject on owner-only rows
+                          "CONFIRM_ARGS": list(__import__("inspect").signature(mcp.dashboard_confirm).parameters)},   # hotfix: expect names the ⚠
             # guarded self-modification (plan 35 T9): what it may change, the code ranges, and what it may never touch
             "knowledge.selfmod": {"PROMPTS": list(selfmod.SCOPE["prompts"]),
                                   "TUNABLES": {k: list(v) for k, v in sorted(selfmod.SCOPE["tunables"].items())},
                                   "PROTECTED_PROMPTS": list(selfmod.PROTECTED_PROMPTS),
+                                  "OWNER_PROMPTS": list(selfmod.OWNER_PROMPTS),   # the laws (doc 48): owner-only
                                   "TUNABLE_ROOTS": list(selfmod.TUNABLE_ROOTS),
                                   "PROTECTED_KEYS": list(selfmod.PROTECTED_KEYS), "MAX_STEP_CAP": selfmod.MAX_STEP_CAP,
                                   "WRITERS": [w for w in settings.WRITERS],

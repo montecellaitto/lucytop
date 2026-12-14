@@ -218,17 +218,31 @@ PANEL_TITLES = {"State": "Summary state", "Summary": "Live summary", "Raw": "Liv
 Boxes = namedtuple("Boxes","state_top list_top summary_end raw_top raw_end")
 
 
-def boxes(height):
+def quiet(summaries, items):
+    """B59: the live summary is off or failing and has nothing to show yet: its two boxes collapse to one status line."""
+    status = str(getattr(summaries, "status", "") or "")
+    return not items and getattr(summaries, "result_at", None) is None and (
+        not getattr(summaries, "enabled", True) or failing(status))
+
+
+def failing(status):
+    return any(w in str(status) for w in ("unavailable", "off", "paused"))
+
+
+def boxes(height, quiet=False):
     """Rows for the three boxed sections between the sources bar (row 0) and the
     button bar (last row): Summary state ~20%, Live summary ~30%, Live stream ~40%.
     Each box has a top and bottom border. Content rows are:
       state    state_top+1 .. list_top-2
       summary  list_top+1  .. summary_end
       feed     raw_top+1   .. raw_end-1
-    Returns None when the pane is too short for three boxes."""
+    Returns None when the pane is too short for three boxes. quiet (B59): the state box has one row, no summary box
+    (summary_end = list_top-2) and the feed gets the rest."""
     content = height-2-6
     if content < 7:
         return None
+    if quiet:
+        return Boxes(1, 4, 2, 4, height-2)
     state = max(1, round(content*2/9))
     summary = max(3, round(content*3/9))
     feed = content-state-summary
@@ -429,8 +443,11 @@ def view(screen, read_key, return_focus=None, summarize=False, publish=True):
             raw_end = height-1
             items = []
             layout = boxes(height) if summaries else None
+            hush = False
             if layout:
                 from lucytop.lucy.log_summary import attention, fold
+                hush = quiet(summaries, fold(summaries.history))
+                layout = boxes(height, hush)
                 state_top, list_top, summary_end, raw_top, raw_end = layout
                 state_rows = list_top-state_top-2
                 active = attention(summaries.history)
@@ -522,10 +539,15 @@ def view(screen, read_key, return_focus=None, summarize=False, publish=True):
                 styles = {"title": colour(details.last), "label": curses.A_BOLD|yellow, "note": curses.A_DIM, "raw": curses.A_DIM}
                 for n, (kind, text) in enumerate(lines[detail_offset:detail_offset+room]):
                     putx(state_top+1+n, 2, text, styles.get(kind, 0), width-5)
+            elif layout and hush:   # B59: one line, the failure once; the feed gets the room
+                box(state_top, list_top-1, "State", PANEL_TITLES["State"].upper())
+                putx(state_top+1, 2, "» "+(summaries.status if summaries.enabled else "Live summary is off. C turns it on."),
+                     palette.get(curses.COLOR_RED, 0) | curses.A_BOLD, width-5)
             elif layout:
                 busy = summaries.status.startswith(("Summarizing", "Queued"))
                 box(state_top, list_top-1, "State", PANEL_TITLES["State"].upper(),
-                    [(f"⚠ {len(active)} need attention", chip_for(curses.COLOR_RED)) if active else ("✓ nominal", chip_for(curses.COLOR_GREEN)),
+                    [(f"⚠ {len(active)} need attention", chip_for(curses.COLOR_RED)) if active else
+                     ("", 0) if failing(summaries.status) else ("✓ nominal", chip_for(curses.COLOR_GREEN)),
                      ("Summary off", chip_for(curses.COLOR_RED)) if not summaries.enabled else (summaries.age(), gray)],
                     f"{overview_offset+1}–{min(len(overview_lines),overview_offset+ov_rows)}/{len(overview_lines)}" if overview_max else "")
                 for n, entry in enumerate(active[-att_rows:] if att_rows else []):

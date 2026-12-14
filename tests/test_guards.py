@@ -3,6 +3,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 import pytest
 from pathlib import Path
@@ -295,3 +296,30 @@ def test_collector_never_writes_memories_stacks_or_a_stream():
     assert not {getattr(f, "id", None) for f in calls} & {"remember", "pin", "forget", "auto_write", "note", "narrate"}
     sql = " ".join(n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)).casefold()
     assert not re.search(r"(insert|update|delete)[^;]*\b(memories|memory_\w+|stacks?\w*)\b", sql)
+
+
+@pytest.mark.parametrize("case,tmux,collector", [("live tmux", 1, None), ("stale socket", 0, None),
+                                                  ("this run's collector", None, 1), ("owner's collector", None, 0),
+                                                  ("real HOME", None, 0)])
+def test_session_end_finds_leftover_processes(case, tmux, collector):
+    """Owner: "make sure old processes are killed when done". A tmux server answering under the run's TMUX_TMPDIR or a
+    collector carrying this run's mark and a scratch HOME fails the session; the owner's processes never match."""
+    import socket
+    if tmux is not None:
+        folder = Path(tempfile.mkdtemp(prefix="lt-", dir="/tmp"))
+        try:
+            (folder/"tmux-1").mkdir()
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+                server.bind(str(folder/"tmux-1"/"lucytest"))
+                server.listen(1)
+                if not tmux:
+                    server.close()
+                assert len(conftest.tmux_leftovers(folder)) == tmux
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        return
+    home = "/Users/o" if case == "real HOME" else "/tmp/lucytop-tests-home-x"
+    mark = "LUCYTOP_TESTS_RUN=" + ("R2" if case == "owner's collector" else "R1")
+    ps = f" 7 /usr/bin/python3 lucytop.py --collector run --scope all {mark} HOME={home} PATH=/bin\n 8 zsh {mark} HOME={home}\n"
+    got = conftest.collector_leftovers("R1", "/Users/o", run=lambda *a, **k: subprocess.CompletedProcess(a, 0, ps, ""))
+    assert len(got) == collector

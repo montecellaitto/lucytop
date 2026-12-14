@@ -44,6 +44,14 @@ class Decisions(sources.Base):
     def find(self, key):
         return next((a for _, a in control.meta_items(self.data) if a.id == key), None)
 
+    def owner_only(self, key):
+        """A Decision a voice never decides (actions.LUCY_REFUSED: commands, memories, model and service actions) is the
+        owner's row: the console marks @lucy_owner_only, so MCP refuses a/A/x there and dashboard_confirm refuses its ⚠
+        (hotfix: the Control door let a voice approve what its approve tool may not). Unknown rows are not owner-only."""
+        import lucytop.plane.actions as lucy_actions
+        a = self.find(key) if self.data is not None else None
+        return a is not None and a.kind in lucy_actions.LUCY_REFUSED
+
     def step(self, verb, key, value=None):
         a = self.find(key)
         if a is None:
