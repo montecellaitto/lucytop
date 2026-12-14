@@ -550,6 +550,8 @@ def overview(screen,args,read_key,open_view=None):
     app_cursor=None
     show_exited=False
     container_id=top_task=top_sample=None
+    svc=None        # the services view's Panel (B16): selection, ⚠ and acts in the Users & services zoom
+    svc_rows=()
     def put(y,x,s,n,style=0):
         n = min(n,w-x-1)
         if n>0 and 0<=y<h:
@@ -562,6 +564,8 @@ def overview(screen,args,read_key,open_view=None):
         while True:
             if not paused:
                 samples.tick()
+            if svc:
+                svc.tick()
             screen.erase()
             h,w = screen.getmaxyx()
             single = zoom
@@ -584,7 +588,7 @@ def overview(screen,args,read_key,open_view=None):
                 hint="Esc back  e Exited  n/b select  [ ] groups"
             if zoom and list(PANELS)[focus]=="access" and not notice:
                 head=" 5 Users & services"
-                hint="Esc back  a Activity  s Daemons  u Jobs  l Loaded  x Exits  [ ]"
+                hint="Esc back  a Activity  s Daemons  u Jobs  l Loaded  x Exits  [ ]  n/b service  "+services.Panel.hint()
             head,hint=fit_header(head,hint,w,clock if zoom else "",zoom)
             if zoom and list(PANELS)[focus]=="access":
                 put(0,0," "*max(0,w-1),w-1)
@@ -664,8 +668,10 @@ def overview(screen,args,read_key,open_view=None):
                 if single and name=="storage":
                     lines=disks.display(rows,cw-4)
                 if single and name=="access":
-                    lines=services.display(tuple(rows),tuple(samples.values.get(m.exit_log,())),
-                                           tuple(samples.exit_seen.items()),cw-4)
+                    svc=svc or services.Panel(by="dashboard")
+                    svc_rows=tuple(rows)
+                    lines=services.display(svc.view_rows(svc_rows),tuple(samples.values.get(m.exit_log,())),
+                                           tuple(samples.exit_seen.items()),cw-4,svc.marked(svc_rows))
                 if single and name=="network":
                     lines=lucy_network.display(tuple(rows),cw-4)
                     links=lucy_docker.port_links(samples.rows(m.docker),cw-4)
@@ -801,6 +807,12 @@ def overview(screen,args,read_key,open_view=None):
                 actions=[]
             if confirming:
                 actions = [("Y Close all incl. shell + Claude","y"),("N Cancel","n")]
+            svc_line=svc.footer() if svc and zoom and list(PANELS)[focus]=="access" else ""
+            if svc and svc.confirm is not None:
+                svc_line=svc.footer()   # a ⚠ shows wherever the view went meanwhile
+            if svc_line:
+                actions=[]
+                put(h-1,0,fit(svc_line,w-1).ljust(w-1),w-1,c.A_REVERSE|(colors[2] if svc.confirm is not None else c.A_BOLD))
             x=0
             for label,action in actions:
                 if compact and not confirming:
@@ -822,6 +834,10 @@ def overview(screen,args,read_key,open_view=None):
             except c.error:
                 continue
             notice = ""
+            if svc and svc.confirm is not None:   # the ⚠ takes the next key, whatever it is: y acts, any other cancels
+                if not isinstance(key,tuple) or key[1]==0:
+                    svc.key(key if not isinstance(key,tuple) else "",svc_rows)
+                continue
             if buttons and isinstance(key,tuple) and key[1]==0 and key[3]==h-1:
                 key=next((action for a,b,action in buttons if a<=key[2]<b),None)
             if confirming:
@@ -932,6 +948,15 @@ def overview(screen,args,read_key,open_view=None):
                     if pane.startswith("%"):
                         m.optional("tmux","-L",lucy_config.tmux_socket(),"send-keys","-t",pane,"C-v")
                 continue
+            if zoom and list(PANELS)[focus]=="access" and svc and key in ("n","b"):
+                chosen_svc=svc.move(svc_rows,1 if key=="n" else -1)
+                if chosen_svc:   # scroll to its row (the job tables come after Activity; drawn with ▶ next tick)
+                    at=next((n for n,(k,t) in enumerate(lines) if k=="row" and re.search(r"(^|\s)"+re.escape(chosen_svc.label)+r"(\s|$)",str(t))),None)
+                    if at is not None:
+                        offsets[focus]=max(0,at-2)
+                continue
+            if zoom and list(PANELS)[focus]=="access" and svc and not isinstance(key,tuple) and svc.key(key,svc_rows):
+                continue
             if zoom and list(PANELS)[focus]=="access" and key in ("a","s","u","x","l"):
                 target={"a":"ACTIVITY","s":"SYSTEM DAEMONS","l":"SYSTEM DAEMONS | LOADED","u":"USER JOBS","x":"LAST NONZERO"}[key]
                 offsets[focus]=next((n for n in sections.get(focus,[]) if lines[n][0].startswith("── "+target) or (key=="l" and "LOADED, NO PID" in lines[n][0])),0)
@@ -1039,3 +1064,5 @@ def overview(screen,args,read_key,open_view=None):
     finally:
         os.write(1,b"\x1b[?1006l\x1b[?1000l")
         samples.pool.shutdown(wait=False,cancel_futures=True)
+        if svc:
+            svc.close()
