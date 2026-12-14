@@ -227,6 +227,13 @@ def _parallel(config):
     return not args or any(os.path.isdir(a.split("::")[0]) for a in args)
 
 
+def _distributed(config):
+    """This run goes on xdist workers: -n auto chosen above, or an explicit -n N (N > 0)."""
+    n = getattr(config.option, "numprocesses", None)
+    return (config.pluginmanager.hasplugin("xdist") and n not in (None, 0) and not config.option.collectonly
+            and not config.option.usepdb)
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_cmdline_main(config):
     """The default run (addopts -m "not slow") skips the slow tests; LUCYTOP_FULL_TESTS=1 runs everything. Under xdist
@@ -240,12 +247,16 @@ def pytest_cmdline_main(config):
         config.option.markexpr = ""
     if _parallel(config):
         config.option.numprocesses, config.option.dist = "auto", "loadfile"
-        expr = config.option.markexpr or ""
-        if "not serial" not in expr and "not slow" not in expr:
-            config.option.markexpr = f"({expr}) and not serial" if expr else "not serial"
-            config._serial_left = True
-            config._serial_pass = FULL and not expr   # the full run chains the serial pass itself (sessionfinish)
-        os.environ["LUCYTOP_TESTS_MARKEXPR"] = config.option.markexpr   # the workers start from this environment
+    if _distributed(config) and config.option.dist == "no":
+        config.option.dist = "loadfile"   # an explicit -n without --dist: whole files per worker, as -n auto
+    expr = config.option.markexpr or ""
+    if _distributed(config) and "not serial" not in expr and "not slow" not in expr and not _selects_serial(expr):
+        config.option.markexpr = f"({expr}) and not serial" if expr else "not serial"
+        config._serial_left = True
+        config._serial_pass = FULL and not expr   # the full run chains the serial pass itself (sessionfinish)
+    # Workers re-parse the command line (addopts brings "not slow" back): they take the controller's expression,
+    # whether this run chose xdist itself or an explicit -n did.
+    os.environ["LUCYTOP_TESTS_MARKEXPR"] = config.option.markexpr or ""
 
 
 def pytest_report_header(config):
@@ -257,7 +268,8 @@ def pytest_report_header(config):
 
 def serial_pass(config, reporter):
     """The full run's second pass: the serial tests in one process with no xdist, so their wall-clock asserts never
-    run beside busy workers. Returns its exit code (bounded)."""
+    run beside busy workers. Returns its exit code (bounded); "no tests collected" (5) counts as a failure unless a
+    -k filter may rightly match none."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_XDIST") and k != "LUCYTOP_TESTS_MARKEXPR"}
     keyword = ["-k", config.option.keyword] if config.option.keyword else []
     argv = [sys.executable, "-m", "pytest", "-q", "-p", "no:xdist", "-m", "serial", *keyword, *config.args]
@@ -265,9 +277,10 @@ def serial_pass(config, reporter):
         reporter.write_line("LucyTop: serial pass (timing tests, one process): " + " ".join(argv[1:]), bold=True)
         reporter.flush()
     try:
-        return subprocess.run(argv, cwd=config.invocation_params.dir, env=env, timeout=900).returncode
+        code = subprocess.run(argv, cwd=config.invocation_params.dir, env=env, timeout=900).returncode
     except subprocess.TimeoutExpired:
         return 1
+    return 0 if code == 5 and keyword else code
 
 
 def pytest_configure(config):
@@ -367,7 +380,8 @@ def pytest_sessionfinish(session, exitstatus):
                             f"claude, {len(hits)} real provider launches refused")
     if hits:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
-    if getattr(session.config, "_serial_pass", False) and serial_pass(session.config, reporter) not in (0, 5):
+    interrupted = exitstatus == pytest.ExitCode.INTERRUPTED or session.shouldstop or session.shouldfail
+    if getattr(session.config, "_serial_pass", False) and not interrupted and serial_pass(session.config, reporter) != 0:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
     if changed:
         lines = [f"The real data folder {REAL} changed during the test session:"] + [f"  {p}" for p in changed]
