@@ -2448,7 +2448,8 @@ class MindWindow(Feed):
 
     def send(self, text):
         """Enter on the "Say to everyone" line (plan 44 T4b), on the pool: "approve #N", "reject #N", "a #N" or "x #N"
-        (parsed here, no model) reads the Decision and shows the console's ⚠ card (decide()); anything else is the
+        (parsed here, no model) reads the Decision and shows the console's ⚠ card (decide()); "forget <what>" finds
+        what to erase and shows its ⚠ card (forget(), doc 51); anything else is the
         owner's line (plane/chat.say, door mind) and one delivery attempt per voice it goes to (held ones go when the
         voice is free). The window stays; a failure says why and gives the text back to the line."""
         import lucytop.plane.chat as lucy_chat
@@ -2458,6 +2459,10 @@ class MindWindow(Feed):
         if m:
             verb = {"a": "approve", "x": "reject"}.get(m.group(1).lower(), m.group(1).lower())
             self.decide(int(m.group(2)), verb, text)
+            return
+        m = lucy_chat.FORGET.match(text)
+        if m:
+            self.forget(m.group(1), text)
             return
 
         def job():
@@ -2536,6 +2541,37 @@ class MindWindow(Feed):
             try:
                 with lucy_store.connect() as db:
                     feed.message = (lucy_actions.decide(db, id, verb, "owner-chat"), False)
+            except Exception as exc:
+                feed.message = (lucy_plain.say(exc, "mind"), True)
+            feed.bump()
+            self.bump()
+        self.pool.submit(read)
+
+    def forget(self, what, said):
+        """"forget <what>" from the owner's line (doc 51 ruling (a), door owner-chat): the librarian finds the matching
+        memories and page lines by meaning on the pool (knowledge/erase.find, bounded), the ⚠ card names what goes
+        ("will erase: 3 memories, 1 summary, 2 lines in people/x.md and their history"); y erases it everywhere, on the
+        pool. Never without the card; never a voice's (the line is never written to stream.owner)."""
+        feed = self.pane_feed(self.focus)
+
+        def read():
+            import lucytop.knowledge.erase as lucy_erase
+            try:
+                found = lucy_erase.find(what)
+                said = lucy_erase.describe_found(found)
+                if not found["items"] and not found["passages"]:
+                    raise ValueError(f"nothing found to forget for “{found['what']}”")
+                self.confirm = keys.Confirm(f"Forget “{found['what']}” everywhere? This {said}.",
+                                            lambda: self.pool.submit(lambda: act(found)))
+            except Exception as exc:
+                feed.message = (lucy_plain.say(exc, "mind"), True)
+            feed.bump()
+            self.bump()
+
+        def act(found):
+            import lucytop.knowledge.erase as lucy_erase
+            try:
+                feed.message = (lucy_erase.erase_found(found, by="owner-chat"), False)
             except Exception as exc:
                 feed.message = (lucy_plain.say(exc, "mind"), True)
             feed.bump()

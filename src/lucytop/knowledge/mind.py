@@ -1130,6 +1130,11 @@ class Mind:
             if jump is not None:
                 self.ingest({"topic": "mind.jump", "payload": {"voice": voice, "src": jump[0], "dst": ref, "score": jump[1]},
                              "at": now})
+        mids = [r[len("memory:"):] for r in refs if r.startswith("memory:m:")]
+        if mids:   # doc 51: a memory a turn used is a use that helped: its accessibility rises by spaced use (never its confidence)
+            import lucytop.knowledge.memory as lucy_memory
+            for mid in mids:
+                lucy_memory.use(self.state(), mid, now)
         return hit
 
     def anticipation_rate(self, voice=None):
@@ -1555,6 +1560,7 @@ class Loop(threading.Thread):
         import lucytop.knowledge.surprise as lucy_surprise
         self.perception = lucy_surprise.Perception()   # doc 51 mechanism 1: each stream's prediction, surprise, habituation
         self.metric_row, self.metric_minute = None, 0   # the metrics rows perceived so far (rowid, minute)
+        self.change_row = None             # gone:<job>: the changes rows seen
         self.raised_at = None              # wall time of the last machine surprise raised (at most one per RAISE_SECONDS)
 
     def recalled(self, agent, hits):
@@ -1761,13 +1767,16 @@ class Loop(threading.Thread):
         """Each event into its stream's prediction (collector changes, bus topic rates, stream-line rates); a state.changed
         event carries its surprise σ into ingest (the attention gain's breakthrough); then what surprised is acted on."""
         import lucytop.knowledge.surprise as lucy_surprise
-        got = []
+        got, churn = [], self._churn() if any(str(e.get("topic") or "").startswith("state.changed.") for e in events) else {}
         for e in events:
             topic, p = str(e.get("topic") or ""), e.get("payload") if isinstance(e.get("payload"), dict) else {}
             at = float(e.get("at") or self.mind.clock())
             got += self.perception.event(topic, e.get("source"), at)
             if topic.startswith("state.changed.") and not p.get("baseline"):
                 job = topic[len("state.changed."):]
+                one = self._gone(job, churn.pop(job, ()), at)
+                if one is not None:
+                    got.append(one)
                 key = "changes:"+job
                 if not self.perception.known(key):
                     usual = self._per_reading(job)
@@ -1777,7 +1786,7 @@ class Loop(threading.Thread):
                     count = int(p.get("count") or 0)
                 except (TypeError, ValueError):
                     continue
-                one = self.perception.observe(key, count, at)
+                one = self.perception.observe(key, count, at, rhythmic=False)
                 if one is not None:
                     e["surprise"] = lucy_surprise.sigma(one.felt)
                     got.append(one)
@@ -1790,15 +1799,53 @@ class Loop(threading.Thread):
         self._surprised(got)
         return got
 
+    def _churn(self):
+        """{job: [(kind, label)]}: the labels added and removed since the last call (changes rows after the last seen,
+        bounded; the first call starts from now)."""
+        state = self.mind.state()
+        if self.change_row is None:
+            self.change_row = state.execute("SELECT COALESCE(MAX(rowid), 0) FROM changes").fetchone()[0]
+            return {}
+        out = {}
+        for rowid, job, kind, label in state.execute(
+                "SELECT rowid, job, kind, label FROM changes WHERE rowid>? AND host=? AND kind IN ('added', 'removed') "
+                "ORDER BY rowid LIMIT ?", (self.change_row, lucy_store.local_host(), METRIC_ROWS)).fetchall():
+            self.change_row = rowid
+            out.setdefault(str(job), []).append((kind, str(label)))
+        return out
+
+    def _gone(self, job, rows, at):
+        """One reading of gone:<job> (doc 51 mechanism 1): how many stable labels vanished, a label being stable when it
+        was there (since its last added row, else since the job's first history row) for at least WARMUP of the job's
+        reading intervals (latest). A rare-event stream, warm from the first such loss (its stability is that many
+        readings without one): a stable label vanishing surprises whatever the row count (the backup volume gone); a
+        label that came and went is churn, not counted. A state job's unchanged reading publishes nothing, so this
+        is measured in time, not in events."""
+        import lucytop.knowledge.surprise as lucy_surprise
+        removed = [label for kind, label in rows if kind == "removed"]
+        gone, key = 0, "gone:"+job
+        if removed:
+            state, host = self.mind.state(), lucy_store.local_host()
+            every = (state.execute("SELECT expires_at-collected_at FROM latest WHERE host=? AND job=?", (host, job)).fetchone() or [None])[0]
+            first = state.execute("SELECT MIN(at) FROM history WHERE host=? AND job=?", (host, job)).fetchone()[0]
+            for label in removed:
+                came = state.execute("SELECT MAX(at) FROM changes WHERE host=? AND job=? AND label=? AND kind='added' AND at<?",
+                                     (host, job, label, at)).fetchone()[0]
+                start = came if came is not None else first
+                gone += bool(every and every > 0 and start is not None and at-start >= lucy_surprise.WARMUP*every)
+        if gone and not self.perception.known(key):
+            self.perception.prior(key, 0.0, 0.0, rare=True, rhythmic=False)
+        return self.perception.observe(key, gone, at, rare=True, rhythmic=False) if self.perception.known(key) else None
+
     def _forecasts(self):
         """Doc 51 mechanism 13: each forecast made (bus mind.forecast {stream, lead, bound}) and each hit (bus
         mind.forecast_hit {stream, made, lead}: the stream crossed the bound before the horizon), for
         signals.forecast_hits."""
         made, hits = self.perception.outcomes()
         state = self.mind.state()
-        for stream, at, lead, bound in made:
+        for stream, at, lead, bound, full in made:
             lucy_store.publish(state, "mind.forecast", "librarian", {"stream": mask(stream), "at": at, "lead": lead,
-                                                                      "bound": round(bound, 4)})
+                                                                      "bound": round(bound, 4), "full": full})
         for stream, at, hit in hits:
             lucy_store.publish(state, "mind.forecast_hit", "librarian", {"stream": mask(stream), "made": at,
                                                                           "lead": round(hit-at, 1)})
@@ -1831,13 +1878,18 @@ class Loop(threading.Thread):
             self.metric_minute = int(minute)
             key = f"metric:{job}:{label}"
             m = ((norms or {}).get(job) or {}).get(label)
-            if not self.perception.known(key) and isinstance(m, dict):
+            band = None
+            if isinstance(m, dict):
                 try:
-                    mid, sd = lucy_surprise.band(m["p10"], m["p90"])
-                    self.perception.prior(key, mid, sd)
+                    band = lucy_surprise.band(m["p10"], m["p90"])
                 except (KeyError, TypeError, ValueError):
                     pass
+            if band and not self.perception.known(key):
+                self.perception.prior(key, *band)
             one = self.perception.observe(key, avg, (int(minute)+1)*60.0)
+            if band:
+                self.perception.norm(key, *band)   # the forecast's fixed bound (mechanism 13), renewed with each window
+            self.perception.limit(key, lucy_surprise.storage_limit(label, avg))   # a storage-space stream: full
             if one is not None:
                 got.append(one)
         self._surprised(got)
@@ -1864,18 +1916,20 @@ class Loop(threading.Thread):
         if not loud:
             return None
         now = self.mind.clock()
-        if self.raised_at is not None and now-self.raised_at < self.RAISE_SECONDS:
-            return None
-        s = max(loud, key=lambda x: (x.raised, x.felt))
+        s = max(loud, key=lambda x: (x.full, x.raised, x.felt))
+        if self.raised_at is not None and now-self.raised_at < self.RAISE_SECONDS and not s.full:   # a full forecast
+            return None   # wakes once per pending forecast, so the cooldown never drops it
         self.raised_at = now
         name = s.stream.split(":", 1)[1] if ":" in s.stream else s.stream
         if s.lead is None:
             why = lucy_ideas.words("breach", stream=name, value=f"{s.value:.3g}", usual=f"{s.expected:.3g}")
+        elif s.full:   # mechanism 13 against the real limit: acted on before the event
+            why = lucy_ideas.words("full", stream=name, value=f"{s.value:.3g}", lead=_ago(s.lead))
         else:   # mechanism 13: a forecast surprise, before the event
             why = lucy_ideas.words("forecast", stream=name, value=f"{s.value:.3g}", bound=f"{s.bound:.3g}",
                                    lead=_ago(s.lead))
         detail = {"stream": s.stream, "value": s.value, "expected": round(s.expected, 4), "z": s.z, "felt": s.felt,
-                  "wake": s.raised, **({"lead": s.lead, "bound": round(s.bound, 4)} if s.lead is not None else {})}
+                  "wake": s.raised, **({"lead": s.lead, "bound": round(s.bound, 4), "full": s.full} if s.lead is not None else {})}
         if self.ideas is not None:
             self.ideas.surprise(why, **detail)
         else:

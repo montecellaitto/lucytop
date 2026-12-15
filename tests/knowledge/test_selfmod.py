@@ -218,7 +218,7 @@ def test_revert_refuses_when_changed_since():
 # Checkpoints and freeze ----------------------------------------------------------------------------------------------
 
 def test_checkpoint_restore_all():
-    others = ("mind.thresholds.fast.similar", "memory.reinforce")
+    others = ("mind.thresholds.fast.similar", "memory.access_gain")
     start = {k: lucy_selfmod.read(k) for k in (NAME, *others)}
     lucy_selfmod.checkpoint("start")
     lucy_selfmod.apply(NAME, step(NAME, 1.0), {})
@@ -257,27 +257,28 @@ def test_checkpoint_restore_all():
     # a checkpoint that lacks a name (one made before plan 46 T3) never touches it: the owner's override survives; going
     # back accepts any schema-valid value, so one outside a range narrowed since comes back exactly (I21)
     lucy_settings.set_value("lucytop.yaml:mind.tau_minutes", 45)
-    lucy_settings.set_value("lucytop.yaml:memory.reinforce", 0.45)   # inside the schema, outside T3's 0.1-0.4
+    lucy_settings.set_value("lucytop.yaml:memory.access_gain", 0.45)   # inside the schema, outside T3's 0.1-0.4
     lucy_selfmod.checkpoint("pre")
     with lucy_store.connect() as db, db:
         body = json.loads(db.execute("SELECT body FROM versions WHERE kind=? AND version='pre'",
                                      (lucy_selfmod.CHECKPOINT_KIND,)).fetchone()[0])
         for k in ("mind.tau_minutes", "mind.working_set", "mind.edge_half_life_days", "mind.window_seconds",
-                  "memory.half_life_days", "memory.repeat_uses", "memory.established_successes", *lucy_selfmod.KNOWLEDGE):
+                  "memory.access_half_life_days", "memory.access_spacing_hours", "memory.access_growth",
+                  "memory.confidence_step", *lucy_selfmod.KNOWLEDGE):
             body["tunables"].pop(k)
         db.execute("UPDATE versions SET body=? WHERE kind=? AND version='pre'", (json.dumps(body), lucy_selfmod.CHECKPOINT_KIND))
     for tau in (50, 60):   # the owner moves it after the checkpoint: every restore of it leaves it alone
         lucy_settings.set_value("lucytop.yaml:mind.tau_minutes", tau)
-        lucy_settings.set_value("lucytop.yaml:memory.reinforce", 0.3)
+        lucy_settings.set_value("lucytop.yaml:memory.access_gain", 0.3)
         lucy_selfmod.restore("pre", by="owner")
-        assert lucy_selfmod.read("memory.reinforce") == 0.45 and lucy_selfmod.read("mind.tau_minutes") == tau
+        assert lucy_selfmod.read("memory.access_gain") == 0.45 and lucy_selfmod.read("mind.tau_minutes") == tau
     # a promotion made before the narrowing (prior 0.45) still reverts exactly
-    lucy_settings.set_value("lucytop.yaml:memory.reinforce", 0.48)
+    lucy_settings.set_value("lucytop.yaml:memory.access_gain", 0.48)
     with lucy_store.connect() as db, db:
-        n = lucy_selfmod._version(db, "memory.reinforce", {"name": "memory.reinforce", "op": "promote", "value": 0.48,
+        n = lucy_selfmod._version(db, "memory.access_gain", {"name": "memory.access_gain", "op": "promote", "value": 0.48,
                                                            "set": True, "prior": 0.45, "prior_set": True, "evidence": {}})
-    lucy_selfmod.revert("memory.reinforce", n, by="cli")
-    assert lucy_selfmod.read("memory.reinforce") == 0.45
+    lucy_selfmod.revert("memory.access_gain", n, by="cli")
+    assert lucy_selfmod.read("memory.access_gain") == 0.45
 
 
 def test_checkpoint_every_promotions(settings):
@@ -529,7 +530,6 @@ def tuned_versions(name=TUNED):
 @pytest.mark.parametrize("name, value", [
     ("mind.tau_minutes", 9), ("mind.tau_minutes", 30+12),              # under the range; past one step (11 minutes)
     ("mind.working_set", 45), ("mind.working_set", 40.5),              # past one step (4); not a count
-    ("memory.repeat_uses", 5), ("memory.repeat_uses", 3.5),            # a small slow count: exactly 1, never more
     ("knowledge.half_life_days.memory", 200),                          # past the carve-out's range (14-180)
     ("knowledge.half_life_days.episode", 7+3),                         # past one step (2.8 days)
 ])
@@ -542,7 +542,6 @@ def test_tune_refuses_out_of_range_or_over_step(settings, name, value):
     most = lucy_selfmod.max_move(name)
     for v in lucy_selfmod.candidates(name):   # what tune itself would try: inside the range, within one step
         assert lo <= v <= hi and abs(v-lucy_selfmod.read(name)) <= most*(1+1e-9)
-    assert lucy_selfmod.candidates("memory.repeat_uses") == (2, 4) and lucy_selfmod.max_move("memory.repeat_uses") == 1
     prior = lucy_selfmod.PRIOR[name]   # the method's step 3: at the prior either way, else one step toward it, never past
     assert lucy_selfmod.proposal(name, prior) == lucy_selfmod.candidates(name, prior)
     for away in (lo, hi):
@@ -559,9 +558,9 @@ def test_tune_refuses_out_of_range_or_over_step(settings, name, value):
     assert lost["toward"] and len(got) == 2 and got == lucy_selfmod.candidates(name, away) and all(lo <= v <= hi for v in got)
     lucy_settings.set_value(f"lucytop.yaml:{name}", was)
     settings(**{"selfmod.max_step": 0})   # a hand edit to 0: nothing moves, a count neither
-    assert lucy_selfmod.candidates(name) == () and lucy_selfmod.candidates("memory.repeat_uses") == ()
+    assert lucy_selfmod.candidates(name) == () and lucy_selfmod.candidates("mind.working_set") == ()
     with pytest.raises(ValueError):
-        lucy_selfmod.apply("memory.repeat_uses", 4, {"t": 1}, via="tune")
+        lucy_selfmod.apply("mind.working_set", 41, {"t": 1}, via="tune")
 
 
 @pytest.mark.parametrize("name, rng", [
@@ -593,8 +592,8 @@ def test_tune_refuses_names_outside_tunables(monkeypatch, name, rng):
     assert not rows()
 
 
-@pytest.mark.parametrize("name", ["mind.tau_minutes", "mind.thresholds.fast.similar", "memory.half_life_days",
-                                  "knowledge.half_life_days.default", "memory.repeat_uses"])
+@pytest.mark.parametrize("name", ["mind.tau_minutes", "mind.thresholds.fast.similar", "memory.access_half_life_days",
+                                  "knowledge.half_life_days.default", "memory.confidence_step"])
 def test_tune_paces_by_evidence(settings, name):
     need, sig = lucy_selfmod.min_samples(name), lucy_selfmod.SIGNAL[name]
     assert need == lucy_config.get(f"selfmod.tune.min_samples.{sig}") > 0

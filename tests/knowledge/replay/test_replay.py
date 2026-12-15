@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from tests.knowledge.conftest import FakeEmbedder
+from tests.knowledge.replay.conftest import embedder
 from tests.knowledge.replay import harness
 
 pytestmark = [pytest.mark.real_tools("git"), pytest.mark.replay]
@@ -18,7 +18,7 @@ def test_replay_day_scores(tmp_path, settings, monkeypatch, capsys):
     data = harness.load()
     clock = harness.Clock(time.time())
     monkeypatch.setattr(time, "time", clock)
-    replay = harness.Replay(data, clock, FakeEmbedder())
+    replay = harness.Replay(data, clock, embedder())
     try:
         replay.seed()
         for m in data["moments"]:
@@ -35,4 +35,4 @@ def test_replay_day_scores(tmp_path, settings, monkeypatch, capsys):
     if os.environ.get("LUCYTOP_REPLAY"):
         with capsys.disabled():
             print("\n"+shown)
-    assert len(report["moments"]) == 16 and report["items"] > 0   # it ran; the score itself is reported, never asserted
+    assert len(report["moments"]) == 17 and report["items"] > 0   # it ran; the score itself is reported, never asserted

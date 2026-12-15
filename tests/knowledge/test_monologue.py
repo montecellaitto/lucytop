@@ -252,7 +252,7 @@ def test_prompt_hook_never_blocks(state, settings):
     t = time.monotonic()
     out = hook("CC", {"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": "hello"})
     assert time.monotonic()-t < 1.5
-    assert json.loads(out)["hookSpecificOutput"]["additionalContext"] == lucy_monologue.NOTICE
+    assert lucy_monologue.DOWN in json.loads(out)["hookSpecificOutput"]["additionalContext"]
     assert state.execute("SELECT COUNT(*) FROM journal WHERE kind='request'").fetchone()[0] == 1
     import lucytop.plane.bus as lucy_bus
     mute = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)   # a librarian that accepts and never answers
@@ -273,7 +273,7 @@ def test_prompt_hook_never_blocks(state, settings):
     finally:
         mute.close()
         path.unlink(missing_ok=True)
-    assert took < 1.5 and json.loads(out)["hookSpecificOutput"]["additionalContext"] == lucy_monologue.NOTICE
+    assert took < 1.5 and lucy_monologue.DOWN in json.loads(out)["hookSpecificOutput"]["additionalContext"]
 
 
 def test_session_start_compact_reseeds(state, librarian):
@@ -536,13 +536,13 @@ def test_hook_context_diff_only_against_what_the_hook_got(state, librarian, monk
         out = hook("C", {"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": prompt})
         return json.loads(out)["hookSpecificOutput"]["additionalContext"]
     monkeypatch.setattr(lucy_recall, "ask", lost)
-    assert turn() == lucy_monologue.NOTICE                      # the first turn timed out
+    assert lucy_monologue.DOWN in turn()                        # the first turn timed out: the hook's own packet
     monkeypatch.setattr(lucy_recall, "ask", real)
     first = turn()                                              # so the next one gets it whole
     assert lucy_monologue.UNCHANGED not in first and "move the api to 8081" in first
     store.publish(state, "plan.handoff", "luke", {"to": "lucy", "text": "the proxy now forwards to 8081"})
     monkeypatch.setattr(lucy_recall, "ask", lost)
-    assert turn() == lucy_monologue.NOTICE                      # the librarian sent the new handoff; the hook lost it
+    assert lucy_monologue.DOWN in turn()                        # the librarian sent the new handoff; the hook lost it
     monkeypatch.setattr(lucy_recall, "ask", real)
     after = turn()
     assert "the proxy now forwards to 8081" in after and "move the api to 8081" in after   # against what the hook got

@@ -147,7 +147,7 @@ def fts_query(words):
     return " OR ".join('"'+w.replace('"', '""')+'"' for w in words)
 
 
-def request(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=False, local=False):
+def request(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=False, local=False, collapse=False):
     """A checked, masked request dict (ValueError for a malformed one)."""
     if not isinstance(query, str):
         raise ValueError("query must be text")
@@ -169,8 +169,10 @@ def request(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=Fa
         raise ValueError("rerank must be true or false")
     if not isinstance(local, bool):
         raise ValueError("local must be true or false")
+    if not isinstance(collapse, bool):
+        raise ValueError("collapse must be true or false")
     return {"query": mask(query[:lucy_config.number("knowledge.query_chars", QUERY_MAX)]), "kinds": kinds, "k": k, "since": None if since is None else float(since),
-            "agent": agent, "expand": expand, "rerank": rerank, "local": local}
+            "agent": agent, "expand": expand, "rerank": rerank, "local": local, "collapse": collapse}
 
 
 def cloud_safe(hits):
@@ -249,6 +251,14 @@ def _chunks(db, ids):
                 sources = [sources]
             if isinstance(sources, list) and sources and all(isinstance(x, str) for x in sources):
                 found[cid]["sources"] = sources[:20]
+            if meta.get("who"):   # an experience item (doc 51 mechanism 3): who, how sure, its journal row and episode
+                who = meta["who"]
+                found[cid]["who"] = who if isinstance(who, str) else ", ".join(str(w) for w in who)
+            found[cid].update({k: meta[k] for k in ("conf", "journal", "episode") if isinstance(meta.get(k), (str, int))})
+            if meta.get("who") == "owner" or meta.get("by") == "owner":
+                found[cid]["owner"] = True   # the owner said or wrote it (provenance)
+            if isinstance(meta.get("lines"), list):
+                found[cid]["lines"] = len(meta["lines"])
             found[cid]["local_only"] = not lucy_stacks.cloud_ok({**found[cid], "meta": meta})
     return found
 
@@ -268,7 +278,9 @@ def _half_life(kind):
 
 def _boost(hit, now):
     extra = float(setting("w_importance"))*max(0.0, min(1.0, hit["importance"]))
-    if not hit["hard"]:
+    if hit.get("owner"):   # doc 51 principle 4: the owner's words never lose to a voice's line on recency alone
+        extra += float(setting("w_recency"))
+    elif not hit["hard"]:
         extra += float(setting("w_recency"))*math.exp(-max(0.0, now-float(hit["at"] or 0))*math.log(2)/max(1.0, _half_life(hit["kind"])))
     return extra
 
@@ -368,17 +380,50 @@ def strength(space, cos, rows=None):
     return label, expected
 
 
+def _own_spaces(found):
+    """{key: (space, rank)}: each hit key's own space, the one whose meaning leg ranked it best."""
+    best = {}
+    for name, (_, _, keys) in found.items():
+        for rank, key in enumerate(keys):
+            if key not in best or rank < best[key][1]:
+                best[key] = (name, rank)
+    return best
+
+
+def _collapse(ranked, found, lock):
+    """ranked [(total, hit, why)] best first, with near-duplicates folded into the best-ranked of them, which counts
+    them (hit "also"): hits of one episode, the same text, or stored vectors in one space at least as close as the
+    closest unrelated pair of this library (the space's null maximum: measured, never a fixed cosine; no null yet:
+    episode and text only). Reads vectors already stored; no model."""
+    import numpy as np
+    own, kept, out = _own_spaces(found), [], []
+    for total, hit, why in ranked:
+        key = hit["id"] if str(hit["id"]).startswith(MEMORY) else hit.get("chunk")
+        eid = hit.get("eid") or (hit["id"] if str(hit["id"]).startswith(MEMORY) else None)
+        space, vec = own.get(key, (None,))[0], None
+        if space is not None and eid:
+            with lock or nullcontext():
+                vec = found[space][1].vector(eid)
+        text, ep = " ".join(str(hit.get("text") or "").split()).casefold(), hit.get("episode")
+        twin = next((k for k in kept if (ep is not None and ep == k["ep"]) or (text and text == k["text"]) or (
+            vec is not None and k["vec"] is not None and space == k["space"] and float(np.dot(vec, k["vec"])) >= k["top"])), None)
+        if twin is not None:
+            twin["hit"]["also"] = twin["hit"].get("also", 0)+1
+            continue
+        null = null_of(space) if space is not None else None
+        kept.append({"ep": ep, "text": text, "vec": vec, "space": space, "hit": hit,
+                     "top": float(null["cos"][-1]) if null else math.inf})
+        out.append((total, hit, why))
+    return out
+
+
 def _judge(hits, ranked, found, lock, now):
     """Each hit's calibrated strength (and "old"), from the query vectors meaning() already computed: the hit's stored
     vector in its OWN space (the one whose meaning leg ranked it best, as the rerank's), judged against that space's
     null; a hit no meaning leg ranked is "keywords" (its meaning was not measured). Cosines are never compared across
     spaces, nor read from another space's engine."""
     import numpy as np
-    best = {}
-    for name, (_, _, keys) in found.items():
-        for rank, key in enumerate(keys):
-            if key not in best or rank < best[key][1]:
-                best[key] = (name, rank)
+    best = _own_spaces(found)
     for out, (_, hit, _) in zip(hits, ranked):
         key = hit["id"] if str(hit["id"]).startswith(MEMORY) else hit.get("chunk")
         eid = hit.get("eid") or (hit["id"] if str(hit["id"]).startswith(MEMORY) else None)
@@ -413,6 +458,10 @@ def _out(hit, score, why):
         out[lucy_stacks.AUTONOMOUS] = True
     if hit.get("sources"):
         out["sources"] = [mask(x) for x in hit["sources"]]   # a summary points to its sources, never replaces them
+    out.update({k: mask(hit[k]) for k in ("who", "conf") if isinstance(hit.get(k), str)})   # an experience item's
+    out.update({k: hit[k] for k in ("journal", "episode", "lines", "also") if isinstance(hit.get(k), (int, str))})
+    if hit.get("owner"):   # the owner said or wrote it; "stays" when it is a rule, a correction or their own memory
+        out["owner"] = "stays" if float(hit.get("importance") or 0) >= 1.0 or hit["kind"] in ("memory", lucy_stacks.HIT_KIND) else True
     return out
 
 
@@ -553,7 +602,7 @@ def _rerank(ranked, found, own, lock, by):
 
 
 def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, now=None, lock=None, touched=None,
-           deadline=None, rerank=False, spaces=None, late=None, local=False):
+           deadline=None, rerank=False, spaces=None, late=None, local=False, collapse=False):
     """Hybrid search over the library connection db (see the module doc). embedder/engine None: keywords only.
     spaces: [(name, embedder, engine, wait)] for recall across embedding spaces (meaning()); None means the one pair
     embedder/engine. A skipped space adds "+<space> skipped" to every hit's why. touched (a set) receives the chunk ids
@@ -628,6 +677,8 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
                 return None
             again = _rerank(ranked, {name: (vec, eng) for name, (vec, eng, _) in found.items()}, own, lock, by)
             ranked = again if again is not None else [(t, hit, why+SKIPPED) for t, hit, why in ranked]
+        if collapse:   # doc 51 mechanism 3 (diverse): near-duplicates fold into one hit before the top k
+            ranked = _collapse(ranked, found, lock)
         ranked = ranked[:k]
         hits = [_out(hit, total, why) for total, hit, why in ranked]
         _judge(hits, ranked, found, lock, now)   # doc 51 mechanism 6: each hit's calibrated strength
@@ -703,11 +754,12 @@ def _memories(keys):
     try:
         found = {}
         ids = [k[len(MEMORY):] for k in keys]
-        for r in db.execute(f"SELECT id, form, text, created, last_used, hard, status, hints, sources FROM memories WHERE "
+        for r in db.execute(f"SELECT id, form, text, created, last_used, hard, status, hints, sources, explicit FROM memories WHERE "
                             f"id IN ({','.join('?'*len(ids))})", ids):
             found[MEMORY+r["id"]] = {"id": MEMORY+r["id"], "kind": "memory", "ref": r["id"], "title": r["form"] or "",
                                      "text": r["text"] or "", "at": r["last_used"] or r["created"] or 0, "hard": bool(r["hard"]),
-                                     "importance": 0.0, "archived": False, "cite": MEMORY+r["id"],
+                                     "importance": 1.0 if r["explicit"] else 0.0, "archived": False, "cite": MEMORY+r["id"],
+                                     **({"owner": True} if r["explicit"] else {}),   # the owner's own memory
                                      **({"status": ARCHIVED} if r["status"] != "active" else {}),
                                      **({"hidden": True} if memory_hidden(r["status"], r["hints"]) else {}),
                                      **({"local_only": True} if not lucy_stacks.cloud_ok(
@@ -909,7 +961,7 @@ def answer(message, path, embedder, engine, lock, touched=None, on_recall=None, 
     try:
         req = request(message.get("query"), message.get("kinds"), message.get("k", 10), message.get("since"),
                       message.get("agent"), message.get("expand", 0), message.get("rerank", False),
-                      message.get("local", False))
+                      message.get("local", False), message.get("collapse", False))
     except (ValueError, AttributeError) as exc:
         return {"error": str(exc)}
     wait = float(setting("recall_deadline"))
@@ -919,7 +971,7 @@ def answer(message, path, embedder, engine, lock, touched=None, on_recall=None, 
     try:
         hits = search(db, req["query"], embedder, engine, req["kinds"], req["k"], req["since"], req["expand"], lock=lock,
                       touched=touched, rerank=req["rerank"], spaces=spaces, deadline=time.monotonic()+wait, late=late,
-                      local=req["local"])
+                      local=req["local"], collapse=req["collapse"])
     finally:
         db.close()
     LATENCIES.append((time.time(), round((time.monotonic()-began)*1000, 1)))

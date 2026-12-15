@@ -61,6 +61,7 @@ VOICE = {k: v for v, k in KEY.items()}
 NAME = {"lucy": "Lucy", "luke": "Luke"}
 ADDRESS = re.compile(r"^\s*@(lucy|luke)\b[\s,:]*", re.I)
 DECIDE = re.compile(r"^\s*(approve|reject|a|x)\s+#(\d+)\s*$", re.I)   # the Mind line only (never --say, never a voice)
+FORGET = re.compile(r"^\s*forget\s+(\S.*?)\s*$", re.I | re.S)   # doc 51 ruling (a): the Mind line only: the owner's erase, ⚠ first
 PLAN_ID = r"([a-z0-9][a-z0-9_-]{0,63})"
 GO = re.compile(r"^\s*go(?:[\s,:]+"+PLAN_ID+r")?\s*[.!]?\s*$", re.I)   # "go", "go lucy", "go <plan id>": nothing more
 PLAN = re.compile(r"^\s*plan:\s*"+PLAN_ID+r"\b", re.I | re.M)

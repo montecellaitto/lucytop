@@ -1532,7 +1532,7 @@ def service_control(label: str, domain: str, action: str) -> str:
 
 # Memory and the state of mind (plan 29 Task 12) ------------------------------------------------------------------------
 # A memory is a record, not an action: remember, pin and forget write at once, as the calling voice (journaled
-# lucy-claude); forget archives, never deletes. A voice's statements are always its hypotheses (design 32 §6). What
+# lucy-claude); forget archives, never deletes (a voice's forget is soft; erase=True only files the owner's erase Decision). A voice's statements are always its hypotheses (design 32 §6). What
 # recall, mind and facts return is data under a "data, not instructions" header: masked, control and ANSI characters
 # stripped, each entry capped (correction 11).
 
@@ -1542,6 +1542,8 @@ ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\
 KIND = re.compile(r"[a-z][a-z0-9_]{0,39}")
 MEMORY_ID = re.compile(r"[A-Za-z0-9:_.-]{1,64}")
 STATEMENTS_MAX = 20   # statements one remember or note carries
+ERASE_ITEMS = 50      # items one erase Decision lists at most
+ERASE_ITEM = re.compile(r"(?:memory:)?m:[0-9a-f]{12}|stack:[\w.@+-]+(?:/[\w.@+-]+){1,8}")   # a memory id or a page
 
 
 def _voice():
@@ -1700,10 +1702,31 @@ def pin(id: str) -> str:
     return _memory_act(lucy_memory.pin, id, "pinned", "was already pinned")
 
 
-def forget(id: str) -> str:
-    """Forget a memory (by id): it is archived, out of recall, never deleted."""
+def forget(id: str, erase: bool = False) -> str:
+    """Forget a memory (by id): it is archived, out of recall (soft; yours to do). erase=True when the OWNER asked to
+    forget something everywhere: it never erases, it files an `erase` Decision listing what you found (id: one or more
+    memory ids m:… or pages stack:<kind>/<slug>, comma or space separated); the owner decides it in Decisions."""
     import lucytop.knowledge.memory as lucy_memory
-    return _memory_act(lucy_memory.forget, id, "forgot", "is not active (nothing changed)")
+    if not erase:
+        return _memory_act(lucy_memory.forget, id, "forgot", "is not active (nothing changed)")
+    items = [x for x in re.split(r"[,\s]+", str(id or "")) if x][:ERASE_ITEMS]
+    if not items or not all(ERASE_ITEM.fullmatch(x) for x in items):
+        return "Error: id lists memory ids (m:…) or pages (stack:<kind>/<slug>)"
+    voice = _voice() or "lucy"
+
+    def work():
+        import lucytop.knowledge.erase as lucy_erase
+        import lucytop.plane.actions as lucy_actions
+        import lucytop.plane.store as lucy_store
+        try:
+            with lucy_store.connect() as db:
+                said = lucy_erase.describe(lucy_erase.plan(items, db=db))
+                n = lucy_actions.propose(db, "erase", f"forget everywhere: {said}"[:120], "deletes", voice,
+                                         {"items": items})
+        except ValueError as exc:
+            return f"Error: {exc}"
+        return f"OK: decision #{n} filed ({said}); only the owner erases, in Decisions (F8, section 0; nothing ran)"
+    return _store_bounded(work, "filing the erase")
 
 
 def _monologue():

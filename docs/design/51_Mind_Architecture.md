@@ -57,7 +57,7 @@ Thirteen of the fourteen are arithmetic on the local embedder (MiniLM) and numpy
 | 10 | **A language model only for language and planning:** called when surprise, novelty and someone to talk to come together, or in idle batches; a small local model when possible | purpose |
 | 11 | **Outcomes:** for every act, the readings before and after; the owner's Decisions and corrections are the labels; associations and accessibility learn from them | 3, 4, 11 |
 | 12 | **Habits:** a surprise answered well by the same act, again and again, is proposed as a shortcut (an approved chain); once the owner approves it, it runs without a voice when that surprise recurs, its outcome is checked, and it's withdrawn if outcomes turn bad | 11, Law 1 |
-| 13 | **Forecasts:** per-stream rhythms (hour of week, trend) predict what comes next with lead time; a forecast surprise can wake a voice or trigger a habit before the event | 1, 11 |
+| 13 | **Forecasts:** per-stream rhythms (hour of week, trend) predict what comes next with lead time; a forecast that something will reach a real limit (a volume filling up) wakes a voice once, or triggers a habit, before the event; a forecast that a stream will merely leave its normal range gets attention but wakes no one | 1, 11 |
 | 14 | **Getting smarter, measured:** prediction error falling, the share of surprises handled without a voice rising, false wakes falling, proposals accepted; shown in Control | 11, the owner can read how it thinks |
 
 **What the evidence says:**
