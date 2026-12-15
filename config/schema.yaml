@@ -166,7 +166,7 @@
 "lucytop.yaml:mind.attention.fading": {"type": "float", "min": 0, "max": 1, "desc": "A thing fades (down mark) once its activation is under this share of its last raise", "apply": "live"}
 "lucytop.yaml:mind.attention.event_scan": {"type": "int", "min": 10, "max": 10000, "desc": "Newest bus events and journal entries read for steering, set-aside things and the last thought", "apply": "live"}
 "lucytop.yaml:mind.attention.internal": {"type": "strlist", "max_length": 200, "desc": "Node ids (fnmatch) of raw internals hidden from attention unless asked for", "apply": "live"}
-"lucytop.yaml:mind.attention.internal_labels": {"type": "strlist", "max_length": 200, "desc": "Labels (fnmatch) of raw internals hidden from what was set aside", "apply": "live"}
+"lucytop.yaml:mind.attention.internal_labels": {"type": "strlist", "max_length": 200, "desc": "Labels (fnmatch) of raw internals (a pid's process, an LLM call record): hidden from Attention, what was set aside and Thinking's focus moves unless internals are asked for", "apply": "live"}
 "lucytop.yaml:mind.attention.routine_jobs": {"type": "strlist", "max_length": 80, "desc": "Collector jobs whose things are routine (attenuated in attention)", "apply": "live"}
 "lucytop.yaml:mind.attention.routine_most": {"type": "int", "min": 0, "max": 50, "desc": "Routine things listed at most", "apply": "live"}
 "lucytop.yaml:mind.attention.pronouns.lucy.she": {"type": "str", "max_length": 20, "desc": "How the attention sentences speak of Lucy (subject)", "apply": "live"}

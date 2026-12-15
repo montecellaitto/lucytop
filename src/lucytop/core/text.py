@@ -36,9 +36,13 @@ def cut_words(text, size):
     rest=text[len(head):].split()
     if len(words)>1 and _NUMBER.fullmatch(words[-1].strip("()[],;")) and rest and _UNIT.fullmatch(rest[0]):
         head=head.rstrip()[:-len(words[-1])]   # "4.0" without its "GB": both go
-    field=head.rfind(" · ")
-    if field>0 and any(ch.isdigit() for ch in head[field:]):   # a "·" field with a number in it goes whole ("· 1 in…")
-        head=head[:field]
+    head=head.rstrip()
+    field=max(head.rfind(" · "),head.rfind("  "))   # the last field ("a · b") or column ("a  b") kept in part
+    kept=head[field:].split() if field>0 else []
+    if kept and len(kept)<=3 and any(ch.isdigit() for ch in head[field:]):   # a short field cut after its number goes
+        head=head[:field]   # whole ("· 1 in…", "today 0/20…" never show: "1 in mind", "today 0/20 runs" are one field)
+    elif len(head.split(" "))>1 and any(ch.isdigit() for ch in head.split(" ")[-1]):   # a number never ends a cut: what
+        head=head[:head.rfind(" ")]   # follows it (its unit, its count) may be what it means
     return head.rstrip(_TRAIL)
 
 
