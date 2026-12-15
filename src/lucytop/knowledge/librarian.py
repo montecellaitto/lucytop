@@ -200,6 +200,8 @@ class Librarian:
         if lucy_spaces.served(kdb, "long") and self.long is None:   # recall searches it (bounded by its query_wait)
             self.long = lucy_spaces.load("long")                     # from the start; it embeds only on long_ready
         self.sync(kdb)
+        import lucytop.knowledge.erase as lucy_erase   # doc 51: an erase owed from before (no librarian then) is done now
+        lucy_erase.pending(self)
 
     def _snapshot(self, space, model, dim):
         """A space's engine from its snapshot (another model or a damaged file: an empty one, rebuilt by sync)."""

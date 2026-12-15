@@ -1138,7 +1138,8 @@ def test_scenario_12_forget_through_the_chat_door(tmp_path, settings):
                                  (f"memory:{other}", kept, "memory", f"memory:{other}")):
         lucy_library.upsert_doc(kdb, {"id": doc, "ref": ref, "kind": kind, "source": "memories" if kind == "memory" else "stacks"}, [text])
         (cid, h), = kdb.execute("SELECT id, hash FROM chunks WHERE doc=?", (doc,)).fetchall()
-        engine.add([lucy_recall.engine_id(cid, h), doc], np.ones((2, 4), dtype=np.float32), [{"kind": kind}]*2)
+        ids = [lucy_recall.engine_id(cid, h)]+([doc] if kind == "memory" else [])   # a page's rows are its chunks
+        engine.add(ids, np.ones((len(ids), 4), dtype=np.float32), [{"kind": kind}]*len(ids))
     kdb.close()
     snap = lucy_spaces.snapshot("fast")
     snap.parent.mkdir(parents=True, exist_ok=True)

@@ -755,7 +755,7 @@ def check_auto(w):
         history, sources = r["history"] or [], r["sources"] or []
         assert history and history[0]["op"] == "auto" and sources[0] == "auto", r
         if not r["pinned"]:
-            assert r["half_life"] == lucy_config.get("memory.half_life_days"), r
+            assert r["half_life"] >= lucy_config.get("memory.access_half_life_days"), r   # spaced use only lengthens it
         for line in hints.get("statements") or ():
             assert not lucy_grammar.may_act(lucy_grammar.parse(line)), line
 

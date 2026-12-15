@@ -2953,5 +2953,42 @@
   "rings",
   "setting",
   "too_big"
+ ],
+ "lucy_lineage.py": [
+  "MAX_CLOSURE",
+  "MAX_SOURCES",
+  "PROVENANCE",
+  "derived",
+  "drop",
+  "note",
+  "record",
+  "ref",
+  "sources"
+ ],
+ "lucy_erase.py": [
+  "DOORS",
+  "FIND_K",
+  "FIND_LINES",
+  "JOB",
+  "KEEP",
+  "MAX_NEEDLES",
+  "MEMORY",
+  "MIN_NEEDLE",
+  "PAGE_NEEDLES",
+  "ROUNDS",
+  "Refused",
+  "SENTENCE",
+  "WORD",
+  "describe",
+  "describe_found",
+  "erase",
+  "erase_found",
+  "find",
+  "finish",
+  "library",
+  "owe",
+  "plan",
+  "serve",
+  "tombstone"
  ]
 }

@@ -197,7 +197,7 @@ def security():
 
 
 def _stacks_git(git):
-    return {"PREFIX": list(git.PREFIX), "ARGV": {k: list(v) for k, v in git.ARGV.items()}, "ENV": list(git.ENV),
+    return {"PREFIX": list(git.PREFIX), "ARGV": {k: list(v) for k, v in git.ARGV.items()}, "ENV": list(git.ENV), "ERASE_ENV": list(git.ERASE_ENV),
             "REV": git.REV.pattern, "ODD": list(git.ODD), "UNSAFE_CONFIG": git.UNSAFE_CONFIG.pattern}
 
 

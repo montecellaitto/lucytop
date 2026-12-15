@@ -15,7 +15,8 @@ import lucytop.knowledge.stacks as stacks
 SECRET = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
 PINNED = json.loads((Path(__file__).resolve().parents[1]/"structure"/"security.json").read_text(encoding="utf-8"))["stacks.git"]
 VALUES = {"paths": ["projects/a.md", "-x.md"], "who": "lucy", "message": "lucy: write projects/a", "src": "ideas/a.md",
-          "dst": "archive/ideas/a.md", "n": "5", "rev": "0123abc", "path": "projects/a.md"}
+          "dst": "archive/ideas/a.md", "n": "5", "rev": "0123abc", "path": "projects/a.md",
+          "tree": "0123abc", "parents": ["-p", "0123abc"], "mode": "100644", "blob": "0123abc"}   # doc 51: erase's verbs
 
 
 @pytest.fixture
@@ -33,7 +34,7 @@ def _git(root, *args):
 @pytest.mark.parametrize("verb", sorted(stackgit.ARGV))
 def test_git_argv_fixed_and_pinned(folder, monkeypatch, verb):
     assert PINNED == {"PREFIX": list(stackgit.PREFIX), "ARGV": {k: list(v) for k, v in stackgit.ARGV.items()},
-                      "ENV": list(stackgit.ENV), "REV": stackgit.REV.pattern, "ODD": list(stackgit.ODD),
+                      "ENV": list(stackgit.ENV), "ERASE_ENV": list(stackgit.ERASE_ENV), "REV": stackgit.REV.pattern, "ODD": list(stackgit.ODD),
                       "UNSAFE_CONFIG": stackgit.UNSAFE_CONFIG.pattern}
     words = stackgit.argv(verb, **VALUES)
     assert isinstance(words, list) and words[:len(stackgit.PREFIX)] == list(stackgit.PREFIX)

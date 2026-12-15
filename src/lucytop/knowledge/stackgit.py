@@ -74,8 +74,8 @@ ARGV = MappingProxyType({
 ERASE = ("rev-list", "commit-meta", "ls-tree", "read-tree", "rm-cached", "hash-object", "update-index", "write-tree",
          "commit-tree", "update-ref", "reflog-expire", "prune")   # the verbs only erase() runs
 ENV = ("PATH", "HOME", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_DIR", "GIT_WORK_TREE", "GIT_TERMINAL_PROMPT",
-       "LC_ALL", "GIT_LITERAL_PATHSPECS",
-       # erase() only: a private temporary index, and a rewritten commit's own author and committer (add-only)
+       "LC_ALL", "GIT_LITERAL_PATHSPECS")
+ERASE_ENV = (   # erase() only: a private temporary index, and a rewritten commit's own author and committer
        "GIT_INDEX_FILE", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE", "GIT_COMMITTER_NAME",
        "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_DATE")
 UNKNOWN = "unknown"   # commit()'s answer when the commit was made but its id could not be read
@@ -168,7 +168,7 @@ def _env(root, read_only=False):
 
 
 def _run(root, verb, ok=(0,), read_only=False, env=None, input=None, **values):
-    """One ARGV line; env: more of ENV's names (erase() only); input: bytes on stdin (else none)."""
+    """One ARGV line; env: ERASE_ENV names (erase() only); input: bytes on stdin (else none)."""
     exe = _git()
     if not exe:
         raise Refused("git is missing (install the Xcode command line tools)")
@@ -176,11 +176,13 @@ def _run(root, verb, ok=(0,), read_only=False, env=None, input=None, **values):
     words[0] = exe
     started = time.time()
     try:
-        extra = {k: str(v) for k, v in (env or {}).items() if k in ENV}
+        extra = {k: str(v) for k, v in (env or {}).items() if k in ERASE_ENV}
         got = subprocess.run(words, shell=False, cwd=str(root), env={**_env(root, read_only), **extra}, capture_output=True,
                              timeout=timeout(), **({"input": input} if input is not None else {"stdin": subprocess.DEVNULL}))
-        got.stdout = got.stdout.decode("utf-8", errors="surrogateescape")   # bytes again: .encode(..., "surrogateescape")
-        got.stderr = got.stderr.decode("utf-8", errors="replace")
+        if isinstance(got.stdout, bytes):   # bytes again: .encode(..., "surrogateescape")
+            got.stdout = got.stdout.decode("utf-8", errors="surrogateescape")
+        if isinstance(got.stderr, bytes):
+            got.stderr = got.stderr.decode("utf-8", errors="replace")
     except subprocess.TimeoutExpired:
         if not read_only:   # a read never made an index.lock to clean
             _stale_lock(root, started)

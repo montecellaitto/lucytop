@@ -353,8 +353,6 @@ def library(kdb, engines, job) -> int:
 
 def _snapshots(job):
     """No librarian: rewrite each space's snapshot file here without the job's rows (same model and dim)."""
-    import numpy as np
-    import lucytop.knowledge.engine as lucy_engine
     import lucytop.knowledge.library as lucy_library
     import lucytop.knowledge.spaces as lucy_spaces
     engines, paths = [], []
@@ -362,6 +360,8 @@ def _snapshots(job):
         path = lucy_spaces.snapshot(space)
         if not path.exists():
             continue
+        import numpy as np   # only with a snapshot to rewrite (none: no numpy needed)
+        import lucytop.knowledge.engine as lucy_engine
         with np.load(path, allow_pickle=False) as snap:
             model, dim = str(snap["model"]), int(snap["dim"])
         engine = lucy_engine.NumpyEngine(model, dim)
@@ -412,6 +412,17 @@ def serve(librarian, key):
         db.close()
 
 
+def pending(librarian):
+    """At the librarian's start: every erase job still owed (state meta JOB*) done on its engines and library."""
+    db = lucy_store.open_db()
+    try:
+        keys = [k[len(JOB):] for (k,) in db.execute("SELECT key FROM meta WHERE key LIKE ?", (JOB+"%",))]
+    finally:
+        db.close()
+    for key in keys:
+        serve(librarian, key)
+
+
 def finish(db, key, wait=None):
     """Have the job done now: by the running librarian (bounded by knowledge.recall_wait x 4), else here."""
     import lucytop.knowledge.recall as lucy_recall
@@ -420,7 +431,10 @@ def finish(db, key, wait=None):
     got = lucy_recall.ask({"erase": key}, wait if wait is not None else float(lucy_config.get("knowledge.recall_wait"))*4)
     if got is not None and owe(db, key) is None:
         return "librarian"
-    _snapshots(owe(db, key))
+    try:
+        _snapshots(owe(db, key))
+    except ImportError:   # no numpy here: the library can't be opened; the librarian does the job at its start
+        return "owed"
     with db:
         db.execute("DELETE FROM meta WHERE key=?", (JOB+str(key),))
     return "here"
