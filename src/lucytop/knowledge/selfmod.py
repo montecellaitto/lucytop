@@ -62,6 +62,8 @@ TUNABLES = MappingProxyType({
     "mind.rhythm_rate": (0.02, 0.3), "mind.trend_rate": (0.05, 0.5), "mind.forecast_hours": (0.5, 24),
     # doc 51 mechanism 2: learned associations (it replaced mind.eta and mind.window_seconds: security.json superseded)
     "mind.association_rate": (0.05, 0.5),
+    # doc 51 mechanism 7 (ruling b): the conversations' cluster split radius (plane/chat.py)
+    "mind.split_radius": (0.4, 0.8),
     **KNOWLEDGE})
 # Retired pins (ruling (b), doc 51 step 2, 2026-12-14): name -> (its old code range, when, why). Never in TUNABLES again;
 # recorded in tests/structure/security.json so the list only grows by this record.
@@ -76,7 +78,7 @@ SUPERSEDED = MappingProxyType({
 # attention fade; thresholds: cosines, link_discount; slow: forgetting, stability, archive floor, maturity, gist.
 CLASS = MappingProxyType({**{n: "thresholds" for n in TUNABLES if ".thresholds." in n}, "memory.link_discount": "thresholds",
                           **{n: "thresholds" for n in ("mind.surprise_floor", "mind.surprise_attend", "mind.surprise_raise",
-                                                       "mind.forecast_hours")},
+                                                       "mind.forecast_hours", "mind.split_radius")},
                           **{n: "fast" for n in ("mind.surprise_rate", "mind.habituation_rate", "mind.habituation_minutes",
                                                  "mind.rhythm_rate", "mind.trend_rate")},
                           **{n: "fast" for n in ("mind.association_rate", "mind.gain", "mind.share_gain", "mind.recall_gain",
@@ -107,7 +109,7 @@ SIGNAL = MappingProxyType({
     "memory.confidence_step": "established_contradictions",
     **{n: "working_set_hit" for n in ("mind.surprise_rate", "mind.surprise_floor", "mind.surprise_attend",
                                       "mind.surprise_raise", "mind.habituation_rate", "mind.habituation_minutes",
-                                      "mind.rhythm_rate", "mind.trend_rate", "mind.forecast_hours")},
+                                      "mind.rhythm_rate", "mind.trend_rate", "mind.forecast_hours", "mind.split_radius")},
     **{n: "recall_usefulness" for n in KNOWLEDGE}})
 # The research prior of each tunable (45a §2.1-2.2, column Prior; its "=" is the repo value): self-tuning moves a value
 # toward it until a trial toward it loses, then along its signal's gradient (meta_prompter.md "Self-tuning method",
@@ -125,7 +127,7 @@ PRIOR = MappingProxyType({
     "knowledge.half_life_days.episode": 7,
     "mind.surprise_rate": 0.05, "mind.surprise_floor": 1.0, "mind.surprise_attend": 1.2816, "mind.surprise_raise": 3.0,
     "mind.habituation_rate": 0.5, "mind.habituation_minutes": 60, "mind.rhythm_rate": 0.1, "mind.trend_rate": 0.2,
-    "mind.forecast_hours": 3})
+    "mind.forecast_hours": 3, "mind.split_radius": 0.6})
 SCOPE = MappingProxyType({"prompts": PROMPTS, "tunables": TUNABLES})
 
 # Never in scope, whatever SCOPE says: the voices' own prompts, the Meta Prompter's and the self-modification proposer's.

@@ -12,8 +12,8 @@ never allowed in one. CAPS are the hard budget caps: config can lower a budget, 
 is the least quiet time before a nudge, whatever config says.
 
 The Nudger is a bus subscriber, never a timer: on an event in TOPICS it types one fenced `[initiative]` line into the
-voice's idle pane through handoff's pane delivery. What wakes a voice (doc 51 principle 8): the owner (`stream.owner`,
-a line not said to this voice), the other voice (`idea.strong`, and the group chat's relays in plane/chat.py), or a
+voice's idle pane through handoff's pane delivery. What wakes a voice (doc 51 principle 8): the owner (the group
+chat's delivery to the voices of the conversation the line belongs to, plane/chat.py: never a nudge), the other voice (`idea.strong`, and the group chat's relays in plane/chat.py), or a
 machine surprise worth raising: `mind.surprise` with wake true, from the mind loop's surprise-gated perception
 (knowledge/surprise.py; it replaced the fixed topic list `initiative.events`). It never acts at level 0, while F12 pauses the source
 `initiative`, over the nudge budget, while the voice's turn is open, or within `initiative.quiet_seconds` of the end of its
@@ -53,7 +53,7 @@ GATE = {0: ((), ()),
         1: (("read",), _L1),
         2: (("read",), _L2),
         3: (("read", "light"), _L2)}
-TOPICS = ("stream.owner", "idea.strong", "mind.surprise")   # doc 51 principle 8: the owner, the other voice, a machine surprise
+TOPICS = ("idea.strong", "mind.surprise")   # doc 51 principle 8: the other voice, a machine surprise (the owner: chat.py)
 LEVEL_KIND = "initiative-level:"   # versions kind prefix of the audit record
 _META_LEVEL, _META_USED, _META_TURN = "initiative.level.", "initiative.used.", "initiative.turn."
 
@@ -425,10 +425,6 @@ class Nudger:
         topic = str(event.get("topic", ""))
         if topic.startswith(SOURCE+".") or str(event.get("source", "")).lower() in (self.voice, SOURCE):
             return False   # never its own acts: no loop
-        if topic == "stream.owner":   # 42x44: the owner's line nudges only a voice it was not said to, never a You? line
-            payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
-            if payload.get("from") != "owner" or self.voice in (payload.get("to") or ()):
-                return False
         if topic == "mind.surprise":   # doc 51: only a machine surprise worth raising (wake), never a missed anticipation
             payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
             return payload.get("wake") is True

@@ -1925,7 +1925,17 @@ def _stack_act(voice, topic, ref, why="", own="", **extra):
             if topic in STACK_JOURNALED:
                 lucy_journal.record_now(db, "lucy-claude", "action", lucy_grammar.say(topic, record), key=pane,
                                         refs={"stack": ref, "act": topic, "voice": voice, **({"pane": pane} if pane else {})})
-            lucy_store.publish(db, topic, voice, record, commit=False)
+            thread = _turn_thread(db)
+            lucy_store.publish(db, topic, voice, {**record, **({"thread": thread} if thread else {})}, commit=False)
+
+
+def _turn_thread(db):
+    """The conversation this pane works on now ({id, topic}, plane/chat.turn_thread), or None."""
+    pane = os.environ.get("LUCY_PANE") or None
+    if not pane:
+        return None
+    import lucytop.plane.chat as lucy_chat
+    return lucy_chat.turn_thread(db, pane)
 
 
 def _stack_wait():
@@ -2338,7 +2348,9 @@ def _initiative_record(voice, name, n, origin, out):
         with db:
             lucy_journal.record_now(db, lucy_initiative.SOURCE, "action", said,
                                     refs={"initiative": "act", "ok": not head.startswith("Error"), **refs})
-            lucy_store.publish(db, "initiative.act", voice, {**record, "origin": origin or {}}, commit=False)
+            thread = _turn_thread(db)
+            lucy_store.publish(db, "initiative.act", voice, {**record, "origin": origin or {}, **({"thread": thread} if thread else {})},
+                               commit=False)
             lucy_monologue.narrate(said, by=lucy_initiative.SOURCE, db=db)
 
 

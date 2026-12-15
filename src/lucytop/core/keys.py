@@ -34,6 +34,7 @@ VERBS = {"open": "open / zoom", "back": "back", "quit": "back (at the top of Hom
          "confirm": "confirm (an idea: your statement)", "wrong": "wrong (an idea: your statement against it)",
          "ignore": "ignore this kind (attenuated for this voice, never deleted)",
          "tell": "tell the voice (typed into its input, you press Enter there)",
+         "refile": "move your chat line into a conversation of its own (it was filed in the wrong one)",
          "voice": "voice: Lucy / Luke (the Mind window)", "detail": "detail: Calm / Normal / Everything"}
 FKEY_VERBS = {"help": "help: this table", "home": "Home", "connections": "Connections tile (zoomed)",
               "lucy": "Lucy in the AI column", "lazy": "Lazy", "grid": "the grid", "logs": "Logs tile (zoomed)",
@@ -57,7 +58,8 @@ RESERVED = frozenset({"y", "Y", "n", "N", "Q"})   # never bindable: the ⚠ answ
 VOICE_REFUSED = frozenset({"edit", "set", "window", "revert", "restore", "terminate", "kill", "start_service", "stop_service",
                            "restart_service", "make_set",   # make_set (plan 42 T10): the owner's set, written by door control
                            "quit",   # quit (q, B40): back, and at Home's top the ⚠ quit (owner ruling)
-                           "focus", "keep", "let_go", "confirm", "wrong", "ignore", "tell"})
+                           "focus", "keep", "let_go", "confirm", "wrong", "ignore", "tell",
+                           "refile"})   # refile (J, "move line"): the owner moves their own chat line (plane/chat.refile)
 # Verbs a voice never sends on an owner-only row (the Self-modification row's o: freeze/unfreeze, plan 35 T12; a Decisions
 # row only the owner decides: LUCY_REFUSED kinds (hotfix) and stack drafts (plan 42 T5)): the console marks
 # @lucy_owner_only while such a row is selected and MCP dashboard_key refuses these (fail closed); dashboard_confirm
@@ -77,7 +79,7 @@ DEFAULTS = {"common": {"Enter": "open", "Esc": "back", "q": "quit", "e": "edit",
                         "L": "make_set"},   # L, not S: S is the Mind window's ignore (one key, one meaning)
             "mind": {"z": "zoom", "c": "close", "f": "focus", "m": "graph", "*": "all", "i": "facts", "T": "detail",
                      "Tab": "next_pane", "+": "keep", "-": "let_go", "C": "confirm", "W": "wrong", "S": "ignore",
-                     ">": "tell", "V": "voice"},
+                     ">": "tell", "V": "voice", "J": "refile"},
             "fkeys": {"F1": "help", "F2": "home", "F3": "connections", "F4": "lucy", "F5": "lazy", "F6": "grid",
                       "F7": "logs", "F8": "control", "F9": "luke", "F10": "mind", "F12": "pause"}}
 FKEYS = tuple(f"F{n}" for n in range(1, 13))
