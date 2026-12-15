@@ -1170,6 +1170,19 @@ soak:                         # the beta-exit soak (design 43 Phase 2): lucytop.
   audit_hours: 24             # hours back --audit looks for applied changes (--since overrides)
   match_seconds: 120          # seconds between an applied change and the decided action (or the owner's own journaled act) that explains it
   tokens_days: 7              # days --tokens shows when --days is not given
+outcomes:                     # doc 51 mechanism 11 (knowledge/outcomes.py): every act checked against what happened next; the librarian's loop, no model; outcomes point at history/changes/metrics rows, never copy them
+  before_seconds: 900         # the window before an act whose readings (and changes) it is compared against
+  after_seconds: 900          # the window after it; the outcome closes once this has passed
+  max_jobs: 4                 # jobs one act reads at most: those its text names or touches, then the norm jobs that changed just before it
+  min_word: 3                 # letters a word of an act's text needs to name a job (a label in its latest reading or changes)
+  stop_words: [com, apple, the, and, for, with, from, restart, start, stop, run, tool, "true", "false", "none"]   # words that never name a job
+  skip_tools: [Read, Grep, Glob, LS, WebFetch, WebSearch, TodoWrite, ToolSearch]   # native tools that are not acts (the catalog's read-grade tools never are)
+  dedupe_seconds: 5           # a voice's tool call journaled twice (the hook's row and its act line) within this is one act
+  label_seconds: 600          # an owner's C/W or correcting line labels the newest outcome of that voice within this
+  correction_words: ["no", "not that", "wrong", "undo", "don't", "that's not"]   # an owner line starting with one of these corrects the last act (label corrected)
+  batch: 500                  # journal rows, events and outcomes one pass reads or closes at most
+  keep_days: 60               # days of outcomes kept
+  read_limit: 200             # outcomes one read returns at most
 
 install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)
   bin_dir: "~/.local/bin"     # where the command links go

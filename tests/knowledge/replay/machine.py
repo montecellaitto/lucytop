@@ -137,6 +137,9 @@ class MachineDay(harness.Replay):
         super().settle()
         if self.server is not None:   # the librarian's dreaming norms step (a new window once a UTC day)
             self.lib._norms(self.kdb, lambda: False)
+            outcomes = getattr(self.lib, "outcomes", None)   # doc 51 mechanism 11, when present
+            if outcomes is not None:
+                outcomes(self.kdb)
 
     # -- the day --------------------------------------------------------------------------------------------------------
     def timeline(self):
@@ -183,6 +186,19 @@ class MachineDay(harness.Replay):
             who = [n.voice for n in nudgers if n.wanted(e)]
             if who:
                 out.append({"at": e["at"], "topic": e["topic"], "voices": who})
+        return out
+
+    def _outcomes(self):
+        """{kind: n, labelled: n, with readings: n} of the outcomes the day recorded (mechanism 11), when present."""
+        try:
+            rows = self.state.execute("SELECT kind, label, jobs FROM outcomes").fetchall()
+        except Exception:
+            return None
+        out = {}
+        for kind, label, jobs in rows:
+            out[kind] = out.get(kind, 0)+1
+            out["labelled"] = out.get("labelled", 0)+bool(label)
+            out["with readings"] = out.get("with readings", 0)+(jobs not in (None, "[]"))
         return out
 
     def score(self):
@@ -246,7 +262,8 @@ class MachineDay(harness.Replay):
                          for e in events if e["at"] >= start).items())),
                      "norms": self.kdb.execute("SELECT COUNT(*) FROM docs WHERE kind='norm'").fetchone()[0],
                      "changes": self.state.execute("SELECT COUNT(*) FROM changes").fetchone()[0],
-                     "metrics": self.state.execute("SELECT COUNT(*) FROM metrics").fetchone()[0]},
+                     "metrics": self.state.execute("SELECT COUNT(*) FROM metrics").fetchone()[0],
+                     "outcomes": self._outcomes()},
         }
 
 

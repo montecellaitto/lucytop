@@ -1237,6 +1237,18 @@
   "variant",
   "watch"
  ],
+ "lucy_outcomes.py": [
+  "CLOSED",
+  "KINDS",
+  "LABELS",
+  "OPEN",
+  "ensure",
+  "jobs_for",
+  "read",
+  "readings",
+  "setting",
+  "step"
+ ],
  "lucy_norms.py": [
   "DAY",
   "KIND",

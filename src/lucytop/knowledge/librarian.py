@@ -805,6 +805,13 @@ class Librarian:
             self._save("fast")
         return added+self.candidates(kdb)
 
+    def outcomes(self, kdb):
+        """Doc 51 mechanism 11: one bounded outcomes pass (knowledge/outcomes.py: new acts with their readings before,
+        the owner's labels, outcomes closed once their after window passed), the norm jobs from the library. No model."""
+        import lucytop.knowledge.norms as lucy_norms
+        import lucytop.knowledge.outcomes as lucy_outcomes
+        return lucy_outcomes.step(self._state(), self.clock(), norm_jobs=set(lucy_norms.covered(kdb)))
+
     def _once(self, name, fn):
         """A dream seam that runs once per dream() call (decay and asks change a little every time they run)."""
         def seam(stop):
@@ -1078,6 +1085,10 @@ class Librarian:
                         self.memories(kdb)
                     except Exception as exc:
                         self.report("memories", exc)
+                    try:
+                        self.outcomes(kdb)
+                    except Exception as exc:
+                        self.report("outcomes", exc)
                     mark = self.memory_mark()   # a memory written, pinned or forgotten: into chunks and FTS too
                     if mark is not None and mark != memory_mark:
                         if memory_mark is not None and "memories" not in queue:
