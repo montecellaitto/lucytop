@@ -98,7 +98,7 @@ class PlaneTests(PlaneBase):
         s.due.clear()
         s.pool.shutdown(wait=True)
         with store.connect() as db:
-            self.assertTrue(store.take_refresh(db, HOST))
+            self.assertTrue(store.beat_and_refresh(db, HOST, 0, "all", beat=False))
 
     def test_store_samples_spawns_when_dead(self):
         s = self.make()
@@ -284,7 +284,7 @@ class PlaneTests(PlaneBase):
         def fake_collector():
             for _ in range(250):
                 with store.connect() as db:
-                    if store.take_refresh(db, HOST):
+                    if store.beat_and_refresh(db, HOST, 0, "all", beat=False):
                         asked.append(sorted(store.wanted(db, HOST, time.time())))
                         store.write(db, HOST, "cpu", [("CPU", "9%")], 2)
                         store.write(db, HOST, "memory", [("Memory", "1G")], 2)

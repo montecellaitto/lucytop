@@ -30,7 +30,6 @@ def test_sections_have_names_and_digits():
 
 # ---- the data interface (every stub merged; Track K's Mind window last: tests/ui/test_mindwindow.py)
 def test_sources_stub_names_are_stable():
-    assert sources.STUBS == ()
     assert list(inspect.signature(sources.models_gpu).parameters) == []
     assert list(inspect.signature(sources.mind_window).parameters) == []
     assert list(inspect.signature(sources.plans).parameters) == []

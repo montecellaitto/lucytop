@@ -164,11 +164,6 @@ def _pair(label, value, w):
     return fit(label+" "*max(1, w-len(label)-len(text))+text if label else text, w)
 
 
-def _ordered(rows, first):
-    rank = {k: i for i, k in enumerate(first)}
-    return sorted(rows, key=lambda r: rank.get(r[0], len(rank)))
-
-
 def tile_lines(name, samples, w, h, logs=None, specs=None):
     """At most h lines of at most w characters for tile name, from the last stored readings (never a command)."""
     spec = _spec(name, specs)

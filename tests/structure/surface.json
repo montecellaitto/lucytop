@@ -28,7 +28,6 @@
   "VOICE_OPTION",
   "add_lazy",
   "bind_control",
-  "bind_focus",
   "bind_keys",
   "bind_pause",
   "bottom_bar",
@@ -159,8 +158,7 @@
   "temporary",
   "usable",
   "venv_dir",
-  "venv_python",
-  "version_of"
+  "venv_python"
  ],
  "lucy_secrets.py": [
   "SECRET_RULES",
@@ -381,7 +379,6 @@
   "row_value",
   "stable_value",
   "table_sizes",
-  "take_refresh",
   "used_bytes",
   "want",
   "want_now",
@@ -1913,7 +1910,6 @@
   "Base",
   "NOT_AVAILABLE",
   "Run",
-  "STUBS",
   "Step",
   "ask_lucy",
   "dismiss_ask",

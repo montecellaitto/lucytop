@@ -118,8 +118,8 @@ class StoreTests(unittest.TestCase):
             self.assertIn("cpu", store.wanted(db, "h", t0 + 5))
             self.assertEqual(store.wanted(db, "h", t0 + 11), set())
             store.want_now(db, "h")
-            self.assertTrue(store.take_refresh(db, "h"))
-            self.assertFalse(store.take_refresh(db, "h"))
+            self.assertTrue(store.beat_and_refresh(db, "h", 0, "all", beat=False))
+            self.assertFalse(store.beat_and_refresh(db, "h", 0, "all", beat=False))
 
     def test_alive_by_scope(self):
         t0 = time.time()

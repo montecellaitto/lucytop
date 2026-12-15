@@ -345,12 +345,6 @@ def focus_commands(pane,compact=False):
     return ["select-pane","-t",pane]
 
 
-def bind_focus(shortcut,pane,compact=False):
-    # Keep separators inside the binding, rather than executing them at setup.
-    commands = " ".join(";" if token==";" else shlex.quote(token) for token in focus_commands(pane,compact))
-    main_call("bind-key","-n",shortcut,"select-window -t main:LucyTop ; "+commands)
-
-
 def main_focus(key):
     target = option(key)
     if not target.startswith("%"):
