@@ -31,7 +31,7 @@ def cut_words(text, size):
         head=text[:size]
     else:
         cut=text.rfind(" ",0,size)
-        part=max((i for i in range(max(cut,0)+1,size+1) if text[i] in "-_./:" and not (text[i-1].isdigit() and text[i+1:i+2].isdigit())),
+        part=max((i for i in range(max(cut,0)+1,size+1) if text[i] in "-_./:" and not text[i-1].isdigit()),
                  default=-1)   # a long word (a name, a key, a path) cut in it: at its last part, never inside a number
         word=text[cut+1:].split(" ",1)[0]
         if part>0 and (cut<=0 or len(word)>size-cut-1 and size-part<=size//2):
@@ -42,13 +42,17 @@ def cut_words(text, size):
     rest=text[len(head):].split()
     if len(words)>1 and _NUMBER.fullmatch(words[-1].strip("()[],;")) and rest and _UNIT.fullmatch(rest[0]):
         head=head.rstrip()[:-len(words[-1])]   # "4.0" without its "GB": both go
-    head=head.rstrip(_TRAIL)
-    field=max(head.rfind(" · "),head.rfind("  "))   # the last field ("a · b") or column ("a  b") kept in part
-    kept=head[field:].split() if field>0 else []
-    if kept and len(kept)<=3 and any(re.match(r"[#~(+-]?\d",k) for k in kept):   # a short field cut after its number goes
-        head=head[:field]   # whole ("· 1 in…", "today 0/20…" never show: "1 in mind", "today 0/20 runs" are one field)
-    elif len(head.split(" "))>1 and re.match(r"[#~(+-]?\d",head.split(" ")[-1]):   # a number never ends a cut: what
-        head=head[:head.rfind(" ")]   # follows it (its unit, its count) may be what it means
+    number=lambda w: re.match(r"[#~(+-]?\d",w)
+    for _ in range(4):   # bounded: each pass only shortens
+        head=head.rstrip(_TRAIL)
+        field=max(head.rfind(" · "),head.rfind("  "))   # the last field ("a · b") or column ("a  b") kept in part
+        kept=head[field:].split() if field>0 else []
+        if kept and len(kept)<=3 and any(number(k) for k in kept):   # a short field cut after its number goes whole
+            head=head[:field]   # ("· 1 in…", "today 0/20…" never show: "1 in mind", "today 0/20 runs" are one field)
+        elif len(head.split(" "))>1 and number(head.split(" ")[-1]):   # a number never ends a cut: what follows it
+            head=head[:head.rfind(" ")]   # (its unit, its count) may be what it means
+        else:
+            break
     return head.rstrip(_TRAIL)
 
 
