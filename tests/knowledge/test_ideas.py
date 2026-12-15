@@ -38,9 +38,9 @@ def ideas(mind):
             mind.db.execute("SELECT id, label, meta FROM nodes WHERE kind='idea' AND json_extract(meta, '$.by')='ideas' ORDER BY created")]
 
 
-@pytest.mark.parametrize("case", ["heard", "cap", "f12", "missed", "breach", "next_day", "kept_local"])
+@pytest.mark.parametrize("case", ["heard", "cap", "f12", "missed", "breach", "next_day", "kept_local", "borrowed"])
 def test_ideas_on_the_fly(case, state, settings):
-    settings(**{"ideas.per_hour": 1 if case == "cap" else 12})
+    settings(**{"ideas.per_hour": 1 if case == "cap" else 12, "ideas.per_window": 4 if case == "borrowed" else lucy_config.get("ideas.per_window")})
     if case == "kept_local":   # plan 42 x 44: recall(local=False)'s rule: a kept-local page is never an analogy
         import lucytop.knowledge.library as lucy_library
         settings(**{"stacks.cloud_kinds": [k for k in lucy_config.get("stacks.kinds") if k != "people"]})
@@ -77,9 +77,20 @@ def test_ideas_on_the_fly(case, state, settings):
                           (store.local_host(),))
         loop.cycle([{"topic": "state.changed.apps", "payload": {"count": 40}, "at": 1.0}], 100.0)
     else:
+        if case == "borrowed":   # an untold bridge made earlier from perception, and an anticipated next: neither was
+            with loop.mind.db:   # caused by the line heard, so neither says it was (the greeting's "new and active")
+                loop.mind.node("idea:new:x", "idea", "new and active: a microphone", now=wall[0], status="open", by="bridge")
+                loop.mind.node("concept:fans", "concept", "the fans")
+                loop.mind.db.execute("INSERT INTO anticipated(voice, ref, score, at, used) VALUES('luke', 'concept:fans', .9, 0, 0)")
         lucy_monologue.note("luke", "the disk is filling up again", db=state)
         run(100.0)
     made = ideas(loop.mind)
+    if case == "borrowed":
+        told = {m[1]: m[2].get("because") for m in made}
+        assert told[lucy_ideas.words("bridge", what="new and active: a microphone")] == ""
+        assert told[lucy_ideas.words("next", what="the fans")] == ""
+        assert not [l for l in librarian_lines(state) if ("microphone" in l or "the fans" in l) and "luke" in l]
+        return
     if case == "kept_local":   # its title, "the disk cleanup notes", never comes back as an analogy
         assert not [m for m in made if "the disk cleanup notes" in m[1]]
         return

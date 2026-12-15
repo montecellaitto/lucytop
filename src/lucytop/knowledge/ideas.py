@@ -135,18 +135,20 @@ class Ideas:
 
     # -- the candidates (no model) --------------------------------------------------------------------------------
     def _candidates(self, heard, surprises, now):
-        because = (words("because_surprise", why=surprises[-1][1]) if surprises else
-                   words("because_heard", who=heard[-1][0], line=heard[-1][1][:80]) if heard else "")
+        # each candidate carries its own real cause or none: only an analogy comes from what was heard (or the
+        # surprise when nothing was); a bridge (made earlier from perception) and the anticipated next never borrow it
+        surprised = words("because_surprise", why=surprises[-1][1]) if surprises else ""
         for voice, why in surprises[-1:]:
-            yield words("surprise", what=why), [], because
+            yield words("surprise", what=why), [], surprised
         lines = " ".join(t for _, t in heard[-3:]) or " ".join(w for _, w in surprises[-3:])
+        cue = words("because_heard", who=heard[-1][0], line=heard[-1][1][:80]) if heard else surprised
         for node, label in self._analogies(lines):
-            yield words("analogy", what=label), [node] if node else [], because
+            yield words("analogy", what=label), [node] if node else [], cue
         for node, label in self._bridges(now):
-            yield words("bridge", what=label), [node], because
+            yield words("bridge", what=label), [node], ""
         speaker = next((s for s, _ in reversed(heard) if s in ("lucy", "luke")), "lucy")
         for node, label in self._anticipated(speaker):
-            yield words("next", what=label), [node], because
+            yield words("next", what=label), [node], ""
 
     def _analogies(self, text):
         if not text or self.similar is None:
