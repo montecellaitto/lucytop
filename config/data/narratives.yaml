@@ -360,6 +360,9 @@ sources:
   bus.mind.monologue:
     prose: true
     say: ["${text}", "noted something"]
+  bus.mind.surprise:       # doc 51 mechanism 1: a machine surprise worth raising {why (its sentence), stream, value, expected, felt, ...}
+    prose: true
+    say: ["a surprise: ${why}", "a surprise on the machine"]
   bus.idea.strong:         # 42x44: an idea citing enough things to nudge a voice {id, text, cites}
     prose: true
     say: ["a strong idea: ${text}", "a strong idea"]

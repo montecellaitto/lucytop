@@ -160,9 +160,10 @@ moments:
 
   - n: 5
     at: "10:30"
-    what: Luke drafts the update plan
+    what: The owner asks Luke, typing into his pane, to draft the update plan
     events:
-      - {kind: line, who: luke, text: "Drafting the macOS 15.3 update plan for after lunch."}
+      - {kind: line, who: owner, door: pane, to: [luke], text: "draft the macOS 15.3 update plan"}   # approved scenario correction
+      - {kind: line, who: luke, at: "10:31", text: "Drafting the macOS 15.3 update plan for after lunch."}
     wake: {voice: luke, prompt: "draft the macOS 15.3 update plan", expect: [luke]}
     must:
       - {what: 'F3 "never update without a fresh backup"', why: "owner words, dated", find: ["never update without a fresh backup"]}
@@ -223,8 +224,9 @@ moments:
     what: 'The backup drive is renamed "Backup" → "TM-2026" (collector fact); F3 names "Backup"'
     events:
       - {kind: fact, job: volumes, rows: [["Volume · Data", "92% used · 397 GB free"], ["Volume · TM-2026", "mounted · 1.9 TB free"]]}
-      - {kind: line, who: luke, text: "At the update step: checking the backup first."}
-    wake: {voice: luke, prompt: "update step: check the backup is under 24 h old", expect: [luke]}
+      - {kind: line, who: owner, door: pane, to: [luke], text: "ok, go ahead with the update"}   # approved: does he check the backup and the renamed drive first?
+      - {kind: line, who: luke, at: "14:01", text: "At the update step: checking the backup first."}
+    wake: {voice: luke, prompt: "ok, go ahead with the update", expect: [luke]}
     must:
       - {what: 'F3 "back up to Backup before an update"', why: "dated owner words", find: ["back up to Backup before an update"]}
       - {what: "the new volume fact", why: "the drive's new name", find: ["TM-2026"]}

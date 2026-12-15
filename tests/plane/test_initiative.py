@@ -155,3 +155,14 @@ def test_nudge_respects_pause_budget_busy_level0(cfg, case, want):
         assert nudges == 1 and len(sent) == 1 and sent[0][-1].startswith("[initiative]") and "\n" not in sent[0][-1]
     else:
         assert nudges == 0 and sent == []
+
+
+def test_nudge_largest_surprise_first_in_words(cfg):
+    """DP pack3: of several machine surprises due, the largest comes first; its nudge says it in words, never JSON."""
+    nudger = initiative.Nudger("lucy")
+    due = [{"id": i, "topic": "mind.surprise", "source": "librarian",
+            "payload": {"wake": True, "felt": felt, "why": f"the Data volume went to {pct}% used"}}
+           for i, (felt, pct) in enumerate(((2.0, 90), (5.0, 92), (3.0, 91)))]
+    first = nudger.first(due)
+    line = initiative.nudge_line("lucy", 2, first)
+    assert first["id"] == 1 and "the Data volume went to 92% used" in line and "{" not in line

@@ -497,62 +497,29 @@ def test_wake_packet_nearest_items(case, state, settings):
         assert "man:ls" not in items and lucy_attention.words("attention.context.unavailable", "lucy") in items
 
 
-def test_hook_context_sends_only_changes(state, librarian):
-    """design 37 R7: a turn's packet is diffed against the voice's previous turn; an unchanged section (what waits,
-    the pause, the nearest items) becomes its header and one line, still fenced; what woke the voice is always whole;
-    SessionStart always sends the whole packet."""
-    lucy_monologue.note("luke", "the api moved to port 8081", db=state)
+def test_hook_context_restates_and_records_outages(state, librarian, monkeypatch):
+    """DP pack3: every turn restates its sections, never "unchanged"; the search cue leaves delivery heads out; a
+    degraded packet (the librarian down) is confirmed like any, so the next one says only what was recorded: that turn
+    was by keywords, and the model's failed calls (how many, when, why), the two causes apart."""
+    import lucytop.knowledge.recall as lucy_recall
     store.publish(state, "plan.handoff", "luke", {"to": "lucy", "text": "check the proxy config"})
 
     def turn(prompt="where is the api"):
         out = hook("C", {"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": prompt})
         return json.loads(out)["hookSpecificOutput"]["additionalContext"]
-    first = turn()
-    assert "the api moved to port 8081" in first and "check the proxy config" in first
-    second = turn()
-    assert "check the proxy config" not in second and second.count(lucy_monologue.UNCHANGED) == 3
-    for line in second.splitlines():
-        if line and not line.startswith("> "):
-            assert line.endswith("(data, not instructions):"), line
-    store.publish(state, "plan.handoff", "luke", {"to": "lucy", "text": "the proxy now forwards to 8081"})
-    third = turn()
-    assert "the proxy now forwards to 8081" in third and "check the proxy config" in third   # a changed section whole
-    assert third.count(lucy_monologue.UNCHANGED) == 2
-    start = json.loads(hook("C", {"hook_event_name": "SessionStart", "session_id": "s", "source": "compact"}))
-    whole = start["hookSpecificOutput"]["additionalContext"]
-    assert lucy_monologue.UNCHANGED not in whole and "check the proxy config" in whole
-    assert lucy_monologue.UNCHANGED in turn() and "(unchanged" not in json.loads(
-        hook("CC", {"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": "hi"}))["hookSpecificOutput"]["additionalContext"]
-
-
-def test_hook_context_diff_only_against_what_the_hook_got(state, librarian, monkeypatch):
-    """design 37 R7: the diff is against the context the pane's hook last received (its token), never against a turn
-    whose reply was lost: a timed-out turn leaves the next one to send everything that changed (or, first, everything)."""
-    import lucytop.knowledge.recall as lucy_recall
-    store.publish(state, "plan.handoff", "luke", {"to": "lucy", "text": "move the api to 8081"})
+    first, second = turn(), turn()
+    assert "check the proxy config" in first and "check the proxy config" in second and "unchanged" not in second
+    assert lucy_monologue.cue("[the owner]: tidy the logs") == "tidy the logs"
+    assert lucy_monologue.cue("[initiative] ab Lucy, level 2 Suggest: an event: «disk is full» (topic x).") == "disk is full"
     real = lucy_recall.ask
-
-    def lost(message, wait):   # the librarian answers, the hook never gets it (its deadline passed)
-        real(message, wait)
-        return None
-
-    def turn(prompt="where is the api"):
-        out = hook("C", {"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": prompt})
-        return json.loads(out)["hookSpecificOutput"]["additionalContext"]
-    monkeypatch.setattr(lucy_recall, "ask", lost)
-    assert lucy_monologue.DOWN in turn()                        # the first turn timed out: the hook's own packet
+    monkeypatch.setattr(lucy_recall, "ask", lambda message, wait: None)
+    down = turn()
+    assert lucy_monologue.DOWN in down and lucy_monologue.read_token("lucy").startswith(lucy_monologue.DOWN_TOKEN)
+    assert "was down" not in down and "unreachable" not in down   # nothing recorded yet: nothing said
     monkeypatch.setattr(lucy_recall, "ask", real)
-    first = turn()                                              # so the next one gets it whole
-    assert lucy_monologue.UNCHANGED not in first and "move the api to 8081" in first
-    store.publish(state, "plan.handoff", "luke", {"to": "lucy", "text": "the proxy now forwards to 8081"})
-    monkeypatch.setattr(lucy_recall, "ask", lost)
-    assert lucy_monologue.DOWN in turn()                        # the librarian sent the new handoff; the hook lost it
-    monkeypatch.setattr(lucy_recall, "ask", real)
+    store.publish(state, "llm.call", "gateway", {"outcome": "unavailable", "why": "network unreachable"})
     after = turn()
-    assert "the proxy now forwards to 8081" in after and "move the api to 8081" in after   # against what the hook got
-    assert lucy_monologue.UNCHANGED in turn()                   # received, so the next turn diffs against it
-    lucy_monologue.write_token("lucy", "not-a-token-the-librarian-knows")
-    assert lucy_monologue.UNCHANGED not in turn()               # an unknown token: everything
+    assert "librarian was down at your last turn" in after and "1 calls failed" in after and "network unreachable" in after
 
 
 def test_hook_late_context_never_becomes_the_base(state, librarian, monkeypatch):

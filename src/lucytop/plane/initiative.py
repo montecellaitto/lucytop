@@ -430,6 +430,14 @@ class Nudger:
             return payload.get("wake") is True
         return topic in TOPICS
 
+    def first(self, events):
+        """The event of these this nudger would nudge first: the largest machine surprise it wants (its felt), else the
+        first event it wants; None when it wants none."""
+        wanted = [e for e in events if self.wanted(e)]
+        surprises = [e for e in wanted if e.get("topic") == "mind.surprise"]
+        felt = lambda e: float((e.get("payload") or {}).get("felt") or 0)
+        return max(surprises, key=felt) if surprises else wanted[0] if wanted else None
+
     def nudge(self, event) -> str:
         import lucytop.ui.control as lucy_control
         if not self.wanted(event):

@@ -1859,17 +1859,18 @@ class Loop(threading.Thread):
 
     def _breach(self, s):
         """A departure now in words (doc 51 mechanism 1), for every reader: a changes stream says what changed (the
-        job's newest changes rows, readers.change_detail) and then how rare that is; any other stream names its reading
+        job's newest changes rows, readers.change_detail; a gone stream its newest removed rows) and then how rare that is; any other stream names its reading
         and its usual level."""
         import lucytop.knowledge.ideas as lucy_ideas
         import lucytop.plane.readers as lucy_readers
         kind, _, name = s.stream.partition(":")
-        if kind != "changes":
+        if kind not in ("changes", "gone"):   # gone: stable rows that vanished (_gone), said by their removed rows
             return lucy_ideas.words("breach", stream=name.replace(":", " ") or kind, value=f"{s.value:.3g}",
                                     usual=f"{s.expected:.3g}")
         rows = self.mind.state().execute(
-            "SELECT kind, label, before, after FROM changes WHERE host=? AND job=? AND at=(SELECT MAX(at) FROM changes "
-            "WHERE host=? AND job=?) LIMIT 3", (lucy_store.local_host(), name)*2).fetchall()
+            "SELECT kind, label, before, after FROM changes WHERE host=? AND job=? AND kind LIKE ? AND at=(SELECT MAX(at) "
+            "FROM changes WHERE host=? AND job=? AND kind LIKE ?) LIMIT 3",
+            (lucy_store.local_host(), name, "removed" if kind == "gone" else "%")*2).fetchall()
         said = []
         for k, label, before, after in rows:
             detail = lucy_readers.change_detail({"kind": k, "before": before, "after": after})

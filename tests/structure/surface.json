@@ -1117,7 +1117,6 @@
   "TASK_CHARS",
   "THOUGHT_TOPICS",
   "TOKENS_KEPT",
-  "UNCHANGED",
   "add_flags",
   "build",
   "clean",

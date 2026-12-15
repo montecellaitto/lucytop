@@ -149,7 +149,10 @@ class Replay:
             who, text = rec["who"], rec["text"]
             if who == "owner":
                 to = tuple(rec.get("to") or VOICES)
-                if rec.get("door"):
+                if rec.get("door") == "pane":   # typed into the voice's pane: the hook's owner door, no delivery
+                    with db:
+                        lucy_chat.prompted(db, lucy_chat.KEY[to[0]], text, text)
+                elif rec.get("door"):
                     lucy_chat.say(("" if len(to) > 1 else f"@{to[0]} ")+text, "mind")
                 else:   # an owner line from the past, written as the owner's door writes it, dated
                     shown = text if len(to) > 1 else f"→ {lucy_chat.NAME[to[0]]}: {text}"
@@ -308,12 +311,13 @@ class Replay:
         nudger, n = lucy_initiative.Nudger(voice), lucy_initiative.level(voice, self.state)
         rows = self.state.execute("SELECT id, at, topic, source, payload FROM events WHERE id>? ORDER BY id",
                                   (self.started,)).fetchall()
-        for i, at, topic, source, payload in rows if n else ():
-            event = {"id": i, "at": at, "topic": topic, "source": source, "payload": json.loads(payload or "null")}
-            if nudger.wanted(event):
-                nonce = hashlib.sha256(f"replay {voice} {m['n']}".encode()).hexdigest()[:12]
-                return lucy_initiative.nudge_line(voice, n, event, nonce), "nudge"
-        return m["wake"]["prompt"], "own step"
+        event = nudger.first([{"id": i, "at": at, "topic": topic, "source": source, "payload": json.loads(payload or "null")}
+                              for i, at, topic, source, payload in rows]) if n else None
+        if event is not None:
+            nonce = hashlib.sha256(f"replay {voice} {m['n']}".encode()).hexdigest()[:12]
+            return lucy_initiative.nudge_line(voice, n, event, nonce), "nudge"
+        typed = any(e.get("kind") == "line" and e.get("door") == "pane" and voice in (e.get("to") or ()) for e in m.get("events") or ())
+        return m["wake"]["prompt"], "typed by the owner" if typed else "own step"
 
     def wake(self, voice, prompt):
         """The packet as the pane's hook gets it for this prompt (UserPromptSubmit): the voice's first wake is a fresh
@@ -321,13 +325,9 @@ class Replay:
         token its previous context was confirmed with (monologue.write_token, as the hook confirms it)."""
         full = voice not in self.awake
         self.awake.add(voice)
-        reply = lucy_recall.ask({"context": voice, "prompt": lucy_monologue.clean(prompt), "full": full,
-                                 "since": "" if full else lucy_monologue.read_token(voice)}, 10)
-        got = reply.get("context") if isinstance(reply, dict) else None
-        if not isinstance(got, str) or not got.strip():   # no librarian: the hook's own degraded packet (principle 10)
-            return lucy_monologue._context(voice, prompt, 1, full)[0]
-        if isinstance(reply.get("token"), str):
-            lucy_monologue.write_token(voice, reply["token"])
+        got, token = lucy_monologue._context(voice, prompt, 10 if self.server is not None else 1, full)
+        if token:   # confirmed as the hook confirms it (a degraded packet's too)
+            lucy_monologue.write_token(voice, token)
         return got
 
     def recalled(self, prompt):
