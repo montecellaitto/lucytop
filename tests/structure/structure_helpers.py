@@ -186,7 +186,8 @@ def security():
             # among them), the Mind line's decision verbs (never --say, never a voice) and the delivery heads the
             # pane hook writes as unsure (You?) when unmarked
             "group_chat": {"STREAM_DOORS": list(load("lucy_chat.py").DOORS), "DECIDE_DOORS": list(load("lucy_actions.py").DOORS),
-                           "DECIDE": load("lucy_chat.py").DECIDE.pattern, "DELIVERY_HEADS": list(load("lucy_chat.py").DELIVERY_HEADS)}}
+                           "DECIDE": load("lucy_chat.py").DECIDE.pattern, "DELIVERY_HEADS": list(load("lucy_chat.py").DELIVERY_HEADS),
+                           "RELAY_BUDGET": load("lucy_chat.py").RELAY_BUDGET}}
 
 
 def _stacks_git(git):

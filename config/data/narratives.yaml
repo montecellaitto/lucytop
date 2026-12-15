@@ -357,6 +357,9 @@ sources:
   bus.mind.monologue:
     prose: true
     say: ["${text}", "noted something"]
+  bus.idea.strong:         # 42x44: an idea citing enough things to nudge a voice {id, text, cites}
+    prose: true
+    say: ["a strong idea: ${text}", "a strong idea"]
   bus.stream:              # a voice's own stream (stream.<voice>)
     prose: true
     say: ["${text}", "noted something"]

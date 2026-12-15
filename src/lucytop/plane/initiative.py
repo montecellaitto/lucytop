@@ -332,7 +332,9 @@ def end_turn(voice, db) -> None:
 
 def on_prompt(voice, db, prompt, now=None) -> str:
     """The journal hook's UserPromptSubmit, in its transaction (plan 42 T8). MARK followed by the mark's own nonce opens
-    the turn LucyTop typed ("begun"; cap, origin and nonce kept). Any other prompt is the owner's: it drops a mark older
+    the turn LucyTop typed ("begun"; cap, origin and nonce kept), only once and only when the whole prompt is the line
+    LucyTop marked (chat.marked: the digest of the exact text, unused, fresh; 42x44), so a replayed or edited line is
+    the owner's prompt (and, starting like a delivery, the chat's "You?"). Any other prompt is the owner's: it drops a mark older
     than the typing window ("cleared"), keeps a younger one, so the turn stays gated ("kept"), else "none". An
     unreadable mark is dropped by the owner's prompt."""
     now = time.time() if now is None else now
@@ -340,9 +342,12 @@ def on_prompt(voice, db, prompt, now=None) -> str:
     if mark is None:
         return "none"
     got = NONCE.match(prompt or "")
-    if isinstance(mark, dict) and got and secrets.compare_digest(got.group(1), str(mark.get("nonce", ""))):
-        put_mark(voice, db, {**mark, "began": now})
-        return "begun"
+    if isinstance(mark, dict) and not mark.get("began") and got and \
+            secrets.compare_digest(got.group(1), str(mark.get("nonce", ""))):
+        import lucytop.plane.chat as lucy_chat
+        if lucy_chat.marked(db, VOICES[voice], prompt):   # 42x44: and the exact line LucyTop typed, honoured once
+            put_mark(voice, db, {**mark, "began": now})
+            return "begun"
     at = mark.get("at") if isinstance(mark, dict) else None
     if isinstance(at, (int, float)) and now-at < typing_seconds():
         return "kept"
@@ -417,6 +422,10 @@ class Nudger:
         topic = str(event.get("topic", ""))
         if topic.startswith(SOURCE+".") or str(event.get("source", "")).lower() in (self.voice, SOURCE):
             return False   # never its own acts: no loop
+        if topic == "stream.owner":   # 42x44: the owner's line nudges only a voice it was not said to, never a You? line
+            payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+            if payload.get("from") != "owner" or self.voice in (payload.get("to") or ()):
+                return False
         patterns = lucy_config.get("initiative.events", []) or []
         return any(fnmatch.fnmatchcase(topic, str(p)) for p in patterns)
 
@@ -440,33 +449,39 @@ class Nudger:
             if now-lucy_handoff._last_end(db, self.key) < quiet_seconds():   # quiet since the last turn ended
                 return "owner typing"
             mark = begin_turn(self.voice, event.get("topic"), db, now)   # the claim: committed with the checks above
+            line = nudge_line(self.voice, n, event, mark["nonce"])
+            import lucytop.plane.chat as lucy_chat
+            typed = lucy_chat.mark(db, self.key, line)   # 42x44: the one "LucyTop typed this" mark (committed by use())
             if not use(self.voice, "nudges_per_hour", db=db, now=now):
-                self._unmark(now)
+                self._unmark(now, typed)
                 return "over budget"
-        line = nudge_line(self.voice, n, event, mark["nonce"])
         try:
             lucy_handoff.type_into(self.tmux or lucy_handoff._tmux, self.key, line, enter=True)
             out = "typed"
         except lucy_control.MaybeTyped:
             out = "maybe typed"   # counted and marked: never retyped
         except lucy_handoff.Busy:
-            self._undo(now)
+            self._undo(now, typed)
             return "owner typing"   # text in its input, or not at an empty prompt
         except Exception:   # missing, retitled, not Claude, waiting on a question, or anything unforeseen
-            self._undo(now)
+            self._undo(now, typed)
             return "not open"
         self._record(event, n, out)
         return out
 
-    def _undo(self, at):
+    def _undo(self, at, typed=None):
         _refund(self.voice, "nudges_per_hour", at)
-        self._unmark(at)
+        self._unmark(at, typed)
 
-    def _unmark(self, at):
+    def _unmark(self, at, typed=None):
+        """Drop our turn mark and our line's delivery mark (chat.mark row typed): the nudge was not typed."""
         with lucy_store.connect() as db:   # compare and delete: only our own mark, never a later one
             with db:
                 if not db.in_transaction:
                     db.execute("BEGIN IMMEDIATE")
+                if typed is not None:
+                    import lucytop.plane.chat as lucy_chat
+                    lucy_chat.unmark(db, typed)
                 mark = _meta(db, _META_TURN+self.voice)
                 if isinstance(mark, dict) and mark.get("at") == at:
                     db.execute("DELETE FROM meta WHERE key=?", (_META_TURN+self.voice,))

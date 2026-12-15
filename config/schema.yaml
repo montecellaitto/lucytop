@@ -226,6 +226,7 @@
 "lucytop.yaml:ideas.window_seconds": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds within which heard stream lines coalesce into one run of ideas", "apply": "live"}
 "lucytop.yaml:ideas.per_window": {"type": "int", "min": 0, "max": 10, "desc": "Most ideas one run makes", "apply": "live"}
 "lucytop.yaml:ideas.per_hour": {"type": "int", "min": 0, "max": 200, "desc": "Most ideas the librarian makes in any hour", "apply": "live"}
+"lucytop.yaml:ideas.strong_cites": {"type": "int", "min": 1, "max": 20, "desc": "An idea citing at least this many things is strong: it publishes idea.strong (an Initiative event)", "apply": "live"}
 "lucytop.yaml:ideas.min_similar": {"type": "float", "min": 0, "max": 1, "desc": "Least cosine for an analogy idea", "apply": "live"}
 "lucytop.yaml:context.since.lines": {"type": "int", "min": 0, "max": 100, "desc": "Newest stream lines heard since a voice's last turn shown in its context", "apply": "live"}
 "lucytop.yaml:context.since.bytes": {"type": "int", "min": 0, "max": 16384, "desc": "Most bytes of those lines (whole lines)", "apply": "live"}
