@@ -4,6 +4,7 @@ import time
 import pytest
 
 import lucytop.cli as lucytop
+import lucytop.knowledge.monologue as lucy_monologue
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as lucy_store
 
@@ -278,7 +279,7 @@ def test_hook_prompt_then_stop_one_episode(tmp_path):
     lucy_store.open_db().close()
     talk = transcript(tmp_path/"t.jsonl", "first answer", "the final answer")
     got = hook("CC", {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "transcript_path": talk, "prompt": "is docker up"})
-    assert got.returncode == 0 and prompt_context(got.stdout) == "working memory unavailable — librarian not running"
+    assert got.returncode == 0 and prompt_context(got.stdout) == lucy_monologue.NOTICE
     got = hook("CC", {"hook_event_name": "Stop", "session_id": "s1", "transcript_path": talk, "stop_hook_active": False})
     assert (got.returncode, got.stdout) == (0, b"")
     with lucy_store.connect() as db:
@@ -365,7 +366,7 @@ def test_hook_in_process_is_bounded(monkeypatch, settings):
     t = time.monotonic()
     payload = json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": "held"})
     assert lucy_panes.journal_hook("C", io.BytesIO(payload.encode()), out) == 0
-    assert time.monotonic()-t < 1.6 and prompt_context(out.getvalue()) == "working memory unavailable — librarian not running"
+    assert time.monotonic()-t < 1.6 and prompt_context(out.getvalue()) == lucy_monologue.NOTICE
     hold.rollback()
     hold.close()
     assert col("SELECT text FROM journal") == []

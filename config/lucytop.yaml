@@ -688,23 +688,26 @@ ideas:                        # ideas on the fly (plan 44 T4c, knowledge/ideas.p
     because_heard: "${who} said: ${line}"
     missed: "${voice}'s turn needed ${what}, which wasn't anticipated"
     breach: "${job} changed ${count} rows in one reading (usually about ${usual})"
-context:                      # the turn hook's context beyond the mind's sections (plan 44 T4c)
+context:                      # the turn hook's wake packet (doc 51 mechanism 9; knowledge/monologue.py build)
+  packet:                     # the wake packet: what woke the voice, what waits on the owner, the pause, the nearest few items; then the voice's tools
+    k: 5                      # nearest items in meaning to what woke the voice, at most (one fused recall over every kind; at most 20 in code)
+    per_kind: 2               # items of one kind at most among them (diverse)
+    item_bytes: 700           # bytes of one item's original text at most
+    decisions: 3              # newest open Decisions named (the count is always given)
+    tool_limit: 8             # retrievals (recall, mind, facts, stack_read, events) in one turn before each answer reminds the voice to answer with what it has (0 = no reminder; never a refusal)
   since:                      # "Since your last turn" (two clocks, ToM 7): a per-voice cursor kept by the librarian, advanced when the pane's hook got the context
     lines: 12                 # newest stream lines heard since the voice's last turn (the owner, the other voice, the librarian's ideas)
     bytes: 1500               # most bytes of those lines (whole lines; older ones are counted, not shown)
+    window_hours: 12          # a fresh session (SessionStart) or no confirmed turn: the catch-up covers this many hours, the voice's own lines too
     top_events: 3             # busiest bus topics named after the event count
     event_window: 20000       # newest events looked at for the count (an id range, so the read stays bounded)
-    facts: 8                  # working-set things whose age is shown
-    stale_factor: 3           # a fact older than this many of its job's normal reading intervals (norms) is marked re-check before acting
-    stale_seconds: 900        # ... or, for a job with no norm yet, older than this
     words:                    # repo only (${...}: the values)
       title: "Since your last turn (last turn ${ago} ago)"
+      lately: "the last ${ago} (a fresh session: yours too)"
       earlier: "… ${n} earlier lines not shown (--thoughts has them)"
       steer: "the owner steered you: ${verb} ${item}"
       closed: "${who} closed the focus ${task}"
       events: "${n} events; most: ${top}"
-      fact: "fact: ${what}, seen ${ago} ago"
-      stale: "fact: ${what}, seen ${ago} ago: re-check before acting"
 knowledge:                    # the knowledge library (design 26): limits on what its indexers read and run; the never-read list and the tool list are in code (knowledge/guard.py)
   max_file_kb: 1024           # files larger than this many KB are never read (listed only)
   tool_timeout: 30            # seconds at most for one indexer tool call (man, mandoc, mdfind, mdls, brew, git); a caller may ask for less
@@ -776,6 +779,13 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   archived_weight: 0.5        # an archived Stacks page's or memory's recall score is multiplied by this (0..1): kept and found, ranked down, never dropped
   half_life_days: {default: 30, episode: 7, memory: 60}   # recency half-life in days per item kind (default for the rest)
   hit_chars: 600              # characters of a hit's text returned by recall
+  calibration:                # calibrated "don't know" (doc 51 mechanism 6, knowledge/recall.py): match strength judged against this library's own null distribution of unrelated matches, measured by the librarian
+    sample: 2048              # library vectors sampled per space; their pairwise cosines are the null (about 2 million pairs, ~0.1 s on the librarian's thread)
+    min_rows: 50              # under this many vectors no null is measured: hits say "match strength not measured yet"
+    refresh_share: 0.1        # measure again when the space's vector count moved by this share ...
+    refresh_hours: 24         # ... or the null is older than this
+    strong: 0.05              # a hit is strong when fewer than this many unrelated items of the library would score as high by chance ...
+    fair: 1.0                 # ... fair under this many; weak otherwise ("may be unrelated")
   rerank:                     # recall(rerank=True), plan 35 T2: Lucy's and Luke's own recall re-scored on the hits' stored vectors (no re-embedding; tasks and routing never ask for it)
     top: 30                   # hits re-scored at most (the best ones after fusion)
     weight: 0.5               # share of the cosine in the new score: (1-weight)·fused score (normalised) + weight·cosine
@@ -912,14 +922,7 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   retry_seconds: 1            # after a failed step the mind loop waits this long, doubling up to retry_max_seconds (a success resets it)
   retry_max_seconds: 60       # the longest wait between retries of the mind loop
   line_chars: 160             # characters of one working-set line
-  context_bytes: 6144         # most bytes of the working memory a voice gets each turn (working memory, focus, monologue, pending; plan 29 Task 11)
-  context_pct_pending: 10     # share (percent) of context_bytes for Pending (open handoffs, one memory ask); unused space flows to the next section
-  context_pct_focus: 30       # share for the open task's focus monologue
-  context_pct_working: 40     # share for the working set (narrative lines, then compact statements)
-  context_pct_monologue: 20   # share for the Streams tail (all three streams, lucy, luke and librarian, labelled)
-  context_pct_anticipated: 10 # share for the anticipated tier (what the mind predicts the next turn needs; predictions, never facts)
-  context_pct_since: 15       # share for "Since your last turn" (plan 44 T4c; context.since.*)
-  context_pct_ideas: 5        # share for the librarian's Ideas (plan 44 T4c; ideas.*)
+  context_bytes: 6144         # most bytes of the wake packet a voice gets each turn (doc 51 mechanism 9: what woke it, what waits, the pause, the nearest items; context.packet.*)
   now:                        # plan 44 T4d (ToM 4): mind.now, each voice's current focus (mind meta now.<voice>, bus act mind.now)
     margin: 0.1               # hysteresis: a new focus replaces the current one only when its activation beats the current one's by this much (design 33 §14.11)
     owner_chars: 120          # longest owner line kept as a focus (the owner's latest line wins at once)
@@ -934,8 +937,6 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
     why_chars: 160            # longest failure reason kept
     surprise_seconds: 300     # plan 44 T5: a reply ending a turn within this of the librarian's surprise for that voice (bus mind.surprise: a missed anticipation, or a norm breach for both) is expanded too
   focus_tail: 15              # newest entries of the open task's focus monologue in each turn
-  monologue_tail: 12          # newest entries of all three streams in each turn, interleaved by time (each as written: a voice's line is one condensed sentence unless it was expanded, mind.inner; everyone listens)
-  monologue_min_each: 3       # ...plus each speaker's own newest this many, so a quiet voice's recent lines are never crowded out (0 = none)
   journal_window: 20000       # newest journal entries the stream and focus readers look through (an id range: never the whole history); a focus older than this reads closed
   note_chars: 400             # longest note() entry kept (masked first); longer ones are cut with …
   focus_idle_hours: 8         # a focus with no entry for this many hours closes (as note(voice, "done", task) does) and becomes experience
@@ -1106,9 +1107,10 @@ stacks:                       # Stacks (design 41, plan 42; knowledge/stacks.py)
     overlap: 0.8              # a page is revised only when it entered attention recently and a newer memory or page overlaps it at least this much (fast-space cosine)
     min_interval: 24          # hours: a page revised more recently than this is skipped (anti-thrash)
     per_day: 6                # cohere revisions queued per day at most (the task's own calls_per_day bounds it too)
-  context:                    # relevant pages in each Lucy/Luke turn, fenced as data, never instructions; their room sits on top of mind.context_bytes
+  context:                    # Stacks pages in a context recipe (llm/recipes.py; the voices' turns use the wake packet, context.packet.*)
     k: 3                      # pages at most
-    max_bytes: 4096           # bytes of page text at most per turn
+  read:                       # a voice's stack_read (lucy/mcp.py)
+    voice_bytes: 0            # most bytes Lucy and Luke get back from one stack_read (0 = no cap; owner Dec 14: "any portion or size"); tasks keep tasks.tool_result_bytes
   gist:                       # dreaming's stacks_gist (owner: "things that are continually in use from the stacks will end up in memory eventually")
     min_episodes: 3           # a page that entered attention (an assembled turn context; a mere recall hit never counts) in at least this many distinct episodes ...
     min_days: 3               # ... on at least this many distinct days ...

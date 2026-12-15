@@ -1609,12 +1609,16 @@ def recall(query: str, kinds: str = "", k: int = 8, rerank: bool = False) -> str
         return "Error: recall timed out"
     hits, note = got
     most, lines = int(lucy_config.get("knowledge.hit_chars")), []
+    import lucytop.knowledge.monologue as lucy_monologue
     for h in hits or ():
         if isinstance(h, dict):
             old = ", archived" if h.get("status") == "archived" else ""   # an archived page or faded memory: ranked down
-            lines += ["> "+_clean(f"[{h.get('why')}{old}] {h.get('title')} — {h.get('ref')}", 400).replace("\n", " "),
+            old += ", old: re-check before acting" if h.get("old") else ""
+            sure = f", {lucy_monologue.STRENGTH_WORDS[h['strength']]}" if h.get("strength") in lucy_monologue.STRENGTH_WORDS else ""
+            lines += ["> "+_clean(f"[{h.get('why')}{sure}{old}] {h.get('title')} — {h.get('ref')}", 400).replace("\n", " "),
                       _quoted(h.get("text"), most)]
-    lines += [] if lines else ["No hits."]
+    down = bool(note) or bool(hits) and all(isinstance(h, dict) and h.get("strength") in (None, "keywords") for h in hits)
+    lines += [] if lines else ["No hits: not sure (finding by meaning is down)." if down else "No hits."]
     return _fenced(f"Recall: {len(hits or ())} hits for {q!r}", lines+([note] if note else []))
 
 
@@ -1981,11 +1985,18 @@ def stack_read(path: str | list[str], section: str = "", lines: str = "") -> str
             text, label = "", "front matter"
             lines_ += ["(body kept local: this page never goes to a cloud model; add a note with stack_write)"]
         else:
-            text, label = st.part(page.body, section, lines)
-            lines_ += [f"({label})"] if label != "whole" else []
-            lines_ += [_quoted(text, most)]
+            try:
+                text, label = st.part(page.body, section, lines)
+            except st.Refused as exc:
+                if len(paths) == 1:
+                    raise
+                text, label = "", "missing"   # ruling (doc 51 s1b): noted for this page; the other pages still come
+                lines_ += [f"({exc})"]
+            else:
+                lines_ += [f"({label})"] if label != "whole" else []
+                lines_ += [_quoted(text, most)]
         out = _fenced(f"Stacks page {ref} ({ref.split('/')[0]}), written by {_by(page.meta)}", lines_, most)
-        if voice:   # --audit: a kept-local body never read; the librarian counts the read as a use
+        if voice and label != "missing":   # --audit: a kept-local body never read; the librarian counts the read as a use
             pid = page.meta.get("id")
             _stack_act(voice, "stack.read", ref, body=not hidden, part=label, bytes=len(text.encode()),
                        **({"page_id": pid} if isinstance(pid, str) else {}),
@@ -2434,6 +2445,31 @@ def _lucy_record(kind, name, detail):
         pass
 
 
+RETRIEVALS = ("recall", "mind", "facts", "stack_read", "events")   # doc 51 mechanism 9: how a voice grabs the rest
+_turn_reads, _turn_lock = {"token": None, "n": 0}, threading.Lock()
+
+
+def _retrieval_note():
+    """Counts one retrieval of this voice's turn (a turn: the wake packet's token its pane's hook last received,
+    monologue.read_token) and, past context.packet.tool_limit (0: no limit), the one line that reminds it to answer
+    with what it has. The limit is the packet's guidance, never a refusal: the tool has answered in full."""
+    voice = _voice()
+    if voice is None:
+        return ""
+    import lucytop.knowledge.monologue as lucy_monologue
+    token = lucy_monologue.read_token(voice)
+    with _turn_lock:
+        if token != _turn_reads["token"]:
+            _turn_reads.update(token=token, n=0)
+        _turn_reads["n"] += 1
+        n = _turn_reads["n"]
+    most = int(lucy_config.number("context.packet.tool_limit", 8))
+    if most <= 0 or n <= most:
+        return ""
+    return (f"\n(retrieval {n} this turn, past context.packet.tool_limit {most}: answer with what you have, "
+            "or say what is missing)")
+
+
 def _lucy_journaled(fn, allowed=None):
     """Lucy Claude's tool fn, journaled: "<tool> <json args>" as command, or approval for a tool outside ALLOWED (Luke's:
     LUKE_ALLOWED; it ran only because the user approved it); an Error: result or an exception adds an error entry."""
@@ -2450,6 +2486,8 @@ def _lucy_journaled(fn, allowed=None):
             raise
         if isinstance(out, str) and out.startswith("Error:"):
             _lucy_record("error", fn.__name__, out)
+        elif isinstance(out, str) and fn.__name__ in RETRIEVALS:
+            out += _retrieval_note()
         return out
     return tool
 
