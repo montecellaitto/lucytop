@@ -132,7 +132,9 @@ def test_http_cancel_and_timeout(fake_server, use):
     fake_server.hang = 30
     handle = lucy_llm.start("lazy_answer", "p", "{}", provider="ollama", model="llama3", source="lazy")
     assert handle.poll() is None
-    time.sleep(.3)
+    end = time.monotonic()+3
+    while not any("chat" in s["path"] for s in fake_server.seen) and time.monotonic() < end:
+        time.sleep(.01)   # the chat request has reached the server (and hangs there)
     began = time.monotonic()
     handle.cancel()
     r = handle.wait(3)

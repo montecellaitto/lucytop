@@ -184,13 +184,17 @@ def test_decisions_open_writes_masked_detail(tmp_path):
 
 
 def test_decisions_enter_shows_the_summary_then_the_raw_details():
-    """B27: Enter shows a readable summary first (no JSON); Enter again on the same row the raw payload."""
+    """B27: Enter shows a readable summary first (no JSON); Enter again on the same row the raw payload. fw3b review:
+    the plain-words glossary never rewrites what runs: a command's text and its list row stay verbatim."""
     with lucy_store.connect() as db:
         i = lucy_actions.propose(db, "tool", "read_file /y", "spends", "task:x", {"tool": "read_file", "args": {"path": "/y"}, "why": "check it"})
+        cmd = lucy_actions.propose(db, "command", "git init ~/recall/x", "spends", "task:x", {"command": "git init ~/recall/x", "why": "init it"})
     s = decisions.Decisions()
     loaded(s)
+    assert "git init ~/recall/x" in s.act("open", cmd).result().read_text()
+    assert "git init ~/recall/x" in "".join(t for t, _ in s.lines(s.data, 200, None))
     first = s.act("open", i).result().read_text()
-    assert "check it" in first and "```json" not in first
+    assert "heck it" in first and "```json" not in first
     assert "```json" in s.act("open", i).result().read_text()
 
 

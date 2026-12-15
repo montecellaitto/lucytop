@@ -18,7 +18,6 @@ caller embeds (F9: upsert_doc → texts → embed outside any transaction → pu
 `knowledge.max_mb`, evicting archived soft chunks oldest first in bounded batches; hard chunks of present docs never go."""
 import hashlib
 import json
-import os
 import sqlite3
 import time
 import unicodedata
@@ -29,7 +28,7 @@ import numpy as np
 import lucytop.core.config as lucy_config
 from lucytop.lazy.baseline import private
 from lucytop.knowledge.engine import unit_rows
-from lucytop.plane.store import mask_text
+from lucytop.plane.store import mask_text, private_dir
 
 FILE = "knowledge.sqlite3"
 SCHEMA_VERSION = 1
@@ -88,7 +87,7 @@ def connect(file=None):
     file = Path(file) if file else path()
     root = file.parent
     lucy_config.private_folder(root)
-    if root.is_symlink() or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077 or file.is_symlink():
+    if not private_dir(root) or file.is_symlink():
         raise PermissionError("Expected a private LucyTop data directory for the knowledge library")
     private(file)
     try:

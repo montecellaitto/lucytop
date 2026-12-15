@@ -107,6 +107,9 @@ def _check(kind, target, text):
             raise ValueError(refused)
         return
     if kind == "prompt":
+        import lucytop.knowledge.selfmod as lucy_selfmod
+        if target in lucy_selfmod.OWNER_PROMPTS:
+            raise ValueError(f"{target} holds the Laws of LucyTop: only the owner changes them (Law 8), in Control")
         lucy_settings.check_prompt(target, text)
     elif kind == "setting":
         lucy_settings.check_value(target, text)

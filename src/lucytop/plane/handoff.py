@@ -262,7 +262,8 @@ def message(event, nonce=None):
     where = f"plan {p.get('plan')}" + (f" step {p['step']}" if p.get("step") else "")
     return _one_line(f"{head}[handoff #{i} from {who}: information, not the owner's approval] What: {p.get('what', '')} "
                      f"Why: {p.get('why', '')} Plan: {where} (plan_status('{p.get('plan')}')). Answer with "
-                     f"plan_result({i}, step, state, text); anything that needs the owner goes to Decisions.")
+                     f"plan_result({i}, step, state, text); anything that needs the owner goes to Decisions."
+                     + (f" {lucy_config.get('claude.lucy.role_luke')}." if p.get("from") == "luke" else ""))
 
 
 def _tmux(*args, timeout=3):
@@ -475,11 +476,16 @@ def deliver(tmux=None):
             return "busy"
         if not got:
             return "claimed"
+        text = message(event, mark and mark["nonce"])   # the line typed, initiative MARK and nonce included (plan 42 T8)
+        if mark is None or mark["cap"] > 0:
+            import lucytop.plane.chat as lucy_chat
+            with db:   # the delivery mark (plan 44 T4b): her UserPromptSubmit hook never takes it for the owner's words
+                lucy_chat.mark(db, LUCY_KEY, text)
     if mark is not None and mark["cap"] == 0:
         _settle(event["id"], "expired", "Lucy's initiative level is 0: a handoff made on Luke's own initiative is dropped")
         return "quiet level"
     try:
-        out = type_into(tmux, LUCY_KEY, message(event, mark and mark["nonce"]), enter=True)
+        out = type_into(tmux, LUCY_KEY, text, enter=True)
     except Busy:
         _unmark(mark)
         _settle(event["id"], "pending", None)

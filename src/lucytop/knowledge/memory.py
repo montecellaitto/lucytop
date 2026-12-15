@@ -143,14 +143,16 @@ def listing(db, status="active", limit=1000):
                                          (status, int(limit)))]
 
 
-def strength(row, now=None):
-    """The memory's strength now: decayed from its last use by its half-life (days); pinned and hard memories keep theirs."""
+def strength(row, now=None, half_life_days=None):
+    """The memory's strength now: decayed from its last use by its half-life (days; its own, else memory.half_life_days,
+    or half_life_days: a trial replay's value); pinned and hard memories keep theirs."""
     s = float(row["strength"] or 0)
     if row["pinned"] or row["hard"]:
         return s
     now = time.time() if now is None else now
     age = max(0.0, now-float(row["last_used"] or row["created"] or now))
-    return s*math.exp(-age*math.log(2)/(max(float(row["half_life"] or _cfg("half_life_days")), 1e-6)*86400))
+    days = row["half_life"] or (_cfg("half_life_days") if half_life_days is None else half_life_days)
+    return s*math.exp(-age*math.log(2)/(max(float(days), 1e-6)*86400))
 
 
 VOICES = ("lucy", "luke")      # a voice's own records journal as lucy-claude (the pane's source)
@@ -698,8 +700,8 @@ def succeed(id, ok: bool, db=None) -> str | None:
         return _promote(db, id)
 
 
-def _raised(s):
-    step = float(_cfg("reinforce"))
+def _raised(s, step=None):
+    step = float(_cfg("reinforce") if step is None else step)   # step: a trial replay's value
     return s+step*(1-s) if _cfg("reinforce_form") == "saturating" else min(1.0, s+step)
 
 

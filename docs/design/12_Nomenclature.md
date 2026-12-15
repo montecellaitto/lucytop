@@ -43,8 +43,8 @@ The owner's live session finds its panes through these identifiers. The keys of 
 | Leaf pane | `leaf` (`@lucy_ctl_leaf`) | `leaf` | new |
 | Mind window | tmux window `main:Mind`, `--mind-window` | | new (Track K) |
 | Mind, Thoughts, Bus panes | `mind`, `thoughts`, `bus` (`@lucy_mind_<kind>`; MCP read_pane renders them off-screen) | `Mind · state of mind`, `Thoughts · stream`, `Bus · live events` | new (Track K) |
-| Luke | key `CC` (`@lucy_ctl_claude`) | `Luke · advises` | `Lucy Claude · Control` (restarted as Luke: a new conversation) |
-| Status line buttons | `quit`, `Home`, `T`, `C`, `B`, `Rail` (F6 Grid), `Logs`, `Ctl`, `CC`, `help`, `P` (pause), `zoom`, `detach`; range `decisions` (`⚖`) | | |
+| Luke | key `CC` (`@lucy_ctl_claude`) | `Luke · plans` (plan 44 T4d; `Luke · advises` before, retitled in place) | `Lucy Claude · Control` (restarted as Luke: a new conversation) |
+| Status line buttons | `quit` (asks ⚠, then detaches; fw3b B40), `Home`, `T`, `C`, `B`, `Rail` (F6 Grid), `Logs`, `Ctl` (shown "F8 Control"), `CC`, `help`, `P` (pause), `zoom`, `detach`; range `decisions` (`⚖`) | | |
 
 ## Assistants
 
@@ -134,11 +134,27 @@ The owner's live session finds its panes through these identifiers. The keys of 
 | **State of mind** | The graph of perceived things, episodes and memories, with each voice's activation over it. | `mind.sqlite3`, `--mind` | "knowledge graph" |
 | **Working memory** | A voice's top active part of the state of mind, given in every turn. | `mind.working_set`, `mind()` | "context window" |
 | **Voice** | One of the control plane's two inner speakers: **Lucy** (pane C) and **Luke** (pane CC). | `lucy`, `luke` | "agent" for this meaning |
-| **Monologue** | The line-by-line notes the voices write: the shared monologue, and one **focus** per task per voice. | `note()`, `mind.monologue`, `focus.<voice>` | "log" |
+| **Stream** (was Monologue) | The line-by-line notes each voice writes: one stream per voice (Lucy, Luke, the librarian) plus the owner's, all heard by all three; and one **focus** per task per voice. The old shared monologue was split into the voices' streams (Dec 14). | `note()`, `stream.<voice>`, `stream.owner`, `focus.<voice>` | "log", "monologue" |
 | **Focus** | A voice's own monologue for one task, open until "done" or idle. | `note(text, task=…)` | |
 | **Statement** | One thing said, with a narrative face and optionally the compact form `subject relation object {role: value}`. | `knowledge/grammar.py` | |
 | **Fact / hypothesis** | A statement that may act (fact or confirmed, from the collector, an index of the machine or the owner) / one that may not (anything a voice, the model, a task or a document says). | `may_act`, `thought.hypotheses.*` | |
 | **Stream of consciousness** | The readable timeline of notes, shares, dreaming and statements. Never a model summary. | `--thoughts`, `views/thoughts.md`, Control row Thoughts | |
+
+## Added Dec 14 (fw3b, owner beta B39–B46)
+
+One name per thing (B46). Where an older word still shows on screen, the word on the left wins.
+
+| Term | Meaning | Not |
+|---|---|---|
+| **Lucy Control** | The F8 window. The status bar's button reads `F8 Control` (short for Lucy Control, never "Ctl"); its frame reads `Lucy Control     F8`. | "Ctl", "Control window", "Lucy Control → Decisions" |
+| **Decisions** | Section 0 *of* Lucy Control, never a place of its own: "Lucy Control › Decisions". F8 opens on it while decisions wait. | "Inbox", "approvals" |
+| **Quit** | `Q` anywhere, `q` at the top of Home, the status bar's Quit button: asks `⚠`, then **detaches** your terminal. LucyTop, Lucy, Luke and the collector keep running; `lucytop` comes back. A voice never sends it. | "close", "exit" (nothing stops) |
+| **Back** | `Esc` (and `q` below the top): one level up; at the top of a view Home opened, back to the grid. | |
+| **Hold** | `Space` in a view: the readings stop moving so you can read; `Space` again resumes. Not the pause. | "pause" (that is F12) |
+| **Pause** | F12: background AI work waits. | "hold" |
+| **Ask Lucy** | `?` in a view: types a question about what is selected into Lucy's input, without Enter. Help is `F1`. | "help" |
+| **Search model** | The small model (about 90 MB) that lets search find things by meaning; downloaded only after your yes. | "MiniLM" on screen |
+| **First-time setup** | LucyTop reading this Mac once so search works (`init.all` inside). | "init", "init.all" on screen |
 
 ## Open questions for the owner
 1. Is **thing** the right word, or do you prefer entity, item, resource or object?

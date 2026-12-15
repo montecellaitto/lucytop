@@ -12,6 +12,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import lucytop.core.config as lucy_config
+
 NAME = "lucytop-plane"
 REPO = Path(__file__).resolve().parents[3]   # the checkout (src/lucytop/plane/access.py)
 OLD_SERVER = REPO/"lucy_mcp.py"   # the pre-src path (its shim is gone): `status` reports it, `on` re-registers
@@ -121,7 +123,7 @@ def _has_hook(data):
 def _save(data, existed):
     """Back up once, then write atomically (temp file in the same folder, fsync, replace), keeping the file's mode."""
     target = _target()
-    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lucy_config.private_folder(target.parent)
     mode = target.stat().st_mode & 0o777 if existed else 0o600
     backup = target.with_name(target.name+".lucytop-bak")
     if existed and not backup.exists():

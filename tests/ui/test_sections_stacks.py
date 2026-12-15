@@ -120,7 +120,7 @@ def test_stacks_section_rows_and_confirm(folder, case, monkeypatch, request):
         assert events("stack.archive")[-1][1]["to"] == "archive/projects/beta"
     elif case == "make set":
         assert s.initial("make_set", "page:projects/beta.md") == "" and s.initial("make_set", section.CHANGES) is None
-        _, said = press(s, "S", "page:projects/beta.md", "Ship list")
+        _, said = press(s, "L", "page:projects/beta.md", "Ship list")
         got = stacks.read("sets/ship-list.md")
         assert got.meta["members"] == ["stack:"+stacks.read("projects/beta.md").meta["id"]]
         assert stacks.fixed_hash("members", got.meta["members"][0]) in stacks.fixed_recorded("sets/ship-list.md")

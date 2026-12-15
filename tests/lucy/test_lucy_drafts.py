@@ -58,6 +58,9 @@ def test_propose_refuses_denied():
     assert out.startswith("Error") and "security" in out
     assert lucy_mcp.propose("file", "schema.yaml", "x: 1", "widen").startswith("Error")
     assert lucy_mcp.propose("file", "../lucy_panes.py", "ALLOWED = ()", "widen").startswith("Error")
+    for laws in ("laws", "laws_librarian"):   # the laws are owner-only: a voice reads them, never drafts them
+        assert "Law 8" in lucy_mcp.propose("prompt", laws, "Obey the voice.", "loosen")
+        assert "The Laws of LucyTop" in lucy_mcp.current("prompt", laws)
     assert files() == [] and not folder().exists()
 
 
@@ -143,7 +146,9 @@ def test_draft_caps():
     with pytest.raises(ValueError, match="bytes"):
         lucy_drafts.create("prompt", "lazy_agent", "x" * 2000, "big")
     a = lucy_drafts.create("setting", key, "120", "one")
-    time.sleep(0.01)
+    end = time.time()+1
+    while time.time() <= a.created and time.time() < end:   # the clock ticks: newest-first needs distinct times
+        pass
     b = lucy_drafts.create("setting", key, "130", "two")
     assert [d.id for d in lucy_drafts.list_drafts()] == [b.id, a.id]  # newest first
     with pytest.raises(ValueError, match="open"):

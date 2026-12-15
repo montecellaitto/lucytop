@@ -53,6 +53,8 @@ from lucytop.lazy.baseline import private
 
 FILE = "mind.sqlite3"
 VOICES = ("lucy", "luke")
+LIBRARIAN = "librarian"          # the librarian's own stream (plan 44): a speaker everyone hears, not a voice with activation
+STREAM_IDS = (*VOICES, LIBRARIAN)   # every stream (knowledge/monologue.py note): each written only by its own writer
 PRUNABLE = "COALESCE(status, '') NOT IN ('hypothesis', 'retired')"   # pruning never deletes hypotheses: the cap retires them
 # An owner's set membership (plan 42 T4b, Mind.references): a soft `part_of` fact from the owner, open only while the
 # owner door's recorded members hash matches (links() turns it into a hypothesis, or closes it, when it no longer does).
@@ -70,6 +72,7 @@ CREATE TABLE IF NOT EXISTS edges(src TEXT NOT NULL, dst TEXT NOT NULL, kind TEXT
   confidence REAL, valid_from REAL, valid_to REAL, created_by TEXT, rel TEXT, text TEXT, seen REAL, status TEXT,
   pinned INTEGER DEFAULT 0, roles TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS edges_open ON edges(src, dst, kind) WHERE valid_to IS NULL;
+CREATE INDEX IF NOT EXISTS nodes_label ON nodes(lower(label));
 CREATE INDEX IF NOT EXISTS edges_src ON edges(src, valid_to, weight);
 CREATE INDEX IF NOT EXISTS edges_dst ON edges(dst, valid_to, weight);
 CREATE INDEX IF NOT EXISTS edges_source ON edges(source, valid_to);
@@ -85,6 +88,12 @@ _PATH = re.compile(r"(?<![\w/~])(~?/[\w.@+-]+(?:/[\w.@+-]+)+)")
 _LABEL = re.compile(r"\b((?:com|org|io|net|homebrew|application)\.[\w-]+(?:\.[\w-]+)+)\b")
 _KEY = re.compile(r"\b([a-z][a-z0-9_]*(?:\.[a-z0-9_*]+){1,4})\b")
 _WORD = re.compile(r"[\w.@+-]+")
+
+
+def _elide(text, most):
+    """At most most characters, ending in "…" when shortened (a label never stops mid-sentence without a mark)."""
+    text = " ".join(str(text).split())
+    return text if len(text) <= most else text[:most-1].rstrip()+"…"
 
 
 def setting(key):
@@ -142,6 +151,7 @@ FORMATS = ("mermaid", "cypher", "graphml", "json")   # --mind export
 # package's no-download guard, tests/knowledge/test_embed.py, keeps meaning "no URL is ever used here")
 GRAPHML_NS = "".join(("http", "://graphml.graphdrawing.org/xmlns"))
 MONOLOGUE = "mind.monologue"   # the old shared monologue's bus topic (before streams; still counted); a voice's focus: focus.<voice>
+NOW = "now."                   # mind meta + voice: the voice's current focus (plan 44 T4d, mind.now)
 STREAM = "stream"              # a voice's own stream (knowledge/monologue.py note): bus topic stream.<voice>
 VIEWS = "views"            # <data_dir>/views: mind.md (the graph) and thoughts.md (the stream), rewritten on events
 ROLES = ("of", "for_", "in_", "not_")   # an edge's own statement roles (design 32 §4), beside status and source
@@ -210,16 +220,20 @@ def read_only(file=None, wait=0.5):
     return db
 
 
-def edge_decay(weight, seen, now):
-    """A soft edge's weight now: halved every mind.edge_half_life_days since it was last seen (reinforced)."""
+def edge_decay(weight, seen, now, half_life_days=None):
+    """A soft edge's weight now: halved every mind.edge_half_life_days (or half_life_days: a trial replay's value) since
+    it was last seen (reinforced)."""
     if weight is None:
         return 0.0
     age = max(0.0, float(now)-float(seen or 0))
-    return float(weight)*0.5**(age/(86400*float(setting("edge_half_life_days"))))
+    days = setting("edge_half_life_days") if half_life_days is None else half_life_days
+    return float(weight)*0.5**(age/(86400*float(days)))
 
 
-def decayed(a, t, now):
-    return float(a)*math.exp(-max(0.0, now-float(t))/(60*float(setting("tau_minutes"))))
+def decayed(a, t, now, tau_minutes=None):
+    """Activation a set at t, decayed to now by mind.tau_minutes (or tau_minutes: a trial replay's value)."""
+    tau = setting("tau_minutes") if tau_minutes is None else tau_minutes
+    return float(a)*math.exp(-max(0.0, now-float(t))/(60*float(tau)))
 
 
 class Mind:
@@ -724,7 +738,8 @@ class Mind:
             with self.db:
                 nodes = self.mentions(text, now)
                 self.cooccur(nodes, now=now)
-            self.inject("lucy", nodes)
+            import lucytop.plane.tasks as lucy_tasks   # a gated run's surprise σ scales its gain (plan 46 T10a; none: mind.gain)
+            self.inject("lucy", nodes, lucy_tasks.surprise_gain(setting("gain"), payload.get("surprise")))
             return nodes
         if topic == "mind.jump":   # a used semantic jump (mark_used): a soft similar edge, Hebbian (plan 35 T4)
             src, dst = mask(str(payload.get("src") or "")), mask(str(payload.get("dst") or ""))
@@ -761,8 +776,9 @@ class Mind:
         pane, remembered = refs.get("pane"), refs.get("memory")
         voice = refs["voice"] if refs.get("voice") in VOICES else \
             "lucy" if source in ("collector", "task") or (source == "lucy-claude" and pane == "C") else "luke"
+        speaker = refs["voice"] if refs.get("monologue") == STREAM and refs.get("voice") in (*STREAM_IDS, "owner") else None   # owner: the group chat's stream.owner (plan 44 T4b), heard by both voices
         with self.db:
-            ep = self.node(f"episode:{episode}", "episode", f"{source} {kind}: {text}"[:120], now=at, source=source) if episode else None
+            ep = self.node(f"episode:{episode}", "episode", _elide(f"{source} {kind}: {text}", 120), now=at, source=source) if episode else None
             nodes = self.mentions(text or "", at)
             for n in nodes:
                 if ep:
@@ -774,7 +790,12 @@ class Mind:
             self.cooccur(nodes, ep, at)
             if ep and self.db.execute("SELECT created FROM nodes WHERE id=?", (ep,)).fetchone()[0] == at:
                 self._similar(ep, text or "", at)
-        self.inject(voice, ([ep] if ep else [])+nodes)
+        if speaker == "owner" and refs.get("from") == "owner?":
+            pass   # a You? line (the hook couldn't tell it from a delivery): data, no owner gain for anyone
+        elif speaker:   # a stream line: everyone listens (plan 44)
+            self.listen(speaker, ([ep] if ep else [])+nodes, by=refs.get("from"))
+        else:
+            self.inject(voice, ([ep] if ep else [])+nodes)
         return ([ep] if ep else [])+nodes
 
     def _statements(self, lines, voice, entry, now):
@@ -840,6 +861,17 @@ class Mind:
                 self._raise(voice, n, gain, now, tag, setting("inject_form"))
                 if len(self.inputs[voice]) < most:
                     self.inputs[voice][n] = max(gain, self.inputs[voice].get(n, 0))
+
+    def listen(self, speaker, nodes, by=None):
+        """A stream line heard (plan 44; owner: "luke lucy and the librian are always listening to the stream"): what it
+        names raises the speaker's own activation at mind.gain and every other voice's at mind.share_gain, tagged with
+        the speaker (the share path's gain and tag; by: who said it in that stream, e.g. the owner's steering, else the
+        speaker). Activation only: a stream line never wakes or nudges a voice."""
+        for voice in VOICES:
+            if voice == speaker:
+                self.inject(voice, nodes)
+            else:
+                self.inject(voice, nodes, float(setting("share_gain")), tag=f"from {by or speaker}")
 
     def _raise(self, voice, node, amount, now, tag=None, form="add"):
         row = self.db.execute("SELECT a, t, tag FROM activation WHERE voice=? AND node=?", (voice, node)).fetchone()
@@ -1068,6 +1100,53 @@ class Mind:
             got = json.loads(row[0]) if row else {}
             made, used = made+int(got.get("made", 0)), used+int(got.get("used", 0))
         return used/made if made else None
+
+    # -- mind.now (plan 44 T4d, ToM 4): each voice's current focus, with hysteresis --------------------------------
+    def now_of(self, voice):
+        """{what, ref, by, at} of the voice's current focus (mind meta now.<voice>), or None."""
+        row = self.db.execute("SELECT value FROM meta WHERE key=?", (NOW+voice,)).fetchone()
+        try:
+            got = json.loads(row[0]) if row else None
+        except ValueError:
+            got = None
+        return got if isinstance(got, dict) and got.get("what") else None
+
+    def _strength(self, cur, now):
+        """How strongly the current focus holds now: its node's decayed activation, or for the owner's line its
+        weight (1) decayed from when it was said."""
+        if cur.get("ref"):
+            row = self.db.execute("SELECT a, t FROM activation WHERE voice=? AND node=?", (cur["voice"], cur["ref"])).fetchone()
+            return decayed(row[0], row[1], now) if row else 0.0
+        return decayed(1.0, float(cur.get("at") or now), now)
+
+    def set_now(self, voice, what, ref=None, by="mind", now=None):
+        """Make what the voice's current focus at once (the owner's latest line; or update_now's winner): stored and
+        published as the bus act mind.now {voice, what, ref, by}. True when it changed."""
+        now = self.clock() if now is None else now
+        what = mask(" ".join(str(what).split()))[:int(setting("now.owner_chars")) if by == "owner" else int(setting("line_chars"))]
+        cur = self.now_of(voice)
+        if not what or (cur and cur.get("what") == what and cur.get("ref") == ref):
+            return False
+        got = {"voice": voice, "what": what, "ref": ref, "by": by, "at": now}
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (NOW+voice, json.dumps(got)))
+        lucy_store.publish(self.state(), "mind.now", voice, got)
+        return True
+
+    def update_now(self, voice, now=None):
+        """The voice's focus follows its working set's top thing only when that beats the current focus by
+        mind.now.margin (hysteresis: no flicker between near-equal things). True when it changed."""
+        now = self.clock() if now is None else now
+        top = next((i for i in self.working_set(voice, now=now) if i["kind"] != "idea"
+                    and not i["id"].startswith("episode:user|")), None)   # the owner's lines set it themselves (_hear: to whom)
+        if top is None:
+            return False
+        cur = self.now_of(voice)
+        if cur and cur.get("ref") == top["id"]:
+            return False
+        if cur and float(top["a"]) < self._strength({**cur, "voice": voice}, now)+float(setting("now.margin")):
+            return False
+        return self.set_now(voice, top["label"], top["id"], "mind", now)
 
     # -- reading -----------------------------------------------------------------------------------------------------
     def working_set(self, voice, n=None, now=None):
@@ -1409,6 +1488,7 @@ class Loop(threading.Thread):
     perceived metric jobs (workloads) at most once a tick, resyncs after a bus gap, prunes to the cap."""
     PATTERNS = ("state.changed.*", "journal.*", "episode.ended", "action.*", "task.finished", "mind.share", "mind.working_set",
                 "dream.step", "dream.state", "memory.novel", "memory.auto")
+    STREAM_JOURNALS = ("journal.lucy-claude", "journal.librarian", "journal.user")   # their findings may be stream lines
     THOUGHTS = ("mind.share", "mind.working_set", "dream.step", "dream.state", "memory.novel", "memory.auto")   # rewrite views/thoughts.md
 
     def __init__(self, stop, similar=None):
@@ -1423,6 +1503,8 @@ class Loop(threading.Thread):
         self.changed = set()               # voices whose working set changed at the last attention (bridges)
         self.turns = set()                 # voices whose turn ended since the last tick (anticipated after it)
         self.last_tick, self.waiting = 0.0, False
+        self.ideas = None                  # knowledge/ideas.py: ideas on the fly from stream lines and surprises (plan 44 T4c)
+        self.on_samples = None             # called (on this thread; it must not block) when T1 wrote new samples
 
     def recalled(self, agent, hits):
         """Librarian.on_recall: queue what an agent recalled (the mind's connection belongs to this thread)."""
@@ -1432,7 +1514,10 @@ class Loop(threading.Thread):
     def used(self, voice, refs):
         """What a voice's turn used (the prompt hook, plan 35 T11): marked on this thread (Mind.mark_used)."""
         if voice in VOICES:
-            self.uses.append((voice, [r for r in refs if isinstance(r, str)][:int(setting("max_inputs"))]))
+            refs = [r for r in refs if isinstance(r, str)][:int(setting("max_inputs"))]
+            self.uses.append((voice, refs))
+            import lucytop.knowledge.signals as lucy_signals
+            lucy_signals.note_used(voice, refs)   # plan 46: the need-curve log; queued only, flushed at the tick
 
     def notable(self, voice, reason, task=None):
         """A notable event seen elsewhere (the librarian's closed focus): a snapshot on this thread."""
@@ -1557,13 +1642,18 @@ class Loop(threading.Thread):
         while self.recalls:
             self._step("recall", self._recall, *self.recalls.popleft())
         while self.uses:
-            self._step("used", self.mind.mark_used, *self.uses.popleft())
+            voice, refs = self.uses.popleft()
+            had = self.mind.db.execute("SELECT COUNT(*) FROM anticipated WHERE voice=? AND used=0", (voice,)).fetchone()[0]
+            if self._step("used", self.mind.mark_used, voice, refs) == 0 and had and refs and self.ideas is not None:
+                import lucytop.knowledge.ideas as lucy_ideas   # a missed anticipation: a surprise (ToM 5)
+                self.ideas.surprise(lucy_ideas.words("missed", voice=voice, what=self.mind.label(refs[0])), voice)
         for e in events:
             try:
                 self.mind.ingest(e)
             except Exception as exc:
                 print(f"mind ingest failed: {mask(str(exc))}", file=sys.stderr, flush=True)
-        if any(e.get("topic") in self.THOUGHTS or (e.get("topic") == "journal.lucy-claude" and isinstance(
+        self._step("hear", self._hear, events)
+        if any(e.get("topic") in self.THOUGHTS or (e.get("topic") in self.STREAM_JOURNALS and isinstance(
                 e.get("payload"), dict) and e["payload"].get("kind") == "finding") for e in events):
             self._step("thoughts view", self._thoughts)
         turns, notable = self._step("read", self._read, events) or (set(), [])
@@ -1576,8 +1666,12 @@ class Loop(threading.Thread):
             self.waiting = False
             if now-self.last_tick >= float(setting("tick_seconds")):
                 self._step("resync", self.mind.resync, [j for j in perceived() if j in (lucy_config.get("collector.metric") or [])])
+            began = time.monotonic()
             self._step("tick", self.mind.tick)
+            self._signals(began)
             self._step("attention", self._attend)
+            for voice in VOICES:
+                self._step("now", self.mind.update_now, voice)
             self.last_tick = now
             for voice in sorted(self.changed):
                 self._step("bridges", self._bridges, voice)
@@ -1587,8 +1681,66 @@ class Loop(threading.Thread):
             self.turns = set()
         for voice, reason, task in notable:
             self._step("snapshot", self._snapshot, voice, reason, task)
+        if self.ideas is not None and self.ideas.due(now):
+            self._step("ideas", self.ideas.step, now)
+
+    def _hear(self, events):
+        """What the loop hears in a batch (plan 44 T4c, T4d): the owner's line sets mind.now at once; for the ideas, a stream line of a voice or the owner (a You? line is data,
+        unheard), and a norm breach: one reading changing far more rows than the job's norm (a surprise)."""
+        import lucytop.knowledge.ideas as lucy_ideas
+        for e in events:
+            topic, p = str(e.get("topic") or ""), e.get("payload") if isinstance(e.get("payload"), dict) else {}
+            if topic in ("journal.lucy-claude", "journal.user") and p.get("kind") == "finding" and p.get("id") is not None:
+                entry = self._entry(p["id"])
+                refs = entry[3] if entry else {}
+                if refs.get("monologue") == STREAM and refs.get("voice") in (*VOICES, "owner") and refs.get("from") != "owner?":
+                    if self.ideas is not None:
+                        self.ideas.hear(refs["voice"], entry[2])
+                    if refs["voice"] == "owner":   # the owner's latest line is the focus at once (plan 44 T4d)
+                        to = [v for v in (refs.get("to") or VOICES) if v in VOICES] or list(VOICES)
+                        for v in to:
+                            self.mind.set_now(v, re.sub(r"^→ \w+: ", "", entry[2]), None, "owner")
+            elif self.ideas is not None and topic.startswith("state.changed.") and not p.get("baseline") and int(p.get("count") or 0) > 0:
+                job, count = topic[len("state.changed."):], int(p["count"])
+                row = self.mind.db.execute("SELECT meta FROM nodes WHERE id=?", (f"norm:{job}",)).fetchone()
+                try:
+                    usual = float(json.loads(row[0]).get("per_reading") or 0) if row and row[0] else None
+                except (ValueError, TypeError, AttributeError):
+                    usual = None
+                if usual is not None and count > max(float(lucy_ideas.setting("breach_min_rows")),
+                                                     float(lucy_ideas.setting("breach_factor"))*usual):
+                    self.ideas.surprise(lucy_ideas.words("breach", job=job, count=count, usual=f"{usual:.3g}"))
+
+    def _signals(self, began):
+        """Plan 46 (knowledge/signals.py): the tick's duration (the tick_p95_ms guard), then the queued recalls and uses
+        written to the need-curve log on this thread's connection (bounded: signals.QUEUE_MAX); new rows call
+        on_samples (the librarian's event-driven self-tuning, selfmod.kick)."""
+        import lucytop.knowledge.signals as lucy_signals
+        lucy_signals.note_tick((time.monotonic()-began)*1000)
+        if self._step("need curve", lucy_signals.flush, self.mind.db):
+            self._sampled()
+
+    def _sampled(self):
+        """on_samples, outside _step: its success must not reset the loop's failure count for other steps."""
+        if self.on_samples is not None:
+            try:
+                self.on_samples()
+            except Exception as exc:
+                why = mask(f"{type(exc).__name__}: {exc}")[:200]
+                print(f"mind self-tuning kick: {why}", file=sys.stderr, flush=True)
+
+    def _day(self):
+        """Plan 46: today's signal values kept once a day (signals.record; the baseline self-tuning compares with), and
+        a flagged read-only measure explained in the librarian's stream (signals.explain, T4e)."""
+        import lucytop.knowledge.signals as lucy_signals
+        lucy_signals.ensure(self.mind.db)
+        if not self.mind.db.execute("SELECT 1 FROM signal_days WHERE day=? LIMIT 1", (lucy_signals._day(time.time()),)).fetchone():
+            values = lucy_signals.record(self.mind.db, state=self.mind.state())
+            self._sampled()
+            lucy_signals.explain(self.mind.state(), self.mind.db, values)   # plan 46 T4e: a flagged measure, said once
 
     def _upkeep(self):
+        self._step("signals", self._day)
         self.mind.prune()
         with self.mind.db:
             self.mind.cap_hypotheses()
@@ -1607,6 +1759,8 @@ class Loop(threading.Thread):
     def _start(self):
         import lucytop.plane.bus as lucy_bus
         self.mind = Mind(similar=self.similar)
+        import lucytop.knowledge.ideas as lucy_ideas
+        self.ideas = lucy_ideas.Ideas(self.mind, self.similar)
         after = self.mind.state().execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
         self.mind.resync()
         return lucy_bus.Follower(self.PATTERNS, after=after)   # nothing published after the resync is missed
@@ -1638,6 +1792,33 @@ class Loop(threading.Thread):
 
 
 # -- the owner's views (plan 29 Task 13): Control's Mind row and `--mind show [lucy|luke]`; read-only ------------------
+
+
+class Reader:
+    """Just enough of a Mind for its read-only lookups (now_of) on a read_only() connection: no schema, no writes."""
+    def __init__(self, db):
+        self.db = db
+
+
+def nows(wait=.2):
+    """{voice: what} of each voice's current focus (mind.now, plan 44 T4d), read-only and bounded; {} when the mind
+    can't be read (the status line, the column headers)."""
+    db = read_only(wait=wait)
+    if db is None:
+        return {}
+    try:
+        return {v: got["what"] for v in VOICES if (got := Mind.now_of(Reader(db), v))}
+    except sqlite3.Error:
+        return {}
+    finally:
+        db.close()
+
+
+def cut(text, most):
+    """text cut to most cells with … and made safe for tmux's drawing (# doubled: never a style, range or format)."""
+    text = " ".join(str(text).split())
+    text = text if len(text) <= most else text[:max(0, most-1)].rstrip()+"…"
+    return text.replace("#", "##")
 
 
 def open_read(wait=.5):
@@ -1678,7 +1859,7 @@ def overview(now=None, db=None):
 
 def _show(args, out):
     """--mind show [lucy|luke]: the mind's size, the hypotheses against their cap, today's monologue count and each
-    voice's working set (masked), read-only."""
+    voice's Attention card, the Mind window's (plan 44 T5; masked), read-only."""
     db = open_read()
     if db is None:
         print("mind: not started yet (the librarian starts it)", file=out)
@@ -1691,10 +1872,12 @@ def _show(args, out):
         print(f"hypotheses {h['count']} of {h['max']} ("
               + ", ".join(f"{v} {h['per_voice'].get(v, 0)}" for v in VOICES)
               + f" of {h['max_per_voice']} each; {h['retired']} retired)", file=out)
-        mind = Mind(db=db, clock=lambda: now)
+        import shutil
+        import lucytop.knowledge.attention as lucy_attention
+        import lucytop.ui.mindwindow as lucy_mindwindow
         for voice in (args[1:] or VOICES):
-            print(f"\n{voice} · working set {got['working'][voice]} of {int(setting('working_set'))}", file=out)
-            print(mind.render(voice, 1 << 20, now) or "(empty)", file=out)
+            card = lucy_attention.attention(voice, mind_db=db, now=now).as_dict()
+            print("\n"+"\n".join(lucy_mindwindow.attention_card(voice, card, shutil.get_terminal_size().columns)), file=out)
     finally:
         db.close()
     return 0

@@ -781,6 +781,12 @@ def answer(message, path, embedder, engine, lock, touched=None, on_recall=None, 
             on_recall(req["agent"], hits)
         except Exception:
             pass
+    if req["agent"]:   # plan 46: the need-curve log (knowledge/signals.py), queued only (no I/O on this thread)
+        try:
+            import lucytop.knowledge.signals as lucy_signals
+            lucy_signals.log_recall(req["agent"], hits)
+        except Exception:
+            pass
     return {"hits": hits, "notice": LATE} if late.get("missed") else {"hits": hits}
 
 

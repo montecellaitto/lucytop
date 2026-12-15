@@ -5,7 +5,7 @@ diff in the leaf), then one heading row per stack (kind) with its page rows (tit
 a set, "on her own" for a voice's unasked change, local-only). / finds among pages and changes. Enter opens a page in
 the leaf: its fixed text marked, and "Referenced by" and "In sets" computed now from the pages' own text (and the
 mind's mentions for memories), never stored. e edits a page in $EDITOR in a new terminal window (lucytop.py --stacks
-edit: the edit is written as the owner's when the editor exits, a hand edit on disk first kept as the owner's). S adds
+edit: the edit is written as the owner's when the editor exits, a hand edit on disk first kept as the owner's). L adds
 the page to a set (typed name; a new set page when the name is new). r reverts a change (the librarian's newest:
 stacktidy.revert, the cohere one-key revert; any other: the page's text before that change) and F archives a page
 (a move, never a delete), each behind ⚠. Every write here is the owner's through the door `control` (`--stacks`:

@@ -8,6 +8,7 @@ import threading
 
 import pytest
 
+import lucytop.core.config as lucy_config
 import lucytop.plane.statusline as marks
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.actions as actions
@@ -36,7 +37,9 @@ def options(argv, every=False):
     """{option: value} of the set-option -g commands in one tmux call (the marks; every=True adds @lucy_status)."""
     got = {argv[i+2]: argv[i+3] for i, w in enumerate(argv) if w == "set-option" and argv[i+1] == "-g"}
     return got if every else {k: v for k, v in got.items() if k not in ("@lucy_status", "@lucy_status_w", marks.WIDE_OPTION, marks.WIDE_WIDTH_OPTION,
-                                                                   marks.WORK_OPTION, marks.WORK_WIDTH_OPTION)}
+                                                                   marks.WORK_OPTION, marks.WORK_WIDTH_OPTION, marks.COMPACT_OPTION,
+                                                                   marks.COMPACT_WIDTH_OPTION, marks.MIN_OPTION, marks.MIN_WIDTH_OPTION,
+                                                                   marks.BARE_OPTION, marks.BARE_WIDTH_OPTION)}   # B70
 
 
 def test_marks_refresh_sets_options(db, runner, monkeypatch):
@@ -147,7 +150,8 @@ def test_collector_tick_refreshes_marks_coalesced(monkeypatch):
 def test_status_line_values_and_colours(db, runner):
     marks.refresh(db)
     line = marks.path().read_text()
-    assert lucy_store.local_host() in line and "⚖" not in line and "⏸" not in line and "Lucy idle" in line
+    voice = lambda name, what: str(lucy_config.get("ui.status.voices.each")).format(name=name, what=what)
+    assert lucy_store.local_host() in line and "⚖" not in line and "⏸" not in line and voice("Lucy", "idle") in line
     assert stat.S_IMODE(os.stat(marks.path()).st_mode) == 0o600
     pause.on(db, "cli")
     actions.propose(db, "command", "rm x", "deletes", "lazy", {"cmd": "rm x"})
@@ -159,8 +163,8 @@ def test_status_line_values_and_colours(db, runner):
     text = marks.write(db)
     assert text == marks.path().read_text()
     assert "#[range=user|decisions]#[fg=red]⚖ 2#[default]#[norange]" in text
-    assert "tasks 1▸ 2…" in text and "Lucy idle" in text and "Luke busy" in text and text.endswith("⏸ PAUSED#[norange]")
-    assert "#[range=user|C]Lucy idle#[norange]" in text and "#[range=user|CC]Luke busy#[norange]" in text
+    assert "tasks 1▸ 2…" in text and text.endswith("⏸ PAUSED#[norange]")
+    assert f"#[range=user|{marks.NOW}]{voice('Lucy', 'idle')} · {voice('Luke', 'busy')}#[norange]" in text
     assert "#[range=user|P]⏸ PAUSED" in text
     marks.refresh(db)
     assert options(runner[-1][0], every=True)["@lucy_status"] == text   # the same tmux call as the marks
@@ -260,7 +264,7 @@ def test_every_status_range_has_a_click_handler(monkeypatch):
     bind = next(a for a in calls if a[:3] == ("bind-key", "-n", "MouseDown1Status"))[-1]
     handled = set(re.findall(r"#\{==:#\{mouse_status_range\},([^}]+)\}", bind))
     bars = " ".join(a[-1] for a in calls if a[:4] == ("set-option", "-t", "main") and str(a[3]).startswith("@bar_"))
-    drawn = set(re.findall(r"range=user\|([^,\]]+)", bars)) | {marks.DECISIONS, marks.PAUSE, *marks.VOICES}
+    drawn = set(re.findall(r"range=user\|([^,\]]+)", bars)) | {marks.DECISIONS, marks.PAUSE, marks.NOW, *marks.VOICES}
     assert drawn <= handled, drawn - handled
     for rng, words in ((marks.PAUSE, "--pause toggle"), ("C", "--column-voice lucy"), ("CC", "--column-voice luke")):
         part = bind.split("#{==:#{mouse_status_range},"+rng+"}", 1)[1].split(" ; if-shell", 1)[0]
@@ -363,3 +367,20 @@ def render(form, values):
                 i += 1
         return out
     return re.sub(r"\s+", " ", ev(form))
+
+
+@pytest.mark.parametrize("what", ["disk cleanup", "a focus far longer than the status line ever shows " * 3], ids=["short", "cut"])
+def test_voices_focus_only_beside_the_long_bar(db, runner, monkeypatch, what):
+    """Plan 44 T5: each voice's focus (mind.now), cut to ui.status.voices.focus_chars, is in the wide line only (the one
+    beside the long bar when both fit, cli.status_format), so it never makes the bar drop a button; the plain line keeps
+    the states; one range (NOW) over the voices."""
+    import lucytop.knowledge.mind as lucy_mind
+    monkeypatch.setenv("LUCYTOP_SOCKET", "lt-test-marks")
+    lucy_mind.Mind().set_now("lucy", what)
+    marks.refresh(db)
+    got = options(runner[-1][0], every=True)
+    shown = lucy_mind.cut(what, int(lucy_config.get("ui.status.voices.focus_chars")))
+    assert len(shown) <= int(lucy_config.get("ui.status.voices.focus_chars")) and shown.rstrip("…") in what
+    assert shown in got[marks.WIDE_OPTION] and shown not in got["@lucy_status"]
+    assert all(f"#[range=user|{marks.NOW}]" in got[o] for o in (marks.WIDE_OPTION, "@lucy_status"))
+    assert int(got[marks.WIDE_WIDTH_OPTION]) == marks.width(got[marks.WIDE_OPTION])+1 > int(got["@lucy_status_w"])

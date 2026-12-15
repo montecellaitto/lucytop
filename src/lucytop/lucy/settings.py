@@ -222,7 +222,8 @@ def _selfmod_tunable(key, value, step):
     """The by="selfmod" gate for a setting: a SCOPE tunable, valid for the schema, inside its code range. A step (a
     promotion, step=True): only while selfmod.enabled, only a concrete value (never None: removing an override is going
     back, selfmod_restore's alone), from an in-range value and at most selfmod.max_step of the range away; every check
-    runs, none returns early. Going back (step=False): None means no override, the repo default."""
+    runs, none returns early. Going back (step=False): None means no override, the repo default, and any schema-valid
+    value is accepted (see below)."""
     sm = _selfmod_scope()
     relpath, name = _split(key) if isinstance(key, str) else (None, None)
     if relpath != "lucytop.yaml" or name not in sm.SCOPE["tunables"]:
@@ -233,15 +234,18 @@ def _selfmod_tunable(key, value, step):
         if step:
             raise ValueError(f"{key}: a self-applied change needs a value (only the owner may go back to the default)")
         return None
-    value = validate(key, value)
+    value = validate(key, value)   # the schema's range, always
     lo, hi = sm.SCOPE["tunables"][name]
-    if not lo <= value <= hi:
+    # The code range binds forward moves only. Going back (revert, restore, rollback: step=False) puts back a value that
+    # stood before, which may lie outside a range narrowed since (plan 46 T3 narrowed them): any schema-valid value is
+    # accepted then, so I21 (revert restores exactly) holds for versions and checkpoints made before the narrowing.
+    if step and not lo <= value <= hi:
         raise ValueError(f"{key}: {value} is outside self-modification's range {lo}..{hi}")
     if step:
         current = sm.read(name)   # what the code uses (a per-space threshold's flat fallback applied)
         if isinstance(current, bool) or not isinstance(current, (int, float)) or not lo <= current <= hi:
             raise ValueError(f"{key}: the current value {current!r} is outside self-modification's range {lo}..{hi}")
-        most = sm.step_share()*(hi-lo)
+        most = sm.max_move(name)   # max_step of the code range (a count: whole steps, or exactly 1; 0: nothing moves)
         if abs(value-current) > most*(1+1e-9)+1e-12:
             raise ValueError(f"{key}: a move of {abs(value-current):.6g} is past selfmod.max_step ({most:.6g})")
     return value

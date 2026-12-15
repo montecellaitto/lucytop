@@ -34,7 +34,7 @@ TILE_KEYS = {"T": "connections", "Logs": "logs", "Rail": None}
 SECTION_KEYS = {"meta": 0, "services": 1, "prompts": 5, "settings": 7}
 # The Mind window's panes (main:Mind, ui/mindwindow.py): read_pane renders each off-screen from the store (one read, no
 # subscription), never through its pane; read-only: dashboard_key/click never act on them.
-MIND_KEYS = ("mind", "thoughts", "bus")
+MIND_KEYS = ("window", "mind", "thoughts", "bus")
 MAX_LINES = lucy_config.get("limits.read_pane_lines")
 
 
@@ -182,7 +182,8 @@ def _any_pane(key):
 
 ALIASES = {"T": "the Connections tile", "Logs": "the Logs tile", "Rail": "the grid", "settings": "section 7 Settings",
            "services": "section 1 Running", "prompts": "section 5 Context", "meta": "section 0 Decisions"}
-MIND_NAMES = {"mind": "the live state of mind", "thoughts": "the live stream of thought", "bus": "the live event bus feed"}
+MIND_NAMES = {"window": "the whole view: the voices' header over Attention, Thinking and Happening",
+              "mind": "the live state of mind", "thoughts": "the live stream of thought", "bus": "the live event bus feed"}
 
 
 def layout():
@@ -402,7 +403,7 @@ def read_pane(key: str, lines: int = 0):
     Lucy Control (F8): console, leaf, CC (Luke). Old keys of the replaced panes render off-screen without changing the
     screen: T (the Connections tile), Logs (the Logs tile), Rail (the whole grid), and the sections settings (7),
     services (1 Running), prompts (5 Context), meta (0 Decisions); a tile name (e.g. network) or a section name or digit
-    works too. The Mind window (F10): mind, thoughts and bus render off-screen (read-only). Lucy Control is the commander's: read it, then propose()."""
+    works too. The Mind window (F10): window (the whole view), mind, thoughts and bus render off-screen (read-only). Lucy Control is the commander's: read it, then propose()."""
     try:
         n = _count(lines or None, lucy_config.get("claude.lucytop.tail_lines"))
         key = str(key)
@@ -678,6 +679,9 @@ def dashboard_key(key: str, keys: list[str] | str):
                             "approves): a voice never presses that key there. Tell the commander the exact key or command")
             if not named and not text:   # each character is a key here
                 bad = next((ch for ch in k if ch in refused), None)
+                if bad is not None and lucy_keys.lookup("home", bad) == "quit":   # refused on every view (owner ruling)
+                    return (f"Error: {bad!r} would quit LucyTop at the top of Home (B40): never sent by a voice. Escape "
+                            "goes back; ask the commander to quit")
                 if bad is not None:
                     return (f"Error: {bad!r} would {lucy_keys.VERBS.get(lucy_keys.lookup(scope, bad), 'edit')}: a voice never "
                             "edits, sets, saves or opens windows through the views (control keys included). Change a "
@@ -1708,7 +1712,8 @@ def _monologue():
 
 def note(text: str, task: str = "", statements: str = "") -> str:
     """Write one line to your own stream: with task, to that task's focus (note "done" with the task closes it); without,
-    to your stream (only you read it; talk to the other voice on the bus). statements: optional compact lines, kept as
+    to your stream (only you write it; Luke, Lucy and the librarian all hear it, but it never wakes anyone: ask the
+    other voice on the bus). statements: optional compact lines, kept as
     your hypotheses."""
     m = _monologue()
     if m is None or not hasattr(m, "note"):
@@ -2537,10 +2542,21 @@ def start_handoff_watch():
     return stop
 
 
+def start_chat_watch(key):
+    """Each voice's server (LUCY_PANE C or CC) delivers the group chat's lines queued for its own pane (plane/chat.py
+    watch: the owner's lines and the other voice's fenced proposals), on a daemon thread for the server's life."""
+    import lucytop.plane.chat as lucy_chat
+    stop = threading.Event()
+    threading.Thread(target=lucy_chat.watch, args=(stop, key), daemon=True, name="chat-watch").start()
+    return stop
+
+
 if __name__ == "__main__":
     _profile = parse_args()
     if _profile[0] == "lucy" and os.environ.get("LUCY_PANE") == "C":
         start_handoff_watch()
     if _profile[0] in ("lucy", "luke") and _voice() == _profile[0]:
         start_nudger(_profile[0])   # plan 42 T7: one initiative Nudger per voice, in that voice's own server
+    if (_profile[0], os.environ.get("LUCY_PANE")) in (("lucy", "C"), ("luke", "CC")):
+        start_chat_watch(os.environ["LUCY_PANE"])
     build(*_profile).run()

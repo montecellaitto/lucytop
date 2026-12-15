@@ -477,7 +477,8 @@ def test_views_ask_tmux_for_the_mouse_and_again_after_a_modal(monkeypatch):
     assert sent == []   # not a terminal (a test, a pipe): nothing written
 
 
-@pytest.mark.parametrize("size,guide", [((40, 160), True), ((40, 160), False), ((30, 110), True), ((14, 60), True)])
+@pytest.mark.parametrize("size,guide", [((40, 160), True), ((40, 160), False), ((30, 110), True), ((14, 60), True), ((29, 55), True),
+                                       ((13, 55), True)])   # Home in an 80x40 and an 80x24 terminal (the AI column at ai_min)
 def test_click_map_is_exactly_what_looks_clickable(size, guide, monkeypatch):
     """B3/B14: click_map() is the truth, and it is exactly what is drawn as clickable: every ▸ title (its drawn span,
     title style) zooms its tile; the rest of a tile selects it; every button (the footer's, the first-steps strip's ✕)
@@ -505,20 +506,25 @@ def test_click_map_is_exactly_what_looks_clickable(size, guide, monkeypatch):
         assert kind in ("select", "zoom", "key") and c0 < c1 and 0 <= row < size[0], action
         assert (arg in names) if kind != "key" else (arg in bound), action
     assert {(r, c0, c1) for r, c0, c1 in clickable} == zooms   # every title and button is a region, and nothing else
-    for name in names - {n for n in names if size == (14, 60) and n not in [t for t, *_ in h.hits]}:
+    for name in names - {n for n in names if size in ((14, 60), (13, 55)) and n not in [t for t, *_ in h.hits]}:   # a list scrolls
         assert any(a == "zoom:"+name for *_, a in regions) and any(a == "select:"+name for *_, a in regions)
     assert any(a == "key:h" for *_, a in regions) == guide           # the strip's ✕ hides it (h)
+    if guide and size[1] != 60:   # the first-steps strip wraps, never cut: every step is there whole (it wins over boxes)
+        strip = [t for t, st in rows[1:] if st == "yellow" or isinstance(st, list) and st[0][1] == "yellow"]
+        said = " ".join(" ".join(t.replace(str(lucy_config.get("ui.home.guide_button")), "").split()) for t in strip)
+        assert " ".join(str(lucy_config.get("ui.home.guide")).split()) == said and not said.endswith("…"), strip
+        assert (h.layout_cols == 1) == (size == (13, 55))   # 80x24: no room for boxes beside it, the tiles list one per line
     assert all(row != 0 for row, *_ in regions)                      # the header is plain
     if size[0] >= 10:   # the hint line over the footer names the selected tile, and is on no region
         assert rows[-2][0].strip().startswith(h.specs[0]["title"]) and not [r for r in regions if r[0] == size[0]-2]
     foot = [a for row, c0, c1, a in regions if row == size[0]-1]
     if size == (40, 160):
-        assert foot == ["key:Enter", "key:D", "key:M", "key:I", "key:H", "key:/", "key:?", "key:w", "key:F1"]   # w: ⧉ pop out (B9)
+        assert foot == ["key:Enter", "key:D", "key:M", "key:I", "key:H", "key:/", "key:?", "key:w", "key:F1", "key:q"]   # w: ⧉ pop out (B9); q quit… (B40)
     # and every region does what it looks like: a title zooms its tile, a body selects it, a button presses its key
     # (D the classic dashboard, M the Monitor, I the Inspector, F1 help, the strip's ✕ hides the strip)
     effects = {"key:D": lambda: h.modal.label == "the classic dashboard", "key:M": lambda: h.modal is home.monitor_view,
                "key:I": lambda: h.modal.label == "the Inspector", "key:H": lambda: h.modal.label == "the process tree",
-               "key:F1": lambda: h.help, "key:h": lambda: h.guide is False,
+               "key:F1": lambda: h.help, "key:h": lambda: h.guide is False, "key:q": lambda: (h.confirm is not None, setattr(h, "confirm", None))[0],   # B40: asks ⚠, nothing runs
                "key:w": lambda: h.pending.pop("popout")[0].result(5) and opened.pop()[2] in ("--panel", "--connections", "--system-log"), "key:Enter": lambda: h.zoomed == h.focus}
     for row, c0, c1, action in [r for r in regions if not r[3].startswith(("key:/", "key:?"))]:
         h.modal, h.help, h.zoomed, h.pinned, h.guide, h.last_click = None, False, None, False, guide, (None, 0.0)
@@ -617,11 +623,12 @@ def test_view_marks_the_pane_while_a_modal_runs(monkeypatch):
     monkeypatch.setattr(control, "tmux_call", lambda *a, timeout=0: calls.append(a))
     h = make()
     drive_view(h, ["D", None], view=lambda s, r: home.view(s, r, h))
-    assert ("set-option", "-p", "-t", "%9", "@lucy_modal", "the classic dashboard") in calls
-    assert calls[-1] == ("set-option", "-p", "-t", "%9", "-u", "@lucy_modal")
+    assert ("set-option", "-p", "-t", "%9", "@lucy_modal", "the classic dashboard") in [c[:6] for c in calls]
+    assert calls[-1][:6] == ("set-option", "-p", "-t", "%9", "-u", "@lucy_modal")
+    assert "@lucy_live_title" in calls[0] and calls[-1][-2:] == ("-u", "@lucy_live_title")   # B69: the frame names the view
 
 
-@pytest.mark.parametrize("exc", [LookupError("Lucy Claude     F4 is not open"), LookupError("Luke · advises is not open"),
+@pytest.mark.parametrize("exc", [LookupError("Lucy Claude     F4 is not open"), LookupError("Luke · plans is not open"),
                                  KeyError("internal_key"), RuntimeError("tmux display-message — no server"),
                                  PermissionError(13, "Permission denied")])
 def test_no_raw_exception_reaches_a_footer(exc, monkeypatch, tmp_path):

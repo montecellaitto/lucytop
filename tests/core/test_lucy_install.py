@@ -469,7 +469,7 @@ def test_ensure_prefers_the_private_environment(monkeypatch, tmp_path):
     monkeypatch.setattr(lucy_python.os, "execv", fake_exec)
     with pytest.raises(Exec) as got:
         lucy_python.ensure("/x/lucytop.py")
-    assert got.value.args[0] == str(venv/"bin"/"python3") and got.value.args[1][1] == "/x/lucytop.py"
+    assert got.value.args[0] == str(venv/"bin"/"python3") and got.value.args[1][1:3] == ["-P", "/x/lucytop.py"]
     assert os.environ.pop(lucy_python.GUARD) == "1"
     monkeypatch.setattr(lucy_python.sys, "prefix", str(venv))   # already running in it
     lucy_python.ensure("/x/lucytop.py")

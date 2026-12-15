@@ -15,7 +15,7 @@ import lucytop.plane.handoff as lucy_handoff
 WINDOWS = {"home": "LucyTop", "control": "Control"}   # window key -> tmux window name in session main
 VOICES = {"lucy": lucy_handoff.LUCY_KEY, "luke": lucy_handoff.LUKE_KEY}   # voice -> pane key (C, CC)
 DEFAULT = {"home": "lucy", "control": "luke"}
-LABELS = {"lucy": ("Lucy · acts", "Lucy", "F4"), "luke": ("Luke · advises", "Luke", "F9")}
+LABELS = {"lucy": ("Lucy · acts", "Lucy", "F4"), "luke": ("Luke · plans", "Luke", "F9")}
 OPTION = "@lucy_voice_{}"
 PREVIOUS = "@lucy_voice_prev"   # window option: the pane that had focus before a voice key took it
 MAX_WIDTH = 100
@@ -155,7 +155,7 @@ def state(voice, db):
     return "●" if newest is not None and (last is None or newest > last) else ""
 
 
-def title(window, tmux=None, db=None):
+def title(window, tmux=None, db=None, focus=None):
     """The column title for a window: "<voice label> (<key>) ─ <other name>[ busy| ●]". Reads the store (run it on a
     pool); an unreadable store leaves the other voice's state out."""
     voice = shown(window, tmux)
@@ -170,16 +170,23 @@ def title(window, tmux=None, db=None):
             mark = state(them, db)
     except Exception:
         mark = ""
-    return f"{label} ({key}) ─ {LABELS[them][1]}" + (f" {mark}" if mark else "")
+    try:   # plan 44 T5: the shown voice's focus (mind.now) last, so B4's cut to the pane width takes it first
+        import lucytop.knowledge.mind as lucy_mind
+        focus = (lucy_mind.nows() if focus is None else focus).get(voice)
+        focus = lucy_mind.cut(focus, int(lucy_config.get("ui.status.voices.focus_chars"))) if focus else ""
+    except Exception:
+        focus = ""
+    return f"{label} ({key}) ─ {LABELS[them][1]}" + (f" {mark}" if mark else "") + \
+        (str(lucy_config.get("ui.status.voices.title")).format(what=focus) if focus else "")
 
 
-def retitle(tmux=None, db=None):
+def retitle(tmux=None, db=None, focus=None):
     """Set TITLE on the voice shown in each window's column (the status line's subscriber calls it on events). Each
     tmux call bounded by ui.marks_timeout; a window that fails is left out. Returns {window: title}; never raises."""
     out = {}
     for window in WINDOWS:
         try:
-            text = title(window, tmux, db)
+            text = title(window, tmux, db, focus)
             _call(tmux, "set-option", "-p", "-t", pane(shown(window, tmux), tmux), TITLE, text)
             out[window] = text
         except Exception:
@@ -192,3 +199,14 @@ def ask_lucy(text, window, tmux=None):
     without Enter, after the pane checks (plane.handoff.type_into). Returns "typed"; raises as type_into does."""
     _bring(window, "lucy", tmux)
     return lucy_handoff.type_into(tmux or lucy_handoff._tmux, VOICES["lucy"], text, enter=False)
+
+
+def ask(voice, text, tmux=None):
+    """The Mind window's "Tell <voice> ›" (plan 44 T4) and `?`: bring the voice into the window whose column shows it
+    now (else its default window: Lucy Home, Luke Lucy Control) and type text into its input without Enter, after the
+    pane checks ask_lucy makes (plane.handoff.type_into: title, alive, a real launcher, not waiting on a question;
+    nothing is typed when they fail, and a typing timeout is never retyped). Returns "typed"."""
+    _check("home", voice)
+    window = _where(pane(voice, tmux), tmux) or next(w for w, v in DEFAULT.items() if v == voice)
+    _bring(window, voice, tmux)
+    return lucy_handoff.type_into(tmux or lucy_handoff._tmux, VOICES[voice], text, enter=False)

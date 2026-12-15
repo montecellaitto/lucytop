@@ -55,6 +55,8 @@ lucy_recall.py: src/lucytop/knowledge/recall.py  # new in plan 29 Task 7: recall
 lucy_mind.py: src/lucytop/knowledge/mind.py  # new in plan 29 Task 10: the state of mind (mind.sqlite3: perceptions, links, activation, working sets)
 lucy_monologue.py: src/lucytop/knowledge/monologue.py  # new in plan 29 Task 11: monologues, the working memory in every turn, the stream of consciousness
 lucy_digest.py: src/lucytop/knowledge/digest.py  # new in mind2: the librarian's readable collector lines for the Bus chat
+lucy_attention.py: src/lucytop/knowledge/attention.py  # new in plan 44 T1: the readable mind (attention, the owner's steering)
+lucy_chat.py: src/lucytop/plane/chat.py              # new in plan 44 T4b: the group chat (stream.owner, deliveries, consensus)
 lucy_selfmod.py: src/lucytop/knowledge/selfmod.py  # new in plan 35 Task 9: guarded self-modification (SCOPE in code, versions, checkpoints, freeze; I21)
 lucy_trial.py: src/lucytop/knowledge/trial.py  # new in plan 35 Task 10: self-modification trials (measures, probes, decide, watch and rollback)
 lucy_stacks.py: src/lucytop/knowledge/stacks.py  # new in plan 42 Task 1: Stacks pages (front matter, confined paths, masking, owner-only kinds and fields, archive)
@@ -62,9 +64,12 @@ lucy_initiative.py: src/lucytop/plane/initiative.py  # new in plan 42 Task 7: In
 lucy_stackgit.py: src/lucytop/knowledge/stackgit.py  # new in plan 42 Task 2: Stacks versions in git (fixed argv, one repo per folder, adoption, revert)
 lucy_stacktidy.py: src/lucytop/knowledge/stacktidy.py  # new in plan 42 Task 9: dreaming tidies the Stacks (index pages, stack_merge drafts, gists, cohere, concept pages, set drafts)
 lucy_seed.py: src/lucytop/knowledge/seed.py  # new in plan 42 Task 12: the owner's seed pages and memories (install and upgrade, an owner door; never over an edit)
+lucy_explain.py: src/lucytop/knowledge/explain.py  # new in plan 46 Task 4: the explainer (every self-tuning outcome in one sentence: the librarian's stream, the bus, the Stacks journal)
+lucy_signals.py: src/lucytop/knowledge/signals.py  # new in plan 46 Task 1: the mind's signals with baselines and targets, the need-curve log and its fit
 lucy_norms.py: src/lucytop/knowledge/norms.py  # new in plan 35 Task 6: norms, per-job baselines from the collector's history (no model)
 lucy_snapshot.py: src/lucytop/knowledge/snapshot.py  # new in plan 35 Task 5: state-of-mind snapshots on notable events
 lucy_hypotest.py: src/lucytop/knowledge/hypotest.py  # new in plan 35 Task 8: hypothesis testing against trusted evidence
+lucy_ideas.py: src/lucytop/knowledge/ideas.py        # new in plan 44 T4c: the librarian's ideas on the fly
 lucy_init.py: src/lucytop/knowledge/init.py  # new in plan 35 Task 14: initialization recipes (config/data/init/*.yaml) run by the librarian
 lucy_reflect.py: src/lucytop/knowledge/reflect.py  # new in plan 35 Task 7: bridge ideas (no model), reflection and concept labels (tasks mind_reflect, mind_label)
 lucy_llm_http.py: src/lucytop/llm/adapters/http.py      # new in plan 20 Task 3: the ollama and openai-compatible adapters
@@ -106,6 +111,7 @@ lucy_home.py: src/lucytop/ui/home.py          # new in plan 36 Task 2: the Home 
 lucy_console.py: src/lucytop/ui/console.py    # new in plan 36 Task 3: the Lucy Control console (sections 0-8)
 lucy_leafpane.py: src/lucytop/ui/leafpane.py  # new in plan 36 Task 8: Lucy Control's leaf pane (follow, edit, w)
 lucy_mindwindow.py: src/lucytop/ui/mindwindow.py  # new in Track K: the Mind window (live mind, thoughts and bus feeds)
+lucy_mindgraph.py: src/lucytop/ui/mindgraph.py    # new in plan 44 T7: the attention graph (the Mind window's left pane, m)
 lucy_column.py: src/lucytop/ui/column.py      # new in plan 36 Task 7: the AI column (Lucy/Luke swapped by F4/F9)
 lucy_busy.py: src/lucytop/ui/busy.py          # new in beta B6: the shared busy mark (spinner, what a view waits on, elapsed)
 lucy_scroll.py: src/lucytop/ui/scroll.py      # new in beta B8: fast navigation (wheel acceleration, a page)

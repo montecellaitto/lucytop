@@ -9,6 +9,7 @@ if __name__ == "__main__" and not __package__:
     _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_here)))
 import fcntl
 import json
+import os
 import shlex
 import signal
 import subprocess
@@ -46,6 +47,124 @@ NATIVE_TOOLS = ("Bash", "BashOutput", "KillShell", "Edit", "MultiEdit", "Write",
 # (the user's other servers could carry shell or file tools), every native name disallowed, and the default permission
 # mode, so a bypass mode in the user's settings never skips the heavy tools' prompt.
 LUKE_FLAGS = ("--strict-mcp-config", "--tools", "", "--disallowedTools", ",".join(NATIVE_TOOLS), "--permission-mode", "default")
+# Shell calls a voice may never run unprompted (hotfix: voice shell), ask rules in each voice's --settings. Lucy keeps
+# her native Bash and inherits the owner's ~/.claude mode and allow rules; an explicit ask rule prompts in every mode
+# (bypassPermissions and auto included). Per https://code.claude.com/docs/en/permissions#compound-commands ask rules fire
+# on any subcommand (&&, ||, ;, |, &, newlines, subshells, $(...)), past any leading env assignment and the wrappers
+# timeout, time, nice, nohup, stdbuf, command, builtin, noglob (#wrappers); "X *" also matches bare "X"
+# (#wildcard-patterns). So each program is anchored at the command's start, by name or by a path ending in it, never
+# mid-word (lazygit, lazy-loader, ~/.tmux.conf and "grep tmux" stay unprompted). Python: any venv python, LucyTop as a
+# module or import, and this interpreter's real path (PYTHON, resolved once at import). dangerouslyDisableSandbox is the
+# documented ask rule for unsandboxed retries (settings-reference#sandbox-allowunsandboxedcommands, permissions#match-by-
+# input-parameter). Rules can't see indirection (a script, sh -c, a renamed or copied binary): those stay the owner's call.
+# osascript is not asked (hotfix 3, owner: "Lucy is a control plane, it must be able to interact with the computer").
+PYTHON = os.path.realpath(sys.executable)
+VOICE_SHELL_ASK = ("Bash(tmux *)", "Bash(/*/tmux *)", "Bash(/*/tmux)",
+                   "Bash(lucytop *)", "Bash(/*/lucytop *)", "Bash(/*/lucytop)", "Bash(~/*/lucytop *)", "Bash(~/*/lucytop)",
+                   "Bash(*lucytop.py*)",
+                   "Bash(lazy *)", "Bash(/*/lazy *)", "Bash(/*/lazy)", "Bash(./lazy *)", "Bash(./lazy)",
+                   "Bash(~/*/lazy *)", "Bash(~/*/lazy)",
+                   "Bash(*venv/bin/python*)", "Bash(*import lucytop*)", "Bash(*-m lucytop*)", f"Bash(*{PYTHON}*)",
+                   "Bash(dangerouslyDisableSandbox:true)")
+# What a voice must never change unprompted: code and config that run outside the sandbox. The journal hook and the MCP
+# server run this checkout with the owner's rights, and a new file anywhere in it (a json.py beside lucytop.py) could be
+# imported, so the whole checkout is protected (its .claude, CLAUDE.md, .mcp.json and .git included), and in a linked
+# worktree the main checkout too (its .claude/settings.local.json, the shared .git). Also the venv (sys.prefix), the data
+# folder, and PROTECTED_HOME: the voices' own settings, hooks and MCP config (~/.claude/settings*.json, ~/.claude.json)
+# and the lazy launcher link. Lucy's memory under ~/.claude/projects stays free. Strict adds STRICT_HOME: the rest of
+# ~/.claude, the launcher folder, shell startup files, login agents, git config and ssh ("/" ends a folder; a "*" is a
+# glob, which Edit rules (permissions#read-and-edit) and macOS sandbox paths (settings-reference#where-wildcards-work-in-
+# sandbox-paths) both take). Real paths, computed at launch; a home path that is a link counts both ways.
+PROTECTED_HOME = ("~/.claude/settings*.json", "~/.claude.json", "~/.local/bin/lazy")
+STRICT_HOME = ("~/.claude/", "~/.local/bin/",
+               "~/.zshenv", "~/.zshrc", "~/.zprofile", "~/.zlogin", "~/.bashrc", "~/.bash_profile", "~/.profile",
+               "~/Library/LaunchAgents/", "~/.gitconfig", "~/.config/git/", "~/.ssh/")
+# Lucy's shell sandbox, claude.lucy.sandbox (lucytop.yaml, owner only):
+#   guard (the default; any unknown value): Lucy can use the computer. No unsandboxed retries, no start without a
+#     working sandbox; writes everywhere (allowWrite / and ~) except denyWrite on the protected paths and tmux's socket
+#     folder (a denyWrite entry wins over any allow: settings-reference#sandbox-filesystem-denywrite, sandbox-
+#     environments "denyWrite takes precedence over allowWrite"); tmux's socket folder also denyRead; network open: no
+#     allowedDomains and no strictAllowlist, so each new host goes to the permission mode (sandbox-reference#hosts-
+#     outside-your-allowed-domains; the docs have no "every host" entry); every unix socket (allowAllUnixSockets: the
+#     docs' allowUnixSockets is a list of socket paths with no "all but" form); localhost ports (allowLocalBinding). Seatbelt's denyRead does not stop a
+#     connect() to a socket inside that folder: `tmux -L` fails (it can't read the folder) but `tmux -S <path>` connects,
+#     so tmux stays behind the ask rules above, not the sandbox.
+#   strict (hotfix 2): the same flags, no allowWrite, no unix-socket allow, tmux's folder denyRead and denyWrite, the
+#     guard and strict paths denyWrite, network only to claude.lucy.sandbox_domains with strictAllowlist.
+#   off: no sandbox block. No excludedCommands, ever (tests and security.json pin it).
+SANDBOX_MODES = ("guard", "strict", "off")
+SANDBOX_STRICT = {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False}
+GUARD_WRITE = ("/", "~")
+
+
+def sandbox_mode():
+    """claude.lucy.sandbox as the launch reads it: strict or off when set so, else guard."""
+    mode = lucy_config.get("claude.lucy.sandbox")
+    return mode if mode in SANDBOX_MODES else "guard"
+
+
+def tmux_socket_dir():
+    """tmux's per-user socket folder, as tmux finds it at this launch: $TMUX_TMPDIR (else /tmp)/tmux-<uid>, real path."""
+    return os.path.join(os.path.realpath(os.environ.get("TMUX_TMPDIR") or "/private/tmp"), f"tmux-{os.getuid()}")
+
+
+def main_checkout(root):
+    """A linked worktree's main checkout: its .git file names a git dir whose commondir is the shared .git (two reads)."""
+    try:
+        with open(os.path.join(root, ".git"), encoding="utf-8") as fh:
+            line = fh.readline().strip()
+        if line.startswith("gitdir:"):
+            gitdir = os.path.realpath(os.path.join(root, line[7:].strip()))
+            with open(os.path.join(gitdir, "commondir"), encoding="utf-8") as fh:
+                return os.path.dirname(os.path.realpath(os.path.join(gitdir, fh.readline().strip())))
+    except OSError:   # a plain .git folder (IsADirectoryError), no commondir, or unreadable: not a linked worktree
+        pass
+    return None
+
+
+def protected_paths(mode=None):
+    """[(real path, is_dir)] a voice may not change unprompted, computed at launch: the checkout first. Guard and off
+    protect LucyTop and PROTECTED_HOME; strict adds STRICT_HOME."""
+    mode = mode or sandbox_mode()
+    root = os.path.realpath(lucy_config.ROOT)
+    found = [(root, True), (main_checkout(root), True), (os.path.realpath(sys.prefix), True),
+             (os.path.realpath(lucy_config.data_dir()), True)]
+    for entry in PROTECTED_HOME + (STRICT_HOME if mode == "strict" else ()):
+        path = os.path.expanduser(entry.rstrip("/"))
+        found += [(path, entry.endswith("/")), (os.path.realpath(path), entry.endswith("/"))]
+    out = {}
+    for path, is_dir in found:
+        if path:
+            out.setdefault(path, is_dir)
+    return list(out.items())
+
+
+def edit_ask():
+    """Edit ask rules for the protected paths: //abs per https://code.claude.com/docs/en/permissions#read-and-edit, where
+    an Edit rule covers every built-in file-editing tool (Write, MultiEdit, NotebookEdit) and dir/** what is under it."""
+    return [f"Edit(/{path}/**)" if is_dir else f"Edit(/{path})" for path, is_dir in protected_paths()]
+
+
+def sandbox_settings():
+    """Lucy's --settings sandbox block for claude.lucy.sandbox (guard, strict), or None for off. Sandbox paths are plain
+    absolute or ~/; a folder covers what is under it (settings-reference#sandbox-path-prefixes)."""
+    mode = sandbox_mode()
+    if mode == "off":
+        return None
+    folder = tmux_socket_dir()
+    deny = [folder, *(p for p, _ in protected_paths(mode))]
+    if mode == "guard":
+        # https://code.claude.com/docs/en/settings-reference#sandbox-network-allowallunixsockets
+        return {**SANDBOX_STRICT, "filesystem": {"allowWrite": list(GUARD_WRITE), "denyRead": [folder], "denyWrite": deny},
+                # localhost services too: https://code.claude.com/docs/en/settings-reference#sandbox-network-allowlocalbinding
+                "network": {"allowAllUnixSockets": True, "allowLocalBinding": True}}
+    domains = [d for d in (lucy_config.get("claude.lucy.sandbox_domains") or ()) if isinstance(d, str) and d]
+    return {**SANDBOX_STRICT, "filesystem": {"denyRead": [folder], "denyWrite": deny},
+            # strictAllowlist: hosts off the list are refused, not left to the permission mode (bypass would connect)
+            # https://code.claude.com/docs/en/settings-reference#sandbox-network-strictallowlist
+            "network": {"allowedDomains": domains, "strictAllowlist": True}}
+
+
 # A resume that fails this quickly means the saved Claude session is gone; start a new one.
 RESUME_WINDOW = lucy_config.get("claude.resume_window")
 
@@ -99,27 +218,29 @@ def session_id(key, new=False):
         return data[key]
 
 
-# The two voices: Lucy (F4, key C: acts) and Luke (F9, key CC, the old Lucy Claude · Control slot: advises and plans).
+# The two voices: Lucy (F4, key C: acts) and Luke (F9, key CC, the old Lucy Claude · Control slot: plans and leads Lucy's work).
 # Each has its own saved session id (SESSIONS: the slot name in claude_sessions.json), so the two conversations never
 # mix; Luke's slot is new, so the old Lucy · Control conversation (saved under "CC") ends and is never resumed.
 LUCY = "C"
 CONTROL = "CC"
-CONTROL_NAME = "Luke · advises"   # its name in Claude Code and its pane title (@lucy_title)
+CONTROL_NAME = "Luke · plans"   # its name in Claude Code and its pane title (@lucy_title); plan 44 T4d renamed it
+OLD_TITLES = ("Luke · advises",)   # Luke's earlier pane titles: restore_main retitles such a pane in place (nothing restarts)
 PROMPTS = {LUCY: "lucytop_claude", CONTROL: "luke"}
 SESSIONS = {LUCY: "C", CONTROL: "luke"}
 
 
 def journal_hooks(key):
     """This launch's Claude Code hooks (in --settings, never ~/.claude): each prompt and reply goes to the journal, each
-    native tool call (PostToolUse) to the actions table as already decided."""
-    hook = {"type": "command", "command": shlex.join([sys.executable, str(lucy_config.ROOT/"lucytop.py"), "--journal-hook", key]),
+    native tool call (PostToolUse) to the actions table as already decided. -P (safe path): the hook runs unsandboxed
+    with the owner's rights, so a file at the checkout's top can't shadow the stdlib; lucytop.py adds src/ itself."""
+    hook = {"type": "command", "command": shlex.join([sys.executable, "-P", str(lucy_config.ROOT/"lucytop.py"), "--journal-hook", key]),
             "timeout": int(lucy_config.get("journal.hook_timeout"))}
     hooks = {event: [{"hooks": [dict(hook)]}] for event in ("UserPromptSubmit", "Stop", "PostToolUse", "SessionStart")}
     # plan 42 T8: before a heavy (or command) LucyTop tool and before every other tool (Claude Code's built-in ones, the
     # owner's other MCP servers), the pre: hook denies it in an initiative turn, so no permission prompt waits on an
     # absent owner and nothing outside LucyTop's gated tools runs; it denies too when it cannot tell (fail closed). The
     # MCP server's gate holds LucyTop's own tools to the level.
-    pre = {**hook, "command": shlex.join([sys.executable, str(lucy_config.ROOT/"lucytop.py"), "--journal-hook", PRE+key])}
+    pre = {**hook, "command": shlex.join([sys.executable, "-P", str(lucy_config.ROOT/"lucytop.py"), "--journal-hook", PRE+key])}
     hooks["PreToolUse"] = [{"matcher": matcher, "hooks": [dict(pre)]} for matcher in pre_matchers(key)]
     return hooks
 
@@ -323,6 +444,27 @@ def _native_call(key, payload):
             **({"session": session} if isinstance(session, str) else {})}, ok)
 
 
+def _act(db, key, payload, call):
+    """An act's outcome back into the voice's stream (plan 44 T4d, ToM 6): a failure always, a done one for the
+    tools in mind.inner.act_tools; in its own savepoint (the action row stays whatever happens here)."""
+    import lucytop.knowledge.monologue as lucy_monologue
+    tool, ok = call[2]["tool"], call[3]
+    if ok and tool not in (lucy_config.get("mind.inner.act_tools") or ()):
+        return
+    response = payload.get("tool_response")
+    why = None
+    if not ok and isinstance(response, dict):
+        why = next((str(response[k]) for k in ("error", "stderr", "message") if response.get(k)), None)
+    db.execute("SAVEPOINT act")
+    try:
+        lucy_monologue.act(lucy_monologue.PANES[key], tool, call[1][len(tool)+1:], ok, why, db=db)
+        db.execute("RELEASE act")
+        db.commit()
+    except Exception:
+        db.execute("ROLLBACK TO act")
+        db.execute("RELEASE act")
+
+
 def _hook_write(key, payload, deadline):
     import lucytop.plane.journal as lucy_journal
     import lucytop.plane.store as lucy_store
@@ -334,6 +476,7 @@ def _hook_write(key, payload, deadline):
             db.execute(f"PRAGMA busy_timeout={max(1, int((deadline-time.monotonic())*1000))}")
             if time.monotonic() < deadline:
                 lucy_actions.record_decided(db, call[0], call[1], "spends", "lucy", call[2], "lucy-prompt", call[3])
+                _act(db, key, payload, call)
         finally:
             db.close()
         return
@@ -352,13 +495,20 @@ def _hook_write(key, payload, deadline):
     db = lucy_store.open_db(create=False)   # a hook never makes the data folder
     try:
         db.execute(f"PRAGMA busy_timeout={max(1, int((deadline-time.monotonic())*1000))}")
-        _turn_mark(key, payload, entry, db)
+        begun = _turn_mark(key, payload, entry, db) == "begun"
         if entry[0] == "reply" and entry[1] not in (lazy_omit(), "(no reply text)"):
             import lucytop.knowledge.monologue as lucy_monologue
-            try:   # the head of the turn's reply joins that voice's stream, inside the turn's episode
-                lucy_monologue.note(lucy_monologue.PANES[key], lucy_monologue.head(entry[1]), db=db)
+            try:   # the turn's reply joins that voice's stream, condensed (plan 44 T4d), inside the turn's episode
+                voice = lucy_monologue.PANES[key]
+                line, extra = lucy_monologue.inner(entry[1], lucy_monologue.surprised(db, voice))
+                lucy_monologue.note(voice, line, db=db, extra=extra)
+                for said in lucy_monologue.proposals(entry[1]):   # a plan: or agree: line shows too (plan 44 T6)
+                    if said not in line:
+                        lucy_monologue.note(voice, said, db=db, extra={"condensed": False, "expanded": "proposal"})
             except Exception:
                 db.rollback()
+        if entry[1] != lazy_omit() and (entry[0] == "request" or entry[1] != "(no reply text)") and not begun:
+            _chat(db, key, entry, payload)   # an initiative turn's own prompt (MARK and its nonce) is LucyTop's, never the owner's
         lucy_journal.record_now(db, "lucy-claude", entry[0], entry[1], key=key, end=entry[2], refs=refs)
         if time.monotonic() < deadline:
             db.commit()
@@ -376,11 +526,27 @@ def _turn_mark(key, payload, entry, db):
     import lucytop.plane.initiative as lucy_initiative
     voice = {"C": "lucy", "CC": "luke"}.get(key)
     if voice is None:
-        return
+        return None
     if entry[0] == "request":
-        lucy_initiative.on_prompt(voice, db, payload["prompt"])
-    else:
-        lucy_initiative.on_stop(voice, db)
+        return lucy_initiative.on_prompt(voice, db, payload["prompt"])
+    lucy_initiative.on_stop(voice, db)
+    return None
+
+
+def _chat(db, key, entry, payload):
+    """The group chat's part of a turn (plane/chat.py, plan 44 T4b), in its own savepoint: a prompt typed into the pane
+    is the owner's door (a marked delivery is skipped), a reply joins the open owner thread (spent, relayed, agreed)."""
+    import lucytop.plane.chat as lucy_chat
+    db.execute("SAVEPOINT chat")
+    try:
+        if entry[0] == "request":
+            lucy_chat.prompted(db, key, payload.get("prompt"), entry[1])
+        else:
+            lucy_chat.heard(db, key, entry[1])
+        db.execute("RELEASE chat")
+    except Exception:
+        db.execute("ROLLBACK TO chat")
+        db.execute("RELEASE chat")
 
 
 def lazy_omit():
@@ -477,8 +643,13 @@ def branding(key=LUCY):
     name = CONTROL_NAME if key == CONTROL else lucy["name"]
     mark = lambda text: text.replace(lucy["name"], name, 1)
     settings = {"companyAnnouncements": [lucy["control_announcement"] if key == CONTROL else lucy["announcement"]],
-                "statusLine": {"type": "command", "command": "printf %s " + shlex.quote(mark(lucy["status_line"]))}}
+                "statusLine": {"type": "command", "command": "printf %s " + shlex.quote(mark(lucy["status_line"]))},
+                # Luke has no Bash or Edit (LUKE_FLAGS); his copy is belt and braces, harmless without the tools.
+                "permissions": {"ask": [*VOICE_SHELL_ASK, *edit_ask()]}}
     settings.setdefault("hooks", {}).update(journal_hooks(key))
+    sandbox = sandbox_settings() if key != CONTROL else None   # Luke has no shell to sandbox
+    if sandbox:
+        settings["sandbox"] = sandbox
     return ["--name", name, "--settings", json.dumps(settings)]
 
 
@@ -526,10 +697,13 @@ def machine_card():
 
 def system_prompt(key=LUCY):
     """Standing orders with the operating book included, so no tool call is spent reading it.
-    Lucy Claude (F4) also gets the machine card; Luke (CC) gets the meta prompting method instead."""
+    Lucy Claude (F4) also gets the machine card; Luke (CC) gets the meta prompting method instead. The Laws of LucyTop
+    (config/prompts/laws.md, owner-only) come first, above the prompt and the book."""
     if key == CONTROL:
-        return lucy_config.prompt(PROMPTS[key], runbook=runbook_text(), meta_prompter=lucy_config.prompt("meta_prompter"))
-    return lucy_config.prompt(PROMPTS[LUCY], runbook=runbook_text(), machine_card=machine_card())
+        text = lucy_config.prompt(PROMPTS[key], runbook=runbook_text(), meta_prompter=lucy_config.prompt("meta_prompter"))
+    else:
+        text = lucy_config.prompt(PROMPTS[LUCY], runbook=runbook_text(), machine_card=machine_card())
+    return lucy_config.prompt("laws")+"\n\n"+text
 
 
 def claude_argv(key):
@@ -595,32 +769,71 @@ def setup_hint(key):
     return card(key, cause)[3].strip() if cause else ""
 
 
-def _wait_enter():
-    """True once Enter is pressed (retry); False with no terminal (EOF)."""
+def _width():
+    import shutil
+    return max(20, shutil.get_terminal_size((80, 24)).columns)
+
+
+def flowed(text, width=None):
+    """B60: text for this pane wrapped at words (core/text.flow), never split mid-word; a line's leading SGR colour
+    codes (the banner's) are kept on each of its wrapped lines."""
+    import re
+    from lucytop.core.text import flow
+    width = width or _width()
+    out = []
+    for line in str(text).split("\n"):
+        lead = re.match(r"((?:\x1b\[[0-9;]*m)*)", line).group(1)
+        plain = re.sub(r"\x1b\[[0-9;]*m", "", line)
+        indent = len(plain)-len(plain.lstrip(" "))
+        if not plain.strip():
+            out.append("")
+            continue
+        for part in flow(plain.strip(), width-1, lead=" "*indent):
+            out.append(lead+part+("\x1b[0m" if lead else ""))
+    return "\n".join(out)
+
+
+def _ask(prompt):
+    """B41: the card's input line; the typed text, or None with no terminal (EOF)."""
     try:
-        input()
-        return True
+        return input(prompt)
     except (EOFError, OSError):
-        return False
+        return None
     except KeyboardInterrupt:
-        return True
+        return ""
 
 
 def launch(key):
-    """Run the voice; when it is missing, fails or ends, show its card (never tmux's "Pane is dead") and retry on Enter."""
+    """Run the voice; when it is missing, fails or ends, show its card (never tmux's "Pane is dead") and retry on Enter.
+    B41: the card has an input line; a typed question is kept, never discarded by the retry: Enter on an empty line
+    retries, and the kept question starts the voice's conversation once it runs."""
+    kept = ""
     while True:
         cli = lucy_config.claude_cli()
-        code, last = (127, "") if not cli else (_launch(key, cli), "")
+        code, last = (127, "") if not cli else (_launch(key, cli, kept), "")
         if cli:
             last = last_line(set(banner().splitlines()))
+        if code == 0:
+            kept = ""   # the voice ran: the question was its first message
         cause = "missing" if not cli else "exited" if code == 0 else "error" if signed_in() else "signin"
-        print("\n".join(card(key, cause, last)), flush=True)
+        print(flowed("\n".join(card(key, cause, last))), flush=True)
+        words = lucy_config.get("claude.card")
+        name = words["names"].get(key, key)
+        if kept:
+            print(flowed("  "+str(words["kept"]).replace("$name", name).replace("$text", kept)), flush=True)
         _mark_card(True)   # `?` and handoffs see the card, never type into it (plane/handoff.type_into)
         try:
-            if not _wait_enter():
-                return code
+            while True:
+                typed = _ask(str(words["ask"]).replace("$name", name))
+                if typed is None:
+                    return code
+                if not typed.strip():
+                    break   # Enter on an empty line: retry (the kept question goes with it)
+                kept = " ".join(typed.split())
+                print(flowed("  "+str(words["kept"]).replace("$name", name).replace("$text", kept)), flush=True)
         finally:
             _mark_card(False)
+        print("\x1b[H\x1b[2J", end="", flush=True)   # a retry starts on a clean pane: no banner or card twice (B41)
 
 
 CARD_OPTION = "@lucy_card"   # pane option set while a voice's pane shows its card
@@ -638,27 +851,30 @@ def _mark_card(on):
         pass
 
 
-def _launch(key, cli):
+def _launch(key, cli, first=""):
+    """Run Claude Code for key; first (B41): the owner's kept question, its first message (a leading space keeps it
+    from reading as an option)."""
     if key in PROMPTS:
-        print(banner() if key == LUCY else banner().replace("LUCY CLAUDE", "LUKE · ADVISES", 1), flush=True)
+        print(flowed(banner() if key == LUCY else banner().replace("LUCY CLAUDE", "LUKE · ADVISES", 1)), flush=True)
         if not has_mcp():
             print("LucyTop tools unavailable: install mcp", flush=True)
     args = claude_args_for(key)
+    lead = [(" "+first) if first.startswith("-") else first] if first else []
     import os
     env = {**os.environ, "LUCY_PANE": key}   # its hooks inherit it: the user-scope --summary core hook stays quiet here
     # Ctrl-C belongs to Claude; a Python handler (not SIG_IGN) resets to default in the child.
     old = signal.signal(signal.SIGINT, lambda *_: None)
     try:
         if not persistent(key):
-            return subprocess.call([cli, *args], env=env)
+            return subprocess.call([cli, *lead, *args], env=env)
         slot = SESSIONS.get(key, key)
         saved = _saved().get(slot)
         if saved:
             start = time.monotonic()
-            code = subprocess.call([cli, "--resume", saved, *args], env=env)
+            code = subprocess.call([cli, *lead, "--resume", saved, *args], env=env)
             if code == 0 or time.monotonic()-start >= RESUME_WINDOW:
                 return code
-        return subprocess.call([cli, "--session-id", session_id(slot, new=bool(saved)), *args], env=env)
+        return subprocess.call([cli, *lead, "--session-id", session_id(slot, new=bool(saved)), *args], env=env)
     finally:
         signal.signal(signal.SIGINT, old)
 

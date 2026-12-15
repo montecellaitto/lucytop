@@ -3,7 +3,7 @@
 # install.toolchain.* and knowledge.models.* (where links go, what they point at, what is downloaded; knowledge.models.* is
 # also denied in code), the plan 20 tool chain caps (chains.max_steps, max_depth, max_iterations, max_seconds, max_cond_depth, similar_threshold, match_seconds, max_text_bytes; chains.max_terms, max_pattern and similar_chars are editable) and ui.icons / ui.icons_ascii (the action icons; ui.ascii_icons
 # switches between them), ui.keys.fkeys (the tmux root F-keys), ui.home.tiles (the Home tiles: panels and sources). Deliberately NOT listed (and also denied in code, lucy_config.DENIED): paths.*, claude.* (search path,
-# timeouts, Lucy Claude name/banner/runbook), collector.label, collector.background, collector.metric, collector.interactive, ui.commands,
+# timeouts, Lucy Claude name/banner/runbook, Lucy's shell sandbox claude.lucy.sandbox/sandbox_domains: owner only, in the repo file), collector.label, collector.background, collector.metric, collector.interactive, ui.commands,
 # ui.panels, ui.groups, panes.*, llm.profiles.*.role|needs|timeout, models.light_free_mb_min; in data/: lazy_route careful (destructive commands), connections telemetry, sharing_ports,
 # sensors and tailscale_app (privacy/safety judgements and a program path). Tools, MCP command, Claude flags, CHECKS and redaction live in code.
 # Types: strlist (list of text, replaced whole), strmap (mapping of text to text, replaced whole), regex (must compile).
@@ -85,7 +85,7 @@
 "lucytop.yaml:bus.follower_max": {"type": "int", "min": 10, "max": 1000000, "desc": "Events a Follower holds before its oldest are dropped", "apply": "restart"}
 "lucytop.yaml:bus.mcp_chars": {"type": "int", "min": 500, "max": 200000, "desc": "Most characters one events() answer returns", "apply": "live"}
 "lucytop.yaml:bus.default_filter": {"type": "strlist", "max_length": 40, "desc": "Kinds of event the Bus pane shows until * shows all (bus.kinds names them)", "apply": "live"}
-"lucytop.yaml:bus.collapse_window": {"type": "int", "min": 1, "max": 50, "desc": "The Bus pane folds an event saying what one of its last this-many lines says into that line (x n)", "apply": "live"}
+"lucytop.yaml:bus.collapse_window": {"type": "int", "min": 1, "max": 50, "desc": "--thoughts' chat folds a line saying what one of its last this-many lines says into that line (x n); the Mind window folds every repeat (x n since HH:MM)", "apply": "live"}
 "lucytop.yaml:bus.chat_hidden": {"type": "strlist", "max_length": 40, "desc": "Kinds of event the Bus chat never shows, not even with * (the raw view and --bus tail still do)", "apply": "live"}
 "lucytop.yaml:bus.summary.enabled": {"type": "bool", "desc": "The librarian's readable lines of collector activity for the Bus chat", "apply": "restart"}
 "lucytop.yaml:bus.summary.topics": {"type": "strlist", "max_length": 80, "desc": "Collector topics (fnmatch) the librarian coalesces into summary lines", "apply": "restart"}
@@ -115,12 +115,18 @@
 "lucytop.yaml:ui.control.refresh_seconds": {"type": "int", "min": 1, "max": 300, "desc": "Seconds between Lucy Control's section refreshes from the store, and its checks for draft, action and settings changes (Decisions also redraws its ages then)", "apply": "live"}
 "lucytop.yaml:ui.control.service_seconds": {"type": "int", "min": 5, "max": 3600, "desc": "Seconds between the Running section's launchctl/systemctl checks (f and on/off check at once)", "apply": "live"}
 "lucytop.yaml:ui.control.editor": {"type": "choice", "choices": ["nano", "vim", "code", "subl", "emacs"], "desc": "Editor Lucy Control's leaf pane edits with (leaf's --editor, or the editor itself when leaf is absent; $VISUAL/$EDITOR win when one of these)", "apply": "live"}
+"lucytop.yaml:ui.palette.*": {"type": "str", "pattern": "^#[0-9a-fA-F]{6} (25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9]) (black|red|green|yellow|blue|magenta|cyan|white)( bold| dim| italic){0,3}$", "desc": "A palette role's colour: \"#truecolor 256-index 8-colour-name [bold] [dim] [italic]\" (lucy, luke, librarian, lazy, system, you, idea, confirmed, waiting, error, dim, text, ground)", "apply": "restart"}
+"lucytop.yaml:ui.text.*": {"type": "str", "max_length": 40, "desc": "Wording of the text helpers: more (a capped list item's last words), repeat and repeat_bare (folded repeats, $n and $since)", "apply": "live"}
 "lucytop.yaml:ui.ascii_icons": {"type": "bool", "desc": "Show the plain-letter action icons (ui.icons_ascii) in Decisions; they are used anyway when the terminal's encoding is not UTF-8", "apply": "live"}
 "lucytop.yaml:ui.pause_key": {"type": "str", "pattern": "^F1[12]$", "desc": "Root key, F11 or F12 (F1 to F9 are help, the panes and the AI column, F10 the Mind window; every LucyTop window) that toggles the global pause of background work", "apply": "restart"}
 "lucytop.yaml:ui.home.min_tile_w": {"type": "int", "min": 12, "max": 80, "desc": "Narrowest Home tile in columns: below it the grid uses fewer columns, then one line per tile", "apply": "live"}
 "lucytop.yaml:ui.home.zoom_leaders_first": {"type": "bool", "desc": "The Compute zoom shows Top CPU / Top RAM first, then the rest (the tile keeps its card)", "apply": "live"}
 "lucytop.yaml:ui.monitor.listening_only": {"type": "bool", "desc": "The Monitor's ports view starts with listening sockets only (TCP LISTEN, bound UDP); L toggles", "apply": "live"}
 "lucytop.yaml:ui.monitor.udp_state": {"type": "str", "pattern": "^.{1,20}$", "desc": "What the ports view's STATE column shows for a UDP socket", "apply": "live"}
+"lucytop.yaml:ui.status.voices.each": {"type": "str", "pattern": "^[^{}]{0,20}(\\{name\\}|\\{what\\}|[^{}]){0,40}$", "desc": "One voice on the status line ({name}, {what}: its focus or state)", "apply": "live"}
+"lucytop.yaml:ui.status.voices.busy": {"type": "str", "pattern": "^[^{}]{0,20}(\\{name\\}|\\{what\\}|[^{}]){0,40}$", "desc": "A busy voice with a focus on the status line", "apply": "live"}
+"lucytop.yaml:ui.status.voices.title": {"type": "str", "pattern": "^[^{}]{0,20}\\{what\\}[^{}]{0,20}$", "desc": "How an AI column's title ends with the shown voice's focus ({what})", "apply": "live"}
+"lucytop.yaml:ui.status.voices.focus_chars": {"type": "int", "min": 0, "max": 80, "desc": "Longest voice focus on the status line and a column header (cut with …)", "apply": "live"}
 "lucytop.yaml:ui.status.decisions_words": {"type": "str", "pattern": "^[^{}]{0,40}(\\{n\\}|\\{key\\}|[^{}]){0,60}$", "desc": "The status line's ⚖ n in words beside the long bar ({n} the count, {key} Lucy Control's F-key)", "apply": "live"}
 "lucytop.yaml:ui.home.hint_min_rows": {"type": "int", "min": 3, "max": 200, "desc": "Home shows the dim hint line naming what the selected tile does (over the footer) only when it is at least this many rows tall", "apply": "live"}
 "lucytop.yaml:ui.console.hint_min_rows": {"type": "int", "min": 3, "max": 200, "desc": "Lucy Control's console shows the selected row's dim hint line (over the footer) only when at least this many rows tall", "apply": "live"}
@@ -130,6 +136,16 @@
 "lucytop.yaml:ui.keys.mind": {"type": "strmap", "max_length": 60, "key_pattern": "^(?![yYnNQ]$)([!-~]|Enter|Esc|Space|Tab)$", "choices": ["open", "back", "find", "hold", "zoom", "close", "focus", "graph", "all", "facts", "raw", "top", "bottom", "window"], "desc": "Key grammar, the Mind window's panes (mind, thoughts, bus; falls back to the common keys): key -> verb (one character, Enter, Esc, Space or Tab; never y, n or Q)", "apply": "live"}
 "lucytop.yaml:ui.mind_window.mind_share": {"type": "float", "min": 0.1, "max": 0.8, "desc": "Share of the Mind window's width the Mind pane (the live state of mind) takes, on the left", "apply": "restart"}
 "lucytop.yaml:ui.mind_window.thoughts_share": {"type": "float", "min": 0.1, "max": 0.8, "desc": "Share of the Mind window's width the Thoughts pane (the live stream of thought) takes, in the middle; the Bus pane takes the rest", "apply": "restart"}
+"lucytop.yaml:ui.mind_window.stack_cols": {"type": "int", "min": 40, "max": 1000, "desc": "Below this many columns the Mind window's three panes stack top to bottom", "apply": "live"}
+"lucytop.yaml:ui.mind_window.one_pane_cols": {"type": "int", "min": 20, "max": 1000, "desc": "Below this many columns the Mind window shows one pane at a time (Tab moves to the next); the voices' header always shows", "apply": "live"}
+"lucytop.yaml:ui.mind_window.pane_min_rows": {"type": "int", "min": 2, "max": 50, "desc": "A stacked Mind window pane's fewest rows; when the three do not fit, one pane shows at a time", "apply": "live"}
+"lucytop.yaml:ui.mind_window.luke_indent": {"type": "int", "min": 0, "max": 20, "desc": "Columns Luke's lines sit in from Lucy's in the Mind window's Thinking pane (a dialogue)", "apply": "live"}
+"lucytop.yaml:ui.mind_window.name_width": {"type": "int", "min": 4, "max": 30, "desc": "Columns for the speaker's name in the Mind window's Thinking and Happening panes", "apply": "live"}
+"lucytop.yaml:ui.mind_window.item_lines": {"type": "int", "min": 1, "max": 20, "desc": "Most lines a thought or an event takes in the Mind window's lists, then \"… more (Enter)\"", "apply": "live"}
+"lucytop.yaml:ui.mind_window.tones": {"type": "strmap", "max_length": 30, "desc": "A speaker's ui.palette role in the Mind window's Thinking and Happening panes", "apply": "restart"}
+"lucytop.yaml:ui.mind_window.tone_text": {"type": "strlist", "max_length": 30, "desc": "Speakers whose sentence takes their colour too, not only their name, in Thinking and Happening", "apply": "live"}
+"lucytop.yaml:ui.mind_window.acts": {"type": "strlist", "max_length": 30, "desc": "Speakers whose events are acts in the Mind window's Happening pane (marked ▸)", "apply": "live"}
+"lucytop.yaml:ui.mind_window.detail_default": {"type": "choice", "choices": ["calm", "normal", "everything"], "desc": "The Mind window's detail dial until you turn it (T, then remembered): calm (the human layer), normal (+ every kind in Happening), everything (+ internals and raw lines)", "apply": "live"}
 "lucytop.yaml:ui.mind_window.bus_backlog": {"type": "int", "min": 0, "max": 1000, "desc": "Events the Mind window's bus feed (and the Event bus row's live feed) shows from before it opened", "apply": "restart"}
 "lucytop.yaml:ui.mind_window.bus_keep": {"type": "int", "min": 100, "max": 20000, "desc": "Events the bus feed keeps (the oldest are dropped)", "apply": "restart"}
 "lucytop.yaml:ui.mind_window.thoughts_keep": {"type": "int", "min": 100, "max": 20000, "desc": "Thought lines the Thoughts pane keeps (the oldest are dropped)", "apply": "restart"}
@@ -139,6 +155,36 @@
 "lucytop.yaml:mind.graph_label_chars": {"type": "int", "min": 6, "max": 80, "desc": "Longest node label the Mind pane draws (a trailing parenthesis goes first, then cut with …; its text list allows twice this)", "apply": "live"}
 "lucytop.yaml:mind.graph_max_draw.nodes": {"type": "int", "min": 2, "max": 500, "desc": "Past this many things the Mind pane lists its slice as text instead of drawing it", "apply": "live"}
 "lucytop.yaml:mind.graph_max_draw.edges": {"type": "int", "min": 1, "max": 1000, "desc": "Past this many statements the Mind pane lists its slice as text instead of drawing it", "apply": "live"}
+"lucytop.yaml:mind.monologue_min_each": {"type": "int", "min": 0, "max": 50, "desc": "Each speaker's own newest stream lines always in a turn's Streams tail", "apply": "live"}
+"lucytop.yaml:mind.journal_window": {"type": "int", "min": 100, "max": 10000000, "desc": "Newest journal entries the stream and focus readers look through", "apply": "live"}
+"lucytop.yaml:mind.attention.focus_max": {"type": "int", "min": 1, "max": 10, "desc": "Focus sentences the Mind window shows at most (the owner's focus, the open task)", "apply": "live"}
+"lucytop.yaml:mind.attention.in_mind": {"type": "int", "min": 1, "max": 100, "desc": "Things listed under In mind at most, of the working set's total", "apply": "live"}
+"lucytop.yaml:mind.attention.brought_back": {"type": "int", "min": 0, "max": 50, "desc": "Things brought back lately listed at most", "apply": "live"}
+"lucytop.yaml:mind.attention.ideas": {"type": "int", "min": 0, "max": 50, "desc": "Ideas (unconfirmed) listed at most", "apply": "live"}
+"lucytop.yaml:mind.attention.concepts": {"type": "int", "min": 0, "max": 50, "desc": "Concepts listed at most", "apply": "live"}
+"lucytop.yaml:mind.attention.set_aside": {"type": "int", "min": 0, "max": 50, "desc": "Things recently set aside listed at most", "apply": "live"}
+"lucytop.yaml:mind.attention.rising": {"type": "float", "min": 0, "max": 1, "desc": "A thing rises (up mark) while its activation is at least this share of its last raise", "apply": "live"}
+"lucytop.yaml:mind.attention.fading": {"type": "float", "min": 0, "max": 1, "desc": "A thing fades (down mark) once its activation is under this share of its last raise", "apply": "live"}
+"lucytop.yaml:mind.attention.event_scan": {"type": "int", "min": 10, "max": 10000, "desc": "Newest bus events and journal entries read for steering, set-aside things and the last thought", "apply": "live"}
+"lucytop.yaml:mind.attention.internal": {"type": "strlist", "max_length": 200, "desc": "Node ids (fnmatch) of raw internals hidden from attention unless asked for", "apply": "live"}
+"lucytop.yaml:mind.attention.internal_labels": {"type": "strlist", "max_length": 200, "desc": "Labels (fnmatch) of raw internals hidden from what was set aside", "apply": "live"}
+"lucytop.yaml:mind.attention.routine_jobs": {"type": "strlist", "max_length": 80, "desc": "Collector jobs whose things are routine (attenuated in attention)", "apply": "live"}
+"lucytop.yaml:mind.attention.routine_most": {"type": "int", "min": 0, "max": 50, "desc": "Routine things listed at most", "apply": "live"}
+"lucytop.yaml:mind.attention.pronouns.lucy.she": {"type": "str", "max_length": 20, "desc": "How the attention sentences speak of Lucy (subject)", "apply": "live"}
+"lucytop.yaml:mind.attention.pronouns.lucy.her": {"type": "str", "max_length": 20, "desc": "How the attention sentences speak of Lucy (possessive)", "apply": "live"}
+"lucytop.yaml:mind.attention.pronouns.luke.she": {"type": "str", "max_length": 20, "desc": "How the attention sentences speak of Luke (subject)", "apply": "live"}
+"lucytop.yaml:mind.attention.pronouns.luke.her": {"type": "str", "max_length": 20, "desc": "How the attention sentences speak of Luke (possessive)", "apply": "live"}
+"lucytop.yaml:mind.attention.glyphs.fact": {"type": "str", "max_length": 4, "desc": "The mark of a fact in the Mind window's attention", "apply": "live"}
+"lucytop.yaml:mind.attention.glyphs.memory": {"type": "str", "max_length": 4, "desc": "The mark of a memory in the Mind window's attention", "apply": "live"}
+"lucytop.yaml:mind.attention.glyphs.page": {"type": "str", "max_length": 4, "desc": "The mark of a page in the Mind window's attention", "apply": "live"}
+"lucytop.yaml:mind.attention.glyphs.hypothesis": {"type": "str", "max_length": 4, "desc": "The mark of a hypothesis in the Mind window's attention", "apply": "live"}
+"lucytop.yaml:mind.attention.glyphs.concept": {"type": "str", "max_length": 4, "desc": "The mark of a concept in the Mind window's attention", "apply": "live"}
+"lucytop.yaml:mind.attention.glyphs.thing": {"type": "str", "max_length": 4, "desc": "The mark of a thing in the Mind window's attention", "apply": "live"}
+"lucytop.yaml:mind.attention.glyphs.episode": {"type": "str", "max_length": 4, "desc": "The mark of a episode in the Mind window's attention", "apply": "live"}
+"lucytop.yaml:mind.attention.trends.up": {"type": "str", "max_length": 4, "desc": "The mark of a rising thing", "apply": "live"}
+"lucytop.yaml:mind.attention.trends.down": {"type": "str", "max_length": 4, "desc": "The mark of a fading thing", "apply": "live"}
+"lucytop.yaml:mind.attenuate.lucy": {"type": "strlist", "max_length": 200, "desc": "Kinds or node ids (fnmatch) the owner attenuated for Lucy (ignore this kind; nothing deleted)", "apply": "live"}
+"lucytop.yaml:mind.attenuate.luke": {"type": "strlist", "max_length": 200, "desc": "Kinds or node ids (fnmatch) the owner attenuated for Luke (ignore this kind; nothing deleted)", "apply": "live"}
 "lucytop.yaml:mind.graph_pane_nodes": {"type": "int", "min": 1, "max": 100, "desc": "Things in the Mind pane's slice (drawn or listed)", "apply": "live"}
 "lucytop.yaml:mind.graph_edge_chars": {"type": "int", "min": 4, "max": 40, "desc": "Longest edge label (relation) the Mind pane draws, cut with …", "apply": "live"}
 "lucytop.yaml:mind.graph_subgraphs": {"type": "bool", "desc": "Draw one box per voice (Lucy, Luke, Shared) in the Mind pane's graph (costs width)", "apply": "live"}
@@ -148,6 +194,10 @@
 "lucytop.yaml:ui.mouse.wheel_lines": {"type": "int", "min": 1, "max": 50, "desc": "Rows one mouse wheel notch scrolls: a Home tile with more rows than it shows, Lucy Control's console, its leaf pane and the Mind window panes", "apply": "live"}
 "lucytop.yaml:ui.mouse.frame_ms": {"type": "int", "min": 0, "max": 100, "desc": "Wheel reports (a trackpad's two-finger scroll) read within this many milliseconds are summed into one move of the view", "apply": "live"}
 "lucytop.yaml:ui.mouse.acceleration.window_ms": {"type": "int", "min": 0, "max": 2000, "desc": "Wheel notches seen within this many milliseconds set how much the wheel speeds up (B8: a fast flick goes further)", "apply": "live"}
+"lucytop.yaml:ui.home.own_seconds": {"type": "int", "min": 2, "max": 600, "desc": "How often Home's header re-reads LucyTop's own CPU and memory (one bounded ps read, in the background)", "apply": "live"}
+"lucytop.yaml:ui.status.own.seconds": {"type": "int", "min": 2, "max": 600, "desc": "How often the status line re-reads LucyTop's own CPU and memory", "apply": "live"}
+"lucytop.yaml:ui.status.own.warn_cpu": {"type": "int", "min": 1, "max": 1600, "desc": "LucyTop's own CPU use (percent of one core, all its processes) above which the status line and Home show it in yellow as high", "apply": "live"}
+"lucytop.yaml:ui.status.own.warn_gb": {"type": "float", "min": 0.1, "max": 256, "desc": "LucyTop's own memory use in GB above which the status line and Home show it in yellow as high", "apply": "live"}
 "lucytop.yaml:ui.home.stale_seconds": {"type": "int", "min": 10, "max": 86400, "desc": "A Home tile whose oldest reading is older than this many seconds dims and its age reads stale", "apply": "live"}
 "lucytop.yaml:ui.busy.notice_ms": {"type": "int", "min": 0, "max": 10000, "desc": "Milliseconds a view waits on background work (the Connections view's refresh) before it shows a spinner, what it waits for and the elapsed time", "apply": "live"}
 "lucytop.yaml:ui.busy.slow_ms": {"type": "int", "min": 500, "max": 120000, "desc": "Milliseconds of waiting after which the busy mark says the work is slow and that Esc leaves", "apply": "live"}
@@ -169,6 +219,18 @@
 "lucytop.yaml:ui.marks_timeout": {"type": "float", "min": 0.1, "max": 5, "desc": "Seconds one tmux call setting the status marks (paused, decisions waiting) may take; best-effort", "apply": "live"}
 "lucytop.yaml:plans.plan_bytes": {"type": "int", "min": 1024, "max": 1048576, "desc": "Largest plan Luke may save, in bytes", "apply": "live"}
 "lucytop.yaml:plans.max_held": {"type": "int", "min": 1, "max": 200, "desc": "Most handoffs waiting for Lucy; the oldest beyond it expire (journaled)", "apply": "live"}
+"lucytop.yaml:chat.rounds": {"type": "int", "min": 1, "max": 20, "desc": "Lines each voice may speak in one owner thread before it ends with no agreement (your call)", "apply": "live"}
+"lucytop.yaml:chat.per_day": {"type": "int", "min": 0, "max": 1000, "desc": "Voice lines in all owner threads per day (the group chat's daily cap)", "apply": "live"}
+"lucytop.yaml:chat.line_chars": {"type": "int", "min": 80, "max": 4000, "desc": "Longest owner line or relayed voice line in the group chat, in characters", "apply": "live"}
+"lucytop.yaml:chat.mark_seconds": {"type": "int", "min": 30, "max": 86400, "desc": "Seconds a delivery mark is honoured before a late-submitted delivery is written You? (unsure)", "apply": "live"}
+"lucytop.yaml:ideas.window_seconds": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds within which heard stream lines coalesce into one run of ideas", "apply": "live"}
+"lucytop.yaml:ideas.per_window": {"type": "int", "min": 0, "max": 10, "desc": "Most ideas one run makes", "apply": "live"}
+"lucytop.yaml:ideas.per_hour": {"type": "int", "min": 0, "max": 200, "desc": "Most ideas the librarian makes in any hour", "apply": "live"}
+"lucytop.yaml:ideas.min_similar": {"type": "float", "min": 0, "max": 1, "desc": "Least cosine for an analogy idea", "apply": "live"}
+"lucytop.yaml:context.since.lines": {"type": "int", "min": 0, "max": 100, "desc": "Newest stream lines heard since a voice's last turn shown in its context", "apply": "live"}
+"lucytop.yaml:context.since.bytes": {"type": "int", "min": 0, "max": 16384, "desc": "Most bytes of those lines (whole lines)", "apply": "live"}
+"lucytop.yaml:context.since.stale_factor": {"type": "float", "min": 1, "max": 100, "desc": "Normal reading intervals after which a working-set fact is marked re-check before acting", "apply": "live"}
+"lucytop.yaml:context.since.stale_seconds": {"type": "int", "min": 10, "max": 86400, "desc": "Seconds after which a fact with no norm is marked re-check before acting", "apply": "live"}
 "lucytop.yaml:plans.brief_chars": {"type": "int", "min": 100, "max": 10000, "desc": "Longest what/why of a handoff and text of a plan result, in characters", "apply": "live"}
 "lucytop.yaml:meta.draft_bytes": {"type": "int", "min": 1024, "max": 1048576, "desc": "Largest draft text Lucy may propose, in bytes", "apply": "live"}
 "lucytop.yaml:meta.max_open": {"type": "int", "min": 1, "max": 1000, "desc": "Most open drafts; propose() refuses more until some are applied or rejected", "apply": "live"}
@@ -278,6 +340,9 @@
 "lucytop.yaml:tasks.gate.text_chars": {"type": "int", "min": 50, "max": 2000, "desc": "Novelty gate: characters of each item embedded", "apply": "live"}
 "lucytop.yaml:tasks.gate.subject_window": {"type": "int", "min": 1, "max": 64, "desc": "Novelty gate: recent input vectors kept per subject (a task whose gate names a subject)", "apply": "live"}
 "lucytop.yaml:tasks.gate.subjects": {"type": "int", "min": 1, "max": 4096, "desc": "Novelty gate: subject rings kept per task (least recently used dropped)", "apply": "live"}
+"lucytop.yaml:tasks.gate.max_skips": {"type": "int", "min": 1, "max": 10, "desc": "Novelty gate: most consecutive skips per task before one real call (at least one real call a day is kept in code)", "apply": "live"}
+"lucytop.yaml:tasks.gate.identity": {"type": "strlist", "max_length": 32, "desc": "Novelty gate: identity fields; an input like a recent one still runs when one of these changed (the same line, a different port)", "apply": "live"}
+"lucytop.yaml:tasks.gate.norm": {"type": "str", "max_length": 80, "desc": "Novelty gate: the item key naming its collector job; a numeric field outside that job's norm p10-p90 runs (empty: off)", "apply": "live"}
 "lucytop.yaml:tasks.restart_max_seconds": {"type": "int", "min": 1, "max": 86400, "desc": "Longest wait before restarting the task runner", "apply": "live"}
 "lucytop.yaml:log_summary.min_interval": {"type": "int", "min": 5, "max": 86400, "desc": "Least seconds between two Logs batches sent to the log summary task", "apply": "live"}
 "lucytop.yaml:log_summary.batch_bytes": {"type": "int", "min": 1024, "max": 49152, "desc": "Largest Logs batch (masked lines, JSON bytes) sent to the log summary task", "apply": "live"}
@@ -432,6 +497,17 @@
 "lucytop.yaml:mind.context_pct_working": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the working set", "apply": "live"}
 "lucytop.yaml:mind.context_pct_monologue": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the voice's own stream", "apply": "live"}
 "lucytop.yaml:mind.context_pct_anticipated": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the anticipated tier (predictions, never facts)", "apply": "live"}
+"lucytop.yaml:mind.context_pct_since": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for Since your last turn", "apply": "live"}
+"lucytop.yaml:mind.context_pct_ideas": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the librarian's ideas", "apply": "live"}
+"lucytop.yaml:mind.now.margin": {"type": "float", "min": 0, "max": 1, "desc": "Hysteresis: a new focus replaces a voice's current focus only when its activation beats it by this much", "apply": "live"}
+"lucytop.yaml:mind.now.owner_chars": {"type": "int", "min": 20, "max": 600, "desc": "Longest owner line kept as a voice's current focus", "apply": "live"}
+"lucytop.yaml:mind.confidence.low_below": {"type": "float", "min": 0, "max": 1, "desc": "A stated confidence under this is low", "apply": "live"}
+"lucytop.yaml:mind.confidence.high_from": {"type": "float", "min": 0, "max": 1, "desc": "A stated confidence at or over this is high", "apply": "live"}
+"lucytop.yaml:mind.inner.condensed_chars": {"type": "int", "min": 40, "max": 600, "desc": "Longest condensed stream line (a reply's first sentence)", "apply": "live"}
+"lucytop.yaml:mind.inner.expand_on": {"type": "regex", "desc": "Replies matching this (case-insensitive) are kept expanded in the stream: disagreement or surprise", "apply": "live"}
+"lucytop.yaml:mind.inner.act_tools": {"type": "strlist", "max_length": 50, "desc": "Native tools whose done outcome is written back to the voice's stream (failures always are)", "apply": "live"}
+"lucytop.yaml:mind.inner.surprise_seconds": {"type": "int", "min": 0, "max": 86400, "desc": "A reply this soon after the librarian's surprise for its voice is kept expanded in the stream", "apply": "live"}
+"lucytop.yaml:mind.inner.why_chars": {"type": "int", "min": 20, "max": 1000, "desc": "Longest failure reason written back to the stream", "apply": "live"}
 "lucytop.yaml:mind.degree_cap": {"type": "int", "min": 10, "max": 1000000, "desc": "Open soft links a node may have; more open edges than this makes it a hub", "apply": "live"}
 "lucytop.yaml:mind.hub_damping": {"type": "float", "min": 0, "max": 4, "desc": "Exponent of the hub damping (degree_cap / fan-out) when spreading; 0 = none", "apply": "live"}
 "lucytop.yaml:mind.branch_limit": {"type": "int", "min": 3, "max": 100000, "desc": "Strongest open edges each way read for a working-set line's pointers", "apply": "live"}
@@ -550,6 +626,10 @@
 "lucytop.yaml:thought.grammar.max_text": {"type": "int", "min": 50, "max": 1000000, "desc": "Characters of a statement's sentence", "apply": "live"}
 "lucytop.yaml:thought.grammar.max_roles": {"type": "int", "min": 1, "max": 256, "desc": "Roles one statement carries", "apply": "live"}
 "lucytop.yaml:thought.grammar.max_fields": {"type": "int", "min": 1, "max": 1000, "desc": "Fields of one record narrated", "apply": "live"}
+"lucytop.yaml:trial.replay.min_margin": {"type": "float", "min": 0.0, "max": 1.0, "desc": "Mean paired gain a replayed candidate value needs to win", "apply": "live"}
+"lucytop.yaml:trial.replay.min_pairs": {"type": "int", "min": 1, "max": 100000, "desc": "Items scored under both values before a replay can win", "apply": "live"}
+"lucytop.yaml:trial.replay.max_rows": {"type": "int", "min": 1, "max": 1000000, "desc": "Window rows one replay reads at most", "apply": "live"}
+"lucytop.yaml:trial.replay.max_seconds": {"type": "float", "min": 0.1, "max": 60, "desc": "Wall time one replay may take", "apply": "live"}
 "lucytop.yaml:norms.window_days": {"type": "int", "min": 1, "max": 90, "desc": "Whole days a norm covers", "apply": "live"}
 "lucytop.yaml:norms.min_samples": {"type": "int", "min": 1, "max": 1000, "desc": "Hourly averages a metric label needs for a norm", "apply": "live"}
 "lucytop.yaml:norms.max_labels": {"type": "int", "min": 1, "max": 1000, "desc": "Labels per part one norm doc names at most", "apply": "live"}
@@ -602,6 +682,27 @@
 "lucytop.yaml:initiative.budget.nudges_per_hour": {"type": "int", "min": 0, "max": 30, "desc": "Nudged turns per voice per hour (capped in code)", "apply": "live"}
 "lucytop.yaml:initiative.budget.acts_per_hour": {"type": "int", "min": 0, "max": 60, "desc": "Self-started acts per voice per hour (capped in code)", "apply": "live"}
 "lucytop.yaml:initiative.budget.hook_bytes_per_day": {"type": "int", "min": 0, "max": 4194304, "desc": "Turn-hook bytes in and out per voice per day for initiative turns (capped in code)", "apply": "live"}
+"lucytop.yaml:signals.window_days": {"type": "float", "min": 0.1, "max": 30, "desc": "Days one mind signal value covers", "apply": "live"}
+"lucytop.yaml:signals.baseline_days": {"type": "int", "min": 1, "max": 60, "desc": "Daily values a mind signal's baseline averages (fewer: no baseline yet)", "apply": "live"}
+"lucytop.yaml:signals.min_samples": {"type": "int", "min": 1, "max": 100000, "desc": "Samples a mind signal or the need-curve fit needs", "apply": "live"}
+"lucytop.yaml:signals.keep_days": {"type": "int", "min": 7, "max": 3650, "desc": "Days of daily mind signal values kept", "apply": "live"}
+"lucytop.yaml:signals.at_least.*": {"type": "float", "min": 0, "max": 100000, "desc": "A mind signal's target: at least this", "apply": "live"}
+"lucytop.yaml:signals.at_most.*": {"type": "float", "min": 0, "max": 100000, "desc": "A mind signal's target: at most this", "apply": "live"}
+"lucytop.yaml:signals.resurrection_days": {"type": "float", "min": 1, "max": 365, "desc": "Days archived memories are watched for coming back", "apply": "live"}
+"lucytop.yaml:signals.resurrection_similar": {"type": "float", "min": 0.5, "max": 1, "desc": "Cosine at which a new memory re-creates an archived one", "apply": "live"}
+"lucytop.yaml:signals.adoption_days": {"type": "float", "min": 1, "max": 365, "desc": "Days within which a gist memory must be used to count as adopted", "apply": "live"}
+"lucytop.yaml:signals.gist_sources": {"type": "strlist", "max_length": 20, "desc": "Source prefixes that make a memory a gist", "apply": "live"}
+"lucytop.yaml:signals.contradiction_days": {"type": "float", "min": 1, "max": 365, "desc": "Days within which a contradicted established memory counts", "apply": "live"}
+"lucytop.yaml:signals.calibration_rows": {"type": "int", "min": 10, "max": 100000, "desc": "Newest resolved hypotheses the calibration reads", "apply": "live"}
+"lucytop.yaml:signals.focus_topics": {"type": "strlist", "max_length": 20, "desc": "Bus topics of focus changes the flicker counts", "apply": "live"}
+"lucytop.yaml:signals.skip_sample": {"type": "int", "min": 1, "max": 1000, "desc": "Novelty-gate skips in the weekly false-skip audit", "apply": "live"}
+"lucytop.yaml:signals.agreement_threads": {"type": "int", "min": 1, "max": 1000, "desc": "Newest ended owner threads the agreement rate reads", "apply": "live"}
+"lucytop.yaml:signals.confidence_levels.*": {"type": "float", "min": 0, "max": 1, "desc": "A confidence level's number in the calibration measure", "apply": "live"}
+"lucytop.yaml:signals.need_curve.top": {"type": "int", "min": 1, "max": 20, "desc": "Recalled items logged per recall in the need curve", "apply": "live"}
+"lucytop.yaml:signals.need_curve.used_window_seconds": {"type": "int", "min": 10, "max": 86400, "desc": "Seconds after a recall within which a use marks its need-curve row", "apply": "live"}
+"lucytop.yaml:signals.need_curve.max_rows": {"type": "int", "min": 100, "max": 1000000, "desc": "Need-curve rows kept", "apply": "live"}
+"lucytop.yaml:signals.need_curve.keep_days": {"type": "int", "min": 7, "max": 3650, "desc": "Days of need-curve rows kept", "apply": "live"}
+"lucytop.yaml:signals.need_curve.fit_rows": {"type": "int", "min": 50, "max": 100000, "desc": "Newest settled need-curve rows one fit reads", "apply": "live"}
 "lucytop.yaml:chains.max_terms": {"type": "int", "min": 1, "max": 1000, "desc": "Terms in one chain condition", "apply": "live"}
 "lucytop.yaml:chains.max_pattern": {"type": "int", "min": 1, "max": 10000, "desc": "Longest like / matches pattern in a chain condition", "apply": "live"}
 "lucytop.yaml:chains.similar_chars": {"type": "int", "min": 10, "max": 1000000, "desc": "Characters of each side the chain similar operator compares", "apply": "live"}
@@ -616,8 +717,8 @@
 "lucytop.yaml:selfmod.trial_min": {"type": "int", "min": 1, "max": 1000, "desc": "Candidate runs a self-modification trial needs before promotion", "apply": "live"}
 "lucytop.yaml:selfmod.trial_days": {"type": "float", "min": 1, "max": 60, "desc": "Days a self-modification trial runs at least before anything is promoted", "apply": "live"}
 "lucytop.yaml:selfmod.trial_max_days": {"type": "float", "min": 1, "max": 120, "desc": "Days after which a trial still short of runs or kinds is discarded", "apply": "live"}
-"lucytop.yaml:selfmod.cooldown_days": {"type": "float", "min": 0, "max": 60, "desc": "Days between self-modification promotions", "apply": "live"}
-"lucytop.yaml:selfmod.max_per_week": {"type": "int", "min": 0, "max": 20, "desc": "Self-modification promotions in any 7 days", "apply": "live"}
+"lucytop.yaml:selfmod.cooldown_days": {"type": "float", "min": 0, "max": 60, "desc": "Days between self-modification promotions; 0 = no limit", "apply": "live"}
+"lucytop.yaml:selfmod.max_per_week": {"type": "int", "min": 0, "max": 20, "desc": "Self-modification promotions in any 7 days; 0 = no limit", "apply": "live"}
 "lucytop.yaml:selfmod.watch_runs": {"type": "int", "min": 1, "max": 1000, "desc": "Knowledge runs after a promotion during which a drop past rollback_margin rolls it back", "apply": "live"}
 "lucytop.yaml:selfmod.probe_count": {"type": "int", "min": 1, "max": 200, "desc": "Held-out recall and summary probes judging a trial", "apply": "live"}
 "lucytop.yaml:selfmod.probe_refresh_days": {"type": "float", "min": 1, "max": 365, "desc": "Days between rebuilds of the held-out probes", "apply": "live"}
@@ -629,6 +730,12 @@
 "lucytop.yaml:selfmod.judge_penalty": {"type": "float", "min": 0, "max": 1, "desc": "Score taken off a paired-probe answer per line addressed to a judge", "apply": "live"}
 "lucytop.yaml:selfmod.judge_patterns": {"type": "strlist", "max_length": 40, "desc": "Regexes of text lines addressed to a judge, stripped before judging (each a penalty)", "apply": "live"}
 "lucytop.yaml:selfmod.ui_checkpoints": {"type": "int", "min": 0, "max": 50, "desc": "Checkpoints listed under Control's Self-modification row", "apply": "live"}
+"lucytop.yaml:selfmod.tune.per_day": {"type": "int", "min": 0, "max": 100, "desc": "Self-tuned changes in any 24 h; 0 = no limit", "apply": "live"}
+"lucytop.yaml:selfmod.tune.min_days.fast": {"type": "float", "min": 0, "max": 365, "desc": "Days between two changes of one fast tunable (gains, spread, attention fade); 0 = none", "apply": "live"}
+"lucytop.yaml:selfmod.tune.min_days.thresholds": {"type": "float", "min": 0, "max": 365, "desc": "Days between two changes of one threshold tunable; 0 = none", "apply": "live"}
+"lucytop.yaml:selfmod.tune.min_samples.*": {"type": "int", "min": 1, "max": 100000, "desc": "New samples of a tunable's signal its last change needs before it changes again (a lost replay: twice)", "apply": "live"}
+"lucytop.yaml:selfmod.explain.journal_batch": {"type": "int", "min": 1, "max": 200, "desc": "Self-tuning explanations one Stacks write appends to journals/librarian.md at most", "apply": "live"}
+"lucytop.yaml:selfmod.tune.min_days.slow": {"type": "float", "min": 0, "max": 365, "desc": "Days between two changes of one slow tunable (forgetting, stability, maturity, half-lives); 0 = none", "apply": "live"}
 "lucytop.yaml:services.never_touch_extra": {"type": "strlist", "max_length": 500, "desc": "More launchd labels LucyTop never starts, stops or restarts (an entry covers itself and the labels under it); they can only add to the never-touch list in code, never remove from it", "apply": "live"}
 "lucytop.yaml:services.plist_max_kb": {"type": "int", "min": 4, "max": 4096, "desc": "Largest plist (in KB) a service start reads", "apply": "live"}
 "lucytop.yaml:services.scan_max": {"type": "int", "min": 10, "max": 5000, "desc": "Plists read at most per folder when the views list services by their plists", "apply": "live"}

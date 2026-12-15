@@ -1,7 +1,8 @@
 # Background tasks the task runner (collector scope `tasks`) runs; nothing here applies a change by itself.
 # Each entry:
 #   name:
-#     prompt: <config/prompts/<name>.md>        profile: <llm.profiles.<name>>        recipe: <context recipe>
+#     prompt: <config/prompts/<name>.md>        laws: <laws prompt prepended first (the librarian's speaking tasks)>
+#     profile: <llm.profiles.<name>>        recipe: <context recipe>
 #     trigger: {event: <bus topic pattern>} | {demand: <name>} | {after: <task>} | {every: <seconds, at least 60>}
 #                                              (shipped tasks use event, demand or after only: never a timer)
 #     tools: []                                read tools from the catalog this task may call (never command)
@@ -33,6 +34,7 @@ collector_digest:              # the optional model line of the Bus chat's colle
   budget: {calls_per_day: 50, in_bytes_per_day: 2000000}
   gate: {field: text, min_new: 0}   # the novelty gate (tasks.gate defaults): a line like a recent one never runs
   priority: low
+  laws: laws_librarian         # the laws' short header (laws 0, 3, 4, 5, 9, 10, 11), first in the prompt
   enabled: false
 optimize:                      # lazy optimize: proposes recipes from Lazy's filtered examples (each one an optimizer action)
   prompt: optimize_recipe
@@ -110,6 +112,7 @@ mind_reflect:                  # plan 35 T7: reflection on the state of mind (de
   budget: {calls_per_day: 20, in_bytes_per_day: 10000000}
   gate: {subject: input.nodes.0.id}   # the novelty gate (tasks.gate defaults): the subgraph as one text, against earlier subgraphs with the same root
   priority: low
+  laws: laws_librarian         # the laws' short header (laws 0, 3, 4, 5, 9, 10, 11), first in the prompt
   enabled: true
 mind_label:                    # plan 35 T7: names one new or changed group of memories (label propagation over the clusters, no model);
   prompt: mind_label           # the answer is the group's concept node with about hypotheses to its members, created_by model. Its daily
@@ -122,6 +125,7 @@ mind_label:                    # plan 35 T7: names one new or changed group of m
   budget: {calls_per_day: 10, in_bytes_per_day: 5000000}
   gate: {subject: meta.cluster}       # the novelty gate (tasks.gate defaults): the group's members as one text, against that group's earlier members
   priority: low
+  laws: laws_librarian         # the laws' short header (laws 0, 3, 4, 5, 9, 10, 11), first in the prompt
   enabled: true
 selfmod_propose:               # plan 35 T10: the self-modification review (knowledge/trial.py, a dream step) queues it when a measure drifts
   prompt: selfmod_propose      # past selfmod.review_threshold, for ONE prompt or tunable at a time. The answer is only a proposal: it runs as

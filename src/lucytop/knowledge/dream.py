@@ -159,9 +159,24 @@ def test_hypotheses(stop):
 
 def selfmod_review(stop):
     """The self-modification review (plan 35 T10, knowledge/trial.py review(stop)): watch, decide or queue one proposal;
-    stops between probes when the owner returns."""
+    stops between probes when the owner returns. When the review had nothing to do and the owner is still away, one
+    self-tuning step (plan 46: knowledge/selfmod.py tune_step, which keeps the freeze, F12 and the pacing itself);
+    then the explanations not yet journaled go to Stacks (knowledge/explain.py journal). Neither ever fails the dream."""
     import importlib
-    return importlib.import_module("lucytop.knowledge.trial").review(stop=stop)
+    got = importlib.import_module("lucytop.knowledge.trial").review(stop=stop)
+    for what in ("tune", "journal"):
+        if stop():
+            break
+        try:
+            if what == "tune" and got is None:
+                outcome, numbers = importlib.import_module("lucytop.knowledge.selfmod").tune_step()
+                if outcome not in (None, "skipped", "watching"):
+                    got = f"selfmod tune {outcome}: {numbers.get('name')}"
+            elif what == "journal":
+                importlib.import_module("lucytop.knowledge.explain").journal()
+        except Exception as exc:
+            lucy_config.warn(f"dreaming: selfmod {what} failed: {lucy_store.mask_text(repr(exc))[0][:200]}")
+    return got
 
 
 class Dreamer:

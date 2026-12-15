@@ -496,9 +496,21 @@ def private_folder(path):
     return path
 
 
+def private(path):
+    """Create or tighten a data file to owner-only. SQLite copies the mode to -wal and -shm."""
+    if not path.exists():
+        os.close(os.open(path,os.O_CREAT|os.O_WRONLY,0o600))
+    for item in (path,path.with_name(path.name+"-wal"),path.with_name(path.name+"-shm")):
+        try:
+            if item.exists() and not item.is_symlink() and item.stat().st_mode & 0o077:
+                os.chmod(item,0o600)
+        except OSError:
+            pass
+    return path
+
+
 def write_private(path, text):
     """Atomic, owner-only write (0600 file in a 0700 data folder); text is written byte-exact."""
-    from lucytop.lazy.baseline import private
     private_folder(data_dir())  # the store insists on a private folder
     private_folder(path.parent)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
@@ -512,6 +524,45 @@ def write_private(path, text):
     finally:
         tmp.unlink(missing_ok=True)
     private(path)
+
+
+UI_STATE = "ui_state.json"   # <data folder>/ui_state.json: the views' small remembered facts (Home's strip, the Mind legend)
+
+
+def ui_state(key, value=None, wait=2.0):
+    """A remembered UI fact in <data folder>/ui_state.json: read when value is None, else set. A write is a
+    read-modify-write under an flock on ui_state.lock (every view process shares it), so no writer loses another's
+    key; it waits at most wait seconds for the lock, then raises. Off the curses thread only."""
+    import fcntl
+    import json
+    path = data_dir()/UI_STATE
+
+    def read():
+        try:
+            got = json.loads(path.read_text())
+            return got if isinstance(got, dict) else {}
+        except (OSError, ValueError):
+            return {}
+    if value is None:
+        return read().get(key)
+    private_folder(data_dir())
+    with open(data_dir()/"ui_state.lock", "a+") as handle:
+        deadline = time.monotonic()+float(wait)
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("ui_state.json is busy")
+                time.sleep(.01)
+        try:
+            state = read()
+            state[key] = value
+            write_private(path, json.dumps(state)+"\n")
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+    return value
 
 
 def prompt_file_text(body):

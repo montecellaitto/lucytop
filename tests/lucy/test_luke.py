@@ -120,7 +120,7 @@ def test_luke_prompt_has_runbook_and_meta():
     assert lucy_config.prompt_meta("luke")["meta"] is False
     args = lucy_panes.claude_args_for(lucy_panes.CONTROL)
     assert flag(args, "--append-system-prompt") == prompt
-    assert flag(args, "--name") == lucy_panes.CONTROL_NAME == "Luke · advises"
+    assert flag(args, "--name") == lucy_panes.CONTROL_NAME == "Luke · plans"
     # Beside Lucy's: the same pre-allowed tools and MCP server (his own profile and pane), his own branding and prompt.
     c_args = lucy_panes.claude_args_for(lucy_panes.LUCY)
     assert flag(args, "--allowedTools") == flag(c_args, "--allowedTools")
@@ -129,13 +129,14 @@ def test_luke_prompt_has_runbook_and_meta():
         server = lambda a: json.loads(flag(a, "--mcp-config"))["mcpServers"]["lucytop"]
         assert {**server(args), "env": None, "args": server(args)["args"][:1]} == {**server(c_args), "env": None}
     settings = json.loads(flag(args, "--settings"))
-    assert "Luke · advises" in settings["statusLine"]["command"]
+    assert "Luke · plans" in settings["statusLine"]["command"]
     announcement = settings["companyAnnouncements"]
     assert announcement == [lucy_config.get("claude.lucy.control_announcement")]
     assert "draft" in announcement[0] and "code" not in announcement[0]
     assert prompt == lucy_panes.system_prompt("CC") and prompt != lucy_panes.system_prompt()
-    for word in ("propose(", "read_pane", "apply it now", "data", "DENIED", "Do not focus or zoom panes"):
+    for word in ("propose(", "read_pane", "apply it now", "data", "DENIED"):
         assert word in prompt, word
+    assert prompt.startswith(lucy_config.prompt("laws")+"\n\n")   # the laws come first
     assert lucy_config.prompt_meta("meta_prompter")["meta"] is True
     assert lucy_panes.persistent("CC")
     with mock.patch.object(lucy_config, "claude_cli", return_value="/x/claude"):

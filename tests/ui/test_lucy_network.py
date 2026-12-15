@@ -67,8 +67,9 @@ class NetworkTests(unittest.TestCase):
             text="\n".join(v or k for k,v in lines)
             self.assertIn("192.168.0.63/24",text)
             self.assertIn("80, 8080",text)
-            self.assertIn("Local",text)
-            self.assertIn("Bound",text)
+            self.assertIn(net.REACH["Local"],text)   # B62: reach in words, the network-reachable rows marked
+            self.assertIn(net.REACH["Bound"],text)
+            self.assertTrue(any(k=="exposed" and "com.docker.backend" in v for k,v in lines))
             self.assertIn("com.docker.backend",text)
             self.assertTrue(all(len(v)<=width for k,v in lines))
 

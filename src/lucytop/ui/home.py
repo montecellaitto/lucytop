@@ -52,15 +52,7 @@ def guide_shown():
 
 def remember_guide(shown):
     """Keep the strip's state in <data folder>/ui_state.json (owner-only, atomic: lucy_config.write_private); on the pool."""
-    import json
-    path = lucy_config.data_dir()/STATE_FILE
-    try:
-        state = json.loads(path.read_text())
-        state = state if isinstance(state, dict) else {}
-    except (OSError, ValueError):
-        state = {}
-    state["guide_hidden"] = not shown
-    lucy_config.write_private(path, json.dumps(state)+"\n")
+    lucy_config.ui_state("guide_hidden", not shown)   # locked read-modify-write, shared with the Mind window's legend
     return shown
 
 
@@ -278,7 +270,7 @@ def zoom_lines(name, samples, w, specs=None):
             heading = isinstance(key, str) and key.startswith("── ")
             out.append((fit(key if heading else str(text), w),
                         "head" if heading or key in ("header", "@head", "@CPU", "@RAM", "@GPU") else
-                        "yellow" if key == "alert" or overview.issue_status(str(text)) else "norm"))
+                        "yellow" if key in ("alert", "exposed") or overview.issue_status(str(text)) else "norm"))   # B62: reachable from the network
     return out
 
 
@@ -356,6 +348,7 @@ def logs_zoom(screen, read_key):
     full summary and its history); it never publishes, the collector is the one source."""
     from lucytop.ui.system_log import view
     return view(screen, read_key, None, True, publish=False)
+logs_zoom.label = "the Logs"
 
 
 class Home:
@@ -382,8 +375,47 @@ class Home:
         self.opened = clock()       # B10: the busy marks' clock (a tile waiting for its first reading)
         self.guide = None           # the first-steps strip: None until read (on the pool), then shown or not
         self.pending["guide"] = (self.pool.submit(guide_shown), self._guide)
+        self.own, self.own_due = None, 0.0   # B57: LucyTop's own CPU and memory (ps, on the pool), in the header
+        import os
+        self.pane = os.environ.get("TMUX_PANE")   # @lucy_confirm is set on it while the ⚠ quit shows (B40)
+        self.marks = ThreadPoolExecutor(max_workers=1)   # its writes, in order, off the curses thread
+        self._confirm = None
+
+    @property
+    def confirm(self):
+        """The keys.Confirm on screen (B40's ⚠ quit), or None; setting it marks or clears @lucy_confirm on this pane,
+        so MCP refuses a voice's keys and clicks meanwhile (as the console does)."""
+        return self._confirm
+
+    @confirm.setter
+    def confirm(self, value):
+        if value is not self._confirm and self.pane:
+            import lucytop.ui.console as lucy_console
+            pane, text = self.pane, None if value is None else value.text
+
+            def job():
+                try:
+                    import lucytop.ui.control as lucy_control
+                    lucy_control.tmux_call("set-option", *(("-pu", "-t", pane, lucy_console.CONFIRM_OPTION) if text is None else
+                                           ("-p", "-t", pane, lucy_console.CONFIRM_OPTION, text[:lucy_console.CONFIRM_CAP])),
+                                           timeout=float(lucy_config.get("ui.marks_timeout")))
+                except Exception:
+                    pass   # unset: MCP still reads the never-clipped ⚠ marker on screen
+            try:
+                self.marks.submit(job)
+            except RuntimeError:
+                pass
+        self._confirm = value
+
+    def ask_quit(self):
+        """B40: q at the top of Home, Q anywhere, or a modal view's Q: the ⚠ quit (y detaches; nothing closes)."""
+        import lucytop.ui.control as lucy_control
+        self.help = False
+        self.confirm = lucy_control.quit_confirm()
 
     def close(self):
+        self.confirm = None
+        self.marks.shutdown(wait=False)
         for pool in {self.pool, getattr(self.samples, "pool", None)} - {None}:
             pool.shutdown(wait=False, cancel_futures=True)
 
@@ -403,6 +435,10 @@ class Home:
         if "logs" in self.names and "logs" not in self.pending and now >= self.logs_due:
             self.logs_due = now+float(lucy_config.get("collector.beat_seconds"))
             self.pending["logs"] = (self.pool.submit(self.read), self._logs)
+        if "own" not in self.pending and now >= self.own_due:   # B57: LucyTop's own use, every ui.home.own_seconds
+            self.own_due = now+float(_setting("ui.home.own_seconds", 10) or 10)
+            import lucytop.plane.statusline as lucy_statusline
+            self.pending["own"] = (self.pool.submit(lucy_statusline.own_usage), lambda got, error: setattr(self, "own", got if error is None else None))
         if "pause" not in self.pending and now >= getattr(self, "pause_due", 0.0):
             self.pause_due = now+float(lucy_config.get("collector.beat_seconds"))
             self.pending["pause"] = (self.pool.submit(read_marks), self._pause)
@@ -444,6 +480,7 @@ class Home:
             import functools,lucytop.jobs.connections as lucy_connections
             job = lucy_connections.connections   # the view paints the grid's stored reading at once, then refreshes
             self.modal = functools.partial(lucy_connections.view, initial=(getattr(self.samples, "values", {}).get(job), getattr(self.samples, "collected", {}).get(job)))
+            self.modal.label = "Connections"
 
     def unzoom(self):
         self.zoomed, self.pinned, self.offset = None, False, 0
@@ -460,6 +497,15 @@ class Home:
     def key(self, ch):
         """Handle one key; returns True when the screen changed. Never does I/O."""
         self.message = ""
+        if self.confirm is not None:   # the ⚠ takes the next key: y acts, any other key (a click too) cancels
+            if isinstance(ch, tuple) and (tuple(ch)+(0, 0))[1] != 0:
+                return True   # the wheel never answers a ⚠
+            confirm, self.confirm = self.confirm, None
+            self.message = "" if keys.answer(confirm, ch) else "cancelled"
+            return True
+        if ch == "Q":                  # B40: Q quits from anywhere on Home, behind the ⚠ (detach only)
+            self.ask_quit()
+            return True
         if isinstance(ch, tuple):   # a mouse click: an unpinned zoom returns to the grid, a pinned one stays
             if self.zoomed:
                 if not self.pinned:
@@ -498,7 +544,7 @@ class Home:
             self.ask(f"about the {self.zoomed or self.focus} tile: ")
             return True
         if self.zoomed:
-            if verb == "back":
+            if verb in ("back", "quit"):
                 self.unzoom()
             elif verb == "pin":
                 self.pinned = not self.pinned
@@ -510,7 +556,9 @@ class Home:
             elif verb == "find":
                 self._find()
             return True
-        if verb == "guide":
+        if verb == "quit":                     # B40: q at the top of Home asks to quit (detach only)
+            self.ask_quit()
+        elif verb == "guide":
             self.toggle_guide()
         elif verb == "open" and self.focus:
             self.zoom(self.focus)
@@ -670,21 +718,34 @@ class Home:
             head, hint = f" Home  {state}", self.message or keys.notice() or ""
             if self.offline:   # B48: the short form of the offline banner
                 head += "  · "+str(lucy_config.get("llm.offline.short"))
+            if self.own:       # B57: LucyTop's own CPU and memory, said where you look first
+                import lucytop.plane.statusline as lucy_statusline
+                full = "  · "+lucy_statusline.own_text(self.own)
+                head += full if len(head)+len(full) <= w-1 else "  · "+lucy_statusline.own_text(self.own, short=True)   # never cut
         head, hint = overview.fit_header(head, hint, w+1, back=False)
         out = [(head.ljust(max(0, w-len(hint)))+hint, "head")]
         self._map, self.hits, self.titles = (), (), {}
         foot = self._footer(w) if h >= 3 and not self.zoomed else None
-        strip = self._strip(w) if self.guide and not self.zoomed and not self.help and h >= 8 else None
+        if self.confirm is not None and h >= 2:   # B40: the ⚠ question replaces the footer; its marker is never clipped
+            import lucytop.ui.console as lucy_console
+            text = (lucy_console.MARK+fit(lucy_console.question(self.confirm.text).removeprefix("⚠").strip(),
+                                         max(0, w-len(lucy_console.MARK))))[:w]
+            foot = (text, [(text, "yellow")], [])
         tip = self._tip(w) if foot is not None and h >= int(_setting("ui.home.hint_min_rows", 10) or 10) else None
         banner = self.paused and not self.zoomed and h >= 8   # what F12 paused and what still works (beta B33)
-        body = h-1-(foot is not None)-(strip is not None)-(tip is not None)-bool(banner)
+        # the strip wraps, never cut (the newcomer's first screen wins): it takes every line it needs, the grid keeping one
+        # row at least; with too few rows left for boxes the tiles fall to one line each (_grid's list)
+        room = h-1-(foot is not None)-(tip is not None)-bool(banner)-1
+        strip = self._strip(w, room) if self.guide and not self.zoomed and not self.help and h >= 8 else None
+        body = h-1-(foot is not None)-(len(strip[3]) if strip is not None else 0)-(tip is not None)-bool(banner)
         extra = ()
         if banner:   # its own line under the header, above the first-steps strip
             out.append((fit(" "+str(lucy_config.get("ui.pause_words.banner")), w), "warn"))
         if strip is not None:   # the first-steps strip under the header: plain text, and its ✕ button (key:G)
-            text, pieces, (c0, c1, name) = strip
+            text, pieces, (c0, c1, name), more = strip
             extra = ((len(out), c0, c1, "key:"+name),)
             out.append((text, pieces))
+            out += [(t, "yellow") for t in more[1:]]   # wrapped, never cut (B56: it says what runs and what waits)
         if self.help:
             notice = keys.notice()
             out += [(fit("  "+t, w), "norm") for t in ([notice, ""] if notice else [])+lucy_help.lines("home", w-2)][:body]
@@ -710,14 +771,19 @@ class Home:
         self._map = extra+self._map
         return out[:h]
 
-    def _strip(self, w):
-        """The first-steps strip (B5, ui.home.guide): (text, pieces, (col0, col1, key name)); only its ✕ button acts."""
+    def _strip(self, w, room=0):
+        """The first-steps strip (B5, ui.home.guide): (text, pieces, (col0, col1, key name), lines); only its ✕ button
+        acts. It wraps at words (core/text.flow), the ✕ on the first: as many lines as it needs within room (the rows left
+        over the grid's last one), at least ui.home.guide_lines; cut with … only when even that is too few."""
+        from lucytop.core.text import flow
         name = next((k for k, v in {**keys.table().get("common", {}), **keys.table().get("home", {})}.items() if v == "guide"), None)
         label = f" {_setting('ui.home.guide_button', '✕ hide')} "
         if not name or w < len(label)+8:
             return None
-        text = fit(" "+str(_setting("ui.home.guide", "")), w-len(label)-1).ljust(w-len(label)-1)+" "
-        return text+label, [(text, "yellow"), (label, "button")], (len(text), len(text)+len(label), name)
+        lines = flow(str(_setting("ui.home.guide", "")), w-len(label)-2, lead=" ", hang=3,
+                     limit=max(int(_setting("ui.home.guide_lines", 3) or 3), room), more="…") or [""]
+        text = fit(lines[0], w-len(label)-1).ljust(w-len(label)-1)+" "
+        return text+label, [(text, "yellow"), (label, "button")], (len(text), len(text)+len(label), name), lines
 
     def _tip(self, w):
         """The dim line over the footer naming what the selected tile does (B3, ui.home.hint); plain, never clickable."""
@@ -890,7 +956,8 @@ def view(screen, read_key, home=None):
                 mark_modal(getattr(job, "label", None) or "a view")   # MCP refuses a voice's keys and clicks on Home meanwhile
                 demand = keep_demand(home.samples)   # the tiles stay fresh behind the modal (beta B30)
                 try:
-                    job(screen, lucy_freeze.keys("home:"+str(getattr(job, "label", None) or "modal"), modal_keys(read_key)))
+                    if job(screen, lucy_freeze.keys("home:"+str(getattr(job, "label", None) or "modal"), modal_keys(read_key))) == "quit":
+                        home.ask_quit()   # B40: Q in a zoom, the Inspector or the classic dashboard: back here, then the ⚠
                 except _Leave as got:
                     leave = got.key
                 except Exception as exc:
@@ -919,6 +986,13 @@ def view(screen, read_key, home=None):
 
 
 MODAL_OPTION = "@lucy_modal"   # lucy/mcp.py MODAL_OPTION: set on this pane while a modal view runs in it
+LIVE_TITLE = "@lucy_live_title"   # B69: the frame's title while a modal view runs (lazy/header.LIVE_TITLE, cli.BORDER_FORMAT)
+
+
+def modal_title(label):
+    """B69: a modal view's name for the frame: its label without "the", first letter up ("the Logs" -> "Logs")."""
+    text = str(label or "").removeprefix("the ").strip()
+    return text[:1].upper()+text[1:]
 
 
 def mark_modal(label):
@@ -930,8 +1004,11 @@ def mark_modal(label):
     if not pane:
         return
     import lucytop.ui.control as lucy_control
+    # B69: the pane's frame names the view on screen (@lucy_live_title, cli.BORDER_FORMAT), never "Home" over Logs
+    title = str(_setting("ui.home.modal_title", "{view}")).format(view=modal_title(label)) if label else None
     try:
         lucy_control.tmux_call("set-option", "-p", "-t", pane, *((MODAL_OPTION, label) if label else ("-u", MODAL_OPTION)),
+                               ";", "set-option", "-p", "-t", pane, *((LIVE_TITLE, title) if title else ("-u", LIVE_TITLE)),
                                timeout=float(lucy_config.get("ui.marks_timeout")))
     except Exception:
         pass   # best effort: a mark that could not be set leaves the grid's own guards

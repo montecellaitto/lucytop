@@ -51,8 +51,11 @@ def test_settings_lines():
     assert "🔒" in rows[0] and "locked" in rows[0]
     other = ctl.settings_lines(entries, 200, "paths.", 1)
     assert "🔒" in other[0] and "locked" not in other[0]
-    assert "[restart]" in ctl.settings_lines(entries, 200, "read_pane_lines")[0]
-    assert "[restart]" not in ctl.settings_lines(entries, 200, "rail_min")[0]
+    restart = lucy_config.get("ui.settings.words")["after_restart"]   # B44: in words, not "[restart]"
+    assert restart in ctl.settings_lines(entries, 200, "read_pane_lines")[0]
+    assert restart not in ctl.settings_lines(entries, 200, "grid_min")[0]
+    narrow = ctl.settings_lines(entries, 42, "connections.yaml:", 0)[0]   # fw3b regression: a narrow selected row keeps its value
+    assert len(narrow) <= 42 and " = " in narrow and narrow.rstrip().endswith(restart)
     lucy_settings.set_value(FLOOR, 120)
     rows = ctl.settings_lines(lucy_settings.entries(), 200, "floor_seconds")
     assert len(rows) == 1 and "120" in rows[0] and "default 300" in rows[0]
@@ -526,7 +529,7 @@ WAITING = ("Lucy is waiting for an answer — answer it there first", True)
 
 
 @pytest.mark.parametrize("kw, expect", [
-    (dict(title="Luke · advises"), NOT_OPEN),                            # ? asks Lucy (plan 36 T10), never Luke's pane
+    (dict(title="Luke · plans"), NOT_OPEN),                            # ? asks Lucy (plan 36 T10), never Luke's pane
     (dict(pane=None), NOT_OPEN),
     (dict(gone=True), NOT_OPEN),                                         # an option naming a pane that is gone
     (dict(option="@lucy_ctl_claude"), NOT_OPEN),
@@ -1238,9 +1241,16 @@ def test_cli_mind_show_and_status(monkeypatch):
     assert lucy_recall.run_cli(args, out) == 0
     text = out.getvalue()
     assert "3 nodes" in text and "2 edges" in text and "hypotheses 1 of 2000" in text and "monologue 1 today" in text
-    assert "lucy · working set 2 of 40" in text and "thing 0" in text and "luke · working set" not in text
+    import shutil
+    import lucytop.knowledge.attention as lucy_attention
+    import lucytop.ui.mindwindow as lucy_mindwindow
+    monkeypatch.setattr(lucy_mind.time, "time", lambda: now)   # plan 44 T5: the very Attention card the Mind window draws
+    card = {v: lucy_mindwindow.attention_card(v, lucy_attention.attention(v, now=now).as_dict(), shutil.get_terminal_size().columns)
+            for v in lucy_mind.VOICES}
     out = io.StringIO()
-    assert lucy_mind.run_cli(["show"], out) == 0 and "luke" in out.getvalue() and "thing 2" in out.getvalue()
+    assert lucy_recall.run_cli(args, out) == 0 and "\n".join(card["lucy"]) in out.getvalue() and card["luke"][0] not in out.getvalue()
+    out = io.StringIO()
+    assert lucy_mind.run_cli(["show"], out) == 0 and all("\n".join(card[v]) in out.getvalue() for v in lucy_mind.VOICES)
     out = io.StringIO()
     assert lucy_mind.run_cli(["show", "bob"], out) == 2
     # --knowledge status: the same dream state and queue the Librarian row shows.

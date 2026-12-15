@@ -275,6 +275,7 @@ class MainPageTests(unittest.TestCase):
         self.assertFalse(t.ops("split-window") or t.ops("kill-pane"))
         self.assertEqual(t.options["@lucy_C"], "%3")
         self.assertEqual(t.target("respawn-pane"), ["%1"])
+        self.assertEqual(t.panes["%6"]["title"], app.lucy_panes.CONTROL_NAME)   # plan 44 T4d: the old title healed in place
 
     def test_status_bar_uses_owner_names(self):
         calls = []
@@ -284,11 +285,15 @@ class MainPageTests(unittest.TestCase):
         with patch.object(app, "main_call", call):
             app.bottom_bar(False)
         bars = " ".join(a[-1] for a in calls if a[:3] == ("set-option", "-t", "main") and a[3].startswith("@bar_"))
-        for text in ("F2 Home", "F3 Connections", "F5 Lazy", "F6 Grid", "F7 Logs", "F8 Lucy Control", "F8 Ctl", "F9 Luke", "F1 Help",
+        for text in ("F2 Home", "F3 Connections", "F5 Lazy", "F6 Grid", "F7 Logs", "F8 Lucy Control", "F8 Control", "F9 Luke", "F1 Help",
                      "F10 Mind"):
             self.assertIn(" "+text+" ", bars)
         self.assertNotIn("F2 Dashboard", bars)
         self.assertNotIn("F6 Rail", bars)
+        flat = " ".join(" ".join(map(str, a)) for a in calls)   # B40: the Quit button asks, then only detaches
+        self.assertIn("confirm-before", flat)
+        self.assertIn("detach-client", flat)
+        self.assertNotIn("kill-session", flat)
 
     def test_reflow_leaves_fresh_lazy_companions_alone(self):
         """reflow_main moves panes and never makes one (a fresh Lazy makes its own banner and feed)."""
@@ -657,7 +662,7 @@ class ControlWindowTests(unittest.TestCase):
         self.assertEqual(leaf[leaf.index("-l")+1], str(app.control_geometry(200, 50)[1]))
         self.assertEqual(t.panes[console]["title"], app.CONSOLE_TITLE)
         self.assertEqual(t.panes[t.options["@lucy_ctl_leaf"]]["title"], app.LEAF_TITLE)
-        self.assertEqual(t.panes[t.options["@lucy_ctl_claude"]]["title"], "Luke · advises")
+        self.assertEqual(t.panes[t.options["@lucy_ctl_claude"]]["title"], app.lucy_panes.CONTROL_NAME)
         for kind in ("settings", "services", "prompts", "meta"):
             self.assertEqual(t.options["@lucy_ctl_"+kind], console)   # old keys: aliases of the console
 
@@ -709,7 +714,7 @@ class ControlWindowTests(unittest.TestCase):
         self.assertEqual(sorted(t.target("kill-pane")), ["%31", "%32", "%34"])
         self.assertEqual(t.options["@lucy_ctl_console"], "%30")
         self.assertEqual(t.options["@lucy_ctl_claude"], "%33")
-        self.assertEqual(t.panes["%33"]["title"], "Luke · advises")
+        self.assertEqual(t.panes["%33"]["title"], app.lucy_panes.CONTROL_NAME)
         self.assertEqual(t.options["@lucy_ctl_meta"], "%30")
         split, = t.ops("split-window")
         self.assertEqual(split[split.index("-t")+1], "%30")
@@ -718,7 +723,7 @@ class ControlWindowTests(unittest.TestCase):
 
     def test_lucy_takes_control_column_when_luke_is_in_home(self):
         """F9 on Home put Luke in Home's column: Lucy Control's column then shows Lucy (the voice no window shows)."""
-        t = self.page((("%6", "LucyTop", "0", "Luke · advises"),), {"@lucy_ctl_claude": "%6", "@lucy_C": "%99"})
+        t = self.page((("%6", "LucyTop", "0", app.lucy_panes.CONTROL_NAME),), {"@lucy_ctl_claude": "%6", "@lucy_C": "%99"})
         luke_split = [a for a in t.ops("split-window") if "-f" in a]
         self.assertEqual(len(luke_split), 1)
         self.assertEqual(luke_split[0][-2:], ("--launch", "C"))

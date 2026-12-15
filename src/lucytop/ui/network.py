@@ -6,6 +6,7 @@ from lucytop.core.config import load
 from lucytop.core.text import wrap
 
 ROLES = load("config/data/network.yaml")["roles"]
+REACH = load("config/data/network.yaml").get("reach") or {}   # B62: who can reach a TCP listener, in words
 
 
 def interfaces(raw,hardware,default):
@@ -208,19 +209,35 @@ def dashboard(rows,width):
         heading("TCP LISTENERS")
         def number(port):
             return int(port) if port.isdigit() else 65536
-        records=[(scope,name,", ".join(sorted(ports,key=number))) for (scope,name),ports in
-                 sorted(grouped.items(),key=lambda item:(item[0][0],item[0][1].lower()))]
+        # B62: who can reach each listener, in words (network.yaml reach); reachable from your network first, in the
+        # warning colour (key "exposed"), this Mac only after
+        reach=REACH
+        word=lambda scope:str(reach.get(scope,scope))
+        records=[(word(scope),name,", ".join(sorted(ports,key=number))) for (scope,name),ports in
+                 sorted(grouped.items(),key=lambda item:(item[0][0]=="Local",item[0][0],item[0][1].lower()))]
+        exposed={word("All"),word("Bound")}
+        start=len(lines)
         if width<40:
-            add("Bind    Process / ports","header")
+            add(str(reach.get("header","Bind"))[:7].ljust(8)+"Process / ports","header")
             for scope,name,ports in records:
-                if len(name)+len(ports)+10<=width:
-                    add(scope.ljust(8)+name+"  "+ports)
+                key="exposed" if scope in exposed else "row"
+                add(scope,key)
+                if len(name)+len(ports)+4<=width:
+                    add("  "+name+"  "+ports,key)
                 else:
-                    add(scope.ljust(8)+name)
-                    for part in wrap(ports,max(1,width-8)):
-                        add(" "*min(8,width-1)+part)
+                    add("  "+name,key)
+                    for part in wrap(ports,max(1,width-4)):
+                        add("    "+part,key)
         else:
-            lines.extend(format_table(("Bind","Process","Ports"),records,width))
+            lines.extend(format_table((str(reach.get("header","Bind")),"Process","Ports"),records,width))
+            current="row"
+            for i in range(start,len(lines)):   # a record's first line names its reach; its wrapped lines follow it
+                key,text=lines[i]
+                if key=="header":
+                    continue
+                if text[:1].strip():
+                    current="exposed" if any(str(text).startswith(e) for e in exposed) else "row"
+                lines[i]=(current,text)
     heading("FIREWALL")
     for label in ("App rules","Block all","Stealth"):
         pair(label,get(label))

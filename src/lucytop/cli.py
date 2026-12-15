@@ -295,9 +295,9 @@ OLD_HOME = {"Home":(DASHBOARD_TITLE,"LucyTop     F2"),"T":(CONNECTIONS_TITLE,),"
 OLD_CONTROL = ("Settings     F8","Services & Tasks","Context & Prompts","Command & Decisions","Meta Prompter")
 OLD_CC = ("Lucy Claude · Control",)   # the CC pane before Luke (plan 36 T5): respawned as Luke, a new conversation
 FKEY_SENT = {"F2":"home","F3":"connections","F6":"grid","F7":"logs"}   # F-keys the grid handles itself (zoom a tile, back to the grid; F2 Home: always the grid, B32)
-# The Mind window (main:Mind, Track K; ui/mindwindow.py): three panes side by side, found by title (KINDS, TITLES):
-# mind (the live state of mind), thoughts (the live stream of thought) and bus (the live event feed); session options
-# @lucy_mind_<kind>. Opened by F10 (ui.keys.fkeys mind), Knowledge's Mind window row and --mind-window.
+# The Mind window (main:Mind, Track K, plan 44 T2; ui/mindwindow.py): one pane, the window's view (LAYOUT, found by
+# title), whose regions are attention, thinking (the stream of thought) and happening (the event feed); session options
+# @lucy_mind_window and, for read_pane, @lucy_mind_<kind> (the same pane). Opened by F10 (ui.keys.fkeys mind), Knowledge's Mind window row and --mind-window.
 
 
 def option(key):
@@ -455,11 +455,12 @@ def bottom_bar(compact):
     if not home.startswith("%"):
         return
     actions = fkey_actions(home,option("B"))
-    buttons = [("quit","Q Quit","Quit","confirm-before -p 'Close LucyTop, Lucy Claude and Lazy Terminal? (y/n)' 'kill-session -t main'")]
+    # B40 (owner ruling): Quit detaches only, behind the same question as Q; nothing is closed, `lucytop` reattaches
+    buttons = [("quit","Q Quit","Quit",shlex.join(["confirm-before","-p",str(lucy_config.get("ui.quit.bar")),"detach-client"]))]
     lucy_long,lucy_short=lucy_config.get("claude.lucy.button")
     for key,label,short,fkey in [("Home","F2 Home","F2 Home","F2"),("T","F3 Connections","F3 Conn","F3"),("C",lucy_long,lucy_short,"F4"),
                                  ("B","F5 Lazy","F5 Lazy","F5"),("Rail","F6 Grid","F6 Grid","F6"),("Logs","F7 Logs","F7 Logs","F7"),
-                                 ("Ctl","F8 Lucy Control","F8 Ctl","F8"),("CC","F9 Luke","F9 Luke","F9"),("help","F1 Help","F1 Help","F1")]:
+                                 ("Ctl","F8 Lucy Control","F8 Control","F8"),("CC","F9 Luke","F9 Luke","F9"),("help","F1 Help","F1 Help","F1")]:
         buttons.append((key,label,short,actions[fkey]))
     import lucytop.core.keys as lucy_keys
     mind=lucy_keys.fkey("mind")   # the Mind window's button (F10 shipped), when it is bound
@@ -485,8 +486,12 @@ def bottom_bar(compact):
     main_call("set-option","-g",lucy_statusline.WIDE_WIDTH_OPTION,"9999")
     if not main_call("show-options","-gqv",lucy_statusline.WORK_WIDTH_OPTION).strip().isdigit():
         main_call("set-option","-g",lucy_statusline.WORK_WIDTH_OPTION,"9999")   # B10: no work words until the status line sets them   # words only once the status line set them (B26)
+    for name in (lucy_statusline.COMPACT_WIDTH_OPTION,lucy_statusline.BARE_WIDTH_OPTION,lucy_statusline.MIN_WIDTH_OPTION):   # B70: unset until the status line sets them
+        if not main_call("show-options","-gqv",name).strip().isdigit():
+            main_call("set-option","-g",name,"9999")
     main_call("set-option","-t","main","status-format[0]",status_format(tiers))
-    commands=[shlex.join(["if-shell","-F","#{==:#{mouse_status_range},"+lucy_statusline.DECISIONS+"}",lucy_statusline.click_action()])]
+    commands=[shlex.join(["if-shell","-F","#{==:#{mouse_status_range},"+lucy_statusline.DECISIONS+"}",lucy_statusline.click_action()]),
+              shlex.join(["if-shell","-F","#{==:#{mouse_status_range},"+lucy_statusline.NOW+"}",mind_action()])]   # plan 44 T5: the voices' focus opens F10
     for key,_,_,action in buttons:
         commands.append(shlex.join(["if-shell","-F","#{==:#{mouse_status_range},"+key+"}",action]))
     main_call("bind-key","-n","MouseDown1Status"," ; ".join(commands))
@@ -546,6 +551,10 @@ def status_format(tiers):
     def chosen(pick,i=0):   # the first tier (widest first) whose bar fits beside the status line, else tiny
         return pick("tiny") if i>=len(order) else "#{?"+room(tiers[order[i]][0])+","+pick(order[i])+","+chosen(pick,i+1)+"}"
     def line(t):   # B26: ⚖ n in words beside a long bar when both fit
+        if t=="tiny":   # B70: the narrowest bar never cuts a mark: the whole line, else compact, else bare (no own use), else ⚖ n and ⏸ alone
+            return ("#{?"+room(tiers[t][0])+",#{@lucy_status},#{?"+room(tiers[t][0],lucy_statusline.COMPACT_WIDTH_OPTION)+
+                    ",#{"+lucy_statusline.COMPACT_OPTION+"},#{?"+room(tiers[t][0],lucy_statusline.BARE_WIDTH_OPTION)+
+                    ",#{"+lucy_statusline.BARE_OPTION+"},#{"+lucy_statusline.MIN_OPTION+"}}}}")
         if not t.startswith("long"):
             return "#{@lucy_status}"
         return "#{?"+room(tiers[t][0],lucy_statusline.WIDE_WIDTH_OPTION)+",#{"+lucy_statusline.WIDE_OPTION+"},#{@lucy_status}}"
@@ -694,9 +703,9 @@ def _locked(name,wait,fn):
 
 
 def mind_window(select=True,heal_only=False):
-    """Window main:Mind: the Mind, Thoughts and Bus panes side by side (ui/mindwindow.py), serialized by mind.lock.
-    Panes are found by title; a dead one is respawned, a missing one recreated alone beside its neighbours, the others
-    never restarted. heal_only: only an existing window is repaired (restore_main); none is made. Returns {kind: pane}."""
+    """Window main:Mind: one view (ui/mindwindow.py MindWindow: the voices' header over Attention, Thinking and
+    Happening), serialized by mind.lock. Its pane is found by title; a dead one is respawned. heal_only: only an
+    existing window is repaired (restore_main); none is made. Returns {"window": pane}."""
     import lucytop.ui.mindwindow as lucy_mindwindow
     found=_locked("mind.lock",lucy_config.get("ui.mind_window.lock_wait"),lambda: _mind_window(heal_only))
     if found and select:
@@ -708,8 +717,11 @@ def mind_window(select=True,heal_only=False):
 
 
 def _mind_window(heal_only=False):
+    """One pane (plan 44 T2): the Mind window's view (--mind-pane window), titled TITLES["window"]. An older window with
+    the three side-by-side panes is upgraded in place: its first pane restarts as the view, the others close."""
     import lucytop.ui.mindwindow as lucy_mindwindow
-    kinds,titles=lucy_mindwindow.KINDS,lucy_mindwindow.TITLES
+    kind=lucy_mindwindow.LAYOUT
+    name=lucy_mindwindow.TITLES[kind]
     found_windows=_windows(lucy_mindwindow.WINDOW)
     for extra in found_windows[1:]:
         main_call("kill-window","-t",extra)
@@ -720,32 +732,25 @@ def _mind_window(heal_only=False):
         window=None
     if not window and heal_only:
         return {}
-    widths=mind_widths(_window_size(window or "main")[0])
-    found={k:next((p for p,(_,t) in panes.items() if t==titles[k]),"") for k in kinds}
+    pane=next((p for p,(_,t) in panes.items() if t==name),"")
+    old=[p for p,(_,t) in panes.items() if t in {lucy_mindwindow.TITLES[k] for k in lucy_mindwindow.KINDS}]   # only ours
     if not window:
-        found["mind"]=main_call("new-window","-d","-P","-F","#{pane_id}","-t","main:","-n",lucy_mindwindow.WINDOW,*mind_command("mind"))
-    for i,kind in enumerate(kinds):
-        pane=found[kind]
-        if pane:
-            if panes.get(pane,("0",))[0]=="1":
-                main_call("respawn-pane","-t",pane,*mind_command(kind))
-            continue
-        left=next((found[k] for k in reversed(kinds[:i]) if found[k]),"")
-        right=next((found[k] for k in kinds[i+1:] if found[k]),"")
-        side=["-t",left] if left else ["-b","-t",right]
-        found[kind]=main_call("split-window","-d","-h","-l",str(widths[i]),"-P","-F","#{pane_id}",*side,*mind_command(kind))
-    for kind,pane in found.items():
-        title(pane,titles[kind])
-        set_option("mind_"+kind,pane)
-        main_call("set-option","-p","-t",pane,"@lucy_view","1")   # F1 is the pane's own help
-    commands=[]
-    for kind,width in zip(kinds[:2],widths[:2]):
-        commands+=([";"] if commands else [])+["resize-pane","-t",found[kind],"-x",str(width)]
-    try:
-        main_call(*commands)
-    except RuntimeError:
-        pass
-    return found
+        pane=main_call("new-window","-d","-P","-F","#{pane_id}","-t","main:","-n",lucy_mindwindow.WINDOW,*mind_command(kind))
+    elif not pane and old:   # the older three panes: the first one becomes the view
+        pane=old[0]
+        main_call("respawn-pane","-k","-t",pane,*mind_command(kind))
+    elif not pane:   # only the owner's own panes are left: the view comes back beside them
+        pane=main_call("split-window","-d","-b","-h","-P","-F","#{pane_id}","-t",next(iter(panes)),*mind_command(kind))
+    elif panes[pane][0]=="1":
+        main_call("respawn-pane","-t",pane,*mind_command(kind))
+    for other in old:   # the old Mind panes close; a pane the owner split into main:Mind is left alone
+        if other!=pane:
+            main_call("kill-pane","-t",other)
+    title(pane,name)
+    for key in (kind,*lucy_mindwindow.KINDS):   # read_pane's mind, thoughts and bus are regions of this one pane
+        set_option("mind_"+key,pane)
+    main_call("set-option","-p","-t",pane,"@lucy_view","1")   # F1 is the pane's own help
+    return {kind:pane}
 
 
 def mind_pane(screen,kind):
@@ -838,6 +843,15 @@ def _voice_command(key):
 VOICE_OPTION = {"C":"C","CC":"ctl_claude"}   # each voice's pane key: @lucy_C (Lucy), @lucy_ctl_claude (Luke)
 
 
+def heal_titles(panes):
+    """Retitle a voice pane still showing an earlier title (lucy_panes.OLD_TITLES: "Luke · advises" before plan 44
+    T4d) in place: nothing restarts, the conversation stays. panes: {pane id: (dead, title)}."""
+    for pane,(_,t) in panes.items():
+        if t in lucy_panes.OLD_TITLES:
+            title(pane,lucy_panes.CONTROL_NAME)
+            panes[pane]=(panes[pane][0],lucy_panes.CONTROL_NAME)
+
+
 def _voice_title(key):
     return lucy_title() if key=="C" else lucy_panes.CONTROL_NAME
 
@@ -853,6 +867,7 @@ def _control_page():
         main_call("kill-window","-t",window)
         window=None
     lucy,luke=option("C"),option("ctl_claude")
+    heal_titles(panes)
     console=next((p for p,(_,t) in panes.items() if t==CONSOLE_TITLE),"")
     leaf=next((p for p,(_,t) in panes.items() if t==LEAF_TITLE),"")
     old=[p for p,(_,t) in panes.items() if t in OLD_CONTROL]
@@ -934,6 +949,7 @@ def restore_main():
     with its companions) are never restarted while alive; then reflow_main moves the AI column and Lazy into place.
     Returns the grid's pane id."""
     panes=_panes("main:LucyTop")
+    heal_titles(panes)
     start_collector()
     start_control()
     try:
@@ -1770,7 +1786,7 @@ def monitor(screen, args):
             # this view (M or D) closes it again.
             if embedded and (key in ("q","Q","\x1b",c.KEY_BACKSPACE,"\x7f","\b") or
                              key==("D" if entry=="report" else "M") and (view=="report")==(entry=="report")):
-                return
+                return "quit" if key=="Q" and getattr(args,"home",False) else None   # B40: Q inside Home: back, then the grid's ⚠
             if not args.dashboard_pane and key=="Q":
                 return "quit"
             if key=="D" and getattr(args,"home",False) and view!="report":
@@ -1938,6 +1954,8 @@ def cli_main():
     lucy_recall.add_flags(parser)
     lucy_mind.add_flags(parser)
     lucy_monologue.add_flags(parser)
+    import lucytop.plane.chat as lucy_chat
+    lucy_chat.add_flags(parser)
     parser.add_argument("--selfmod",nargs="+",metavar="CMD",help="Guarded self-modification: status | versions [NAME] | revert NAME V | checkpoint [LABEL] | restore LABEL | freeze | unfreeze")
     parser.add_argument("--stacks",nargs="+",metavar="CMD",help="The Stacks (the owner's door): status | log [PATH] | revert PATH REV | edit PATH")
     parser.add_argument("--initiative",nargs="+",metavar="CMD",help="The voices' initiative (the owner's door): status | set VOICE N")
@@ -1956,7 +1974,7 @@ def cli_main():
     parser.add_argument("--home",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--console",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--mind-window",action="store_true",help="Open the Mind window: the live state of mind, thoughts and event bus side by side")
-    parser.add_argument("--mind-pane",choices=("mind","thoughts","bus"),help=argparse.SUPPRESS)
+    parser.add_argument("--mind-pane",choices=("window","attention","mind","thoughts","bus"),help=argparse.SUPPRESS)
     parser.add_argument("--section",type=int,default=None,help=argparse.SUPPRESS)   # with --console: a pop-out console on that section (B9)
     parser.add_argument("--popout",metavar="PANE",help=argparse.SUPPRESS)          # B9: the status bar's ⧉ (ui/popout.py)
     parser.add_argument("--popout-return",metavar="NAME",help=argparse.SUPPRESS)   # B9: a pop-out window closed: its pane goes back
@@ -2017,6 +2035,8 @@ def cli_main():
         raise SystemExit(stacks_cli(args.stacks,args.door))
     if args.initiative:
         raise SystemExit(initiative_cli(args.initiative))
+    if lucy_chat.wanted(args):   # plan 44 T4b: the owner says something to Lucy and Luke (refused inside a voice's pane)
+        raise SystemExit(lucy_chat.run_cli(args))
     if args.selfmod:   # imported only here: selfmod checks its scope at import
         import lucytop.knowledge.selfmod as lucy_selfmod
         raise SystemExit(lucy_selfmod.run_cli(args))

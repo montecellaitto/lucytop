@@ -821,6 +821,12 @@ def test_refused_keys_follow_the_key_table(settings):
     with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux()), mock.patch("time.sleep"):
         assert lucy_mcp.dashboard_key("console", "z").startswith("Error")
         assert lucy_mcp.dashboard_key("console", "E").startswith("Error")
+    lucy_keys_default = {**lucy_keys.DEFAULTS}   # B40 (owner ruling): q quits at the top of Home, so a voice never sends it
+    settings(**{"ui.keys": lucy_keys_default})
+    assert "q" in lucy_keys.voice_refused_keys()
+    with mock.patch("lucytop.lucy.mcp.tmux", side_effect=guard_tmux()), mock.patch("time.sleep"):
+        for scope in ("Home", "console"):
+            assert lucy_mcp.dashboard_key(scope, "q").startswith("Error"), scope
 
 
 def test_value_line_is_the_owners():

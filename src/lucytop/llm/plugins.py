@@ -78,7 +78,7 @@ def prepare(adapter, scratch):
     for f in adapter.login_files():
         f = Path(f).expanduser()
         link = home/(f.relative_to(real) if f.is_relative_to(real) else f.name)
-        link.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lucy_config.private_folder(link.parent)
         if not link.is_symlink():
             os.symlink(f, link)
     spec = adapter.lockdown(scratch)

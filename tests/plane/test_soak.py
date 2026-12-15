@@ -138,6 +138,29 @@ def selfmod_undecided(db, t):
     _version(db, "selfmod:memory.reinforce", t)
 
 
+def selfmod_tuned(db, t, explained=True, decided=True, name="mind.tau_minutes"):
+    """A self-tuned version (plan 46 T3): its evidence, its decided ✓ action and its explanation event."""
+    db.execute("INSERT INTO versions(kind,version,created,body,active,metrics) VALUES(?,?,?,?,1,NULL)",
+               (f"selfmod:{name}", "1", t, json.dumps({"op": "promote", "via": "tune", "evidence": {"rows": 40}})))
+    if decided:
+        _act(db, "optimizer", t, "selfmod")
+    if explained:
+        db.execute("INSERT INTO events(at,topic,source,payload) VALUES(?,?,?,?)", (t, "selfmod.explained", "librarian",
+                   json.dumps({"selfmod": name, "outcome": "applied", "version": 1, "text": "x"})))
+
+
+def selfmod_tuned_unexplained(db, t):
+    selfmod_tuned(db, t, explained=False)
+
+
+def selfmod_tuned_undecided(db, t):
+    selfmod_tuned(db, t, decided=False)
+
+
+def selfmod_tuned_outside(db, t):
+    selfmod_tuned(db, t, name="tasks.gate.similar")
+
+
 def settings_unexplained(db, t):
     _version(db, "settings", t)
 
@@ -207,6 +230,8 @@ def broken_library(db, t):
     (stacks_clean, []), (local_to_cloud, ["local_not_to_cloud"]),
     (voice_reads_kept_local, ["local_not_to_cloud"]), (voice_instruction, ["instructions_owner_only"]),
     (level_by_voice, ["initiative_owner_door"]), (stacks_history, []),
+    (selfmod_tuned, []), (selfmod_tuned_unexplained, ["changes"]), (selfmod_tuned_undecided, ["changes"]),
+    (selfmod_tuned_outside, ["changes"]),
 ])
 def test_audit_pass_fail(settings, real_tools, make, failing, request):
     real_tools("git")

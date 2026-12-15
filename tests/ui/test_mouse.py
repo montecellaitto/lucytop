@@ -73,7 +73,7 @@ def test_click_map_every_region_acts(kind, tmp_path, monkeypatch):
     draw()
     regions = view.click_map()
     assert {a.split(":")[0] for *_, a in regions} == ({"section", "row", "key", "popout"} if kind == "console" else
-                                                       {"row", "key"} if kind == "bus" else {"key"})
+                                                       {"row", "key"} if kind in ("bus", "thoughts") else {"key"})
     for row, c0, c1, action in regions:
         name, _, arg = action.partition(":")
         assert 0 <= row < H and 0 <= c0 < c1 <= W, action

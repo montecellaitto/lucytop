@@ -97,7 +97,7 @@ def test_settings_quick_edit_via_lucy_settings():
     said = s.act("set", locked, "1").result()
     assert "locked" in said or "schema" in said
     loaded(s)
-    assert "yours→ 123" in text(s.lines(s.data, 140, key))
+    assert "123 s (yours" in text(s.lines(s.data, 140, key))
     asked(s, "undo", key)
     lucy_config.reset()
     assert float(lucy_config.get("collector.floor_seconds")) != 123
@@ -125,7 +125,8 @@ def test_plans_lists_luke_and_design_docs():
     data = loaded(s)
     assert s.rows(data)[0] == str(folder/"tidy-store.md")
     body = text(s.lines(data, 120, s.rows(data)[0]))
-    assert "Luke's plans" in body and "Design docs and plans" in body and "tidy-store" in body
+    assert "Luke's plans" in body and "tidy-store" in body and not any(p["name"] in body for p in design)   # B67: folded
+    assert s.act("open", plans.DESIGN).result() and all(str(p["path"]) in s.rows(data) for p in design)
     import lucytop.plane.views as lucy_views
     assert s.doc(s.rows(data)[0]) == lucy_views.doc("plans", "tidy-store")   # the live progress view (seam 5 I-3)
     assert s.act("open", s.rows(data)[0]).result() == lucy_views.doc("plans", "tidy-store")

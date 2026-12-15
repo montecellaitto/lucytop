@@ -88,9 +88,9 @@ def test_always_allow_is_A_not_a():
 
 
 def test_grammar_meanings():
-    want = {"Enter": "open", "Esc": "back", "q": "back", "e": "edit", "=": "set", "o": "toggle", "!": "run", "s": "stop",
+    want = {"Enter": "open", "Esc": "back", "q": "quit", "e": "edit", "=": "set", "o": "toggle", "!": "run", "s": "stop",
             "a": "approve", "x": "reject", "d": "diff", "v": "versions", "u": "undo", "/": "find", "?": "ask",
-            "Space": "hold", "w": "window", "g": "top", "G": "bottom"}   # B8: g/G top/bottom everywhere, run moved to !
+            "Space": "hold", "w": "window", "g": "top", "G": "bottom"}   # B8: g/G top/bottom everywhere, run moved to !; B40: q backs out, quits (⚠) only at the top of Home
     for scope in ("control", "home", "mind"):
         assert {k: keys.lookup(scope, k) for k in want} == want
     # B8: the paging keys and the top/bottom verbs name one move in every scrolling view
@@ -190,7 +190,7 @@ def test_help_renders_scope_table():
     text = "\n".join(lines)
     assert lines and all(len(line) <= 80 for line in lines)
     assert "Lucy Control" in lines[0]
-    for want in ("Enter", "open / zoom", "Esc, q", "back", "0–9", "always allow", "A ", "F1", "help", "F12", "pause",
+    for want in ("Enter", "open / zoom", "Esc", "back", "0–9", "always allow", "A ", "F1", "help", "F12", "pause",
                  "F9", "Luke", "ask Lucy"):
         assert want in text, want
     assert "pin (a zoomed tile; a memory)" in text and "forget" in text   # Control pins and forgets a memory (Knowledge)

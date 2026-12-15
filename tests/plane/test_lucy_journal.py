@@ -283,6 +283,8 @@ def test_hook_prompt_then_stop_one_episode(tmp_path):
     assert (got.returncode, got.stdout) == (0, b"")
     with lucy_store.connect() as db:
         rows = [dict(r) for r in db.execute("SELECT source, kind, text, episode, refs FROM journal ORDER BY id")]
+        owner = [r for r in rows if r["source"] == "user"]   # plan 44 T4b: a prompt typed into a voice pane is an owner door
+        rows = [r for r in rows if r["source"] != "user"]
         ended = db.execute("SELECT ended FROM episodes WHERE id=?", (rows[0]["episode"],)).fetchone()[0]
     assert [(r["source"], r["kind"], r["text"]) for r in rows] == [("lucy-claude", "request", "is docker up"),
                                                                    ("lucy-claude", "finding", "the final answer"),
@@ -290,8 +292,9 @@ def test_hook_prompt_then_stop_one_episode(tmp_path):
     assert rows[0]["episode"] == rows[1]["episode"] == rows[2]["episode"] and rows[0]["episode"].startswith("lucy-claude|CC|") and ended
     assert json.loads(rows[0]["refs"]) == {"pane": "CC", "session": "s1"}
     assert json.loads(rows[1]["refs"])["monologue"] == "stream"   # the reply's head joins that voice's own stream
+    assert [(r["kind"], r["text"]) for r in owner] == [("finding", "→ Luke: is docker up")]
     hook("CC", {"hook_event_name": "Stop", "session_id": "s1", "transcript_path": talk, "stop_hook_active": True})
-    assert len(col("SELECT id FROM journal")) == 3
+    assert len(col("SELECT id FROM journal")) == 4
 
 
 @pytest.mark.slow

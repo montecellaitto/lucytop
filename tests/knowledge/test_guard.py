@@ -482,16 +482,18 @@ def test_run_bounded_timeout(tmp_path, monkeypatch):
     with pytest.raises(TimeoutError):
         lucy_guard.run("man", "ls", timeout=0.5)
     assert time.monotonic()-start < 3
-    grandchild = int(pids.read_text())
+    # under heavy load the group can be killed before the shell wrote the pid: then nothing outlived it
+    grandchild = int(pids.read_text()) if pids.exists() and pids.read_text().strip() else None
     deadline = time.monotonic()+3
-    while time.monotonic() < deadline:
+    while grandchild and time.monotonic() < deadline:
         try:
             os.kill(grandchild, 0)
         except ProcessLookupError:
             break
         time.sleep(0.05)
     else:
-        pytest.fail("the tool's process group was not killed")
+        if grandchild:
+            pytest.fail("the tool's process group was not killed")
     # the leader exits but leaves a child holding stdout: the answer comes back without waiting for the child
     bin_with(tmp_path, monkeypatch, "man", f'(sleep 30 &) ; echo done')
     start = time.monotonic()

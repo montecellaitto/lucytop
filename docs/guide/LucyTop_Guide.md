@@ -718,65 +718,107 @@ failed), then the project's design docs and plans. The leaf shows the selected p
 
 The Stacks folder and its page count, the recent changes (who, what, when), then the pages of each stack. Enter on a
 change shows its diff; Enter on a page shows it with its fixed text marked, its members (a set), and what refers to
-it ("Referenced by", "In sets"). `e` edits the page in your editor, `/` finds a page, `S` adds it to a new set, `r`
+it ("Referenced by", "In sets"). `e` edits the page in your editor, `/` finds a page, `L` adds it to a new set, `r`
 reverts the selected change and `F` archives the page (each ⚠; nothing is deleted, an archived page moves to
 `archive/`). Every write here is yours. Lucy and Luke read `people/` pages to learn your
 preferences and the preferences of the people you work with; they only add notes there. See [The Stacks](#the-stacks).
 
 ### The Mind window (F10)
 
-Press **F10** to watch LucyTop think. The Mind window (`main:Mind`) has three live panes side by side:
+Press **F10** to watch LucyTop think. The Mind window (`main:Mind`) is one view: a line per voice on top, then three
+panes, **Attention**, **Thinking** and **Happening**, left to right:
 
 ```text
-┌ Mind · state of mind ──────────┬ Thoughts · stream ───────────┬ Bus · live events ─────────────┐
-│ # Mind · lucy                  │ 15:10:02 · lucy · now holding│ 15:10:02 mind.working_set · …  │
-│ 12 things, 14 statements       │   port:5432, postgres        │ 15:10:05 mind.note · librarian │
-│                                │ 15:10:05 · lucy · postgres   │ 15:10:09 llm.call · lazy · …   │
-│ ┌──────────┐ listens_on ┌────┐ │   listens_on 5432 {conf: 0.9}│ 15:11:40 action.proposed · …   │
-│ │ postgres │──────────▶│5432│ │ 15:12:40 · luke · shares with │ 15:12:40 mind.share · …        │
-│ └──────────┘            └────┘ │   lucy: docker:web …         │                                │
-│ ## Working sets  …             │                              │                                │
-│ f focus · / voice · Space hold │ / voice · Space hold · ↑↓ …  │ ↑↓ select · Enter JSON · / …   │
-└────────────────────────────────┴──────────────────────────────┴────────────────────────────────┘
+● Lucy · now: data volume · 11 in mind · thought 0s ago
+● Luke · now: the data volume is filling up · 8 in mind · thought 2m ago
+─ ATTENTION · Lucy ────────────────│─ THINKING ───────────────────────────────│─ HAPPENING ───────────────────
+Right now Lucy is focused on       │18:35 You       the data volume is filling│18:35 Collector storage: the
+  • Now: data volume               │                up: what should we clean? │      data volume grew 38 GB
+                                   │18:35 Lucy      Most of it is ~/Library/  │18:35 Librarian agreed on
+In mind · 8 of 11                  │                Logs and local snapshots. │      quiet-logs
+  ● ▲ ~/Library/Logs               │    18:35 Luke      Logs first is the     │
+  ○ ▲ snapshots grew last March    │                    smallest change.      │
+Ideas (unconfirmed)                │18:35 Librarian ✓ agreed: quiet-logs      │
+  ◌ the logs grew after the update │                                          │
+Say to everyone › > to type · @lucy or @luke for one · ? about the selected line · approve #N asks ⚠ first
+ Tab next pane  > say  Enter open  f focus  + keep  - let go  m graph  / filter  z zoom  V voice  T Calm  F1 help
 ```
 
 (Sketch; values are illustrative.)
 
+**The header**: one line per voice, Lucy then Luke. The dot is the voice's presence, moved by its turns on the bus
+(`●` idle, `◉` thinking, `○` not running). **now:** is what the voice is focused on (`mind.now`): the owner's latest
+line to it wins at once, otherwise the thing most active in its mind replaces the old focus only when clearly ahead. The
+same words show on the status line ("Lucy: data volume · Luke: idle", a click opens this window) and at the end of an AI
+column's title. Click a voice's line (or press `V`) to show that voice in Attention.
+
 | Pane | Shows |
 |---|---|
-| **Mind** | a slice of the state of mind as a diagram (drawn by leaf), then Lucy's and Luke's working sets. Solid arrows are structure or trusted facts; dashed ones are hypotheses or similarity. Too big to draw (over 40 things or 60 statements): a list like `postgres —listens_on→ port 5432`. |
-| **Thoughts** | the stream of thought, as `--thoughts --follow`, newest at the bottom |
-| **Bus** | every event on the event bus, one line each: time, topic, source, a short payload |
+| **Attention** | the voice's focus card: **Right now … focused on** (its now and the open focuses), **In mind n of m** with a mark per kind and ▲ rising / ▼ fading, **Ideas (unconfirmed)** with evidence for and against, concepts, **Brought back** (memories recalled) and what was recently set aside. `m` turns it into the graph (below). |
+| **Thinking** | the stream of thought as a dialogue: You, Lucy (flush left), Luke (indented) and the Librarian (dim), each line a plain sentence, repeats folded `× n`. Enter opens a line whole. |
+| **Happening** | what the machine and the voices did, one sentence each: the Collector's summaries, the voices' acts (▸), what waits on you (⚖). `T` shows the raw events. |
 
-Everything is live, driven by events, with no model calls, and masked.
+The legend (first open, and F1) names the marks: `●` a fact the machine reported, `○` a memory, `▤` a page, `◌` an
+idea (unconfirmed), `◆` a concept, `▲` rising, `▼` fading, `◎` the focus. Below `ui.mind_window.stack_cols` columns the
+panes stack; below `one_pane_cols` one pane shows with the others as tabs in its title, and **Tab** moves to the next.
 
-**Keys** (in every pane; F1 shows them):
+**The graph** (`m` in Attention; again: back to the card). The voice's attention drawn in box lines: the focus `◎` in
+the middle, what is in mind in rings around it by link distance. Solid lines are facts and structure; dashed (`┄ ┆`)
+lines are similarity or unconfirmed ideas. Brighter means more active. Click a node to select it (twice or Enter: its
+card) and use `f` `+` `-` `?` on it as on a card line; click an edge to read its statement ("~/Library/Logs part of data
+volume"). A graph too big to draw (`mind.graph_max_draw`) or that can't be placed shows as a list. `z` zooms it, `w`
+(⧉ Mermaid) opens the Mermaid export.
+
+**Steering** (on the selected line or node): `f` focus the voice on it, `+` keep it in mind, `-` let it go, `C`/`W`
+confirm an idea or call it wrong, `S` ignore this kind of thing for this voice. Each is your act: a "You" line in the
+voice's stream that its next turn honours. Nothing is deleted.
+
+**The group chat** ("Say to everyone ›", `>` or a click). Your line goes to both voices as "[the owner]: …" (start it
+with `@lucy` or `@luke` for one), delivered when the pane is free, never while you type there or under F12. In a
+thread each voice's reply reaches the other as a proposal, marked as data. A voice states a plan with
+`plan: <id> …`; the **other** voice agrees with `agree: <id> because: … but: …` (Thinking shows both lines under the
+voice's sentence), and then
+`✓ agreed: <id>` (Luke then saves and hands off the plan). With no agreement after `chat.rounds` the thread ends with
+both views and "your call"; settle it with `go`, `go lucy` or `go <plan>`. A voice can't agree to its own plan.
+`approve #N` / `reject #N` typed there shows the same ⚠ card as Decisions; only your y decides.
+
+**Confidence**: a voice may end an answer with `confidence: low|medium|high` (or 0..1). Its stream line keeps the
+level; a low one, a disagreement or a surprise shows the reply's first paragraph instead of one sentence, with a
+reminder to recall or ask before acting. Knowledge's Signals row (F8 → 6) tracks how well the voices' confidence matched how
+their acts turned out.
+
+**Keys** (scope `ui.keys.mind`; F1 shows them):
 
 | Key | Does |
 |---|---|
-| `z` | zoom this pane (again: back) |
-| `c` | close this pane alone; F10 brings it back |
-| Space | hold the scroll (the Bus title counts `+n new`); Space again resumes |
-| ↑ ↓ PgUp PgDn Home End | scroll |
-| `/` | filter: the voice (`lucy` or `luke`) in Mind and Thoughts; the topic in Bus |
-| `f` | Mind only: focus the graph on one thing (a name or id: it and its neighbours); empty returns to the working set |
-| Enter | Bus only: the selected event's full JSON (masked); Esc returns |
+| Tab | the next pane |
+| ↑ ↓ PgUp PgDn Home End, click | select a line |
+| Enter | open the selected line whole (a node: its card) |
+| `f` `+` `-` `C` `W` `S` | steer (above) |
+| `>` `?` | type a line to everyone; ask about the selected line |
+| `m` | Attention: the graph; again: the card |
+| `i` | every machine fact (the Mind pane) |
+| `V` | the other voice |
+| `T` | the detail dial: Calm, Normal, Everything (raw lines and internals) |
+| `/` | filter text in every pane |
+| `z` `c` `w` | zoom this pane, close it, pop it out (⧉) |
 
 ```text
 you press:  F10
-you see:    the three panes; Lucy is holding port:5432 and postgres
-you press:  f in the Mind pane, type  postgres  and Enter
-you see:    "focus: postgres": the graph redraws around postgres and what it's linked to
-you do:     click the Bus pane, press / , type  action.*  Enter
-you see:    "topic filter: action.*": only Decision events
-you press:  ↑ to an event, Enter
-you see:    its full JSON (id, topic, source, payload); Esc returns
+you see:    Lucy's line "now: data volume", her card with ~/Library/Logs rising
+you press:  >  and type  what should we clean first?  Enter
+you see:    "You" in Thinking; Lucy answers with plan: quiet-logs, Luke with agree: quiet-logs because: … but: …
+            and "✓ agreed: quiet-logs"
+you press:  m
+you see:    the graph: ◎ data volume in the middle, ~/Library/Logs and local snapshots linked to it
+you click:  ~/Library/Logs, press  f
+you see:    Lucy's now becomes ~/Library/Logs; a "You" line in her stream
 ```
 
-You can also open it from F8 → 6 (**Mind window** row, Enter) or with `lucytop --mind-window`. In Lucy Control,
-F8 → 1 → **Event bus**, Enter, shows the same live Bus feed in the leaf pane (`c` doesn't close it there). The pane
-keys are `ui.keys.mind`; the widths are `ui.mind_window.mind_share` and `thoughts_share`. The Mind window is for you
-to watch: Lucy can read its panes (`read_pane("mind" | "thoughts" | "bus")`) but can't press keys or click there.
+You can also open it from F8 → 6 (**Mind window** row, Enter) or with `lucytop --mind-window`; `lucytop --mind show`
+prints each voice's Attention card. In Lucy Control, F8 → 1 → **Event bus**, Enter, shows the live bus feed in the leaf
+pane. The Mind window is for you to watch and steer: Lucy can read its panes (`read_pane("mind" | "thoughts" |
+"bus")`) but can't press keys or click there, and her lines never decide anything.
 
 ### The status line
 
@@ -835,7 +877,7 @@ Source: `ui.keys.fkeys`. These are tmux root keys, so they work in any LucyTop p
 | F7 | Home, with the Logs tile zoomed |
 | F8 | Lucy Control (opens on Decisions while decisions wait) |
 | F9 | Luke in this window's AI column (again: back to where you were) |
-| F10 | The Mind window: state of mind, thoughts and the live bus (see [The Mind window](#the-mind-window-f10)) |
+| F10 | The Mind window: each voice's attention and focus, the stream of thought with the group chat, what happened (see [The Mind window](#the-mind-window-f10)) |
 | F12 | Pause / resume all background AI work (`ui.pause_key`: F11 or F12) |
 
 ### Common keys (Home and Lucy Control)
@@ -2635,7 +2677,7 @@ Values below are the shipped defaults.
 | `ui.mouse.double_click_ms` | 400 | second-click window to zoom or open |
 | `ui.keys.common` / `home` / `control` | see [Keys](#4-keys) | the key grammar (never y, n or Q) |
 | `ui.pause_key` | F12 | the pause key: F11 or F12 (F1–F10 are taken) `[restart]` |
-| `ui.keys.mind` | z zoom, c close, f focus | the Mind window's own keys (never y, n or Q) |
+| `ui.keys.mind` | Tab, z, c, f, m, i, T, V, + - C W S > | the Mind window's own keys (never y, n or Q) |
 | `ui.mind_window.mind_share` / `thoughts_share` | 0.34 / 0.33 | the Mind and Thoughts panes' share of the width (Bus takes the rest) `[restart]` |
 | `ui.mind_window.bus_backlog` | 50 | events the Bus feed shows from before it opened `[restart]` |
 | `ui.mind_window.bus_keep` / `thoughts_keep` | 2000 / 2000 | lines each feed keeps `[restart]` |

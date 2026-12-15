@@ -136,6 +136,7 @@ class Librarian:
         self.init = None                  # the initialization recipes' runner (knowledge/init.py) while run() runs
         self.batches = {}                 # {indexer: embed batch} an initialization step asked for its next pass
         self.contexts = {}                # voice -> {token: {section: text}}, its last turns' contexts (design 37 R7)
+        self.built = {}                   # (voice, token) -> when that context was built (plan 44 T4c: the since cursor)
         self.dirty, self.monotonic = set(), time.monotonic   # spaces whose engine changed since its snapshot was saved
         self._saved = self.monotonic()                        # when the snapshots were last saved (design 37 R3)
         self.stacks_due = None            # when the coalesced Stacks pass is due after a stack.* event (plan 42 T4a)
@@ -441,9 +442,12 @@ class Librarian:
             with self.touch_lock:   # design 37 R7: the context the pane's hook last received, by its token (else everything)
                 kept = self.contexts.get(voice, {})
                 previous = dict(kept.get(since, {})) if isinstance(since, str) and message.get("full") is not True else {}
+                got_at = self.built.get((voice, since)) if isinstance(since, str) else None
+            now = self.clock()
+            last = self.since_cursor(voice, got_at)
             placed = []   # plan 42 T6: the Relevant pages by this process's own search, no second round trip
             got = lucy_monologue.build(voice, prompt if isinstance(prompt, str) else None, refs=refs, previous=previous,
-                                       search=self.page_search, placed=placed)
+                                       now=now, since=last, search=self.page_search, placed=placed)
             if placed and self.on_recall is not None:   # the recalled pages that went in wake their page nodes
                 self.on_recall(voice, placed)
             if placed:   # plan 42 T9: they entered attention (stacks_gist counts episodes); on the journal's writer
@@ -454,7 +458,9 @@ class Librarian:
                 with self.touch_lock:
                     kept = self.contexts.setdefault(voice, {})
                     kept[token] = previous
+                    self.built[(voice, token)] = now
                     while len(kept) > lucy_monologue.TOKENS_KEPT:   # the oldest first (dicts keep insertion order)
+                        self.built.pop((voice, next(iter(kept))), None)
                         kept.pop(next(iter(kept)))
             if refs and self.mind is not None:   # what this turn uses of the voice's mind (mark_used on the mind loop)
                 self.mind.used(voice, refs)
@@ -475,6 +481,23 @@ class Librarian:
         import lucytop.plane.journal as lucy_journal
         refs, now = [{"ref": p.get("ref")} for p in placed if isinstance(p, dict)], self.clock()
         lucy_journal.later(lambda db: lucy_stacktidy.note_attention(db, voice, refs, now))
+
+    def since_cursor(self, voice, got_at=None):
+        """The voice's "since your last turn" cursor (plan 44 T4c; like brief(client)'s, in the store's cursors, client
+        turn:<voice>): got_at, when the pane's hook confirmed (by its token) the context built then, advances it first;
+        then its value, or None before the voice's first confirmed turn. Bounded by mind.hook_busy_ms; unreadable: None."""
+        try:
+            with lucy_store.connect() as db:
+                db.execute(f"PRAGMA busy_timeout={lucy_config.number('mind.hook_busy_ms', 500)}")
+                key = (f"turn:{voice}", lucy_store.local_host())
+                if got_at is not None:
+                    with db:
+                        db.execute("INSERT INTO cursors(client, host, last_change) VALUES(?,?,?) ON CONFLICT(client, host) DO "
+                                   "UPDATE SET last_change=MAX(last_change, excluded.last_change)", (*key, float(got_at)))
+                row = db.execute("SELECT last_change FROM cursors WHERE client=? AND host=?", key).fetchone()
+                return float(row[0]) if row and row[0] is not None else None
+        except Exception:
+            return None
 
     def _flush(self, kdb):
         with self.touch_lock:
@@ -946,6 +969,9 @@ class Librarian:
             import lucytop.knowledge.mind as lucy_mind
             mind = self.mind = lucy_mind.Loop(mind_stop, self.similar)
             self.on_recall = mind.recalled
+            import lucytop.knowledge.selfmod as lucy_selfmod   # plan 46: self-tuning on new samples, not only dreaming
+            mind.on_samples = lambda: lucy_selfmod.kick(
+                stop=lambda: stop.is_set() or gone.is_set() or mind_stop.is_set())
             mind.start()
             told = ""
             first = lucy_library.meta(kdb, "first_pass")

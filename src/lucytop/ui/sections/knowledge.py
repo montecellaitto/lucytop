@@ -2,7 +2,8 @@
 Memories (active and pinned counts; Enter lists them) with one row per open "remember this?" ask (its id, ask:…), then the Mind window
 row (Track K), which is where the Mind window opens from (owner ruling: Knowledge only, no Home tile).
 Stage 4b (plan 35): under Mind its ideas open, reflections and labels today against their caps, the anticipation hit
-rate and the norms count; a Norms row (Enter lists them); the embedding spaces (fast always on; long off until an
+rate and the norms count; a Norms row (Enter lists them); a Signals row (plan 46 T4e: signals off target and the two
+read-only measures, the voices' agreement rate and confidence calibration); the embedding spaces (fast always on; long off until an
 approved `model` Decision turns it on, never toggled here) and one route row per kind (= sets knowledge.route.<kind>
 through lucy_settings; the librarian then files the `model` Decision that re-embeds the kind).
 Keys as plan 29's Control rows had them, in the R grammar: o turns the librarian on/off (⚠), ! (run) re-checks every indexer
@@ -50,6 +51,7 @@ class Knowledge(sources.Base):
         out += self.init_blocks(data.get("init"), w)
         extra = data.get("extra") or {}
         out.append(("norms", [lucy_layout.fit(f"Norms      {'?' if extra.get('norms') is None else extra['norms']} jobs with a norm", w-2)]))
+        out.append(("signals", [lucy_layout.fit(sources.signals_line(extra), w-2)]))   # plan 46 T4e
         out += self.space_blocks(data.get("spaces"), w)
         mem = data.get("memories") or {}
         if "error" in mem:

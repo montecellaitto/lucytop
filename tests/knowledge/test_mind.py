@@ -198,6 +198,16 @@ def test_share_injects_reduced_gain(mind, state, settings):
     assert next(i for i in mind.working_set("lucy") if i["id"] == "process:1")["a"] == pytest.approx(1.0, abs=1e-3)
     with pytest.raises(ValueError):
         mind.share("lucy", "lucy", ["process:1"], "echo")
+    settings(mind__gain=1.0, mind__inject_form="add")   # plan 46 T10a: a task's surprise σ scales its gain g·(0.3 + 0.7·σ)
+    with mind.db:
+        for pid in (2, 3):
+            mind.node(f"process:{pid}", "entity", f"worker (pid {pid})")
+    with mind.db:
+        mind.node("process:4", "entity", "worker (pid 4)")
+    for pid, extra in ((2, {"surprise": 0.0}), (3, {}), (4, {"surprise": "high"})):   # not a number: the base gain
+        mind.ingest({"topic": "task.finished", "payload": {"run": "r", "name": "summ", "state": "done", "why": f"pid {pid}", **extra}})
+    got = {i["id"]: i["a"] for i in mind.working_set("lucy")}
+    assert got["process:2"] == pytest.approx(0.3, abs=1e-3) and got["process:3"] == got["process:4"] == pytest.approx(1.0, abs=1e-3)
 
 
 def test_prune_keeps_the_cap(mind, settings):
@@ -719,3 +729,37 @@ def test_tick_rate_capped(mind, settings):
     assert len(ticks) == count                                     # quiet: nothing until tick_seconds
     loop.cycle([], now+10+16)
     assert len(ticks) == count+1
+
+
+@pytest.mark.parametrize("case", ["hysteresis", "owner"])
+def test_mind_now(case, mind, state):
+    """plan 44 T4d (ToM 4): a voice's current focus follows its working set's top only past mind.now.margin (no flicker
+    between near-equal things); the owner's latest line wins at once, for the voices it went to; each change is one
+    mind.now act."""
+    import threading
+    t = time.time()
+    margin = float(lucy_mind.setting("now.margin"))
+    with mind.db:
+        for n in ("a", "b"):
+            mind.node(f"entity:x:{n}", "entity", f"thing {n}", now=t)
+    mind.inject("lucy", ["entity:x:a"], gain=.5, now=t)
+    assert mind.update_now("lucy", now=t) and mind.now_of("lucy")["ref"] == "entity:x:a"
+    if case == "hysteresis":
+        mind.inject("lucy", ["entity:x:b"], gain=.5+margin/2, now=t)   # ahead, but not by the margin: kept
+        assert not mind.update_now("lucy", now=t) and mind.now_of("lucy")["ref"] == "entity:x:a"
+        mind.inject("lucy", ["entity:x:b"], gain=3*margin, now=t)      # now past it: moves
+        assert mind.update_now("lucy", now=t) and mind.now_of("lucy")["ref"] == "entity:x:b"
+    else:
+        import lucytop.plane.chat as lucy_chat
+        top = state.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
+        lucy_chat.say("@luke look at the fans", "mind", tmux=lambda *a: "")
+        loop = lucy_mind.Loop(threading.Event())
+        loop.mind = mind
+        loop.cycle([{"id": i, "at": at, "topic": tp, "payload": json.loads(p)} for i, at, tp, p in state.execute(
+            "SELECT id, at, topic, payload FROM events WHERE id>? ORDER BY id", (top,))], time.monotonic())
+        assert mind.now_of("luke")["what"] == "look at the fans" and mind.now_of("luke")["by"] == "owner"
+        assert mind.now_of("lucy")["ref"] == "entity:x:a"   # the line went to Luke alone
+        mind.inject("luke", ["entity:x:b"], gain=.2, now=t)
+        assert not mind.update_now("luke") and mind.now_of("luke")["by"] == "owner"   # a weak thing never displaces it
+    acts = [json.loads(p)["voice"] for p, in state.execute("SELECT payload FROM events WHERE topic='mind.now' ORDER BY id")]
+    assert acts == (["lucy", "lucy"] if case == "hysteresis" else ["lucy", "luke"])

@@ -27,24 +27,10 @@ import lucytop.ui.sources as sources
 INITIATIVE = "initiative:"   # initiative:<voice>, one row per voice
 
 def own_usage():
-    """LucyTop's own processes (command line naming this checkout or lucytop): summed CPU %, resident bytes, count."""
-    root = str(lucy_config.ROOT)
-    try:
-        out = subprocess.run(["ps", "-Ao", "pid=,pcpu=,rss=,command="], capture_output=True, text=True, timeout=float(lucy_config.get("collector.call_timeout")),
-                             stdin=subprocess.DEVNULL).stdout
-    except (OSError, subprocess.SubprocessError) as exc:
-        return {"error": str(exc) or type(exc).__name__}
-    cpu = rss = procs = 0
-    for line in out.splitlines():
-        parts = line.split(None, 3)
-        if len(parts) < 4:
-            continue
-        if root in parts[3] or "lucytop" in parts[3].lower():
-            try:
-                cpu, rss, procs = cpu+float(parts[1]), rss+int(parts[2])*1024, procs+1
-            except ValueError:
-                continue
-    return {"cpu": cpu, "rss": rss, "procs": procs}
+    """LucyTop's own processes (command line naming this checkout or lucytop): summed CPU %, resident bytes, count
+    (plane/statusline.own_usage, shared with Home's header and the status line, B57)."""
+    import lucytop.plane.statusline as lucy_statusline
+    return lucy_statusline.own_usage()
 
 
 class Running(sources.Base):

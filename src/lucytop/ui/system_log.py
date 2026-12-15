@@ -635,11 +635,11 @@ def view(screen, read_key, return_focus=None, summarize=False, publish=True):
                 bar_spans = draw_chips(at, height-1, [
                     ("C", "Summary off" if summaries.enabled else "Summary on", "c"),
                     ("Tab", "focus "+PANEL_TITLES.get(focus, focus).lower(), "\t"), ("Enter", "details", "\r"),
-                    ("↑↓", "move", None), ("←→", "pan", None), ("Space", "pause", " "), ("Esc", "back", "\x1b")],
+                    ("↑↓", "move", None), ("←→", "pan", None), ("Space", "hold", " "), ("Esc", "back", "\x1b")],
                     width-1, keys_style, gray_, 0)
             else:
                 bar_spans = draw_chips(at, height-1, [("↑↓", "scroll", None), ("←→", "pan", None),
-                    ("Space", "pause/live", " "), ("G", "live", "G"), ("Esc", "back", "\x1b")], width-1, keys_style, gray_, 0)
+                    ("Space", "hold/live", " "), ("G", "live", "G"), ("Esc", "back", "\x1b")], width-1, keys_style, gray_, 0)
             if summaries:
                 title = " ◆ LOGS "
                 at(0, 0, title, palette.get(curses.COLOR_GREEN, 0) | curses.A_BOLD)

@@ -45,6 +45,30 @@ test_apply_flags::test_job_intervals_are_read_when_a_process_starts
 test_apply_flags::test_layout_shares_are_read_at_each_resize
 test_apply_flags::test_lazy_models_are_read_per_request_and_limits_at_start
 test_apply_flags::test_module_constants_are_restart
+test_attention::test_empty_mind_speaks_from_config[lucy]
+test_attention::test_empty_mind_speaks_from_config[luke]
+test_attention::test_kind_and_trend_table[concept:c1-concept-meta4-0-False-concepts-concept-None]
+test_attention::test_kind_and_trend_table[entity:docker:db-entity-meta1-40-False-in_mind-thing-down]
+test_attention::test_kind_and_trend_table[entity:docker:web-entity-meta0-0-False-in_mind-fact-up]
+test_attention::test_kind_and_trend_table[episode:lucy-claude|CC|s-episode-meta8-0-False-in_mind-episode-up]
+test_attention::test_kind_and_trend_table[idea:fan-idea-meta3-0-False-ideas-hypothesis-up]
+test_attention::test_kind_and_trend_table[memory:m1-memory-meta2-10-False-in_mind-memory-]
+test_attention::test_kind_and_trend_table[page:notes-page-meta7-0-False-None-None-None]
+test_attention::test_kind_and_trend_table[process:4611-entity-meta5-0-False-None-None-None]
+test_attention::test_kind_and_trend_table[process:4611-entity-meta6-0-True-in_mind-fact-up]
+test_attention::test_only_the_owner_steers_and_only_the_librarian_writes_its_stream[librarian_from_pane]
+test_attention::test_only_the_owner_steers_and_only_the_librarian_writes_its_stream[librarian_no_writer]
+test_attention::test_only_the_owner_steers_and_only_the_librarian_writes_its_stream[other_stream]
+test_attention::test_only_the_owner_steers_and_only_the_librarian_writes_its_stream[voice_by]
+test_attention::test_only_the_owner_steers_and_only_the_librarian_writes_its_stream[voice_pane]
+test_attention::test_steering_and_listening[focus]
+test_attention::test_steering_and_listening[keep]
+test_attention::test_steering_and_listening[let_go]
+test_attention::test_steering_and_listening[listen]
+test_attention::test_steering_and_listening[no_nudge]
+test_attention::test_steering_and_listening[plan]
+test_attention::test_steering_and_listening[tail]
+test_attention::test_steering_and_listening[unreadable]
 test_busy::test_busy_tracks_one_wait_on_its_clock
 test_busy::test_every_view_shows_its_wait[console]
 test_busy::test_every_view_shows_its_wait[console_drill]
@@ -148,6 +172,28 @@ test_chains::test_templates_never_execute
 test_chains::test_twenty_term_condition_respects_time_cap
 test_chains::test_unknown_tool_refused
 test_chains::test_while_stops_at_max_iterations
+test_chat::test_group_chat_delivers_and_reaches_consensus[agree]
+test_chat::test_group_chat_delivers_and_reaches_consensus[agree_confident]
+test_chat::test_group_chat_delivers_and_reaches_consensus[agree_without_but]
+test_chat::test_group_chat_delivers_and_reaches_consensus[both]
+test_chat::test_group_chat_delivers_and_reaches_consensus[changed_without_evidence]
+test_chat::test_group_chat_delivers_and_reaches_consensus[day_cap]
+test_chat::test_group_chat_delivers_and_reaches_consensus[f12]
+test_chat::test_group_chat_delivers_and_reaches_consensus[forged_owner_in_relay]
+test_chat::test_group_chat_delivers_and_reaches_consensus[luke_only]
+test_chat::test_group_chat_delivers_and_reaches_consensus[no_agreement]
+test_chat::test_group_chat_delivers_and_reaches_consensus[owner_go]
+test_chat::test_group_chat_delivers_and_reaches_consensus[owner_typing]
+test_chat::test_group_chat_delivers_and_reaches_consensus[relay_fenced_blind]
+test_chat::test_group_chat_delivers_and_reaches_consensus[self_agree]
+test_chat::test_group_chat_delivers_and_reaches_consensus[superseded]
+test_chat::test_only_owner_doors_write_the_owner_stream[delivered_handoff]
+test_chat::test_only_owner_doors_write_the_owner_stream[pane_prompt]
+test_chat::test_only_owner_doors_write_the_owner_stream[say_approve]
+test_chat::test_only_owner_doors_write_the_owner_stream[say_in_voice_ancestry]
+test_chat::test_only_owner_doors_write_the_owner_stream[say_in_voice_env]
+test_chat::test_only_owner_doors_write_the_owner_stream[unsure]
+test_chat::test_only_owner_doors_write_the_owner_stream[voice_writes]
 test_column::test_ask_lucy_brings_lucy_and_types_without_enter
 test_column::test_column_width_from_ai_share
 test_column::test_defaults_lucy_home_luke_control
@@ -275,6 +321,20 @@ test_engine::test_engine_rejects_non_finite_and_zero[zero]
 test_engine::test_engine_save_load_atomic
 test_engine::test_engine_search_budget
 test_engine::test_engine_topk_matches_bruteforce
+test_explain::test_every_outcome_kind_explains[applied]
+test_explain::test_every_outcome_kind_explains[over]
+test_explain::test_every_outcome_kind_explains[owner_changed]
+test_explain::test_every_outcome_kind_explains[rejected]
+test_explain::test_every_outcome_kind_explains[rolled_back]
+test_explain::test_every_outcome_kind_explains[skipped]
+test_explain::test_every_outcome_kind_explains[unknown]
+test_explain::test_explanations_are_masked[applied-back_to]
+test_explain::test_explanations_are_masked[rejected-reasons]
+test_explain::test_explanations_are_masked[rolled_back-why]
+test_explain::test_explanations_are_masked[skipped-why]
+test_explain::test_the_journal_is_append_only[existing page]
+test_explain::test_the_journal_is_append_only[new page]
+test_explain::test_the_journal_is_append_only[no final newline, rows pruned first]
 test_facts::test_about_uses_recall
 test_facts::test_facts_cover_tools_recipes_docs_mind_and_memories
 test_facts::test_facts_reads_never_create_stores
@@ -471,6 +531,8 @@ test_home::test_click_map_is_exactly_what_looks_clickable[size0-True]
 test_home::test_click_map_is_exactly_what_looks_clickable[size1-False]
 test_home::test_click_map_is_exactly_what_looks_clickable[size2-True]
 test_home::test_click_map_is_exactly_what_looks_clickable[size3-True]
+test_home::test_click_map_is_exactly_what_looks_clickable[size4-True]
+test_home::test_click_map_is_exactly_what_looks_clickable[size5-True]
 test_home::test_click_selects_tile_double_click_zooms
 test_home::test_compute_zoom_puts_top_cpu_first_only_when_asked[False]
 test_home::test_compute_zoom_puts_top_cpu_first_only_when_asked[True]
@@ -551,6 +613,12 @@ test_hypotest::test_read_only_named_check_is_not_a_decision
 test_hypotest::test_stored_collector_fact_confirms_an_open_verb_with_its_id
 test_hypotest::test_trusted_conflict_contradicts_with_valid_to
 test_hypotest::test_word_overlap_never_confirms_nor_guards_a_chain
+test_ideas::test_ideas_on_the_fly[breach]
+test_ideas::test_ideas_on_the_fly[cap]
+test_ideas::test_ideas_on_the_fly[f12]
+test_ideas::test_ideas_on_the_fly[heard]
+test_ideas::test_ideas_on_the_fly[missed]
+test_ideas::test_ideas_on_the_fly[next_day]
 test_indexers::test_apps_info_plist_doc
 test_indexers::test_corrupt_plists_counted_not_fatal
 test_indexers::test_doc_folders_and_homebrew_indexed
@@ -1214,6 +1282,48 @@ test_lucy_journal::test_viewer_never_blocks_on_journal
 test_lucy_layout::LayoutTests::test_column_stops
 test_lucy_layout::LayoutTests::test_explicit_newlines
 test_lucy_layout::LayoutTests::test_long_paths
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[14-11:52 -None-/Users/someone/Documents/VeryLongProjectFolderName/src/lucytop/core/text.py changed 3 times]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[14-11:52 -None-Disk at ~/Library/Application Support/LucyTop/views/console-abcdefghijklmnop/output.json is 24GB]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[14-11:52 -None-Linked claude (pid 48049) with claude (pid 48580): they appeared together on 127.0.0.1:8080 and port 5432.]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[14-11:52 -None-\u65b0\u3057\u3044\u30de\u30a4\u30af\u304c\u4f7f\u7528\u4e2d\u3067\u3059 ZoomAudioDevice \u30d0\u30fc\u30b8\u30e7\u30f3 3.12.1 \u30dd\u30fc\u30c8 5432 12345678901234567890]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[14-11:52 -None-sha 3f9a2c7d1e0b4a5c6d7e8f9012345678abcdef01 version 3.12.1-rc1 container lucytop_collector_worker_7]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[14-11:52 -None-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx 99.5% done]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[24-11:52 Lucy -None-/Users/someone/Documents/VeryLongProjectFolderName/src/lucytop/core/text.py changed 3 times]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[24-11:52 Lucy -None-Disk at ~/Library/Application Support/LucyTop/views/console-abcdefghijklmnop/output.json is 24GB]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[24-11:52 Lucy -None-Linked claude (pid 48049) with claude (pid 48580): they appeared together on 127.0.0.1:8080 and port 5432.]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[24-11:52 Lucy -None-\u65b0\u3057\u3044\u30de\u30a4\u30af\u304c\u4f7f\u7528\u4e2d\u3067\u3059 ZoomAudioDevice \u30d0\u30fc\u30b8\u30e7\u30f3 3.12.1 \u30dd\u30fc\u30c8 5432 12345678901234567890]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[24-11:52 Lucy -None-sha 3f9a2c7d1e0b4a5c6d7e8f9012345678abcdef01 version 3.12.1-rc1 container lucytop_collector_worker_7]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[24-11:52 Lucy -None-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx 99.5% done]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[30-11:52 -2-/Users/someone/Documents/VeryLongProjectFolderName/src/lucytop/core/text.py changed 3 times]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[30-11:52 -2-Disk at ~/Library/Application Support/LucyTop/views/console-abcdefghijklmnop/output.json is 24GB]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[30-11:52 -2-Linked claude (pid 48049) with claude (pid 48580): they appeared together on 127.0.0.1:8080 and port 5432.]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[30-11:52 -2-\u65b0\u3057\u3044\u30de\u30a4\u30af\u304c\u4f7f\u7528\u4e2d\u3067\u3059 ZoomAudioDevice \u30d0\u30fc\u30b8\u30e7\u30f3 3.12.1 \u30dd\u30fc\u30c8 5432 12345678901234567890]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[30-11:52 -2-sha 3f9a2c7d1e0b4a5c6d7e8f9012345678abcdef01 version 3.12.1-rc1 container lucytop_collector_worker_7]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[30-11:52 -2-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx 99.5% done]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[40-11:52 Lucy -2-/Users/someone/Documents/VeryLongProjectFolderName/src/lucytop/core/text.py changed 3 times]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[40-11:52 Lucy -2-Disk at ~/Library/Application Support/LucyTop/views/console-abcdefghijklmnop/output.json is 24GB]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[40-11:52 Lucy -2-Linked claude (pid 48049) with claude (pid 48580): they appeared together on 127.0.0.1:8080 and port 5432.]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[40-11:52 Lucy -2-\u65b0\u3057\u3044\u30de\u30a4\u30af\u304c\u4f7f\u7528\u4e2d\u3067\u3059 ZoomAudioDevice \u30d0\u30fc\u30b8\u30e7\u30f3 3.12.1 \u30dd\u30fc\u30c8 5432 12345678901234567890]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[40-11:52 Lucy -2-sha 3f9a2c7d1e0b4a5c6d7e8f9012345678abcdef01 version 3.12.1-rc1 container lucytop_collector_worker_7]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[40-11:52 Lucy -2-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx 99.5% done]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[8--None-/Users/someone/Documents/VeryLongProjectFolderName/src/lucytop/core/text.py changed 3 times]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[8--None-Disk at ~/Library/Application Support/LucyTop/views/console-abcdefghijklmnop/output.json is 24GB]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[8--None-Linked claude (pid 48049) with claude (pid 48580): they appeared together on 127.0.0.1:8080 and port 5432.]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[8--None-\u65b0\u3057\u3044\u30de\u30a4\u30af\u304c\u4f7f\u7528\u4e2d\u3067\u3059 ZoomAudioDevice \u30d0\u30fc\u30b8\u30e7\u30f3 3.12.1 \u30dd\u30fc\u30c8 5432 12345678901234567890]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[8--None-sha 3f9a2c7d1e0b4a5c6d7e8f9012345678abcdef01 version 3.12.1-rc1 container lucytop_collector_worker_7]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[8--None-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx 99.5% done]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[80--1-/Users/someone/Documents/VeryLongProjectFolderName/src/lucytop/core/text.py changed 3 times]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[80--1-Disk at ~/Library/Application Support/LucyTop/views/console-abcdefghijklmnop/output.json is 24GB]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[80--1-Linked claude (pid 48049) with claude (pid 48580): they appeared together on 127.0.0.1:8080 and port 5432.]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[80--1-\u65b0\u3057\u3044\u30de\u30a4\u30af\u304c\u4f7f\u7528\u4e2d\u3067\u3059 ZoomAudioDevice \u30d0\u30fc\u30b8\u30e7\u30f3 3.12.1 \u30dd\u30fc\u30c8 5432 12345678901234567890]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[80--1-sha 3f9a2c7d1e0b4a5c6d7e8f9012345678abcdef01 version 3.12.1-rc1 container lucytop_collector_worker_7]
+test_lucy_layout::test_flow_never_breaks_a_word_or_cuts_a_number[80--1-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx 99.5% done]
+test_lucy_layout::test_key_bar_drops_hints_by_priority_never_truncates[0]
+test_lucy_layout::test_key_bar_drops_hints_by_priority_never_truncates[200]
+test_lucy_layout::test_key_bar_drops_hints_by_priority_never_truncates[20]
+test_lucy_layout::test_key_bar_drops_hints_by_priority_never_truncates[30]
+test_lucy_layout::test_key_bar_drops_hints_by_priority_never_truncates[45]
+test_lucy_layout::test_key_bar_drops_hints_by_priority_never_truncates[8]
 test_lucy_layout::test_sizes_take_one_unit_style[10696.00M-10.4 GiB]
 test_lucy_layout::test_sizes_take_one_unit_style[12 apps \xb7 4 MB/s-12 apps \xb7 4 MB/s]
 test_lucy_layout::test_sizes_take_one_unit_style[3GB-2.8 GiB]
@@ -1501,6 +1611,29 @@ test_lucy_panes::test_voice_card_instead_of_dead_pane[error]
 test_lucy_panes::test_voice_card_instead_of_dead_pane[exited]
 test_lucy_panes::test_voice_card_instead_of_dead_pane[missing]
 test_lucy_panes::test_voice_card_instead_of_dead_pane[signin]
+test_lucy_panes::test_voice_sandbox_is_owner_only[claude.lucy.sandbox]
+test_lucy_panes::test_voice_sandbox_is_owner_only[claude.lucy.sandbox_domains]
+test_lucy_panes::test_voice_shell_always_asks[C-off]
+test_lucy_panes::test_voice_shell_always_asks[C-strict-./lazy doctor]
+test_lucy_panes::test_voice_shell_always_asks[C-strict-Edit ROOT/.mcp.json]
+test_lucy_panes::test_voice_shell_always_asks[C-strict-Edit ROOT/json.py]
+test_lucy_panes::test_voice_shell_always_asks[C-strict-Edit ~/.zshrc]
+test_lucy_panes::test_voice_shell_always_asks[C-strict-Edit ~/notes.txt]
+test_lucy_panes::test_voice_shell_always_asks[C-strict-FOO=1 /opt/homebrew/bin/tmux ls]
+test_lucy_panes::test_voice_shell_always_asks[C-strict-cat ~/.tmux.conf]
+test_lucy_panes::test_voice_shell_always_asks[C-strict-cd x && tmux send-keys]
+test_lucy_panes::test_voice_shell_always_asks[C-strict-git status]
+test_lucy_panes::test_voice_shell_always_asks[C-strict-grep -rn tmux src]
+test_lucy_panes::test_voice_shell_always_asks[C-strict-lazygit]
+test_lucy_panes::test_voice_shell_always_asks[C-strict-ls src/lucytop/lazy]
+test_lucy_panes::test_voice_shell_always_asks[C-strict-lucytop]
+test_lucy_panes::test_voice_shell_always_asks[C-strict-osascript -e 'tell app']
+test_lucy_panes::test_voice_shell_always_asks[C-strict-pip install lazy-loader]
+test_lucy_panes::test_voice_shell_always_asks[C-strict-python3 lucytop.py --pause on]
+test_lucy_panes::test_voice_shell_always_asks[C-strict-~/.local/bin/lazy]
+test_lucy_panes::test_voice_shell_always_asks[C-strict-~/code/venv/bin/python -m lucytop]
+test_lucy_panes::test_voice_shell_always_asks[C-strict]
+test_lucy_panes::test_voice_shell_always_asks[CC-strict]
 test_lucy_pin::ProgramPins::test_exit_reuse_restart_and_partial_data
 test_lucy_pin::ProgramPins::test_live_bundle
 test_lucy_pin::ProgramPins::test_mouse_and_keyboard
@@ -1782,6 +1915,8 @@ test_mind::test_mind_export_formats
 test_mind::test_mind_file_private
 test_mind::test_mind_graph_mermaid_valid
 test_mind::test_mind_loop_follows_the_bus
+test_mind::test_mind_now[hysteresis]
+test_mind::test_mind_now[owner]
 test_mind::test_mind_view_written
 test_mind::test_perceptions_from_collector_rows
 test_mind::test_prune_keeps_the_cap
@@ -1793,6 +1928,12 @@ test_mind::test_tick_rate_capped
 test_mind::test_tick_under_50ms_at_10k_nodes
 test_mind::test_used_jump_becomes_similar_edge
 test_mind::test_working_set_per_voice_differs
+test_mindgraph::test_draw_is_bounded_at_graph_nodes[past]
+test_mindgraph::test_draw_is_bounded_at_graph_nodes[within]
+test_mindgraph::test_every_node_and_edge_is_a_click_region[40-120-control]
+test_mindgraph::test_every_node_and_edge_is_a_click_region[40-120]
+test_mindgraph::test_every_node_and_edge_is_a_click_region[40-80]
+test_mindgraph::test_every_node_and_edge_is_a_click_region[55-200]
 test_mindwindow::test_bus_default_filter_and_errors
 test_mindwindow::test_bus_feed_enter_shows_json
 test_mindwindow::test_bus_feed_live_filter_and_mask
@@ -1801,12 +1942,34 @@ test_mindwindow::test_chat_and_raw_views[bus]
 test_mindwindow::test_chat_and_raw_views[thoughts]
 test_mindwindow::test_close_only_in_the_mind_window_never_the_leaf
 test_mindwindow::test_draw_graph_measures_before_showing
+test_mindwindow::test_draw_is_bounded_with_2000_lines[clock]
+test_mindwindow::test_draw_is_bounded_with_2000_lines[work]
+test_mindwindow::test_empty_states[attention]
+test_mindwindow::test_empty_states[happening]
+test_mindwindow::test_empty_states[thinking]
 test_mindwindow::test_esc_leaves_the_mind_window[Control-True-want2]
 test_mindwindow::test_esc_leaves_the_mind_window[Mind-False-want1]
 test_mindwindow::test_esc_leaves_the_mind_window[Mind-True-want0]
 test_mindwindow::test_event_bus_row_opens_live_feed
+test_mindwindow::test_happening_filters_raw[action.proposed-librarian-payload6-shown6]
+test_mindwindow::test_happening_filters_raw[journal.lucy-claude-lucy-claude-payload1-None]
+test_mindwindow::test_happening_filters_raw[librarian.summary-librarian-payload4-shown4]
+test_mindwindow::test_happening_filters_raw[llm.call-task-payload8-shown8]
+test_mindwindow::test_happening_filters_raw[mind.working_set-lucy-payload3-None]
+test_mindwindow::test_happening_filters_raw[pause.on-control-payload7-shown7]
+test_mindwindow::test_happening_filters_raw[plan.handoff-luke-payload5-shown5]
+test_mindwindow::test_happening_filters_raw[state.changed.cpu-collector-payload0-None]
+test_mindwindow::test_happening_filters_raw[stream.lucy-lucy-payload2-None]
+test_mindwindow::test_header_is_always_present[140-help]
+test_mindwindow::test_header_is_always_present[200-plain]
+test_mindwindow::test_header_is_always_present[200-thinking]
+test_mindwindow::test_header_is_always_present[60-off]
+test_mindwindow::test_header_is_always_present[80-legend]
+test_mindwindow::test_header_is_always_present[80-offline]
+test_mindwindow::test_header_is_always_present[80-zoom]
 test_mindwindow::test_knowledge_mind_window_row_opens_it
 test_mindwindow::test_labels_are_short
+test_mindwindow::test_legend_lists_every_glyph_used
 test_mindwindow::test_mind_focus_ego_graph
 test_mindwindow::test_mind_pane_first_shows_what_they_think_about
 test_mindwindow::test_mind_pane_reads_from_the_top_and_redraws_on_resize
@@ -1814,7 +1977,21 @@ test_mindwindow::test_mind_view_edge_styles
 test_mindwindow::test_mind_view_falls_back_to_adjacency
 test_mindwindow::test_mind_view_slice_and_subgraphs
 test_mindwindow::test_pane_fits_every_width_and_falls_back
+test_mindwindow::test_pane_order_and_stacking_by_width[140-stack]
+test_mindwindow::test_pane_order_and_stacking_by_width[200-side]
+test_mindwindow::test_pane_order_and_stacking_by_width[80-one]
 test_mindwindow::test_read_pane_mind_thoughts_bus
+test_mindwindow::test_say_line_decides_only_through_the_card[approve]
+test_mindwindow::test_say_line_decides_only_through_the_card[cancel]
+test_mindwindow::test_say_line_decides_only_through_the_card[say]
+test_mindwindow::test_say_line_decides_only_through_the_card[voice_text]
+test_mindwindow::test_say_line_decides_only_through_the_card[x]
+test_mindwindow::test_thinking_dialogue_layout_and_fold[focus_move]
+test_mindwindow::test_thinking_dialogue_layout_and_fold[fold]
+test_mindwindow::test_thinking_dialogue_layout_and_fold[librarian]
+test_mindwindow::test_thinking_dialogue_layout_and_fold[lucy]
+test_mindwindow::test_thinking_dialogue_layout_and_fold[luke]
+test_mindwindow::test_thinking_dialogue_layout_and_fold[you]
 test_model_actions::test_allowed_gains_exactly_models_load_unload
 test_model_actions::test_approved_pull_streams_progress
 test_model_actions::test_defaults_are_validated_drafts
@@ -1839,6 +2016,14 @@ test_monologue::test_focus_per_task_and_close
 test_monologue::test_hook_context_diff_only_against_what_the_hook_got
 test_monologue::test_hook_context_sends_only_changes
 test_monologue::test_hook_late_context_never_becomes_the_base
+test_monologue::test_inner_speech_and_acts[condensed]
+test_monologue::test_inner_speech_and_acts[disagree]
+test_monologue::test_inner_speech_and_acts[done]
+test_monologue::test_inner_speech_and_acts[failed]
+test_monologue::test_inner_speech_and_acts[low]
+test_monologue::test_inner_speech_and_acts[proposal]
+test_monologue::test_inner_speech_and_acts[read]
+test_monologue::test_inner_speech_and_acts[surprised]
 test_monologue::test_journaled_note_seeds_its_own_voice
 test_monologue::test_mind_loop_rewrites_views_on_thought_events
 test_monologue::test_note_masked_and_capped
@@ -1849,6 +2034,7 @@ test_monologue::test_prompt_hook_adds_context_json
 test_monologue::test_prompt_hook_never_blocks
 test_monologue::test_session_start_compact_reseeds
 test_monologue::test_shared_monologue_migrates_to_streams
+test_monologue::test_since_your_last_turn
 test_monologue::test_stop_hook_adds_head_to_monologue
 test_monologue::test_thoughts_cli_and_follow
 test_monologue::test_thoughts_stream_lines
@@ -2324,6 +2510,8 @@ test_statusline::test_pause_and_action_changes_refresh
 test_statusline::test_refresh_on_events_only
 test_statusline::test_status_line_values_and_colours
 test_statusline::test_status_width_leaves_room_for_the_marks
+test_statusline::test_voices_focus_only_beside_the_long_bar[cut]
+test_statusline::test_voices_focus_only_beside_the_long_bar[short]
 test_structure::test_app_inventory_makes_a_private_bin_folder
 test_structure::test_collected_tests_not_fewer
 test_structure::test_config_prompt_and_data_files_load
@@ -2351,6 +2539,7 @@ test_structure::test_public_surface_kept[lucy_access.py]
 test_structure::test_public_surface_kept[lucy_account.py]
 test_structure::test_public_surface_kept[lucy_actions.py]
 test_structure::test_public_surface_kept[lucy_apps.py]
+test_structure::test_public_surface_kept[lucy_attention.py]
 test_structure::test_public_surface_kept[lucy_audit.py]
 test_structure::test_public_surface_kept[lucy_bus.py]
 test_structure::test_public_surface_kept[lucy_busy.py]
@@ -2575,3 +2764,24 @@ test_wiring::test_mind_loop_bridges_on_working_set_change
 test_wiring::test_mind_loop_snapshots_on_notable_events
 test_wiring::test_new_steps_wake_between
 test_wiring::test_paused_no_4b_model_calls
+test_mindwindow::test_steering_keys_reach_steer_as_the_owner[f-focus-attention-sel0]
+test_mindwindow::test_steering_keys_reach_steer_as_the_owner[+-keep-attention-sel1]
+test_mindwindow::test_steering_keys_reach_steer_as_the_owner[--let_go-thinking-0]
+test_mindwindow::test_steering_keys_reach_steer_as_the_owner[C-confirm-attention-sel3]
+test_mindwindow::test_steering_keys_reach_steer_as_the_owner[W-wrong-attention-sel4]
+test_mindwindow::test_steering_keys_reach_steer_as_the_owner[S-ignore-attention-sel5]
+test_mindwindow::test_steering_keys_reach_steer_as_the_owner[C-None-attention-sel6]
+test_mindwindow::test_steering_keys_reach_steer_as_the_owner[f-None-thinking-None]
+test_mindwindow::test_steering_keys_reach_steer_as_the_owner[>-tell-attention-None]
+test_mindwindow::test_steering_keys_reach_steer_as_the_owner[?-tell-attention-sel9]
+test_mindwindow::test_a_voice_never_steers[focus]
+test_mindwindow::test_a_voice_never_steers[keep]
+test_mindwindow::test_a_voice_never_steers[let_go]
+test_mindwindow::test_a_voice_never_steers[confirm]
+test_mindwindow::test_a_voice_never_steers[wrong]
+test_mindwindow::test_a_voice_never_steers[ignore]
+test_mindwindow::test_a_voice_never_steers[tell]
+test_mindwindow::test_tab_and_voice_cycling[200]
+test_mindwindow::test_tab_and_voice_cycling[80]
+test_mindwindow::test_steering_keys_reach_steer_as_the_owner[+-None-thinking-no-node]
+test_mindwindow::test_steering_keys_reach_steer_as_the_owner[S-None-attention-no-kind]
