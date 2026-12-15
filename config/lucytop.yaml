@@ -828,12 +828,20 @@ memory:                       # fluid memories (state.sqlite3 memories, memory_l
   merge_min: 3                # ...when at least this many are
   fragment_split: 0.6         # dreaming splits a memory whose sentences fall into two or more groups below this cosine...
   fragment_min_chars: 400     # ...when it has at least this many characters (task memory_fragment; pinned memories never split)
-  reinforce: 0.2              # strength a reinforcing item adds (strength is at most 1)
-  reinforce_form: saturating  # saturating: s + reinforce*(1 - s) (design 33 §3); add: min(1, s + reinforce)
-  initial_strength: 1.0       # a new memory's strength s0 (design 33 §F.2 Proposal)
-  half_life_days: 30          # a memory's strength halves after this many days without use (read-time decay; pinned and hard: none)
-  explicit_half_life_days: 180   # the same for memories the owner asked for (remember)
-  archive_floor: 0.05         # dreaming archives memories whose strength fell below this (never pinned, never deleted)
+  # accessibility (doc 51 mechanism 4): how easily a memory comes to mind. It rises with use that helped, spread over time (massed use adds little), and halves every half-life without use (read-time decay; pinned and hard: none). Never truth: it never raises confidence and never lets anything act
+  access_initial: 1.0              # a new memory's accessibility
+  access_half_life_days: 30        # a new memory's half-life in days (its stability); spaced use makes it grow
+  access_gain: 0.2                 # a use that helped adds gain x spacing x (1 - a): the more spaced and the less accessible, the more
+  access_spacing_hours: 12         # spacing = 1 - exp(-hours since the last use / this): a use right after another adds almost nothing
+  access_growth: 1.0               # each use multiplies the half-life by 1 + growth x spacing (spaced use: remembered longer)
+  access_max_half_life_days: 3650  # the half-life never grows past this
+  # confidence (doc 51 mechanism 4): how sure the mind is. It rises only with evidence (a verified outcome) or the owner's word, never with repetition or use; a derived memory takes the lowest confidence of its sources. Only facts and the owner act (grammar.may_act): confidence never lets a remembered item act
+  confidence_step: 0.2                 # a verified success moves confidence step of the way to 1, a failure step of the way to 0
+  confidence_prior: {owner: 0.9, voice: 0.5, task: 0.5, auto: 0.3, other: 0.4}   # a new memory's confidence by who wrote it (owner: the owner's word; voice: lucy or luke; task: an approved proposal; auto: the auto gate)
+  confidence_established: 0.8          # read paths that still speak of maturity: established at this confidence or more...
+  confidence_repeated: 0.5             # ...repeated at this or more, else unverified
+  explicit_half_life_days: 180   # a new memory's half-life when the owner (or a voice on the owner's word) asked for it (remember)
+  archive_floor: 0.05         # dreaming archives memories whose accessibility fell below this (never pinned, never deleted)
   ask_patterns: ["always", "never", "i prefer", "from now on", "don't", "do not"]   # phrases marking an owner preference: "remember this?" is asked instead of recording
   correct_patterns: ["actually", "not anymore", "no longer", "that's wrong", "instead of"]   # phrases marking a correction of the nearest memory: asked too
   asks_per_day: 3             # "remember this?" asks at most per day
@@ -849,8 +857,6 @@ memory:                       # fluid memories (state.sqlite3 memories, memory_l
   link_discount: 0.5          # a memory reached through a link scores this share of the hit that led to it
   field_chars: 200            # longest id, kind or ref of an experience item handed to memory_propose
   page: 500                   # memories read per page (archiving, listings, Lazy's memories field)
-  repeat_uses: 3              # an unverified memory becomes repeated after this many uses (reinforcements; maturity never falls)
-  established_successes: 3    # a repeated memory becomes established after this many verified successes (an action whose effect the collector saw)
   thresholds:                 # cosine thresholds per embedding space (design 38 §3.3; cosines are never compared across spaces). These win; the flat keys above (novel_similarity, novel, join, merge_similarity, fragment_split) are read only as a fallback, when you changed one of them and not its per-space value
     fast:                     # MiniLM's space (memories stay in fast for good); same meanings as the flat keys
       novel_similarity: 0.75
@@ -865,6 +871,8 @@ memory:                       # fluid memories (state.sqlite3 memories, memory_l
     per_day: 0                # automatic memories at most per day; 0 = unlimited (owner: "no cap on memories"). Past a non-zero cap items go to the Decision path
     recent_hours: 24          # Control → Knowledge's New automatic memories row lists the ones written in the last this many hours (the undo: F forgets ⚠, p pins); the brief's memories section has its own since (config/summary_spec.yaml)
     recent_rows: 20           # ...at most this many, newest first
+lineage:                      # lineage (doc 51 mechanism 8, knowledge/lineage.py): what each summary or derived item was made from (state.sqlite3 lineage), so the owner's forget erases everything made from what it erases
+  max_sources: 50             # sources one derived item records at most
 dream:                        # dreaming (knowledge/dream.py, design 26 §4.11): memory upkeep in small steps while the owner and the machine are idle, never on a timer
   idle_minutes: 5             # no owner input (LucyTop's tmux clients, the journal's user, lazy and lucy-claude entries) for this many minutes
   cpu_max: 30                 # and system CPU under this percent (the collector's cpu reading, else the load average per core)

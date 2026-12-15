@@ -16,7 +16,8 @@ import lucytop.core.config as lucy_config
 import lucytop.core.secrets as lucy_secrets
 from lucytop.lazy.baseline import private
 
-SCHEMA_VERSION = 3   # 2: plan 29 (one migration, _migrate): legacy knowledge tables out, memories redefined; 3: llm_calls token columns
+SCHEMA_VERSION = 4   # 2: plan 29 (one migration, _migrate): legacy knowledge tables out, memories redefined; 3: llm_calls token columns;
+# 4: doc 51 step 2: memories.confidence and memories.valid_to (NULL on old rows: read as the prior of their sources)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
@@ -34,7 +35,10 @@ CREATE TABLE IF NOT EXISTS journal(id INTEGER PRIMARY KEY, at REAL, host TEXT, s
 CREATE TABLE IF NOT EXISTS episodes(id TEXT PRIMARY KEY, started REAL, ended REAL, host TEXT, source TEXT, summary TEXT);
 CREATE TABLE IF NOT EXISTS memories(id TEXT PRIMARY KEY, text TEXT NOT NULL, form TEXT, hard INTEGER, pinned INTEGER,
   explicit INTEGER, strength REAL, half_life REAL, uses INTEGER, successes INTEGER, failures INTEGER, maturity TEXT,
-  status TEXT, supersedes TEXT, sources TEXT, created REAL, last_used REAL, history TEXT, hints TEXT);
+  status TEXT, supersedes TEXT, sources TEXT, created REAL, last_used REAL, history TEXT, hints TEXT, confidence REAL,
+  valid_to REAL);
+CREATE TABLE IF NOT EXISTS lineage(item TEXT NOT NULL, source TEXT NOT NULL, at REAL, PRIMARY KEY(item, source));
+CREATE INDEX IF NOT EXISTS lineage_source ON lineage(source);
 CREATE TABLE IF NOT EXISTS memory_links(src TEXT, dst TEXT, kind TEXT, weight REAL, at REAL, roles TEXT);
 CREATE TABLE IF NOT EXISTS memory_asks(id TEXT PRIMARY KEY, at REAL, text TEXT, voice TEXT, state TEXT, expires REAL);
 CREATE TABLE IF NOT EXISTS versions(kind TEXT, version TEXT, created REAL, body TEXT, active INTEGER, metrics TEXT);
@@ -145,6 +149,10 @@ def _migrate(db):
             for column in ("tokens_in", "tokens_out", "tokens_cache_read"):
                 if column not in have:
                     db.execute(f"ALTER TABLE llm_calls ADD COLUMN {column} INTEGER")
+            have = {r[1] for r in db.execute("SELECT * FROM pragma_table_info('memories')")}   # version 4 (doc 51 step 2)
+            for column in ("confidence", "valid_to"):
+                if column not in have:
+                    db.execute(f"ALTER TABLE memories ADD COLUMN {column} REAL")
             db.execute("INSERT OR REPLACE INTO meta VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
         db.execute("COMMIT")
     except BaseException:

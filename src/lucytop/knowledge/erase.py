@@ -1,0 +1,492 @@
+"""The owner's forget erases (doc 51 ruling (a), the owner: "removes it everywhere: text, history and vectors").
+
+`erase(items, by=door)` is the one erase path every owner door calls (Lazy's `forget <id>`, Knowledge's F, `--stacks
+erase`, the Mind line's `forget <what>` and an approved `erase` Decision); `plan(items)` is what its ⚠ names first
+(`describe`: "will erase: 3 memories, 1 summary, 2 lines in people/x.md and their history"). Only an owner door (DOORS)
+erases; a voice never does: its MCP `forget` archives (memory.forget, soft), and a voice that hears the owner ask
+files an `erase` Decision (plane/actions.py: OWNER, LUCY_REFUSED) that an owner door approves.
+
+What one erase removes, for memories `memory:<id>` (or `m:<id>`) and Stacks pages `stack:<kind>/<slug>[.md]` (or
+passages of one):
+- the memories and everything derived from them or citing them, followed through lineage (knowledge/lineage.py) and,
+  for rows from before lineage, through a memory's history; for a page, every memory made from it (its gist); a
+  memory that quotes an erased text (its whole text, or a sentence of at least SENTENCE characters) goes too; the
+  explicit targets' superseded predecessors (their history) too. Their rows, links, lineage and cluster places are
+  deleted; a memory a deleted one superseded comes back active (its successor is gone, it stays recallable);
+- every other row of state.sqlite3 that holds an erased text or names an erased item (the journal and the streams,
+  bus events, documents, actions, task runs and results, asks, chat): the matching column becomes a content-free
+  tombstone, "forgotten #<id> by <door> at <time>" (JSON columns {"forgotten", "by", "at"}); the readings of the
+  machine, versions and the collector's tables are exact records and never hold memory text (KEEP);
+- in mind.sqlite3 the nodes (memory:<id>, the derived ideas and concepts, the page's node), their edges, activation
+  and anticipation, and any row holding an erased text;
+- in the library and the vectors: the memory and page docs, every chunk holding an erased text, their FTS rows and
+  vectors, and the engine rows, the snapshots rewritten at once: by the running librarian (a request on recall.sock
+  naming a job written in state meta JOB in the same transaction, so the socket itself can erase nothing), else here;
+- the views (<data folder>/views/*.md) where they quote it;
+- a page: removed from the tree and from every commit (stackgit.erase, the only history rewrite); a passage: cut from
+  the page and from every version of it.
+One journal tombstone per erase says who erased what and when, with no content. Nothing here calls a model."""
+import json
+import os
+import re
+import time
+
+import lucytop.core.config as lucy_config
+import lucytop.knowledge.lineage as lucy_lineage
+import lucytop.plane.journal as lucy_journal
+import lucytop.plane.store as lucy_store
+
+DOORS = ("lazy", "control", "cli", "owner-chat")   # the owner's doors (plane/actions.DOORS without lucy-prompt)
+MIN_NEEDLE = 12          # shortest erased text matched inside other rows (shorter ones only as whole values)
+SENTENCE = 24            # an erased text's sentences at least this long are matched too
+MAX_NEEDLES = 500        # texts and refs one erase matches at most
+ROUNDS = 8               # closure rounds at most (derived of derived ...)
+KEEP = ("memories", "memory_links", "lineage", "meta", "latest", "history", "changes", "metrics", "demand", "heartbeat",
+        "cursors", "hosts", "llm_calls", "versions", "sqlite_sequence")   # handled apart, or exact machine records
+JOB = "erase.job."       # state meta: the library and vectors part an erase still owes (texts and ids), until done
+PAGE_NEEDLES = 200       # paragraphs of an erased page matched elsewhere at most
+MEMORY = "memory:"
+
+
+class Refused(PermissionError):
+    """Not an owner door, or a voice's pane."""
+
+
+def _now_text(now):
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now))
+
+
+def tombstone(target, by, now):
+    return f"forgotten #{target} by {by} at {_now_text(now)}"
+
+
+def _parse(items):
+    """(memory ids, page rels) from refs: m:<id>, memory:m:<id>, stack:<kind>/<slug>[.md]."""
+    mids, pages = [], []
+    for item in items or ():
+        item = str(item).strip()
+        if item.startswith(MEMORY):
+            item = item[len(MEMORY):]
+        if item.startswith("m:"):
+            mids.append(item)
+        elif item.startswith("stack:"):
+            rel = item[len("stack:"):]
+            pages.append(rel if rel.endswith(".md") else rel+".md")
+        elif item:
+            raise ValueError(f"not a memory or a page: {item!r} (m:<id> or stack:<kind>/<slug>)")
+    return list(dict.fromkeys(mids)), list(dict.fromkeys(pages))
+
+
+def _sentences(text):
+    text = str(text or "")
+    out = [text] if len(text) >= MIN_NEEDLE else []
+    out += [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", text) if len(s.strip()) >= SENTENCE]
+    return out
+
+
+def _page(rel):
+    """(page rel, its own needles): its paths and refs, its id ref, and its paragraphs."""
+    import lucytop.knowledge.stacks as lucy_stacks
+    stem = rel[:-3]
+    out = [rel, stem, "stack:"+rel, "stack:"+stem]
+    try:
+        page = lucy_stacks.read(rel)
+        if isinstance(page.meta.get("id"), str):
+            out.append("stack:"+page.meta["id"])
+        paras = [p.strip() for p in re.split(r"\n\s*\n", page.body or "") if len(p.strip()) >= MIN_NEEDLE]
+        out += [s for p in paras[:PAGE_NEEDLES] for s in _sentences(p)][:PAGE_NEEDLES]
+    except Exception:
+        pass   # gone or unreadable: its paths still match
+    return out
+
+
+def _texts(row):
+    """A memory's texts: its own and every earlier one in its history."""
+    out = [row["text"]]
+    for step in json.loads(row["history"] or "[]") if row["history"] else []:
+        for f in (step.get("from") if isinstance(step, dict) else None) or []:
+            if isinstance(f, dict) and f.get("text"):
+                out.append(f["text"])
+    return out
+
+
+def _like_any(col, needles):
+    return " OR ".join(f"instr({col}, ?) > 0" for _ in needles)
+
+
+def _batches(needles, n=50):
+    for i in range(0, len(needles), n):
+        yield needles[i:i+n]
+
+
+def plan(items, *, passages=(), db=None) -> dict:
+    """What erasing items would remove, without writing anything: {"targets", "memories" (ids), "derived" (other refs),
+    "revive" (ids that come back active), "pages", "passages", "needles", "rows" ({table: n} of tombstoned rows)}.
+    passages: texts to cut from the one page in items instead of erasing the page."""
+    mids, pages = _parse(items)
+    passages = [lucy_store.mask_text(str(p))[0].strip() for p in passages or () if str(p).strip()]
+    if passages and (mids or len(pages) != 1):
+        raise ValueError("a passage is erased from exactly one page")
+    own = db is None
+    db = lucy_store.open_db() if own else db
+    try:
+        rows = {}
+        for mid in mids:
+            r = db.execute("SELECT * FROM memories WHERE id=?", (mid,)).fetchone()
+            if r is None:
+                raise ValueError(f"no memory {mid}")
+        erased, derived, needles = set(), [], []
+        for rel in pages:
+            needles += passages or _page(rel)
+        frontier = [MEMORY+m for m in mids]+["stack:"+rel for rel in pages]
+        if passages:
+            frontier = ["stack:"+rel for rel in pages]   # the gists of the page cite the passage
+        todo = set(mids)
+        for mid in list(todo):   # the explicit targets' history: the memories they superseded
+            stack = [mid]
+            while stack:
+                for (prev,) in db.execute("SELECT id FROM memories WHERE supersedes=?", (stack.pop(),)):
+                    if prev not in todo:
+                        todo.add(prev)
+                        stack.append(prev)
+        for _ in range(ROUNDS):
+            new = {m for m in todo if m not in erased}
+            for mid in new:
+                r = db.execute("SELECT * FROM memories WHERE id=?", (mid,)).fetchone()
+                if r is not None:
+                    rows[mid] = r
+                    needles += [mid, MEMORY+mid]+[s for t in _texts(r) for s in _sentences(t)]
+            erased |= new
+            refs = frontier+[MEMORY+m for m in new]
+            frontier = []
+            found = lucy_lineage.derived(db, refs)
+            for ref in found:
+                if ref.startswith(MEMORY+"m:"):
+                    todo.add(ref[len(MEMORY):])
+                elif ref not in derived and not ref.startswith("stack:"):
+                    derived.append(ref)
+            for mid in new:   # rows from before lineage: their history names what they were made from
+                for (other,) in db.execute("SELECT id FROM memories WHERE instr(history, ?) > 0", (json.dumps(mid),)):
+                    todo.add(other)
+            needles = list(dict.fromkeys(n for n in needles if n))[:MAX_NEEDLES]
+            texts = [n for n in needles if len(n) >= MIN_NEEDLE]
+            for batch in _batches(texts):   # a memory quoting an erased text goes too
+                for (other,) in db.execute(f"SELECT id FROM memories WHERE {_like_any('text', batch)}", batch):
+                    todo.add(other)
+            for rel in pages:   # a page's gists and memories made from it
+                for (other,) in db.execute("SELECT id FROM memories WHERE instr(sources, ?) > 0", (json.dumps("stack:"+rel[:-3]),)):
+                    todo.add(other)
+                for (other,) in db.execute("SELECT id FROM memories WHERE instr(sources, ?) > 0", (json.dumps("stack:"+rel),)):
+                    todo.add(other)
+            if todo <= erased:
+                break
+        needles += derived
+        needles = list(dict.fromkeys(n for n in needles if n))[:MAX_NEEDLES]
+        revive = sorted(r[0] for r in db.execute(
+            f"SELECT id FROM memories WHERE status='superseded' AND supersedes IN ({','.join('?'*len(erased)) or 'NULL'})",
+            sorted(erased)) if r[0] not in erased)
+        counts = {}
+        for table, cols in _columns(db):
+            n = _matching(db, table, cols, needles, count=True)
+            if n:
+                counts[table] = n
+        return {"targets": [MEMORY+m for m in mids]+["stack:"+r for r in pages], "memories": sorted(erased),
+                "derived": derived, "revive": revive, "pages": pages, "passages": passages, "needles": needles,
+                "rows": counts, "summaries": sorted(m for m in erased if m not in mids and m in rows)}
+    finally:
+        if own:
+            db.close()
+
+
+def describe(p) -> str:
+    """The ⚠ card's words: what the erase removes, e.g. "will erase: 3 memories, 1 summary, 2 lines in people/x.md and
+    their history"."""
+    bits = []
+    own = len([m for m in p["memories"] if m not in p.get("summaries", ())])
+    if own:
+        bits.append(f"{own} memor{'y' if own == 1 else 'ies'}")
+    made = len(p.get("summaries", ()))+len(p["derived"])
+    if made:
+        bits.append(f"{made} summar{'y' if made == 1 else 'ies'} or derived item{'' if made == 1 else 's'}")
+    for rel in p["pages"]:
+        bits.append(f"{len(p['passages'])} passage{'' if len(p['passages']) == 1 else 's'} in {rel}" if p["passages"]
+                    else f"the page {rel}")
+    lines = sum(p["rows"].values())
+    if lines:
+        bits.append(f"{lines} line{'' if lines == 1 else 's'} of journal, streams and events (tombstoned)")
+    if not bits:
+        return "nothing to erase"
+    return "will erase: "+", ".join(bits)+" and their history"+(" (Stacks history rewritten)" if p["pages"] else "")
+
+
+def _columns(db):
+    """[(table, [text columns])] of state.sqlite3 rows an erase tombstones (KEEP left out; primary keys never)."""
+    out = []
+    for (table,) in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"):
+        if table in KEEP or table.endswith(("_fts", "_data", "_idx", "_config", "_docsize", "_content")):
+            continue
+        cols = [r[1] for r in db.execute(f"SELECT * FROM pragma_table_info('{table}')")
+                if not r[5] and (r[2] or "").upper() in ("TEXT", "", "BLOB")]
+        if cols:
+            out.append((table, cols))
+    return out
+
+
+def _matching(db, table, cols, needles, count=False):
+    """Rowids (or their count) of table rows where one of cols holds one of needles."""
+    found = set()
+    for col in cols:
+        for batch in _batches(needles):
+            found |= {r[0] for r in db.execute(f'SELECT rowid FROM "{table}" WHERE {_like_any(col, batch)}', batch)}
+    return len(found) if count else found
+
+
+def _scrub_state(db, needles, target, by, now):
+    """Tombstone every column of state rows (KEEP aside) holding a needle. Returns {table: rows}."""
+    stone, stone_json = tombstone(target, by, now), json.dumps({"forgotten": target, "by": by, "at": round(now, 3)})
+    counts = {}
+    for table, cols in _columns(db):
+        for col in cols:
+            for batch in _batches(needles):
+                rows = db.execute(f'SELECT rowid, "{col}" FROM "{table}" WHERE {_like_any(col, batch)}', batch).fetchall()
+                for rowid, value in rows:
+                    text = str(value or "").lstrip()
+                    new = stone_json if text.startswith(("{", "[")) else stone
+                    db.execute(f'UPDATE "{table}" SET "{col}"=? WHERE rowid=?', (new, rowid))
+                    counts[table] = counts.get(table, 0)+1
+                if table == "actions" and rows:   # an open Decision that held it can never be carried out now
+                    db.executemany("UPDATE actions SET state='stale', note=? WHERE rowid=? AND state IN "
+                                   "('proposed','approved')", [(stone, r[0]) for r in rows])
+    return counts
+
+
+def _scrub_meta(db, needles, erased):
+    """State meta: erased ids out of the memory clusters; other values holding a needle lose those keys or entries."""
+    import lucytop.knowledge.memory as lucy_memory
+    for key, value in db.execute("SELECT key, value FROM meta").fetchall():
+        if key.startswith(lucy_memory.CLUSTER):
+            c = lucy_memory._loads(value, None)
+            if isinstance(c, dict) and set(c.get("m") or ()) & erased:
+                left = [m for m in c["m"] if m not in erased]
+                if left:
+                    db.execute("UPDATE meta SET value=? WHERE key=?", (json.dumps({**c, "m": left}), key))
+                else:
+                    db.execute("DELETE FROM meta WHERE key=?", (key,))
+                lucy_memory._set_meta(db, lucy_memory.DIRTY, True)
+            continue
+        if key.startswith(JOB) or not any(n in str(value) for n in needles):
+            continue
+        got = lucy_memory._loads(value, None)
+        if isinstance(got, dict):
+            kept = {k: v for k, v in got.items() if not any(n in str(k) or n in json.dumps(v) for n in needles)}
+            db.execute("UPDATE meta SET value=? WHERE key=?", (json.dumps(kept), key))
+        elif isinstance(got, list):
+            kept = [v for v in got if not any(n in json.dumps(v) for n in needles)]
+            db.execute("UPDATE meta SET value=? WHERE key=?", (json.dumps(kept), key))
+        else:
+            db.execute("DELETE FROM meta WHERE key=?", (key,))
+
+
+def _mind(p, now):
+    """Erase from mind.sqlite3: the erased items' nodes, their edges, activation and anticipation, and every row holding
+    an erased text. Returns rows deleted."""
+    import lucytop.knowledge.mind as lucy_mind
+    if not lucy_mind.path().exists():
+        return 0
+    nodes = [MEMORY+m for m in p["memories"]]+list(p["derived"])+[n for rel in p["pages"] if not p["passages"]
+                                                                   for n in ("stack:"+rel, "stack:"+rel[:-3])]
+    db = lucy_mind.connect()
+    n = 0
+    try:
+        with db:
+            tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+            for batch in _batches(nodes):
+                marks = ",".join("?"*len(batch))
+                n += db.execute(f"DELETE FROM nodes WHERE id IN ({marks})", batch).rowcount
+                n += db.execute(f"DELETE FROM edges WHERE src IN ({marks}) OR dst IN ({marks})", batch+batch).rowcount
+            for table in tables:
+                cols = [r[1] for r in db.execute(f"SELECT * FROM pragma_table_info('{table}')") if (r[2] or "").upper() in ("TEXT", "")]
+                for col in cols:
+                    for batch in _batches(p["needles"]):
+                        if table == "nodes":
+                            gone = [r[0] for r in db.execute(f"SELECT id FROM nodes WHERE {_like_any(col, batch)}", batch)]
+                            for g in _batches(gone):
+                                marks = ",".join("?"*len(g))
+                                n += db.execute(f"DELETE FROM edges WHERE src IN ({marks}) OR dst IN ({marks})", g+g).rowcount
+                        n += db.execute(f'DELETE FROM "{table}" WHERE {_like_any(col, batch)}', batch).rowcount
+    finally:
+        db.close()
+    return n
+
+
+def library(kdb, engines, job) -> int:
+    """Erase from the library and the engines: the docs job names, every chunk holding one of its texts (FTS rows and
+    unshared vectors with it), and their engine rows (memory:<id> and chunk rows). Returns chunks dropped."""
+    import lucytop.knowledge.library as lucy_library
+    import lucytop.knowledge.recall as lucy_recall
+    docs, needles = list(job.get("docs") or ()), list(job.get("needles") or ())
+    with lucy_library.write(kdb):
+        rows = set()
+        for batch in _batches(docs):
+            rows |= set(kdb.execute(f"SELECT rowid, id, hash FROM chunks WHERE doc IN ({','.join('?'*len(batch))})",
+                                    batch).fetchall())
+        for batch in _batches(needles):
+            rows |= set(kdb.execute(f"SELECT rowid, id, hash FROM chunks WHERE {_like_any('text', batch)}", batch).fetchall())
+        rows = sorted(rows)
+        lucy_library._drop_chunks(kdb, rows)
+        for batch in _batches(docs):
+            kdb.execute(f"DELETE FROM docs WHERE id IN ({','.join('?'*len(batch))})", batch)
+        for batch in _batches(needles):   # a doc whose title or meta held it
+            kdb.execute(f"DELETE FROM docs WHERE {_like_any('title', batch)} OR {_like_any('meta', batch)}", batch+batch)
+        kdb.execute("DELETE FROM docs WHERE id NOT IN (SELECT DISTINCT doc FROM chunks) AND source IN ('memories', 'stacks')")
+    gone = [MEMORY+m for m in job.get("memories") or ()]
+    chunk_ids = {r[1] for r in rows}
+    for engine in engines:
+        if engine is None:
+            continue
+        drop = gone+[i for i in engine.ids() if i.rsplit(":", 1)[0] in chunk_ids]
+        engine.remove(drop)
+    return len(rows)
+
+
+def _snapshots(job):
+    """No librarian: rewrite each space's snapshot file here without the job's rows (same model and dim)."""
+    import numpy as np
+    import lucytop.knowledge.engine as lucy_engine
+    import lucytop.knowledge.library as lucy_library
+    import lucytop.knowledge.spaces as lucy_spaces
+    engines, paths = [], []
+    for space in lucy_spaces.SPACES:
+        path = lucy_spaces.snapshot(space)
+        if not path.exists():
+            continue
+        with np.load(path, allow_pickle=False) as snap:
+            model, dim = str(snap["model"]), int(snap["dim"])
+        engines.append(lucy_engine.NumpyEngine(model, dim).load(path))
+        paths.append(path)
+    if lucy_library.path().exists():
+        kdb = lucy_library.connect()
+        try:
+            library(kdb, engines, job)
+        finally:
+            kdb.close()
+    else:
+        library_free = job.get("memories") or ()
+        for e in engines:
+            e.remove([MEMORY+m for m in library_free])
+    for engine, path in zip(engines, paths):
+        engine.save(path)
+
+
+def owe(db, key):
+    """The library and vectors part of erase job key (state meta), or None when it is done."""
+    row = db.execute("SELECT value FROM meta WHERE key=?", (JOB+str(key),)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def serve(librarian, key):
+    """The librarian's side (a recall.sock request {"erase": key}): the job in state meta, done on its engines under its
+    lock and its snapshots saved at once; the job row deleted. A key with no job erases nothing."""
+    import lucytop.knowledge.library as lucy_library
+    db = lucy_store.open_db()
+    try:
+        job = owe(db, key)
+        if job is None:
+            return {"erased": 0}
+        kdb = lucy_library.connect()
+        try:
+            with librarian.lock:
+                n = library(kdb, [librarian.engines.get(s) for s in librarian.engines] or [librarian.engine], job)
+        finally:
+            kdb.close()
+        librarian.dirty |= set(librarian.engines) or {"fast"}
+        librarian.save_snapshots(force=True)
+        with db:
+            db.execute("DELETE FROM meta WHERE key=?", (JOB+str(key),))
+        return {"erased": n}
+    finally:
+        db.close()
+
+
+def finish(db, key, wait=None):
+    """Have the job done now: by the running librarian (bounded by knowledge.recall_wait x 4), else here."""
+    import lucytop.knowledge.recall as lucy_recall
+    if owe(db, key) is None:
+        return "done"
+    got = lucy_recall.ask({"erase": key}, wait if wait is not None else float(lucy_config.get("knowledge.recall_wait"))*4)
+    if got is not None and owe(db, key) is None:
+        return "librarian"
+    _snapshots(owe(db, key))
+    with db:
+        db.execute("DELETE FROM meta WHERE key=?", (JOB+str(key),))
+    return "here"
+
+
+def _views(needles, stone):
+    """The rebuildable views (<data folder>/views/*.md) lose every line that quotes an erased text."""
+    folder = lucy_config.data_dir()/"views"
+    if not folder.is_dir():
+        return
+    for path in folder.iterdir():
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if any(n in text for n in needles):
+            lines = [stone if any(n in line for n in needles) else line for line in text.split("\n")]
+            path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def _in_voice_pane():
+    import lucytop.plane.chat as lucy_chat
+    try:
+        return lucy_chat.in_voice_pane()
+    except Exception:
+        return True   # fail closed: unknown counts as a voice's pane
+
+
+def erase(items, *, by, passages=(), now=None, db=None) -> dict:
+    """The owner's forget (module doc): plan, then erase everywhere. by: the owner door (DOORS); anything else, or a
+    call from inside a voice's pane, is refused before anything is read. Returns the plan with "done" counts."""
+    if by not in DOORS:
+        raise Refused(f"erasing is the owner's (from {', '.join(DOORS)}), not {by!r}'s: a voice files an erase Decision")
+    if os.environ.get("LUCY_PANE") or _in_voice_pane():
+        raise Refused("erasing is the owner's: refused inside a voice's pane")
+    now = time.time() if now is None else now
+    own = db is None
+    db = lucy_store.open_db() if own else db
+    try:
+        p = plan(items, passages=passages, db=db)
+        target = p["targets"][0] if p["targets"] else "?"
+        erased = set(p["memories"])
+        key = f"{int(now*1000)}-{os.getpid()}"
+        with db:
+            marks = ",".join("?"*len(erased)) or "NULL"
+            ids = sorted(erased)
+            db.execute(f"UPDATE memories SET status='active', supersedes=NULL, valid_to=NULL WHERE status='superseded' AND "
+                       f"supersedes IN ({marks})", ids)
+            db.execute(f"DELETE FROM memory_links WHERE src IN ({marks}) OR dst IN ({marks})", ids+ids)
+            db.execute(f"DELETE FROM memories WHERE id IN ({marks})", ids)
+            lucy_lineage.drop(db, [MEMORY+m for m in erased]+p["derived"]+["stack:"+r for r in p["pages"] if not p["passages"]])
+            rows = _scrub_state(db, p["needles"], target, by, now)
+            _scrub_meta(db, p["needles"], erased)
+            docs = [MEMORY+m for m in erased]+["stack:"+r for r in p["pages"] if not p["passages"]]
+            db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (JOB+key, json.dumps(
+                {"memories": ids, "docs": docs, "needles": p["needles"]})))
+            lucy_journal.record_now(db, "user" if by != "control" else "control", "action", tombstone(target, by, now),
+                                    refs={"forgotten": target, "by": by, "at": round(now, 3)})
+            lucy_store.publish(db, "knowledge.erased", "owner", {"forgotten": target, "by": by, "at": round(now, 3),
+                                                                 "memories": len(erased)}, commit=False)
+        mind = _mind(p, now)
+        stacks = None
+        for rel in p["pages"]:
+            import lucytop.knowledge.stackgit as lucy_stackgit
+            stacks = lucy_stackgit.erase(rel, by=by, passages=p["passages"])
+        where = finish(db, key)
+        _views(p["needles"], tombstone(target, by, now))
+        return {**p, "done": {"rows": rows, "mind": mind, "library": where, "stacks": stacks}}
+    finally:
+        if own:
+            db.close()
