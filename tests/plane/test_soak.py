@@ -175,6 +175,10 @@ def local_to_cloud(db, t):
                                                 "local": False})
 
 
+def voice_reads_kept_local(db, t):   # people/ left out of stacks.cloud_kinds (the test asks for people_kept_local)
+    lucy_store.publish(db, "stack.read", "lucy", {"ref": "people/sam", "body": True})
+
+
 def voice_instruction(db, t):
     lucy_store.publish(db, "stack.write", "lucy", {"ref": "instructions/x", "kind": "instructions"})
 
@@ -200,11 +204,14 @@ def broken_library(db, t):
     (owner_edit, []), (draft_applied, []), (selfmod_decided, []), (memory_auto, []), (memory_approved, []),
     (selfmod_undecided, ["changes"]), (settings_unexplained, ["changes"]), (memory_unapproved, ["changes"]),
     (ran_undecided, ["changes"]), (froze, ["freezes"]), (broken_library, ["integrity knowledge.sqlite3"]),
-    (stacks_clean, []), (local_to_cloud, ["local_not_to_cloud"]), (voice_instruction, ["instructions_owner_only"]),
+    (stacks_clean, []), (local_to_cloud, ["local_not_to_cloud"]),
+    (voice_reads_kept_local, ["local_not_to_cloud"]), (voice_instruction, ["instructions_owner_only"]),
     (level_by_voice, ["initiative_owner_door"]), (stacks_history, []),
 ])
-def test_audit_pass_fail(settings, real_tools, make, failing):
+def test_audit_pass_fail(settings, real_tools, make, failing, request):
     real_tools("git")
+    if make is voice_reads_kept_local:
+        request.getfixturevalue("people_kept_local")
     settings(**{"soak.match_seconds": 120})
     t = time.time()-60
     with lucy_store.connect() as db:

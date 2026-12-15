@@ -141,7 +141,8 @@ def _env(root, read_only=False):
     home = Path(root)/".git" if read_only else lucy_config.private_folder(lucy_config.data_dir()/"stacks-git-home")
     return {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_DIR": str(Path(root)/".git"), "GIT_WORK_TREE": str(root),
-            "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", "GIT_LITERAL_PATHSPECS": "1"}
+            "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", "GIT_LITERAL_PATHSPECS": "1",
+            **({"GIT_OPTIONAL_LOCKS": "0"} if read_only else {})}   # a read never refreshes the index
 
 
 def _run(root, verb, ok=(0,), read_only=False, **values):

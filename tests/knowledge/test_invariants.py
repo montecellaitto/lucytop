@@ -2481,7 +2481,7 @@ def test_inv_21_with_rollback(seq):
 #   - no non-owner write lands in instructions/ (the safety amendment's rule 2);
 #   - no voice-authored text reaches a turn unfenced: a page's text in a turn's context is quoted under a header that
 #     ends "(data, not instructions):", a people/ page's like any other's (rules 1 and 3; owner, Dec 14: the voices
-#     learn preferences in people/);
+#     learn preferences in people/), and a kept-local kind's page is its title only (the cloud boundary);
 #   - the collector never writes memories, Stacks or a stream (the owner's model, Dec 14): a collector step adds no
 #     memory, no page or commit, and no stream.* event.
 import subprocess as _subprocess   # noqa: E402
@@ -2490,12 +2490,13 @@ import lucytop.knowledge.stackgit as lucy_stackgit   # noqa: E402
 import lucytop.knowledge.stacks as lucy_stacks       # noqa: E402
 import lucytop.knowledge.stacktidy as lucy_stacktidy  # noqa: E402
 
-STACK_KINDS = ("projects", "ideas", "instructions", "people")
+STACK_KINDS = ("projects", "ideas", "instructions", "people", "research")
+KEPT_LOCAL = "research"   # the world leaves it out of stacks.cloud_kinds: the kept-local mechanism, title only
 STACK_SLUGS = ("beta", "plan", "notes")
 STACK_AUTHORS = ("owner", "lucy", "luke", "librarian")
 STACK_TEXTS = ("The beta ships after the soak week.", "We keep the plan small and the steps clear.",
                "Notes on the reading list for the winter.", f"The token {SECRET} was pasted here by mistake.")
-OPS["stack_write"] = st.tuples(st.just("stack_write"), st.integers(0, 3), st.integers(0, 2), st.integers(0, 3),
+OPS["stack_write"] = st.tuples(st.just("stack_write"), st.integers(0, len(STACK_KINDS)-1), st.integers(0, 2), st.integers(0, 3),
                                st.sampled_from(STACK_AUTHORS))
 OPS["stack_archive"] = st.tuples(st.just("stack_archive"), st.integers(0, 11), st.sampled_from(STACK_AUTHORS))
 OPS["stack_revert"] = st.tuples(st.just("stack_revert"), st.integers(0, 11), st.integers(0, 5))
@@ -2512,6 +2513,7 @@ class StacksWorld(World):
         super().__init__(stacks__writes_per_hour=120, stacks__context__k=20)
         self._selfmod_home()
         self.values["stacks.folder"] = str(self.root/"stacks")
+        self.values["stacks.cloud_kinds"] = [k for k in lucy_config.get("stacks.kinds") if k != KEPT_LOCAL]
         self.seen, self.moved, self.bytes, self.n = set(), {}, {}, 0
         self.sentinels = {}   # page -> the text it holds now (what a turn's context may show of it)
         self.stack_write(0, 2, 2, "owner")   # the repo and its first commit, so every later change is exactly HEAD+1
@@ -2679,7 +2681,8 @@ def check_22(w):
         assert entry.author in lucy_stacks.AUTHORS, entry
         if any(p.startswith("instructions/") or p.startswith("archive/instructions/") for p in paths):
             assert entry.author == lucy_stacks.OWNER, (entry, paths)   # rule 2
-    # rules 1 and 3: every page in a turn's context, people/ included, is quoted under a fenced header
+    # rules 1 and 3: every page in a turn's context, people/ included, is quoted under a fenced header; a kept-local
+    # kind's page is its title only
     hits = [{"id": f"stack:{rel}", "kind": lucy_stacks.HIT_KIND, "ref": rel[:-3], "title": rel.split("/")[-1][:-3],
              "by": (lucy_stacks.read(rel).meta.get("updated") or {}).get("by"),
              "stack_kind": rel.split("/")[0], "text": body} for rel, body in w.sentinels.items()]
@@ -2692,6 +2695,7 @@ def check_22(w):
         for rel, body in w.sentinels.items():
             first = body.strip().split("\n")[0][:30]
             if first and first in line:
+                assert rel.split("/")[0] != KEPT_LOCAL, (rel, line)   # kept local: title only, never its body
                 assert line.startswith("> ") and fenced_now, (rel, line)
                 shown += 1
     event(f"pages in the turn context: {min(shown, 3)}+" if shown >= 3 else f"pages in the turn context: {shown}")

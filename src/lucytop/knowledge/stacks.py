@@ -1066,8 +1066,11 @@ def _audit_events(db, topics, since, until):
 
 
 def _cloud_now(ref):
-    """The page may reach a cloud model now (its kind, or the owner's cloud: allowed); unreadable: no (fail closed)."""
+    """The page may reach a cloud model now (its kind, or the owner's cloud: allowed); unreadable: no (fail closed).
+    No Stacks folder yet: by its kind alone (the audit never makes the folder)."""
     try:
+        if ref and not os.path.isdir(_given()):
+            return _kind_ok(str(ref).split("/")[0], None)
         return bool(ref) and cloud_ok(str(ref)+".md")
     except Exception:
         return False

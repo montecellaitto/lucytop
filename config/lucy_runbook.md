@@ -347,7 +347,8 @@ is one compact pane that grows while it answers or a draft waits (@lucy_lazy_sta
    (```fixed blocks, `fixed: true`), a page the owner made, and a change that shrinks a page past `stacks.cohere.max_shrink`.
 4. `people/` holds the preferences of the owner and the people the owner works with: read it to learn them (owner,
    Dec 14). `stack_write` there appends your text as a dated line under `## Notes from <you>`; no edit, no archive.
-   A kind the owner keeps local (left out of `stacks.cloud_kinds`) shows its front matter only.
+   A kind the owner keeps local (left out of `stacks.cloud_kinds`) shows its front matter only. The librarian's tidy
+   (cohere and gist) may act on a people/ page that it or a voice made; a page the owner made still goes to a draft.
 5. Every write is journaled and shows on the bus as your act; `stacks.writes_per_hour` caps them (both voices). In an
    initiative turn a write is on your own initiative: F12, `stacks.autonomous: false` or a missing git refuses it.
 
