@@ -1,5 +1,7 @@
 # 47 · How LucyTop's mind works
 
+> **Being revised (Dec 14):** the mind's design is now doc 51. Where this book differs from 51 (§5 there maps each section: keep, change or retire), 51 wins. This book is updated to match as 51 is built.
+
 *Dec 14 2026. The complete, readable account of the mind at Beta 2: what it is, what it is made of, where it lives, how it moves, and the mathematics that drives it. Written for the owner and for any engineer who inherits the code.*
 
 **Sources, and which wins.** `docs/design/23_Direction_Decisions.md` is the direction and overrides every other doc; `CLAUDE.md` is the code map. Beyond those: 26 (knowledge library), 32 (grammar of thought), 33 (mathematics), 41 (Stacks and Initiative), 43 (the executive anchor), 44 (readable mind), 45 and 45a/45b (metacognition, parameters, theory-of-mind check), 46 (self-tuning plan), 42 (Stacks plan), 31 (the control-plane paper for style), 12 (nomenclature), 34 (model servers), 37 (performance), 38 (model routing). Where they conflict, doc 23 wins; config on `main` wins over a plan's stated default; the built form in code (checked by `tests/knowledge/test_invariants.py`) is the truth.
@@ -705,6 +707,82 @@ stateDiagram-v2
 
 One consequence worth stating plainly: **the transcript is not the mind.** A Claude Code compaction, a session restart or a bus storm mid-turn do not lose state — on the next `SessionStart` the hook reseeds the voice from its own stream, its focus and its working set.
 
+### 4.8 A plan and a handoff
+
+A plan is a document; its steps are what move. From Luke's point of view a plan has five states, and each handoff is its own small lifecycle inside a step.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> draft: Luke writes plan_save(name, body)
+  draft --> active: plan_handoff(name, step=1, to=lucy)<br/>on the bus
+  state active {
+    [*] --> step_open
+    step_open --> step_waiting: handoff delivered to Lucy's pane
+    step_waiting --> step_running: Lucy begins work in a turn
+    step_running --> step_done: Lucy publishes plan.result(step, ok)
+    step_running --> step_failed: plan.result(step, failed, reason)
+    step_running --> step_blocked: Lucy proposes a Decision; plan paused
+    step_blocked --> step_running: Decision approved
+    step_blocked --> step_failed: Decision rejected or expired
+    step_done --> step_open: next step
+  }
+  active --> done: every step done (or no further steps)
+  active --> abandoned: owner archive<br/>or Luke writes a new plan superseding it
+  done --> [*]
+  abandoned --> [*]
+```
+
+Each step's state writes back into the plan's Markdown checklist and into its Mermaid diagram (leaf pane shows this live). The plan carries the reasons: a step marked blocked has the id of the Decision that is holding it; a failed step quotes `plan.result.reason`. The plan document and its history are the auditable record of who thought what, when; the transcript is not.
+
+### 4.9 An episode
+
+Episodes (`plane/journal.py`) group journal rows by key, or by closeness in time when keyless.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> open: first journal row with key K · or a keyless row
+  open --> extended: more rows with the same key arrive<br/>(within episode_gap_seconds for keyless)
+  extended --> extended: more rows
+  extended --> closed: a reply marked end<br/>or the collector sweep finds it quiet
+  open --> closed: single-row keyless episode past the gap
+  closed --> digested: episode digest built by narrators<br/>embedded as an experience item
+  digested --> candidate: enters the memory novelty path
+  candidate --> [*]
+```
+
+An episode is also the scope of co-occurrence: nodes mentioned in the same episode strengthen their `co_occurs` edge regardless of time within the episode. That is why an episode has to **close** before its digest is written — the digest captures the full co-occurrence set.
+
+### 4.10 A chain / shortcut
+
+A **chain** is a declarative YAML sequence of tool steps (`llm/chains.py`). Chains run on the task runner through `tools.dispatch`, with no model call; conditions use the grammar operators (`kind_of`, `has`, `part_of`, `about`, `any`, `all`, `count`, `in`, `is`/`was`, parens, and/or, `not`, `like`, `similar`, `contains`, `matches`). Chains are the hard form of the owner's "a shortcut runs with no model call" goal.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> proposed: voice calls chain_propose(text, why)<br/>a ★ shortcut Decision opens
+  proposed --> approved: owner approves
+  proposed --> rejected: owner rejects
+  approved --> document: stored as doc chain:NAME
+  document --> running: chain_run(name, inputs)<br/>on the task runner, under the caller's role
+  running --> done: every step done · may_act held on every guard
+  running --> failed_guard: a step's guard did not satisfy may_act
+  running --> waiting: a step above the role's grade became a Decision
+  waiting --> running: approved
+  waiting --> failed_expired: expired
+  running --> failed: a step raised an error
+  document --> withdrawn: owner withdraws the shortcut
+  done --> [*]
+  failed --> [*]
+  failed_guard --> [*]
+  failed_expired --> [*]
+  rejected --> [*]
+  withdrawn --> [*]
+```
+
+Crucially, `chains.act(step, Γ)` lets a tool step run **only when every guard statement may act** — the same `may_act` predicate that governs voice-driven actions. A chain cannot escape it by burying an action behind a conditional. A chain the owner approved last week that reaches a step whose guard is a hypothesis today will file a Decision and wait for the owner, not run blindly.
+
 ---
 
 ## 5. The mathematics
@@ -1045,6 +1123,130 @@ A section identical to the one sent last turn is sent as its heading plus one "u
 
 **Beta 2** turns the context into the voice's **attention**: a focus card (Goal / Now / Next / Open questions), the tails of all three streams labelled by speaker, and a "since your last turn" block with elapsed time, what was heard, and the age of each fact. Facts older than their job's norm must be re-checked live before the voice acts on them (23, Dec 14).
 
+### 5.12 The grammar of thought
+
+Every thought in LucyTop is a **statement** with two faces: a **narrative face** — a plain sentence, always present, embedded and read by the model — and a **formal face** — role-tagged terms, optional and partial, that code can test exactly (`knowledge/grammar.py`). Plain language is always valid; `formal(σ)` holds iff `σ` carries at least a relation.
+
+A statement is a set of role-term pairs, as in a case-marked language:
+
+$$
+\sigma = (\text{text},\ \varphi),\qquad \varphi : R \rightharpoonup T,
+$$
+
+$$
+R = \{\text{rel}, \text{subj}, \text{obj}, \text{of}, \text{for}, \text{from}, \text{in}, \text{when}, \text{tense}, \text{not}, \text{conf}, \text{status}\}.
+$$
+
+| Role | Case (Fillmore) | Meaning |
+|---|---|---|
+| `subj` | nominative / agent | who or what the statement is about, or who acts |
+| `obj` | accusative | what is acted on or related to |
+| `of` | genitive | possession: whose |
+| `for` | dative / benefactive | on whose behalf |
+| `from` | ablative / instrument | evidence and means (collector reading, index, tool, owner) |
+| `in` | locative | host, path, project, container, network, app, perspective |
+| `when` | time | when (also carries tense: `was`, `is`, `will`) |
+| `not` | negation | — |
+| `conf` | — | confidence 0..1 |
+| `status` | — | fact · hypothesis · confirmed · contradicted · retired |
+
+**Order does not matter.** $\varphi$ is a set, so merging two compatible statements about one subject is a union $\varphi_1 \cup \varphi_2$, defined when they agree on shared roles; splitting one is taking restrictions. Pattern matching uses $p: R \rightharpoonup \mathcal{P}(T)$ with lists meaning "any of":
+
+$$
+\operatorname{match}(\sigma, p) \iff \forall r \in \operatorname{dom}(p):\ \varphi(r) \in p(r),
+$$
+
+under case-folded comparison.
+
+**The core relations** (`grammar.py` `CORE`): `is_a`, `has`, `part_of`, `same_as`, `about`, `supports`, `contradicts`, `derived_from`, `follows`, `runs`, `listens_on`, `serves`, `contains`. Everything else is an **open verb**: kept as is, with its meaning supplied by recall and the model. Chains rely only on core relations, plus `same_as` mappings the owner approved.
+
+**Clauses** link statements: $\sigma_1 \xrightarrow{c} \sigma_2$ with $c \in \{\text{because, if, so\_that, although, after, before}\}$. A statement with clauses is a small DAG over statements. Example in compact notation:
+
+```
+nginx failed {because: port 443 is_a in_use}
+restart nginx {after: stop apache}
+```
+
+**Compact notation** is `subject relation object {role: value}`, one line, few tokens, readable without a key. It is what the stream of consciousness and the Mind window print.
+
+**Caps**: `MAX_TERM` 200, `MAX_TEXT` 1000, `MAX_ROLES` 16, `MAX_FIELDS` 40, `MAX_RECORDS` 1000, `MAX_STATEMENTS` 1000, `MAX_DEPTH` 8 (code `grammar.py`).
+
+### 5.13 Identity keys and contradiction by recency
+
+The collector matches readings by **identity keys**, not by position. A row has a key made from the natural identifier of the thing it describes:
+
+| Thing | Key |
+|---|---|
+| Process | argv[0] with pid |
+| Port | port with protocol |
+| Container | name |
+| File | path |
+| Setting | key |
+| App | bundle id |
+| Service | label |
+| Interface | name |
+| Volume | mount point |
+
+A label that repeats in one reading is keyed `label · value`. A reading that is missing a row's key is the thing disappearing: the collector sets `valid_to` on the corresponding statements and node, and never deletes them (I8). `same_as` statements let aliases exist as hypotheses from the model, and as facts from structure (the container `db` `runs` postgres; port 5432 `serves` postgres). A term that cannot be resolved stays a plain word in the narrative face; a chain step acts only on resolved ids.
+
+**Contradiction by recency** (`grammar.py`). Two `fact` statements $\sigma_1, \sigma_2$ conflict when they share the key $(\text{subj}, \text{rel}, \text{in})$ and either their `not` differs with the same `obj`, or `rel` is in `thought.functional` (one value at a time) and their `obj` differ. When the newer one arrives ($t_2 > t_1$):
+
+$$
+\text{valid\_to}(\sigma_1) \leftarrow t_2,\qquad \text{status}(\sigma_1) \leftarrow \text{contradicted}.
+$$
+
+$\sigma_1$ is kept; the **latest reading wins**. The default `thought.functional` is empty so only negation conflicts — functional relations are declared only where the owner wants them (for example, a setting key that `has` one value). There is no separate belief-revision machinery: collector facts carry their reading time, soft statements fade with decay, and `valid_to` is otherwise set only when the collector sees a thing disappear.
+
+### 5.14 Transitive closure: kind_of and part_of
+
+The chain grammar (plan 20 Task 12) has two transitive operators that walk the taxonomy and the part-of tree, bounded in code. Let $E_{\text{act}}$ be the statements that may act (§5.7). Then:
+
+$$
+\operatorname{kind\_of}(x, y) \iff \exists\, x = v_0, v_1, \dots, v_k = y,\ 1 \le k \le H,\ \forall i:\ (v_i, v_{i+1}) \in E_{\text{act}}^{\text{is\_a}} \cup E_{\text{approved}}^{\text{same\_as}}.
+$$
+
+The same holds for `part_of` over its own edges, with $H$ = `knowledge.facts.hops` = 6 in both cases. The walk is bounded BFS with a visited set (`knowledge.facts.visited` = 2000 terms max per closure), so cycles are harmless. `same_as` is treated as symmetric. Cost is $O(\sum_{i \le H} b^i)$ for branching factor $b$; taxonomies are thin ($b$ usually 1–3), so this is microseconds.
+
+**`has`** is not transitive. Possession paths (`${c}'s port`) follow `has` and `of` one step at a time — the model's "X has Y has Z" is a surface regularity, not a rule.
+
+**`about`** is the only fuzzy operator, decided by the local embedder. It may appear in a condition but **never as the sole guard on a heavy step** (a hard line in `chains.act`). Quantifiers (`any`, `all`, `count`) run in code, never in the model.
+
+### 5.15 Theory of other minds: owner-model and other-voice-model (Beta 2)
+
+The research check in 45b identified a gap: LLM theory-of-mind is brittle (Ullman 2023; Shapira et al. 2023 report 18.8% on the transparent-access variant), so a voice's implicit model of the owner or the other voice cannot be trusted. The design's answer is to **write the model down** — as hypotheses, in Stacks, owner-correctable.
+
+Each voice carries a small, owner-visible page:
+
+- **people/owner.md** — the owner's stated goals, preferences, what they already know or were told, open questions and their last ruling. Each item has a source and a date. Only the owner may edit the body; a voice may append a dated note under `## Notes from <voice>` (never rewriting a body it cannot see when `cloud` is off). The body ships with `cloud: allowed` off; a per-page opt-in lets a cloud voice see it.
+- **people/lucy.md** / **people/luke.md** — each voice's model of the other: what Luke thinks Lucy is doing and believes; what Lucy thinks Luke's plan is. These are hypotheses only, never `may_act`, shown in the Mind window.
+
+**Mismatches are librarian material.** When Lucy's `plan.result` says a step failed and Luke's model of Lucy's state still assumes it is done, the librarian raises a hypothesis about the mismatch ("Luke assumes step 3 is done; Lucy's stream says it failed"). The owner can confirm the correction (`confirm` on the detail card), mark it wrong, or ignore its kind (adds the kind to `mind.attenuate.<voice>`, never deletes anything). Attenuation is config, not code.
+
+The design does not claim theory of mind as a capability. It claims: the voices keep an explicit, owner-correctable model of the owner's stated goals, and of each other's likely state. That is auditable and inspectable in a way an LLM's implicit model is not.
+
+### 5.16 Living pages: reconsolidation when recalled and contradicted
+
+Stacks pages are not write-once records. The voices and the librarian revise them in place by cross-referencing related pages, memories, attention and trusted facts, so each page stays one cohesive, self-consistent concept (23, Dec 14 "pages are dynamic"). The mechanism rides the dreaming tidy step; it is not a new process.
+
+A page is a candidate for revision only when **it is recalled and either contradicted or outdated** (45 §5 #5, folded into Beta 2 as a stricter guard). A small mismatch is edited in place; a big mismatch becomes a new section or page. Established pages (ones marked `fixed: true` by the owner, or whose statements are the owner's) are never touched; they can only be the target of a `propose()` draft the owner approves.
+
+Who may revise directly: non-owner pages, versioned by git, journaled, shown on the bus with the diff, revertable in one key. Owner-authored pages, `instructions/`, and `people/` bodies only ever receive proposals. A change that would shrink a page's body by more than `stacks.cohere.max_shrink` = 0.5 goes to the owner as a draft, not a direct edit. Removed text stays in the page's git history: pruned, never lost.
+
+**Fixed truths**. A whole page can be marked `fixed: true` in front matter; a block inside a page can be wrapped in a ```fixed``` fence. The librarian's coherence revisions never touch fixed text and must conform to it. The owner's fixed statements are hard truths — they may act, like the owner's other statements. In the mind, they are hard and do not decay, like pinned memories. If a trusted collector fact contradicts a fixed truth, nothing changes automatically; it comes to the owner as a Decision.
+
+The seed book `books/how-our-mind-works.md` (plus pages as needed), author owner, is seeded from `config/data/stacks/seed/` on first start (or when missing). It describes the model the owner set — attention, focus, consciousness, the stream, the bus, Stacks → mind → memory, who reads and writes what, the bicameral roles, the safety lines. Seed memories (a few short pinned memories with source `owner`, each linking to a book page: "my focus is guided by my stream; my acts are on the bus") are seeded from config. Further memories form through the normal gist path as the book is used.
+
+### 5.17 Hypothesis testing
+
+The hypothesis tester (`knowledge/hypotest.py`, plan 35 T8) is one of the dreaming steps. Each cycle it checks up to `mind.hypotest_batch` = 20 open hypotheses against **trusted** evidence only — collector history and `changes`, indexed facts, owner statements. The test reads; it never acts on the machine.
+
+Three outcomes per hypothesis:
+- **Confirmed.** A statement whose key $\kappa(e) = (\text{subj}, \text{rel}, \text{obj}, \text{not})$ matches $\kappa(h)$ and whose `from` is a trusted source. Status moves to `confirmed`; `src(h)` takes `src(e)`; the statement may now act.
+- **Contradicted.** A trusted fact disagrees. Status moves to `contradicted`; `valid_to` is set to the new fact's time; both are kept.
+- **No evidence either way.** The hypothesis stays, and the retirement cap still governs it.
+
+A check that **would** act on the machine to be decisive — probing a port, running a command — never runs in the tester; it becomes a Decision. This is the engineering version of 45b §4: "LucyTop does not claim it can test any hypothesis by itself."
+
 ---
 
 ## 6. The workflows
@@ -1311,6 +1513,146 @@ sequenceDiagram
 ```
 
 The soak contract (`tests/plane/test_soak.py`, serial) is that every background AI action stops within two seconds of F12. The collector keeps running (it is read-only), as does anything the owner is typing in Lazy or in the Mind window.
+
+### 6.9 Lazy answers a line
+
+A line typed into Lazy goes through local routing before any model is called. The outcome depends on what the line looks like.
+
+```mermaid
+sequenceDiagram
+  participant O as Owner (zsh)
+  participant R as lazy_route.decide
+  participant SH as native zsh
+  participant CH as allowlisted checks
+  participant GW as LLM gateway (lazy_classify / lazy_answer)
+  participant J as journal
+  participant M as mind
+  O->>R: line
+  alt obvious command on this host
+    R-->>SH: exit 10 · run natively
+    SH-->>O: output
+    R->>J: record request + reply head
+  else allowlisted read-only check
+    R->>CH: gather context (ps · ss · lsof · launchctl print · …)
+    CH-->>R: masked output
+    R->>GW: lazy_answer with recall + memories + core
+    GW-->>R: PLAN → CHECK → FINDING → NOTE / COMMAND / ASK
+    alt NOTE
+      R-->>O: answer printed
+    else COMMAND
+      R-->>O: draft typed into the prompt · owner Enter runs it
+    else ASK
+      R-->>O: question · Reply mode (exit 12)
+    end
+    R->>J: record request + model calls + reply
+  else obvious question
+    R->>GW: lazy_classify (one word) · then lazy_answer
+    GW-->>R: same stages as above
+    R->>J: record everything
+  end
+  J->>M: embed experience items on librarian's next pass
+```
+
+The hard line: **the model never executes anything**. A drafted COMMAND is typed into the prompt, and only the owner's Enter runs it (23, "Commands from background tasks"). The classifier is `lazy_classify` with `notools` by construction; the answer path is `lazy_answer` with its own recipe (recall top 5, memories, core).
+
+### 6.10 First-run initialization
+
+The first time a librarian runs with an empty `knowledge.sqlite3`, it runs the `init` recipes (`knowledge/init.py`, plan 35 T14; recipes in `config/data/init/*.yaml`, format `config/data/schemas/init.yaml`). A recipe is a chain of catalog tool steps that builds the machine baseline: the manuals, apps, settings, filemap, usage scoring, LucyTop's own docs, and (on feature/p42) the Stacks folder.
+
+```mermaid
+flowchart LR
+  A["First start · store meta init.done absent"] --> Q{"consent: MiniLM download"}
+  Q -- yes --> D["Download MiniLM onnx + tokenizer<br/>pinned sha256, HTTPS, into the data folder's models/"]
+  Q -- no --> K["Keyword-only · note shown in Librarian row"]
+  D --> R["Run init.first_start recipe (default: all)"]
+  K --> R
+  R --> S1["manuals indexer: man, mandoc, Homebrew"]
+  R --> S2["apps indexer: /Applications, ~/Applications"]
+  R --> S3["settings indexer: Preferences, dotfiles (masked)"]
+  R --> S4["filemap: metadata walk of knowledge.roots"]
+  R --> S5["usage: Spotlight use counts, journal, shell, git"]
+  R --> S6["file summaries: U(f) ≥ summary_threshold (3.0)"]
+  R --> S7["lucytop docs: runbook, prompts, design docs"]
+  R --> S8["stacks indexer: pages and media cards"]
+  S1 & S2 & S3 & S4 & S5 & S6 & S7 & S8 --> Store["knowledge.sqlite3 + vector snapshot"]
+  Store --> Done["store meta init.done = true"]
+  Done --> Normal["Normal awake upkeep · sweep every 24 h"]
+```
+
+The recipe is **resumable** (`init.cursor`), **F12-respecting**, and **idle-paced** for the heavy parts. Progress is shown in the Librarian row and in the thought stream. Everything is read through the guard; the never-read list in code refuses keychains, `.ssh`, `.gnupg`, `.env*`, PEM files, password stores, browser profiles, Mail and `~/Library/Containers`. The MiniLM download is pinned by `knowledge.models.minilm.sha256`; an empty pin is refused before asking.
+
+### 6.11 A hypothesis tested → confirmed or contradicted
+
+During dreaming, the hypothesis tester works through a small batch per cycle.
+
+```mermaid
+sequenceDiagram
+  participant D as Dreamer (hypotest step)
+  participant HT as hypotest.py
+  participant S as state.sqlite3 (facts, changes, history)
+  participant G as grammar.confirm · grammar.contradict
+  participant M as mind
+  participant STR as stream.librarian
+  D->>HT: pick up to mind.hypotest_batch (20) hypotheses
+  loop each h
+    HT->>S: read matching trusted facts and recent changes<br/>(bounded by mind.hypotest_scan 2000 rows)
+    alt matching trusted evidence e
+      HT->>G: confirm(h, e)
+      G->>M: status(h) = confirmed · src(h) = src(e)
+      HT->>STR: confirmed · key κ(h) matched by evidence e
+    else newer trusted fact f that conflicts
+      HT->>G: contradict(h, f)
+      G->>M: status(h) = contradicted · valid_to = at(f) · kept
+      HT->>STR: contradicted · key κ(h) by a newer trusted fact
+    else no evidence either way
+      HT-->>D: skip · hypothesis stays
+    end
+  end
+  Note over HT: a check that would act on the machine to be decisive<br/>never runs here — it becomes a Decision
+```
+
+This step is where a hypothesis a voice wrote earlier ("I think postgres is leaking WAL") either becomes a fact the next chain or plan can act on, or gets a `valid_to` and a `contradicted` status that the owner can see in context.
+
+### 6.12 The novelty gate skipping a log summary
+
+The novelty gate is the mind's cheapest saving: a background task that has nothing new to say does not say it. Here is one `log_summary` cycle where the gate skips.
+
+```mermaid
+sequenceDiagram
+  participant PUB as collector (log publisher thread)
+  participant BUS as Bus
+  participant RUN as Task runner
+  participant G as novelty gate (_gate)
+  participant LIB as Librarian similar()
+  participant GW as LLM gateway (log_summary profile)
+  participant SIG as llm_calls
+  PUB->>BUS: logs.batch event
+  BUS-->>RUN: log_summary task queued
+  RUN->>G: _gate(task, input)
+  Note over G: mask input, split into ≤ 32 items evenly<br/>cut each to gate.text_chars (1000)
+  G->>LIB: similar(items) · deadline gate.wait (1.0 s)
+  alt librarian answers in time
+    LIB-->>G: embedded items + nearest in H_t ring
+    G->>G: compute ν_t(x); max cos to ring per item
+    alt every item ≥ gate.similar 0.95 (or ν_t < min_new 0.1 with n > 1)
+      G-->>RUN: skip
+      RUN->>SIG: llm_calls row · outcome "skipped: not novel"<br/>provider "gate"
+      RUN->>BUS: previous result stands · journal "unchanged"
+    else some new
+      G-->>RUN: run
+      RUN->>GW: call model
+      GW-->>RUN: summary
+      RUN->>SIG: llm_calls row · outcome ok · tokens
+    end
+  else librarian down · keyword-only · or no answer in time
+    LIB-->>G: unavailable
+    G-->>RUN: run (fail-open)
+    RUN->>GW: call model
+  end
+  Note over G: Beta 2 T10a also lets input outside norm:JOB p10–p90<br/>or with a changed identity field bypass a skip<br/>cap 10 consecutive skips · ≥ 1 real call per 24 h
+```
+
+That one `llm_calls` row with provider `gate` and outcome `skipped: not novel` is the measurable piece. `plane/tasks.py gate_counts` reports it per task; for a task doing $c$ calls a day with skip rate $p$ and mean bytes $\bar{b}$, the saving is $p \cdot c \cdot \bar{b}$.
 
 ---
 
@@ -1699,6 +2041,32 @@ Names follow `docs/design/12_Nomenclature.md`.
 - **TUNABLES** — the security list in `selfmod.py` of names the librarian may self-apply, each with its `(lo, hi)` range.
 - **Voice** — one of Lucy and Luke. The librarian is not a voice, though it has its own stream.
 - **Working memory** — the top `mind.working_set` = 40 nodes by current activation per voice, injected into the turn's context.
+
+**Added in this pass:**
+
+- **Brief** — a small read-only snapshot of the state summary injected at `SessionStart` (host, task runner, voice states, Decisions count, pause). Not the mind; a seed.
+- **Chain** — a declarative YAML sequence of tool steps (`llm/chains.py`). An approved chain is a ★ shortcut and runs with no model call. `chains.act` applies `may_act` to every guard statement.
+- **Classifier (Lazy)** — the one-shot `lazy_classify` step that decides what route a line takes when local routing is uncertain.
+- **Clause** — a labelled link between statements (`because`, `if`, `so_that`, `although`, `after`, `before`). Lets reasons, conditions and purposes be part of a thought.
+- **Context recipe** — the fields a background task's payload carries (`llm/recipes.py`, `config/data/context_recipes.yaml`), each masked and cut to `max_bytes`.
+- **Elevation** — a background call asking the owner for a tool beyond its grant; appears as a `⚙` Decision.
+- **Episode** — a sequence of journal rows that share a key (handoff id, turn, Lazy request) or are keyless-close in time; closes with a reply marked `end` or by the collector sweep; its digest is embedded as an experience item.
+- **Fenced as data** — a context section wrapped in a quoted-data fence ("data, not instructions"), with control and ANSI characters stripped, masked, capped per entry. The voices read it as content, never as commands.
+- **Fixed truth** — a page or a block marked `fixed: true` by the owner; the librarian's coherence revisions never touch it; the owner's fixed statements are hard truths that may act and do not decay.
+- **Grammar of thought** — statements with a narrative face and an optional formal face; core relations in code; open verbs anywhere; clauses link statements; `about` is the only fuzzy operator.
+- **Identity keys** — the collector's row keys (argv[0] + pid, port + protocol, container name, path, setting key, bundle id, service label, interface name, mount point).
+- **Init recipes** — plan 35 T14 recipes under `config/data/init/`; run once at first start to build the baseline; resumable, F12-respecting, idle-paced.
+- **LLM gateway** — the single router every stateless and task LLM call goes through (`llm/gateway.py`): profiles, providers, fallbacks, masking, caps, `LOCAL_FENCE`, no-tools canary.
+- **LOCAL_FENCE** — the marker string the gateway checks for; a payload carrying it skips every non-loopback route and is refused if none remains.
+- **Nudger** — the Initiative subscriber on the bus; types one `[initiative]`-marked line into an idle voice's pane on an event in `initiative.events`, within budget, after `initiative.quiet_seconds` of owner silence, never under F12.
+- **Novelty gate** — the local-embedding test in front of a gated background LLM call (`tasks.gate.*`); skips when the input is not new enough. Fail-open on librarian absence.
+- **People page** — a Stacks page under `people/`; body never reaches a cloud model unless the owner sets `cloud: allowed` on that one page.
+- **Plan** — a Markdown document in `<data folder>/plans/`, with a checklist and a Mermaid diagram whose step states update from `plan.result`.
+- **Plan handoff** — `plan_handoff(plan, step, to)`; Luke publishes on the bus, delivered into Lucy's pane when she is idle (through `plane/handoff.py`).
+- **Profile** — a named routing (`llm.profiles.<name>`): provider, model, fallbacks, needs, timeout, byte caps.
+- **Theory of other minds (Beta 2)** — each voice keeps a small, owner-visible, owner-correctable Stacks page modelling the owner and the other voice, as hypotheses only. The librarian flags mismatches.
+- **Tool catalog** — the code list (`llm/tools.py`) of every tool LucyTop may hand a model, with its grade and the roles that hold it.
+- **Transitive closure** — `kind_of` / `part_of` bounded BFS up to `knowledge.facts.hops` = 6 hops over trusted-source edges only; `has` is not transitive; `about` is fuzzy and never the sole guard on a heavy step.
 
 ---
 

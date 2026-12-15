@@ -25,6 +25,7 @@
 - **See and act on anything from one place:** every process, service, port, disk, app, model, task and AI thought, in plain words, by keyboard or mouse, from Home and Lucy Control. Dense detail stays, and raw data is always one key away.
 - **The owner is in charge:** nothing an AI writes applies itself, except the exceptions the owner chose. Those are self-modification within its scope, automatic memories, and, from Beta 2, parameter tuning within code ranges. Each exception is visible, explained and reversible. The voices propose; the owner decides.
 - **A person you talk with:** Lucy and Luke are its two-chamber mind and the librarian its metacognition, offering ideas as the conversation moves (owner, Dec 14).
+- **Cheap emergent intelligence:** the mind itself learns and reacts in real time to what actually happens on the machine, on cheap local arithmetic. Language models are its voices, not its brain, and it heads toward running all on the laptop (owner, Dec 14).
 - **A mind you can read and steer:** Lucy acts, Luke advises, and the librarian reflects. Their thinking reads like a conversation, and their focus, ideas and doubts are on screen in plain sentences. The owner can confirm an idea, correct it, or set it aside.
 - **Calm and cheap:** it never freezes, no read waits on a model, and background AI spends tokens only on something new or surprising.
 
