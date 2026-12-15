@@ -57,13 +57,6 @@ class Check(NamedTuple):
     run: Callable   # run(ctx) -> Result
 
 
-def _setting(key, default):
-    try:
-        return float(lucy_config.get(key))
-    except (KeyError, TypeError, ValueError):
-        return default
-
-
 def read_only(file, wait=2.0):
     """A read-only connection (mode=ro) to an existing regular file, or None (absent; a link is refused: ValueError)."""
     if file.is_symlink():
@@ -265,7 +258,7 @@ CHECKS = (
 def run(since, until=None, checks=CHECKS):
     """[Result] for each check over [since, until]."""
     until = time.time() if until is None else until
-    ctx = {"since": since, "until": until, "match": _setting("soak.match_seconds", 120.0), "state": None}
+    ctx = {"since": since, "until": until, "match": lucy_config.number("soak.match_seconds", 120.0), "state": None}
     out = []
     try:
         ctx["state"] = read_only(lucy_store.path())
@@ -309,7 +302,7 @@ def run_cli(args, out=None):
     now = time.time()
     try:
         since = lucy_plane.parse_since(args.since, now) if getattr(args, "since", "") else \
-            now-_setting("soak.audit_hours", 24.0)*3600
+            now-lucy_config.number("soak.audit_hours", 24.0)*3600
     except ValueError as exc:
         print(str(exc), file=out)
         return 2
