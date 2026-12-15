@@ -1,0 +1,10 @@
+ Lucy Control · Decisions   0–9 sections  ↑↓ select ⧉ 
+ 0     1 Run│3 rows
+ 2     3 AI │▸ row d1
+ 4     5    │  row d2
+ 6     7    │  row d3
+ 8          │
+            │
+            │
+ Enter shows a plain summary in the leaf (again: the …
+ Enter  open   Space  hold   Esc  back   F1  help

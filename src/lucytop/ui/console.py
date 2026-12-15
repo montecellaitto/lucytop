@@ -21,7 +21,7 @@ import lucytop.core.keys as keys
 import lucytop.ui.scroll as lucy_scroll
 import lucytop.ui.busy as lucy_busy
 import lucytop.ui.help as lucy_help
-from lucytop.core.text import fit
+from lucytop.core.text import fit, fit_hints
 
 OPTION = "@lucy_ctl_section"
 CONFIRM_OPTION = "@lucy_confirm"   # set on this pane while a ⚠ shows: MCP refuses y, Enter and clicks (lucy/mcp.py)
@@ -673,6 +673,8 @@ class Console:
             self.input is None and self.confirm is None and self.selected() is not None else ""
         body = max(0, h-2-bool(tip))
         lw = min(18, max(12, w//6)) if w >= 50 else 4
+        per = -(-len(self.order)//max(1, body))   # b2 item 2 (a): more sections than rows share a line, so all show
+        lw = max(lw, 2*per+(w >= 50))
         bw = max(1, w-lw-1)
         regions = []
         if self.help:
@@ -695,8 +697,8 @@ class Console:
                 elif n-1 in owner and n not in starts and self._continues(right[n]):
                     owner[n] = owner[n-1]
             for y in range(body):
-                if y < len(self.order):
-                    regions.append((y+1, 0, lw, f"section:{self.order[y]}"))
+                for j, index in enumerate(self.order[y*per:(y+1)*per]):
+                    regions.append((y+1, j*(lw//per), lw if j == per-1 else (j+1)*(lw//per), f"section:{index}"))
                 if y+self.offset in owner:
                     regions.append((y+1, lw+1, w, f"row:{owner[y+self.offset]}"))
             marks = self._running_marks(rows)   # B10: ⟳ <verb> 1.2 s at the end of a running row's first line
@@ -709,16 +711,18 @@ class Console:
                         if isinstance(style, list) else (text, style)
             right = right[self.offset:self.offset+body]
             for y in range(body):
-                left = self._entry(self.order[y], lw) if y < len(self.order) else (" "*lw, "norm")
+                left = [self._entry(i, lw//per) for i in self.order[y*per:(y+1)*per]] or [(" "*lw, "norm")]
+                left[-1] = (left[-1][0].ljust(lw-sum(len(t) for t, _ in left[:-1])), left[-1][1])
                 text, style = right[y] if y < len(right) else ("", "norm")
                 text = fit(text, bw)
-                pieces = [left, ("│", "grey")] + ([(text, style)] if not isinstance(style, list) else
+                pieces = left+[("│", "grey")] + ([(text, style)] if not isinstance(style, list) else
                                                   [(fit(p, bw), s) for p, s in style])
                 out.append(("".join(p for p, _ in pieces), pieces))
         while len(out) < h-1-bool(tip):
             out.append(("", "norm"))
-        if tip:   # the selected row's hint over the footer: dim, on no region (B5)
-            out = out[:h-2]+[(fit(" "+tip, w), "dim")]
+        if tip:   # the selected row's hint over the footer: dim, on no region (B5); later hints drop whole, never cut
+            kept = fit_hints([(t, -i) for i, t in enumerate(tip.split(" · "))], w-1, sep=" · ")
+            out = out[:h-2]+[(fit(" "+(" · ".join(t for t, _ in kept) or tip), w), "dim")]
         if pop:
             regions.insert(0, (0, w-len(pop), w, "popout:section"))
         self.regions = tuple(regions)
@@ -836,11 +840,13 @@ class Console:
     def _entry(self, index, lw):
         sec = self.sections[index]
         count = len(self.rowkeys.get(index) or []) if index == 0 and index in self.data else None
-        if lw <= 4:
+        tail = f" {count}" if count else ""
+        names = [n for n in (sec.name, (lucy_config.get("ui.console.short_names") or {}).get(sec.name)) if n]
+        name = next((n for n in names if len(f" {index} {n}{tail}") <= lw), None)   # the short name before a cut (b2)
+        if lw <= 4 or name is None:
             text = f" {index}".ljust(lw)
         else:
-            tail = f" {count}" if count else ""
-            text = fit(f" {index} {sec.name}", lw-len(tail)).ljust(lw-len(tail))+tail
+            text = f" {index} {name}".ljust(lw-len(tail))+tail
         return (text, "select" if index == self.current else "norm")
 
 
