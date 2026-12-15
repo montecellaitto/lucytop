@@ -557,3 +557,33 @@ def test_auto_fails_closed_without_embedder_or_librarian(db, engine, fake_embedd
     gateway.step(db)
     assert [r["hints"].get("auto") for r in memory.listing(db)] == ["small"]
     assert len(proposals(db)) == 1
+
+
+@pytest.mark.parametrize("up", [True, False], ids=["librarian", "keyword_only"])
+def test_forget_leaves_unrelated_memories(db, fake_embedder, up):
+    """Doc 51 ruling (a), the owner's `forget that I'm job-hunting`: only what says it (every meaning word) or a strong
+    match goes; memories that merely share "I'm" or "that" stay, with the librarian up or keyword-only."""
+    import lucytop.knowledge.erase as lucy_erase
+    import lucytop.knowledge.librarian as lucy_librarian
+    import lucytop.knowledge.library as lucy_library
+    import lucytop.knowledge.recall as lucy_recall
+    target = memory.remember("the owner is job-hunting (inferred from evening job board visits)", source="auto")
+    kept = [memory.remember(t, source="owner") for t in ("I'm sure that the backup runs at night",
+                                                          "I'm going to repaint the kitchen this spring",
+                                                          "the owner prefers tea in the morning")]
+    server = None
+    if up:
+        lib = lucy_librarian.Librarian(lucy_store.local_host(), registry={}, embedder=fake_embedder)
+        kdb = lucy_library.connect()
+        lib._load_engine(kdb)
+        memory.index(db, lib.engine, fake_embedder)
+        server = lucy_recall.Server(lib.answer)
+        assert server.start(), server.error
+    try:
+        found = lucy_erase.find("that I'm job-hunting")
+        assert found["items"] == [target]
+        lucy_erase.erase_found(found, by="owner-chat")
+    finally:
+        if server is not None:
+            server.stop()
+    assert memory.get(db, target) is None and all(memory.get(db, k)["status"] == "active" for k in kept)

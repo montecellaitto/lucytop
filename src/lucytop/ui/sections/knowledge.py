@@ -229,9 +229,8 @@ class Knowledge(sources.Base):
                 return self.refuse("p and F act on a New automatic memories row (one memory)")
             if verb == "pin":
                 return sources.done(f"{r['id']} is pinned already") if r.get("pinned") else sources.Run(lambda: pin_memory(r["id"]))
-            return self.confirm(f"Forget automatic memory {r['id']} “{r['text']}” everywhere? This erases it, its vectors, "
-                                "everything made from it, and its text in the journal, streams and events (tombstones "
-                                "stay)", forget_memory, r["id"])
+            return self.confirm(f"Forget automatic memory {r['id']} everywhere? It erases: "+"; ".join(r.get("erases") or [r["text"]])
+                                , forget_memory, r["id"])
         if verb in ("revert", "restore"):
             return self.refuse(f"{_key('revert')+' reverts' if verb == 'revert' else _key('restore')+' restores'} on the Self-modification rows")
         if verb == "toggle" and key == "librarian":
@@ -320,9 +319,11 @@ def auto_data():
     got = {"enabled": bool(lucy_config.get("memory.auto.enabled")), "hours": hours, "rows": []}
     if not lucy_store.path().exists():   # never create the store just to show it
         return got
+    import lucytop.knowledge.erase as lucy_erase
     with lucy_store.connect() as db:
         rows = lucy_memory.auto_recent(db, time.time()-hours*3600, most)
-    got["rows"] = [{**r, "text": lucy_store.mask_text(r["text"] or "")[0]} for r in rows]
+        lists = {r["id"]: lucy_erase.card_for([r["id"]], db) for r in rows}   # F's ⚠ lists what it erases (read here, on the pool)
+    got["rows"] = [{**r, "text": lucy_store.mask_text(r["text"] or "")[0], "erases": lists[r["id"]]} for r in rows]
     return got
 
 
