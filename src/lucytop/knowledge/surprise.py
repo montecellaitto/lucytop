@@ -29,7 +29,8 @@ Forecasts (doc 51 mechanism 13), on the same prediction, not a second system:
 - trend: an exponentially weighted slope per second (rate `mind.trend_rate`) and its spread. A consistent trend (the
   slope at least one of its own sd) that at its pace crosses the surprise bound (prediction ± surprise_raise sd)
   within `mind.forecast_hours` is a forecast surprise before the event: felt surprise_raise · horizon / lead (at most
-  FORECAST_MAX times), habituated like any other (its own pattern), raised and woken like any other, carrying its lead
+  FORECAST_MAX times), habituated like any other (its own pattern), raised for attention only (doc 51: a trend forecast never wakes; only the
+  full-disk forecast does), carrying its lead
   time ("disk at this trend crosses its bound in ~3 h"). One forecast is pending per stream until it is hit (the stream
   crosses the bound before the horizon ends: a hit with its lead time) or missed; outcomes() hands them out.
 

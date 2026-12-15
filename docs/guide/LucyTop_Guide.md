@@ -2200,7 +2200,7 @@ Which one? forget <id>:
   memory: backups run at 2am from the NAS
 Type: forget m:3f9a0c1d2e4b yes
 ~ ❯ forget m:3f9a0c1d2e4b yes
-Forgot m:3f9a0c1d2e4b: erased everywhere (1 memories; tombstones only remain).
+Forgot m:3f9a0c1d2e4b: erased everywhere (1 memory; tombstones only remain).
 ```
 
 (Example output. Memory ids are `m:` and 12 letters and digits.) You can also type `forget <what>` on the Mind
