@@ -324,7 +324,9 @@ class Librarian:
 
     # -- the vector engine -------------------------------------------------------------------------------------------
     def _load_engine(self, kdb):
-        if self.embedder is None:
+        if self.embedder is None:   # keyword-only: no engine, but an owed erase needs none (chunks and snapshot files)
+            import lucytop.knowledge.erase as lucy_erase
+            lucy_erase.pending(self)
             return
         self.engine = self.engines["fast"] = self._snapshot("fast", self.embedder.model, self.embedder.dim)
         if lucy_spaces.served(kdb, "long") and self.long is None:   # recall searches it (bounded by its query_wait)

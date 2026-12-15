@@ -1152,7 +1152,8 @@ def test_scenario_12_forget_through_the_chat_door(tmp_path, settings):
             win.key(ch)
         settle(win)
         settle(win)
-        assert win.confirm is not None and "will erase" in win.confirm.text and "people/ana.md" in win.confirm.text
+        assert win.confirm is not None and any("people/ana.md" in x and "Porto" in x for x in win.erase_list)
+        assert any(x.startswith("summary") or "Ana lives abroad" in x for x in win.erase_list)   # what cites it, listed
         with store.connect() as db:
             assert lucy_memory.get(db, mid) is not None   # nothing erased before y
         win.key("y")

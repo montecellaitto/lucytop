@@ -38,6 +38,7 @@ import lucytop.plane.store as lucy_store
 
 DOORS = ("lazy", "control", "cli", "owner-chat")   # the owner's doors (plane/actions.DOORS without lucy-prompt)
 MIN_NEEDLE = 12          # shortest erased text matched inside other rows (shorter ones only as whole values)
+SAID = 8                 # shortest selected line (find) erased wherever it is held
 SENTENCE = 24            # an erased text's sentences at least this long are matched too
 MAX_NEEDLES = 500        # texts and refs one erase matches at most
 ROUNDS = 8               # closure rounds at most (derived of derived ...)
@@ -119,11 +120,13 @@ def _batches(needles, n=50):
         yield needles[i:i+n]
 
 
-def plan(items, *, passages=(), db=None) -> dict:
+def plan(items, *, passages=(), texts=(), db=None) -> dict:
     """What erasing items would remove, without writing anything: {"targets", "memories" (ids), "derived" (other refs),
     "revive" (ids that come back active), "pages", "passages", "needles", "rows" ({table: n} of tombstoned rows)}.
-    passages: texts to cut from the one page in items instead of erasing the page."""
+    passages: texts to cut from the one page in items instead of erasing the page; texts: the exact texts of the
+    owner's earlier lines and experience items `forget <what>` selected (find), erased wherever they are held."""
     mids, pages = _parse(items)
+    said = [t for t in dict.fromkeys(lucy_store.mask_text(str(t))[0].strip() for t in texts or ()) if len(t) >= SAID]
     passages = [lucy_store.mask_text(str(p))[0].strip() for p in passages or () if str(p).strip()]
     if passages and (mids or len(pages) != 1):
         raise ValueError("a passage is erased from exactly one page")
@@ -135,7 +138,7 @@ def plan(items, *, passages=(), db=None) -> dict:
             r = db.execute("SELECT * FROM memories WHERE id=?", (mid,)).fetchone()
             if r is None:
                 raise ValueError(f"no memory {mid}")
-        erased, derived, needles = set(), [], []
+        erased, derived, needles = set(), [], list(said)
         for rel in pages:
             needles += passages or _page(rel)
         frontier = [MEMORY+m for m in mids]+["stack:"+rel for rel in pages]
@@ -181,7 +184,7 @@ def plan(items, *, passages=(), db=None) -> dict:
             if todo <= erased:
                 break
         needles += derived
-        needles = list(dict.fromkeys(n for n in needles if n))[:MAX_NEEDLES]
+        needles = list(dict.fromkeys(said+[n for n in needles if n]))[:MAX_NEEDLES+len(said)]   # selected texts never cut
         revive = sorted(r[0] for r in db.execute(
             f"SELECT id FROM memories WHERE status='superseded' AND supersedes IN ({','.join('?'*len(erased)) or 'NULL'})",
             sorted(erased)) if r[0] not in erased)
@@ -190,7 +193,8 @@ def plan(items, *, passages=(), db=None) -> dict:
             n = _matching(db, table, cols, needles, count=True)
             if n:
                 counts[table] = n
-        return {"targets": [MEMORY+m for m in mids]+["stack:"+r for r in pages], "memories": sorted(erased),
+        return {"targets": [MEMORY+m for m in mids]+["stack:"+r for r in pages]+(["owner-words"] if said else []),
+                "said": said, "memories": sorted(erased),
                 "derived": derived, "revive": revive, "pages": pages, "passages": passages, "needles": needles,
                 "rows": counts, "summaries": sorted(m for m in erased if m not in mids and m in rows)}
     finally:
@@ -232,8 +236,14 @@ def _columns(db):
     return out
 
 
+def _escaped(needles):
+    """needles and their JSON-escaped forms (a payload stores "→" as \\u2192, a quote as \\")."""
+    return list(dict.fromkeys([*needles, *(json.dumps(n)[1:-1] for n in needles)]))
+
+
 def _matching(db, table, cols, needles, count=False):
-    """Rowids (or their count) of table rows where one of cols holds one of needles."""
+    """Rowids (or their count) of table rows where one of cols holds one of needles (or its JSON form)."""
+    needles = _escaped(needles)
     found = set()
     for col in cols:
         for batch in _batches(needles):
@@ -244,7 +254,7 @@ def _matching(db, table, cols, needles, count=False):
 def _scrub_state(db, needles, target, by, now):
     """Tombstone every column of state rows (KEEP aside) holding a needle. Returns {table: rows}."""
     stone, stone_json = tombstone(target, by, now), json.dumps({"forgotten": target, "by": by, "at": round(now, 3)})
-    counts = {}
+    needles, counts = _escaped(needles), {}
     for table, cols in _columns(db):
         for col in cols:
             for batch in _batches(needles):
@@ -263,6 +273,7 @@ def _scrub_state(db, needles, target, by, now):
 def _scrub_meta(db, needles, erased):
     """State meta: erased ids out of the memory clusters; other values holding a needle lose those keys or entries."""
     import lucytop.knowledge.memory as lucy_memory
+    needles = _escaped(needles)
     for key, value in db.execute("SELECT key, value FROM meta").fetchall():
         if key.startswith(lucy_memory.CLUSTER):
             c = lucy_memory._loads(value, None)
@@ -308,7 +319,7 @@ def _mind(p, now, db=None):
             for table in tables:
                 cols = [r[1] for r in db.execute(f"SELECT * FROM pragma_table_info('{table}')") if (r[2] or "").upper() in ("TEXT", "")]
                 for col in cols:
-                    for batch in _batches(p["needles"]):
+                    for batch in _batches(_escaped(p["needles"])):
                         if table == "nodes":
                             gone = [r[0] for r in db.execute(f"SELECT id FROM nodes WHERE {_like_any(col, batch)}", batch)]
                             for g in _batches(gone):
@@ -321,11 +332,10 @@ def _mind(p, now, db=None):
     return n
 
 
-def library(kdb, engines, job) -> int:
+def library(kdb, engines, job) -> set:
     """Erase from the library and the engines: the docs job names, every chunk holding one of its texts (FTS rows and
-    unshared vectors with it), and their engine rows (memory:<id> and chunk rows). Returns chunks dropped."""
+    unshared vectors with it), and their engine rows (memory:<id> and chunk rows). Returns the chunk ids dropped."""
     import lucytop.knowledge.library as lucy_library
-    import lucytop.knowledge.recall as lucy_recall
     docs, needles = list(job.get("docs") or ()), list(job.get("needles") or ())
     with lucy_library.write(kdb):
         rows = set()
@@ -334,52 +344,55 @@ def library(kdb, engines, job) -> int:
                                     batch).fetchall())
         for batch in _batches(needles):
             rows |= set(kdb.execute(f"SELECT rowid, id, hash FROM chunks WHERE {_like_any('text', batch)}", batch).fetchall())
-        rows = sorted(rows)
-        lucy_library._drop_chunks(kdb, rows)
+        lucy_library._drop_chunks(kdb, sorted(rows))
         for batch in _batches(docs):
             kdb.execute(f"DELETE FROM docs WHERE id IN ({','.join('?'*len(batch))})", batch)
         for batch in _batches(needles):   # a doc whose title or meta held it
             kdb.execute(f"DELETE FROM docs WHERE {_like_any('title', batch)} OR {_like_any('meta', batch)}", batch+batch)
         kdb.execute("DELETE FROM docs WHERE id NOT IN (SELECT DISTINCT doc FROM chunks) AND source IN ('memories', 'stacks')")
-    gone = [MEMORY+m for m in job.get("memories") or ()]
     chunk_ids = {r[1] for r in rows}
+    _drop_rows(engines, job, chunk_ids)
+    return chunk_ids
+
+
+def _drop_rows(engines, job, chunk_ids):
+    gone = [MEMORY+m for m in job.get("memories") or ()]
     for engine in engines:
-        if engine is None:
-            continue
-        drop = gone+[i for i in engine.ids() if i.rsplit(":", 1)[0] in chunk_ids]
-        engine.remove(drop)
-    return len(rows)
+        if engine is not None:
+            engine.remove(gone+[i for i in engine.ids() if i.rsplit(":", 1)[0] in chunk_ids])
 
 
-def _snapshots(job):
-    """No librarian: rewrite each space's snapshot file here without the job's rows (same model and dim)."""
-    import lucytop.knowledge.library as lucy_library
+def _files(job, chunk_ids, skip=()):
+    """Rewrite each space's snapshot file (spaces in skip aside: a running librarian's own engines) without the job's
+    memory rows and the dropped chunks' rows (same model and dim; numpy only when there is a file)."""
     import lucytop.knowledge.spaces as lucy_spaces
-    engines, paths = [], []
     for space in lucy_spaces.SPACES:
         path = lucy_spaces.snapshot(space)
-        if not path.exists():
+        if space in skip or not path.exists():
             continue
-        import numpy as np   # only with a snapshot to rewrite (none: no numpy needed)
+        import numpy as np
         import lucytop.knowledge.engine as lucy_engine
         with np.load(path, allow_pickle=False) as snap:
             model, dim = str(snap["model"]), int(snap["dim"])
         engine = lucy_engine.NumpyEngine(model, dim)
         engine.load(path)
-        engines.append(engine)
-        paths.append(path)
+        before = engine.size
+        _drop_rows([engine], job, chunk_ids)
+        if engine.size != before:
+            engine.save(path)
+
+
+def _here(job):
+    """No librarian: the library's part here (deleting chunks needs no model), then the snapshot files."""
+    import lucytop.knowledge.library as lucy_library
+    chunk_ids = set()
     if lucy_library.path().exists():
         kdb = lucy_library.connect()
         try:
-            library(kdb, engines, job)
+            chunk_ids = library(kdb, [], job)
         finally:
             kdb.close()
-    else:
-        library_free = job.get("memories") or ()
-        for e in engines:
-            e.remove([MEMORY+m for m in library_free])
-    for engine, path in zip(engines, paths):
-        engine.save(path)
+    _files(job, chunk_ids)
 
 
 def owe(db, key):
@@ -400,11 +413,13 @@ def serve(librarian, key):
         kdb = lucy_library.connect()
         try:
             with librarian.lock:
-                n = library(kdb, [librarian.engines.get(s) for s in librarian.engines] or [librarian.engine], job)
+                gone = library(kdb, list(librarian.engines.values()), job)
         finally:
             kdb.close()
-        librarian.dirty |= set(librarian.engines) or {"fast"}
+        librarian.dirty |= set(librarian.engines)
         librarian.save_snapshots(force=True)
+        _files(job, gone, skip=set(librarian.engines))   # spaces it holds no engine for (keyword-only: every one)
+        n = len(gone)
         with db:
             db.execute("DELETE FROM meta WHERE key=?", (JOB+str(key),))
         return {"erased": n}
@@ -432,7 +447,7 @@ def finish(db, key, wait=None):
     if got is not None and owe(db, key) is None:
         return "librarian"
     try:
-        _snapshots(owe(db, key))
+        _here(owe(db, key))
     except ImportError:   # no numpy here: the library can't be opened; the librarian does the job at its start
         return "owed"
     with db:
@@ -465,7 +480,7 @@ def _in_voice_pane():
         return True   # fail closed: unknown counts as a voice's pane
 
 
-def erase(items, *, by, passages=(), now=None, db=None, mind_db=None, library_db=None, engines=None) -> dict:
+def erase(items, *, by, passages=(), texts=(), now=None, db=None, mind_db=None, library_db=None, engines=None) -> dict:
     """The owner's forget (module doc): plan, then erase everywhere. by: the owner door (DOORS); anything else, or a
     call from inside a voice's pane, is refused before anything is read. db, mind_db, library_db and engines: open
     stores to erase from (an in-process caller's; default the data folder's and the librarian's). Returns the plan with
@@ -478,7 +493,7 @@ def erase(items, *, by, passages=(), now=None, db=None, mind_db=None, library_db
     own = db is None
     db = lucy_store.open_db() if own else db
     try:
-        p = plan(items, passages=passages, db=db)
+        p = plan(items, passages=passages, texts=texts, db=db)
         target = p["targets"][0] if p["targets"] else "?"
         erased = set(p["memories"])
         key = f"{int(now*1000)}-{os.getpid()}"
@@ -521,72 +536,160 @@ def erase(items, *, by, passages=(), now=None, db=None, mind_db=None, library_db
 # The owner's chat line `forget <what>` (the Mind line, door owner-chat; parsed locally, never by a voice) ----------
 
 FIND_K = 8          # recall hits one `forget <what>` looks at
-FIND_LINES = 20     # lines of one page it offers to cut at most
-WORD = re.compile(r"[\w'-]{3,}")
+FIND_ROWS = 2000    # journal lines and library chunks one `forget <what>` reads at most
+TAKEN = ("strong",)                                 # recall's calibrated verdict that selects an item by meaning alone
+WORDED = ("weak", "unmeasured", "keywords", None)   # verdicts that select only when the text holds the words (rule 1)
 
 
-def _words(text):
-    return {w.lower() for w in WORD.findall(str(text or ""))}
+def meaning(text) -> set:
+    """The words that carry a text's meaning: recall's own terms (its stop words and single letters dropped)."""
+    import lucytop.knowledge.recall as lucy_recall
+    return set(lucy_recall.terms(text, most=64))
+
+
+def says(want, text) -> bool:
+    """Rule 1: text holds every meaning word of what the owner asked to forget (whole words, any order)."""
+    import lucytop.knowledge.recall as lucy_recall
+    return bool(want) and want <= {w.casefold() for w in lucy_recall._TERM.findall(str(text or ""))}
 
 
 def find(what, k=FIND_K) -> dict:
-    """What `forget <what>` would erase, found by meaning (recall: the librarian within knowledge.recall_wait, else
-    keywords) plus the memories whose text holds it: {"what", "items" (memory refs), "passages" ({page rel: [lines
-    sharing at least half of what's words]})}. Bounded; nothing written. Run off any UI thread."""
+    """What `forget <what>` selects, bounded, nothing written (run off any UI thread): {"what", "items" (memory ids),
+    "passages" ({page rel: [lines]}), "said" (the owner's earlier lines and experience items: exact texts), "show"
+    ([(kind, text)] for the ⚠ card), "left_out" ([text] of fair matches, listed, never erased)}. An item is selected
+    when recall calls it a strong match (its calibrated verdict), or when a weaker, unmeasured or keyword match, or a
+    memory, journal line, library item or page line read in so many words, holds every word that carries the meaning
+    of what (says). A fair match never is."""
     import lucytop.knowledge.recall as lucy_recall
     import lucytop.knowledge.stacks as lucy_stacks
     what = lucy_store.mask_text(str(what or "").strip())[0]
-    want = _words(what)
+    want = meaning(what)
+    out = {"what": what, "items": [], "passages": {}, "said": [], "show": [], "left_out": []}
     if not want:
-        return {"what": what, "items": [], "passages": {}}
-    items, pages = [], []
+        return out
+    items, pages, docs = [], [], []
     try:
-        hits = lucy_recall.recall(what, kinds=["memory", "stack"], k=k, local=True)
+        hits = lucy_recall.recall(what, k=k, local=True)
     except Exception:
         hits = []
     for h in hits:
+        verdict, text = h.get("strength"), h.get("text") or ""
+        if verdict not in TAKEN and not (verdict in WORDED and says(want, text)):
+            if verdict == "fair":
+                out["left_out"].append(text)
+            continue
         found = re.search(r"m:[0-9a-f]{12}", " ".join(str(h.get(x) or "") for x in ("id", "ref", "cite")))
         if h.get("kind") == "memory" and found:
             items.append(found.group(0))
         elif h.get("kind") == "stack" and h.get("ref"):
             pages.append(str(h["ref"]))
-    with lucy_store.connect() as db:   # the memories that say it in so many words (the keyword side, exact)
-        for mid, text in db.execute("SELECT id, text FROM memories ORDER BY created DESC LIMIT 2000"):
-            if len(want & _words(text))*2 >= len(want):
+        elif h.get("id"):
+            docs.append(str(h["id"]))   # an experience item (a line, an act, an episode) or another library item
+    first = max(want, key=len)
+    with lucy_store.connect() as db:   # in so many words: memories and the journal (the owner's earlier lines)
+        for mid, text in db.execute("SELECT id, text FROM memories WHERE instr(lower(text), ?) > 0 ORDER BY created DESC "
+                                    "LIMIT ?", (first, FIND_ROWS)):
+            if says(want, text):
                 items.append(mid)
-        mids = list(dict.fromkeys(items))
-        mids = [m for m in mids if db.execute("SELECT 1 FROM memories WHERE id=?", (m,)).fetchone()]
-    passages = {}
+        lines = [t for (t,) in db.execute("SELECT text FROM journal WHERE instr(lower(text), ?) > 0 ORDER BY id DESC "
+                                          "LIMIT ?", (first, FIND_ROWS)) if says(want, t) and "forgotten #" not in t]
+        for (payload,) in db.execute("SELECT payload FROM events WHERE instr(lower(payload), ?) > 0 ORDER BY id DESC "
+                                     "LIMIT ?", (first, FIND_ROWS)):   # bus events: the texts in them that say it
+            lines += [t for t in _strings(payload) if says(want, t) and "forgotten #" not in t]
+        items = [m for m in dict.fromkeys(items) if db.execute("SELECT 1 FROM memories WHERE id=?", (m,)).fetchone()]
+    chunks = []
+    try:   # the library's items (experience: lines, acts, episodes), read only
+        kdb = lucy_recall.open_library()
+        try:
+            for doc in dict.fromkeys(docs):
+                chunks += [t for (t,) in kdb.execute("SELECT text FROM chunks WHERE doc=?", (doc,))]
+            chunks += [t for (t,) in kdb.execute("SELECT c.text FROM chunks c JOIN docs d ON d.id=c.doc WHERE "
+                                                 "instr(lower(c.text), ?) > 0 AND d.source NOT IN ('memories', 'stacks') "
+                                                 "LIMIT ?", (first, FIND_ROWS)) if says(want, t)]
+        finally:
+            kdb.close()
+    except Exception:
+        pass   # no library: nothing of it to erase there
     for rel in dict.fromkeys(pages):
         rel = rel if rel.endswith(".md") else rel+".md"
         try:
             body = lucy_stacks.read(rel).body or ""
         except Exception:
             continue
-        lines = [ln.strip() for ln in body.split("\n") if ln.strip() and len(want & _words(ln))*2 >= len(want)]
-        if lines:
-            passages[rel] = lines[:FIND_LINES]
-    return {"what": what, "items": mids[:k*4], "passages": passages}
+        cut = [ln.strip() for ln in body.split("\n") if ln.strip() and says(want, ln)]
+        if cut:
+            out["passages"][rel] = cut
+    out["items"] = items
+    out["said"] = list(dict.fromkeys(lines+chunks))
+    return out
+
+
+def _strings(payload):
+    """The string values of a JSON payload (nested), else the payload itself."""
+    try:
+        stack, out = [json.loads(payload)], []
+    except (TypeError, ValueError):
+        return [str(payload or "")]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, str):
+            out.append(x)
+        elif isinstance(x, dict):
+            stack += list(x.values())
+        elif isinstance(x, list):
+            stack += x
+    return out
+
+
+def card(found, db=None) -> list:
+    """The ⚠ card's lines: every item the erase removes, one line each (memories with what cites them, the owner's
+    earlier lines and experience items, page lines), then the matches left out. Never fewer than it erases."""
+    p = plan(found["items"], texts=found["said"], db=db) if found["items"] or found["said"] else None
+    own = lucy_store.open_db() if db is None else db
+    try:
+        out = []
+        for mid in (p or {}).get("memories", ()):
+            r = own.execute("SELECT text FROM memories WHERE id=?", (mid,)).fetchone()
+            out.append(("summary" if mid in p["summaries"] else "memory")+": "+_line(r[0] if r else mid))
+        out += ["derived: "+_line(ref) for ref in (p or {}).get("derived", ())]
+        out += ["said: "+_line(t) for t in found["said"]]
+        out += [f"line in {rel}: "+_line(t) for rel, cut in found["passages"].items() for t in cut]
+        rows = sum((p or {}).get("rows", {}).values())
+        if rows:
+            out.append(f"and {rows} journal, stream and event rows quoting them, each kept only as a tombstone")
+        out += ["left out (fair match, kept): "+_line(t) for t in found["left_out"]]
+        return out
+    finally:
+        if db is None:
+            own.close()
+
+
+def card_for(items, db=None) -> list:
+    """card() for explicit items (Lazy's `forget <id>`, Knowledge's F): every item the erase removes, one line each."""
+    return card({"items": list(items), "said": [], "passages": {}, "left_out": []}, db)
+
+
+def _line(text):
+    return " ".join(str(text or "").split())
 
 
 def describe_found(found, db=None) -> str:
-    """The ⚠ card for `forget <what>`: what each part would erase, e.g. "will erase: 3 memories, 1 summary, 2 lines in
-    people/x.md and their history"."""
-    bits = []
-    if found["items"]:
-        said = describe(plan(found["items"], db=db))
-        bits.append(said.removeprefix("will erase: ").removesuffix(" and their history"))
-    for rel, lines in found["passages"].items():
-        bits.append(f"{len(lines)} line{'' if len(lines) == 1 else 's'} in {rel}")
-    return "will erase: "+", ".join(bits)+" and their history" if bits else "nothing to erase"
+    """The ⚠ card's question and list for `forget <what>` (the Mind line shows the list scrollable; Lazy and Knowledge
+    show it in their ⚠ text)."""
+    lines = card(found, db)
+    erased = [x for x in lines if not x.startswith("left out")]
+    if not erased:
+        return "nothing to erase"
+    return f"will erase {len(erased)} item{'' if len(erased) == 1 else 's'} and their history:\n"+"\n".join(lines)
 
 
 def erase_found(found, *, by) -> str:
-    """Erase what find() found (after the owner's y on the ⚠ card): the memories, then each page's lines."""
+    """Erase what find() selected (after the owner's y on the ⚠ card): the memories and the selected texts, then each
+    page's lines."""
     done = []
-    if found["items"]:
-        got = erase(found["items"], by=by)
-        done.append(f"{len(got['memories'])} memories")
+    if found["items"] or found["said"]:
+        got = erase(found["items"], by=by, texts=found["said"])
+        done.append(f"{len(got['memories'])} memories, {len(found['said'])} lines and items")
     for rel, lines in found["passages"].items():
         erase(["stack:"+rel], by=by, passages=lines)
         done.append(f"{len(lines)} lines in {rel}")

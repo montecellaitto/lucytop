@@ -19,6 +19,7 @@ Scored, never asserted (score()):
 import fnmatch
 import hashlib
 import json
+import math
 import time
 from pathlib import Path
 
@@ -88,7 +89,7 @@ class MachineDay(harness.Replay):
         return v+float(s.get("jitter") or 0)*(2*_unit(s["job"], int(t))-1)
 
     def rows(self, s, t):
-        rows = {label: value for label, value in s["rows"]}
+        rows = {label: self.fill(s, value, t) for label, value in s["rows"]}
         noise = s.get("noise")
         if noise:
             k = int((t-self.t0)//self.step)
@@ -100,6 +101,17 @@ class MachineDay(harness.Replay):
                     rows.pop(label, None)
                 rows.update({label: value for label, value in e.get("add") or ()})
         return [[label, value] for label, value in rows.items()]
+
+    def fill(self, s, value, t):
+        """A state row's value; a stream with a level (base, trend: a volume filling, as jobs/metrics.py storage
+        writes it) fills {percent} (df's whole-number capacity, rounded up, a number) and the GiB of {used}, {free},
+        {size} (size_gib, {system} GiB of it another volume's) into its values."""
+        if "base" not in s or not isinstance(value, str):
+            return value
+        level, size, system = self.metric(s, t), float(s["size_gib"]), float(s.get("system_gib") or 0)
+        if value == "{percent}":
+            return float(math.ceil(level))
+        return value.format(used=size*level/100-system, free=size*(1-level/100), size=size, system=system)
 
     def read(self, job, t):
         """One reading of a stream at t, written as the collector writes it."""

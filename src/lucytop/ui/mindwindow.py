@@ -2093,6 +2093,7 @@ class MindWindow(Feed):
     """The Mind window's one view (see above). load() and event() run on the subscriber thread (or a feed's pool);
     key() and render() do no I/O."""
     kind = LAYOUT
+    erase_list, erase_top = (), 0   # forget's ⚠ card: the lines it lists (scrolled by erase_top) while it shows
     patterns = ("*",)
 
     def __init__(self, tmux=None, pane=None, voice=None):
@@ -2293,8 +2294,13 @@ class MindWindow(Feed):
         if ch is None:
             return None
         feed = self.pane_feed(self.focus)
+        if self.confirm is not None and self.erase_list and (keys.navigation("mind", ch) or ch in (curses.KEY_UP, curses.KEY_DOWN)):
+            move = {curses.KEY_UP: -1, curses.KEY_DOWN: 1, "page_up": -10, "page_down": 10, "top": -10**6, "bottom": 10**6}
+            self.erase_top = max(0, self.erase_top+move.get(ch if ch in (curses.KEY_UP, curses.KEY_DOWN) else
+                                                          keys.navigation("mind", ch), 0))
+            return None   # scrolling forget's list never answers the card
         if self.confirm is not None:   # the ⚠ card: y decides (owner-chat), any other key or a click cancels
-            card, self.confirm = self.confirm, None
+            card, self.confirm, self.erase_list = self.confirm, None, ()
             if not isinstance(ch, tuple):
                 keys.answer(card, ch)
             return None
@@ -2558,11 +2564,11 @@ class MindWindow(Feed):
             import lucytop.knowledge.erase as lucy_erase
             try:
                 found = lucy_erase.find(what)
-                said = lucy_erase.describe_found(found)
-                if not found["items"] and not found["passages"]:
+                if not found["items"] and not found["passages"] and not found["said"]:
                     raise ValueError(f"nothing found to forget for “{found['what']}”")
-                self.confirm = keys.Confirm(f"Forget “{found['what']}” everywhere? This {said}.",
-                                            lambda: self.pool.submit(lambda: act(found)))
+                self.erase_list, self.erase_top = tuple(lucy_erase.card(found)), 0   # listed whole before the y
+                self.confirm = keys.Confirm(f"Forget “{found['what']}” everywhere: the {len(self.erase_list)} lines "
+                                            "listed above?", lambda: self.pool.submit(lambda: act(found)))
             except Exception as exc:
                 feed.message = (lucy_plain.say(exc, "mind"), True)
             feed.bump()
@@ -2727,6 +2733,18 @@ class MindWindow(Feed):
             got = [x for t in got for x in flow(t, max(1, W-2))]+[""]+([notice, ""] if notice else [])+lucy_help.lines("mind", W-2)
             for i, t in enumerate(got[:max(0, lay["footer"]-lay["top"])]):
                 put(lay["top"]+i, 1, t, "norm", W-2)
+        elif self.confirm is not None and self.erase_list:   # forget's ⚠ card: every item it erases, ↑/↓ PgUp/PgDn scroll
+            room = max(1, lay["footer"]-lay["top"]-1)
+            items = self.erase_list
+            self.erase_top = max(0, min(self.erase_top, len(items)-room+(1 if len(items) > room else 0)))
+            shown = items[self.erase_top:self.erase_top+(room if len(items) <= room else room-1)]
+            put(lay["top"], 1, elide(f"⚠ will erase ({len(items)} lines, ↑/↓ scroll; y erases, any other key cancels):",
+                                     W-2, "end"), "yellow", W-2)
+            for i, t in enumerate(shown):
+                put(lay["top"]+1+i, 1, elide(t, W-2, "end"), "norm", W-2)
+            below = len(items)-self.erase_top-len(shown)
+            if below > 0 or self.erase_top:
+                put(lay["top"]+1+len(shown), 1, f"… {self.erase_top} above, {below} more below (↑/↓ scrolls)", "dim", W-2)
         else:
             for name, py, px, rows, cols in lay["panes"]:
                 self.draw_pane(put, regions, name, py, px, rows, cols, colour, lay)
