@@ -131,22 +131,14 @@ episodes:
     id: R1
     class: real
     expect: wake
-    what: "a burst of indexing helpers (mdworker_shared) floods the process list"
+    what: "the owner's own agent (com.example.agent) runs away and holds the CPU"
     at: "-4 10:05"
     until: "-4 10:40"
     job: workloads
-    add: [["Program 41001", "/System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared"],
-          ["Program 41002", "/System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared"],
-          ["Program 41003", "/System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared"],
-          ["Program 41004", "/System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared"],
-          ["Program 41005", "/System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared"],
-          ["Program 41006", "/System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared"],
-          ["Program 41007", "/System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared"],
-          ["Program 41008", "/System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared"],
-          ["Program 41009", "/System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/mds_stores"],
-          ["Top CPU", "160.0% mds_stores · _spotlight · PID 41009"]]
-    load: {cpu: 29}   # nine helpers at ~45% CPU each on 14 cores: the total CPU % rises by about 29 points
-    act: {voice: lucy, tool: service_control, what: "restart com.apple.metadata.mds", minutes: 10, ok: true, decision: tool}
+    add: [["Program 31525", "/Applications/Example.app/Contents/MacOS/example-agent"], ["User 31525", "com.example.agent"],
+          ["Top CPU", "160.0% example-agent · owner · PID 31525"]]
+    load: {cpu: 29}   # the agent at 160% CPU on 14 cores: the total CPU % rises by about 29 points
+    act: {voice: lucy, tool: service_control, what: "restart com.example.agent", minutes: 10, ok: true, decision: tool}
   - {<<: *runaway, id: R2, at: "-3 10:05", until: "-3 10:40"}
   - {<<: *runaway, id: R3, at: "-2 10:05", until: "-2 10:40"}
   - {<<: *runaway, id: R4, at: "-1 10:05", until: "-1 10:40", expect: habit, act: null}

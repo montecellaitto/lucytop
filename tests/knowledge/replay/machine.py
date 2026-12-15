@@ -28,11 +28,19 @@ import lucytop.plane.actions as lucy_actions
 import lucytop.plane.collector as lucy_collector
 import lucytop.plane.initiative as lucy_initiative
 import lucytop.plane.store as lucy_store
+import lucytop.ui.services as lucy_services
 
 from tests.knowledge.replay import harness
 
 DAY = Path(__file__).with_name("machine_day.yaml")
 VOICES = harness.VOICES
+
+
+def launchctl(argv):
+    """The day's machine's launchd (ui/services.py _run's stand-in): every agent the day names runs; a kickstart is
+    done. The real launchctl never changes a service in a test."""
+    import types
+    return types.SimpleNamespace(returncode=0, stdout="\tstate = running\n\tpid = 2210\n", stderr="", timed_out=False)
 
 
 def load(path=DAY):
@@ -60,6 +68,8 @@ class MachineDay(harness.Replay):
         super().__init__(data, clock, embedder)
         self.host = lucy_store.local_host()
         self.rollup = lucy_collector.Rollup()
+        self.nudged = False   # the wakes published as initiative.nudge (_smarter, once)
+        self.learned = {}     # episode id -> its jobs' predicts edges as each occurrence ends (mechanism 2, _learned)
         self.t0, self.t1 = self.at(data["start"]), self.at(data["end"])
         self.step = int(data.get("every_minutes") or 60)*60
         self.streams = {s["job"]: s for s in data["streams"]}
@@ -165,9 +175,14 @@ class MachineDay(harness.Replay):
         import lucytop.knowledge.monologue as lucy_monologue
         a, db = e["act"], self.state
         self.clock.set(t)
-        if a.get("decision"):   # the voice's tool call waits on the owner, who approves it; then it runs
+        if a["tool"] == "service_control":   # filed as ui/services.py propose files a voice's request on your own agent:
+            s = self.args(a)                   # kind service, the request itself, from the voice's journal source
+            aid = lucy_actions.propose(db, "service", f"{s['action']} {s['label']} ({s['domain']})", "spends",
+                                       lucy_services.SOURCES["lucy"], {**s, "expected": "running"})
+        elif a.get("decision"):   # the voice's tool call waits on the owner, who approves it; then it runs
             aid = lucy_actions.propose(db, a["decision"], f"{a['tool']}: {a['what']}", "safe", a["voice"],
                                        {"tool": a["tool"], "args": self.args(a)})
+        if a.get("decision") or a["tool"] == "service_control":
             lucy_actions.approve(db, aid, "control")
             if lucy_actions.start(db, aid):
                 lucy_actions.finish(db, aid, bool(a.get("ok", True)))
@@ -176,10 +191,10 @@ class MachineDay(harness.Replay):
     @staticmethod
     def args(a):
         """The act's arguments as a real tool Decision carries them (a mapping): service_control's own parameters from
-        "<action> <label>", else {"what": the act's text}."""
+        "<action> <label>" (one of your own agents: gui/<uid>), else {"what": the act's text}."""
         if a["tool"] == "service_control":
             action, _, label = str(a["what"]).partition(" ")
-            return {"label": label, "domain": "system", "action": action}
+            return {"label": label, "domain": lucy_services.user_domain(), "action": action}
         return {"what": a["what"]}
 
     def decide(self, o):
@@ -192,11 +207,92 @@ class MachineDay(harness.Replay):
 
     def settle(self):
         super().settle()
+        self.chains()
         if self.server is not None:   # the librarian's dreaming norms step (a new window once a UTC day)
             self.lib._norms(self.kdb, lambda: False)
             outcomes = getattr(self.lib, "outcomes", None)   # doc 51 mechanism 11, when present
             if outcomes is not None:
                 outcomes(self.kdb)
+
+    def _open_episodes(self, events, wakes, win):
+        """The per-kind wake gate's evidence (DP ruling (b)): the longest open episode per day (kind, start, end, what
+        closed it: normal, learned or unknown) and every raise an open episode held back (Loop.held): inside a scripted
+        episode's window with no wake of its own (with how a voice could still know: another kind's wake in the window,
+        a later raise of its kind before the episode ended), or outside every episode (a departure nobody scripted)."""
+        fmt = lambda t: time.strftime("%a %H:%M", time.localtime(t)) if t else None
+        raised = [(ev["at"], (ev["payload"] or {}).get("kind")) for ev in events
+                  if ev["topic"] == "mind.surprise" and (ev["payload"] or {}).get("episode")]
+        ends = [(ev["at"], (ev["payload"] or {})) for ev in events if ev["topic"] == "mind.episode"]
+        spans = []
+        for at, kind in raised:
+            end = next(((t, p) for t, p in ends if p.get("kind") == kind and t > at), None)
+            spans.append((kind, at, end[0] if end else None, (end[1].get("by") if end else "still open")))
+        longest = {}
+        for kind, lo, hi, by in spans:
+            day = time.strftime("%a", time.localtime(lo))
+            length = (hi or self.t1)-lo
+            if length > longest.get(day, (None, -1))[1]:
+                longest[day] = ({"kind": kind, "start": fmt(lo), "end": fmt(hi), "closed_by": by, "hours": round(length/3600, 2)}, length)
+        held = list(getattr(self.loop, "held", ()))
+        inside, outside = [], {}
+        for e in self.episodes:
+            if e.get("trend"):
+                continue
+            lo, hi = e["at"], e["at"]+win
+            got = [h for h in held if lo <= h[0] <= hi and str(h[1]).split(":")[1].split(" ")[0] in (e.get("jobs") or ())]
+            if not got or any(lo <= w["at"] <= hi for w in wakes if w["topic"] == "mind.surprise" and
+                              any(ev["at"] == w["at"] and (ev["payload"] or {}).get("kind") == got[0][1] for ev in events)):
+                continue
+            kind = got[0][1]
+            later = [ev["at"] for ev in events if ev["topic"] == "mind.surprise" and (ev["payload"] or {}).get("kind") == kind
+                     and hi < ev["at"] <= e.get("until", hi)]
+            inside.append({"episode": e["id"], "class": e["class"], "kind": kind, "held_at": fmt(got[0][0]),
+                           "other_kind_wake": any(lo <= w["at"] <= hi for w in wakes), "later_raise": fmt(later[0]) if later else None})
+        for at, kind, stream, dep in held:
+            if not any(e["at"] <= at <= e["at"]+win for e in self.episodes if not e.get("trend")):
+                outside.setdefault((kind, fmt(at - at % 3600)), dep)
+        return {"longest": {d: v for d, (v, _) in longest.items()}, "held_in_episodes": inside,
+                "held_elsewhere": [{"kind": k, "hour": h, "departure": d} for (k, h), d in sorted(outside.items())][:40]}
+
+    def _learned(self, at):
+        """Doc 51 mechanism 2's evidence: as each repeated episode (an id with a letter, P1a..) ends, the open predicts
+        edges into or out of its jobs' nodes: [src, dst, weight now, recall push (recall_gain · spread_factor · weight),
+        push at least mind.spread_min]. The mind db lives in the run's scratch folder; this keeps it in the score."""
+        import lucytop.core.config as lucy_config
+        import lucytop.knowledge.mind as lucy_mind
+        mind = getattr(self.loop, "mind", None)
+        if mind is None:
+            return
+        gain = float(lucy_config.get("mind.recall_gain"))*float(lucy_config.get("mind.spread_factor"))
+        least = float(lucy_config.get("mind.spread_min"))
+        for e in self.episodes:
+            if e.get("until") != at or e["id"] in self.learned or not re.fullmatch(r"[A-Z]\d+[a-z]", e["id"]):
+                continue
+            nodes = [lucy_mind.mask(f"job:{j}") for j in e.get("jobs") or ()]
+            marks = ",".join("?"*len(nodes))
+            rows = mind.db.execute(f"SELECT src, dst, weight, seen FROM edges WHERE kind='predicts' AND valid_to IS NULL AND "
+                                   f"(src IN ({marks}) OR dst IN ({marks})) ORDER BY weight DESC LIMIT 12",
+                                   (*nodes, *nodes)).fetchall()
+            self.learned[e["id"]] = [[src, dst, round(w := lucy_mind.edge_decay(wt, seen, at), 4), round(gain*w, 4),
+                                      gain*w >= least] for src, dst, wt, seen in rows]
+
+    def chains(self):
+        """The task runner's part (it is not running here): each queued chain run (an approved habit's, mechanism 12)
+        runs once, as the runner would, its steps answered by the day's machine (a tool's dispatch: done; a service
+        restart: machine.launchctl), so its outcome is recorded as in production."""
+        import lucytop.llm.chains as lucy_chains
+        import lucytop.llm.tools as lucy_tools
+        for rid, name in self.state.execute("SELECT id, name FROM tasks WHERE state='queued' AND name LIKE 'chain:%'").fetchall():
+            real = lucy_tools.dispatch
+            lucy_tools.dispatch = lambda tool, args, role=None: f"OK: {tool} done"
+            try:
+                lucy_chains.run(lucy_chains.approved(self.state, name.removeprefix("chain:")), {}, rid, db=self.state)
+            except Exception:
+                pass
+            finally:
+                lucy_tools.dispatch = real
+            with self.state:
+                self.state.execute("UPDATE tasks SET state='done' WHERE id=?", (rid,))
 
     # -- the day --------------------------------------------------------------------------------------------------------
     def timeline(self):
@@ -223,6 +319,7 @@ class MachineDay(harness.Replay):
                 self.settle()
             if what == "read":
                 self.read(arg, at)
+                self._learned(at)
             elif what == "act":
                 self.act(arg, at)
             else:
@@ -242,8 +339,12 @@ class MachineDay(harness.Replay):
         for e in events:
             who = [n.voice for n in nudgers if n.wanted(e)]
             if who:
-                out.append({"at": e["at"], "topic": e["topic"], "voices": who})
+                out.append({"at": e["at"], "topic": e["topic"], "voices": who,
+                            "stream": str((e.get("payload") or {}).get("stream") or "")})
         return out
+
+    def _has_outcomes(self):
+        return bool(self.state.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='outcomes'").fetchone())
 
     def _outcomes(self):
         """{kind: n, labelled: n, with readings: n} of the outcomes the day recorded (mechanism 11), when present."""
@@ -258,11 +359,27 @@ class MachineDay(harness.Replay):
             out["with readings"] = out.get("with readings", 0)+(jobs not in (None, "[]"))
         return out
 
-    def _smarter(self, start):
-        """Doc 51 mechanism 14's read-only signals over the scored days as {name: [value, n]}, when present."""
+    def _smarter(self, start, wakes):
+        """Doc 51 mechanism 14's read-only signals over the scored days as {name: [value, n]} and per day {name:
+        [[day, value, n]]}, when present. Initiative is not running here: each wake it would have acted on is first
+        published as its initiative.nudge (once), as Initiative publishes it, so the signals read what production has."""
         import lucytop.knowledge.signals as lucy_signals
         growth = getattr(lucy_signals, "_GROWTH", None)
-        return None if growth is None else {n: list(fn(self.state, start, self.t1+self.step)) for n, fn in growth.items()}
+        if growth is None:
+            return None
+        if not self.nudged:
+            self.nudged = True
+            for w in sorted(wakes, key=lambda x: x["at"]):
+                self.clock.set(w["at"])
+                for voice in w["voices"]:
+                    lucy_store.publish(self.state, "initiative.nudge", voice, {"voice": voice.capitalize(),
+                                                                                "event": w["topic"], "why": ""})
+            self.clock.set(self.t1+self.step)
+        end = self.t1+self.step
+        days = [(d, min(d+86400, end)) for d in range(int(self.t0), int(end), 86400)]
+        return {"all": {n: list(fn(self.state, start, end)) for n, fn in growth.items()},
+                "days": {n: [[time.strftime("%a", time.localtime(lo)), *fn(self.state, lo, hi)] for lo, hi in days]
+                         for n, fn in growth.items()}}
 
     def score(self):
         sc = self.data.get("score") or {}
@@ -300,6 +417,9 @@ class MachineDay(harness.Replay):
             unvoiced = habit or [a for a in acts if lo <= (a[1] or 0) <= hi and str(a[0]).partition(":")[0] not in voiced]
             row.update(perceived=sum(1 for ev in events if lo <= ev["at"] <= hi and match(ev["topic"], s_topics)),
                        wakes=len(w), wake_topics=sorted({x["topic"] for x in w}), habit=bool(habit),
+                       habit_ok=bool(self.state.execute(   # the habit's run went well (its outcome, mechanism 11)
+                           "SELECT 1 FROM outcomes WHERE kind='chain' AND ok=1 AND at>=? AND at<=? LIMIT 1", (lo, hi)).fetchone())
+                       if habit and self._has_outcomes() else False,
                        handled_without_voice=bool(unvoiced) and not w)
             rows.append(row)
         for row, lo, hi in trended:   # after the episodes': one wake of its own between forecast and crossing
@@ -318,13 +438,24 @@ class MachineDay(harness.Replay):
         calls = self._llm_calls()
         return {
             "false_wakes": len(false),
-            "missed_wakes": sum(1 for r in want if not r["wakes"]), "wakes_expected": len(want),
-            "habits_correct": sum(1 for r in habits if r["habit"] and not r["wakes"]), "habits_expected": len(habits),
+            # caught (DP): a voice woke, or an approved habit ran on it and its outcome was good (a failed habit run is a
+            # miss unless a voice woke); the voice-only count kept beside it
+            "missed_wakes": sum(1 for r in want if not (r["wakes"] or r["habit_ok"])), "wakes_expected": len(want),
+            "caught_by_voice": sum(1 for r in want if r["wakes"]),
+            "caught_by_habit": sum(1 for r in want if r["habit_ok"] and not r["wakes"]),
+            "missed_voice_only": sum(1 for r in want if not r["wakes"]),
+            "habits_correct": sum(1 for r in habits if r["habit_ok"] and not r["wakes"]), "habits_expected": len(habits),
+            "wake_streams": dict(sorted(__import__("collections").Counter(
+                x["stream"].split(":")[0] or x["topic"] for x in wakes).items())),
+            "gone_wakes": [[time.strftime("%a %H:%M", time.localtime(x["at"])), x["stream"]] for x in wakes
+                           if x["stream"].startswith("gone:")],
             "forecast_hits": sum(1 for r in trends if r["forecast"]), "forecasts_expected": len(trends),
             "forecast_lead_minutes": [r["lead_minutes"] for r in trends if r["forecast"]],
             "handled_without_voice": round(sum(r["handled_without_voice"] for r in real)/len(real), 3) if real else None,
             "surprises": len(real), "wakes": len(wakes), "llm_calls": calls,
-            "smarter": self._smarter(start),
+            "smarter": self._smarter(start, self.wakes(events)),
+            "learned": self.learned,
+            "episodes_open": self._open_episodes(events, wakes, win),
             "episodes": rows, "false": false,
             "seen": {"topics": dict(sorted(__import__("collections").Counter(
                          e["topic"].rsplit(".", 1)[0] if e["topic"].startswith("state.changed.") else e["topic"]

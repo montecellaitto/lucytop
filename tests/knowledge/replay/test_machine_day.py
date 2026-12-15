@@ -19,6 +19,8 @@ def test_machine_day_scores(tmp_path, settings, monkeypatch, capsys):
     data = machine.load()
     clock = machine.harness.Clock(time.time())
     monkeypatch.setattr(time, "time", clock)
+    import lucytop.ui.services as lucy_services
+    monkeypatch.setattr(lucy_services, "_run", machine.launchctl)   # the day's machine's launchd, never the real one
     day = machine.MachineDay(data, clock, embedder())
     try:
         day.run()
