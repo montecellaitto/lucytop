@@ -1117,6 +1117,7 @@ def test_scenario_12_forget_through_the_chat_door(tmp_path, settings):
     import lucytop.knowledge.recall as lucy_recall
     import lucytop.knowledge.spaces as lucy_spaces
     import lucytop.knowledge.stacks as lucy_stacks
+    import lucytop.knowledge.stacktidy as lucy_stacktidy
     import lucytop.plane.journal as lucy_journal
     secret, kept = "my sister Ana moved to Porto last spring", "the owner prefers tea in the morning"
     settings(**{"stacks.folder": str(tmp_path/"stacks")})
@@ -1126,8 +1127,12 @@ def test_scenario_12_forget_through_the_chat_door(tmp_path, settings):
     mid = lucy_memory.remember(secret, source="owner")
     other = lucy_memory.remember(kept, source="owner")
     gist = lucy_memory.remember("Ana lives abroad", source="auto")
+    calls = lucy_memory.remember("call Ana on Sundays", source="owner")   # cites the page, not the passage: kept
     with store.connect() as db:
         with db:
+            db.execute("UPDATE memories SET sources=? WHERE id=?", ('["owner", "stack:people/ana.md"]', calls))
+            paged = lucy_memory.auto_write(db, "Ana: family notes", "small", sources=["stack:people/ana.md"])
+            lucy_memory._set_meta(db, lucy_stacktidy.GISTS, {"people/ana.md": {"sha": "x", "memory": paged}})
             lucy_lineage.record(db, "memory:"+gist, ["memory:"+mid])   # a summary citing it
             lucy_journal.record_now(db, "lucy-claude", "reply", f"noted: {secret}")
             store.publish(db, "stream.lucy", "lucy", {"text": f"I heard {secret}"}, commit=False)
@@ -1154,6 +1159,8 @@ def test_scenario_12_forget_through_the_chat_door(tmp_path, settings):
         settle(win)
         assert win.confirm is not None and any("people/ana.md" in x and "Porto" in x for x in win.erase_list)
         assert any(x.startswith("summary") or "Ana lives abroad" in x for x in win.erase_list)   # what cites it, listed
+        assert "summary of people/ana.md (will be rewritten without it): Ana: family notes" in win.erase_list
+        assert "cites this page, kept: call Ana on Sundays" in win.erase_list
         with store.connect() as db:
             assert lucy_memory.get(db, mid) is not None   # nothing erased before y
         win.key("y")
@@ -1163,6 +1170,8 @@ def test_scenario_12_forget_through_the_chat_door(tmp_path, settings):
         win.close()
     with store.connect() as db:
         assert lucy_memory.get(db, mid) is None and lucy_memory.get(db, gist) is None and lucy_memory.get(db, other)
+        assert lucy_memory.get(db, paged) is None and lucy_memory.get(db, calls)
+        assert "people/ana.md" not in lucy_stacktidy._meta(db, lucy_stacktidy.GISTS, {})   # queued for a fresh gist
         rows = [" ".join(map(str, r)) for (t,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
                 for r in db.execute(f'SELECT * FROM "{t}"')]
         assert any("forgotten #" in r for r in rows)
