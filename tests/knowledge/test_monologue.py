@@ -581,12 +581,18 @@ def test_since_your_last_turn(state):
     ("not now, I'm in a meeting about the 212 figure", ["lucy"], False, False),
     ("it's not 999, it's less", ["lucy"], False, False),
     ("heads up for both of you: Tuesdays from 4 to 5 Maya has her piano lesson over FaceTime in the den. keep the wifi "
-     "clear for her then, no heavy transfers.", [], True, False),
+     "clear for her then, no heavy transfers.", [], False, False),   # a rule by form only: the voice marks it (rule: yes)
+    ("never update without a fresh backup", [], True, False),
     ("no, leave it", [], False, True),
+    ("keep going", [], False, False),
+    ("no rush, whenever", [], False, False),
+    ("i never use Dropbox anymore", [], False, False),
+    ("wait, don't delete those yet", [], False, False),
     ("ok, now send the originals up to iCloud so I have a second copy.", ["lucy"], False, False)])
 def test_rules_and_corrections_by_form(state, line, to, rule, corrects):
     """Doc 51 principle 4 without cue phrases: an owner's "not X" corrects when a voice it was said to said X (numbers
-    too; never "not now"); a recurring time with an instruction, or a standing keep/never/always/no, is a rule."""
+    too; never "not now"); a rule only in its explicit forms ("from now on", "make it a rule", "always"/"never" opening
+    an instruction), never a one-off or a plain statement: it may miss, it is rarely wrong."""
     lucy_monologue.note("lucy", "Your Photos library is about 212 GB, so a 2 TB T7 is plenty.", db=state)
     assert lucy_monologue.rule("owner", line) == rule and lucy_monologue.rule("lucy", line) is False
     assert lucy_monologue.correction(line, state, to) == corrects

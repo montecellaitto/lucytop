@@ -710,9 +710,9 @@ def correction(text, state=None, to=None, before=None):
     """True when a line corrects something: memory.correct_patterns, it starts with outcomes.correction_words, or (with
     state) it says something is not X where X is in a recent line of a voice it was said to (denied)."""
     import lucytop.knowledge.memory as lucy_memory
+    import lucytop.knowledge.outcomes as lucy_outcomes
     text = str(text or "")
-    return lucy_memory._matches(text, "correct_patterns") or any(
-        re.match(re.escape(str(w).casefold())+r"\b", text.strip().casefold()) for w in lucy_config.get("outcomes.correction_words") or ()) \
+    return lucy_memory._matches(text, "correct_patterns") or lucy_outcomes.corrects(text) \
         or (state is not None and bool(denied(text, state, to, before)))
 
 
@@ -991,30 +991,23 @@ OWNER_SELF = re.compile(r"\b(?:me|my|mine|myself)\b", re.IGNORECASE)   # the own
 RULES_SHARE = 4   # the owner's standing rules take at most this fraction (1/4) of the packet's room left for them
 
 
-RECURRING = re.compile(r"\b(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days|weekdays|weekends|weeknights|daily|nightly|weekly|"
-                       r"monthly|every\s+\w+|each\s+(?:day|night|morning|evening|afternoon|week|month|time)|whenever)\b", re.IGNORECASE)
-STANDING = re.compile(r"^(?:please\s+)?(?:keep|always|never|don'?t\s+ever|no\s+(?!thanks?\b|need\b|problem\b|worries\b|rush\b|idea\b|"
-                      r"way\b|more\b|longer\b|one\b)[a-z]{3,})\b", re.IGNORECASE)   # a standing keep/never/always/no instruction
-INSTRUCTION = re.compile(r"^(?:please\s+)?(?:keep|leave|make\s+sure|avoid|stop|pause|hold|turn|run|back\s+up|check|send|use|put|"
-                         r"close|mute|limit|skip|wait|let|do|don'?t|do\s+not|no|never|always)\b", re.IGNORECASE)
-ONCE = re.compile(r"\b(?:for\s+now|right\s+now|today|tonight|this\s+(?:time|once|morning|afternoon|evening|week)|just\s+this)\b", re.IGNORECASE)
+RULE_FORM = re.compile(r"\bfrom now on\b|\bmake (?:it|that|this) a rule\b|(?:^|[.;:!,]\s*|\band\s+)(?:please\s+)?(?:always|never)\s+(?:"
+                       r"back\s+up|ask|check|delete|erase|remove|empty|run|use|send|upload|download|sync|move|copy|install|"
+                       r"update|upgrade|restart|reboot|shut|close|open|turn|leave|let|put|keep|wait|tell|store|save|touch|"
+                       r"start|stop|pause|transfer|share|charge|unplug|plug|eject)\b", re.IGNORECASE)
+NOT_A_RULE = re.compile(r"\b(?:yet|for now|this time|today)\b", re.IGNORECASE)   # a one-off, however it is worded
 
 
 def rule(who, text):
-    """An owner's standing rule (principle 4): the owner's own words in the form of a preference or rule
-    (memory.ask_patterns), or by its form: a recurring time with an instruction ("Tuesdays from 4 to 5 … keep …"), or a
-    standing keep/never/always/no instruction (RECURRING, INSTRUCTION, STANDING per clause); never a question, a one-off
-    (ONCE) or a correction; a voice's line or an inferred item never is, whatever its wording."""
+    """An owner's standing rule (principle 4), a precise local fallback (the voice marks the rest, "rule: yes"): the
+    owner's own words saying "from now on …", "make it a rule …", or "always"/"never" opening an instruction ("never
+    update without a backup"); never a plain statement ("I never use …"), a one-off (NOT_A_RULE) or a correction
+    (memory.correct_patterns); a voice's line or an inferred item never is, whatever its wording. It may miss; it is
+    rarely wrong."""
     import lucytop.knowledge.memory as lucy_memory
-    text = re.sub(r"^→ \w+: ", "", str(text or ""))
-    if who != "owner" or lucy_memory._matches(text, "correct_patterns"):
-        return False
-    if lucy_memory._matches(text, "ask_patterns"):
-        return True
-    clauses = [c.strip() for c in re.split(r"[.;:!?\n]+|,\s*(?:and\s+|but\s+|then\s+)?|\s+and\s+", text) if c.strip()]
-    if text.rstrip().endswith("?") or ONCE.search(text):
-        return False
-    return any(STANDING.match(c) for c in clauses) or (bool(RECURRING.search(text)) and any(INSTRUCTION.match(c) for c in clauses))
+    text = re.sub(r"^→ \w+: ", "", str(text or "")).strip()
+    return who == "owner" and bool(RULE_FORM.search(text)) and not NOT_A_RULE.search(text) \
+        and not lucy_memory._matches(text, "correct_patterns")
 
 
 def _rules(state, near=()):

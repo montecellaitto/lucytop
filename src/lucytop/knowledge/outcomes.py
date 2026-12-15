@@ -130,6 +130,16 @@ def _act_of(row):
     return None
 
 
+NOT_CORRECTING = re.compile(r"no\s+(?:rush|thanks?|need|problem|worries|hurry)\b", re.IGNORECASE)   # "no" that corrects nothing
+
+
+def corrects(head):
+    """An owner's line starting with one of outcomes.correction_words ("no rush", "no thanks", "no need" never do)."""
+    head = str(head or "").strip().casefold()
+    words = [str(w).casefold() for w in setting("correction_words") or ()]
+    return not NOT_CORRECTING.match(head) and any(head == w or re.match(re.escape(w)+r"\b", head) for w in words)
+
+
 def _label_of(row):
     """(label, voices or None for any) of an owner's journal row that labels an earlier act, or None."""
     _, _, source, kind, text, refs = row
@@ -139,9 +149,7 @@ def _label_of(row):
     if refs.get("steer") in ("confirm", "wrong"):
         return refs["steer"], [refs.get("voice")]
     if refs.get("monologue") == "stream" and not refs.get("steer"):
-        head = re.sub(r"^→ \w+: ", "", str(text or "")).strip().casefold()
-        words = [str(w).casefold() for w in setting("correction_words") or ()]
-        if any(head == w or re.match(re.escape(w)+r"\b", head) for w in words):
+        if corrects(re.sub(r"^→ \w+: ", "", str(text or ""))):
             return "corrected", [v for v in refs.get("to") or () if v] or None
     return None
 
