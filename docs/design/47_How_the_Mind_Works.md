@@ -69,8 +69,8 @@ flowchart TB
   end
 
   subgraph Voices["Voices (Claude Code sessions)"]
-    LUC[Lucy · acts<br/>pane C · F4]
-    LUK[Luke · advises<br/>pane CC · F9]
+    LUC["Lucy · acts<br/>pane C · F4"]
+    LUK["Luke · advises<br/>pane CC · F9"]
   end
 
   subgraph Lib["Librarian (metacognition)"]
@@ -394,7 +394,7 @@ stateDiagram-v2
   direction LR
   [*] --> candidate: soft experience item embedded
   candidate --> reinforce: not novel (nearest memory strengthened)
-  candidate --> auto: novel · gate open · small (|x| ≤ 200)<br/>or unique (max cos ≤ 0.5)
+  candidate --> auto: novel · gate open · small (length ≤ 200)<br/>or unique (max cos ≤ 0.5)
   candidate --> proposed: novel · otherwise
   proposed --> active_unverified: memory Decision approved · memory_propose writes text
   auto --> active_unverified: soft · source=auto · never pinned · statements hypotheses
@@ -498,7 +498,7 @@ stateDiagram-v2
   draft --> committed: masked · caps checked · log_like checked<br/>stackgit.commit(author, message)
   committed --> revised: a later write adds, prunes or rewrites (one commit per change)
   revised --> revised: more edits (authored owner, lucy, luke or librarian)
-  committed --> archived: archive() · git mv under archive/<kind>/
+  committed --> archived: archive() · git mv under archive/KIND/
   revised --> archived: as above
   committed --> fixed: owner sets fixed: true
   fixed --> fixed: librarian coherence never edits; voices propose only
@@ -917,7 +917,7 @@ sequenceDiagram
   Note over DIG: coalesce over bus.summary.window_seconds
   DIG->>STORE: read the `changes` rows named by the events
   DIG->>DIG: render one readable line per window<br/>from narratives.yaml digest.* (rule-based, no model)
-  DIG->>BUS: publish `librarian.summary.<topic>`
+  DIG->>BUS: publish librarian.summary.TOPIC
   BUS-->>CHAT: Bus pane renders · speaker = Collector
 ```
 
@@ -991,7 +991,7 @@ sequenceDiagram
     V->>BUS: bus event · speaker = Lucy or Luke
     V->>M: inject hits, write stream lines, write memories, …
   end
-  V->>BUS: Stop hook · head of the turn → stream.<voice>
+  V->>BUS: Stop hook · head of the turn → stream.VOICE
   BUS-->>M: the mind ingests the Stop line
 ```
 
@@ -1010,11 +1010,11 @@ sequenceDiagram
   participant ST as stream.librarian
   BUS-->>MIND: collector change · voice act · owner line
   MIND->>MIND: inject · tick · update W_v
-  MIND->>NORMS: reading x_j against norm:<job> (mean, p10, p90)
+  MIND->>NORMS: reading x_j against norm:JOB (mean, p10, p90)
   alt surprise
     NORMS-->>LIB: unexpected(label, p10/p90, Δ)
     LIB->>LIB: build one idea from the working subgraph<br/>(bridges with no model, or mind_reflect task gated)
-    LIB->>ST: "💡 <idea> (because: <surprise>)"
+    LIB->>ST: 💡 IDEA (because: SURPRISE)
     LIB-->>BUS: stream.librarian event
   else quiet
     LIB->>LIB: no idea generated
@@ -1036,7 +1036,7 @@ flowchart TB
   Q --> S2["2 · fragment one memory<br/>≥ 400 chars, parts < 0.6"]
   Q --> S3["3 · labels · mind_label ≤ 10/d"]
   Q --> S4["4 · reflect · mind_reflect ≤ 20/d<br/>novelty-gated"]
-  Q --> S5["5 · norms: rebuild norm:<job><br/>window_days = 7"]
+  Q --> S5["5 · norms: rebuild norm:JOB<br/>window_days = 7"]
   Q --> S6["6 · test_hypotheses · read-only checks"]
   Q --> S7["7 · selfmod_review · compare measures"]
   Q --> S8["8 · recompute centroids"]

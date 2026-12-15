@@ -84,6 +84,8 @@ Change it in F8 → Running → Initiative, or with `lucytop --initiative set lu
 
 `lucytop --tokens` shows how many AI tokens each part used per day.
 
+What keeps your three doors shut, and what is left to your judgement, is on one page: [Security in Beta 2](security-beta-2.md).
+
 ## What to try first
 
 1. **Open F10 and ask yourself, "what is Lucy thinking about, and why?"** If you can't answer it in one look, tell us what got in the way.
