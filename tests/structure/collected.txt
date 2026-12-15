@@ -617,6 +617,7 @@ test_ideas::test_ideas_on_the_fly[breach]
 test_ideas::test_ideas_on_the_fly[cap]
 test_ideas::test_ideas_on_the_fly[f12]
 test_ideas::test_ideas_on_the_fly[heard]
+test_ideas::test_ideas_on_the_fly[kept_local]
 test_ideas::test_ideas_on_the_fly[missed]
 test_ideas::test_ideas_on_the_fly[next_day]
 test_indexers::test_apps_info_plist_doc
