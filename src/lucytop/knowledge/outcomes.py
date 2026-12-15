@@ -369,7 +369,8 @@ def habits(db, now=None):
         step = _step_of(db, int(ref.partition(":")[2]))
         if step is None:
             continue
-        kind = p.get("kind") or lucy_surprise.kind(stream, p.get("value"), p.get("expected"), p.get("lead"))
+        kind = p.get("kind") or lucy_surprise.kind(stream, p.get("value"), p.get("expected"), p.get("lead"),
+                                                bool(p.get("full")))
         good = ok == 1 and label == "approved"
         answers.setdefault((kind, json.dumps(step, sort_keys=True, default=str)), []).append((at, good))
     for (kind, key), seen in answers.items():

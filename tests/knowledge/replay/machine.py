@@ -10,8 +10,9 @@ Scored, never asserted (score()):
   the wake rule becomes; a wake inside a real episode's window belongs to it, any other is a false wake;
 - missed wakes: real episodes expecting a wake with none in their window;
 - habits firing correctly: episodes expecting a habit with a chain run (tasks chain:*) or a habit event and no wake;
-- forecast hits: trend episodes with a forecast event (score.forecast.topics) naming the stream at least
-  score.forecast.lead_minutes before the threshold was crossed, with the lead time;
+- forecast hits: trend episodes with a forecast event (score.forecast.topics) about the volume filling up (its
+  payload's full) naming the stream at least score.forecast.lead_minutes before the threshold was crossed, with the
+  lead time; one wake between that forecast and the crossing belongs to it, a second is false;
 - handled without a voice: the share of real surprises with an act in their window and no wake;
 - perceived (per episode, a diagnostic): surprise events (score.surprise_topics) in its window;
 - llm_calls: model calls over the whole day (doc 51: must not rise)."""
@@ -119,11 +120,20 @@ class MachineDay(harness.Replay):
         self.clock.set(t)
         if a.get("decision"):   # the voice's tool call waits on the owner, who approves it; then it runs
             aid = lucy_actions.propose(db, a["decision"], f"{a['tool']}: {a['what']}", "safe", a["voice"],
-                                       {"tool": a["tool"], "args": a["what"]})
+                                       {"tool": a["tool"], "args": self.args(a)})
             lucy_actions.approve(db, aid, "control")
             if lucy_actions.start(db, aid):
                 lucy_actions.finish(db, aid, bool(a.get("ok", True)))
         lucy_monologue.act(a["voice"], a["tool"], a["what"], a.get("ok", True), db=db, now=t)
+
+    @staticmethod
+    def args(a):
+        """The act's arguments as a real tool Decision carries them (a mapping): service_control's own parameters from
+        "<action> <label>", else {"what": the act's text}."""
+        if a["tool"] == "service_control":
+            action, _, label = str(a["what"]).partition(" ")
+            return {"label": label, "domain": "system", "action": action}
+        return {"what": a["what"]}
 
     def decide(self, o):
         self.clock.set(o["at"])
@@ -219,7 +229,7 @@ class MachineDay(harness.Replay):
         chains = self.state.execute("SELECT name, created FROM tasks WHERE name LIKE 'chain:%'").fetchall()
         voiced = set(VOICES)
         acts = self.state.execute("SELECT source, decided_at FROM actions WHERE state IN ('done','running') AND decided_at IS NOT NULL").fetchall()
-        rows, false, used = [], [], set()
+        rows, false, used, trended = [], [], set(), []
         for e in self.episodes:
             lo, hi = e["at"], e["at"]+win
             row = {"id": e["id"], "class": e["class"], "expect": e["expect"], "what": e["what"],
@@ -230,8 +240,9 @@ class MachineDay(harness.Replay):
             if e.get("trend"):
                 need = (e["job"], e.get("label") or "")
                 hits = [ev for ev in events if match(ev["topic"], f_topics) and ev["at"] <= e["at"]-lead and
-                        any(n and n in json.dumps(ev["payload"]) for n in need)]
+                        (ev["payload"] or {}).get("full") and any(n and n in json.dumps(ev["payload"]) for n in need)]
                 row.update(forecast=bool(hits), lead_minutes=round((e["at"]-hits[0]["at"])/60) if hits else None)
+                trended.append((row, hits[0]["at"] if hits else None, e["at"]))
                 rows.append(row)
                 continue
             w = [x for x in wakes if lo <= x["at"] <= hi]
@@ -244,6 +255,10 @@ class MachineDay(harness.Replay):
                        wakes=len(w), wake_topics=sorted({x["topic"] for x in w}), habit=bool(habit),
                        handled_without_voice=bool(unvoiced) and not w)
             rows.append(row)
+        for row, lo, hi in trended:   # after the episodes': one wake of its own between forecast and crossing
+            w = [x for x in wakes if lo is not None and lo <= x["at"] <= hi and id(x) not in used][:1]
+            used |= {id(x) for x in w}
+            row["wakes"] = len(w)
         for x in wakes:
             if id(x) not in used:
                 cause = next((e["id"] for e in self.episodes if e["class"] == "noise" and not e.get("trend") and

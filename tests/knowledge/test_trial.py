@@ -681,7 +681,7 @@ def test_cli_selfmod_commands():
 
 # name -> (the value that made the window, a worse one, the ages' scale in seconds, the starting value a)
 REPLAY = {"mind.tau_minutes": (30, 90, 3600, 1.0), "mind.edge_half_life_days": (7, 21, 14*DAY, 1.0),
-          "memory.half_life_days": (30, 90, 60*DAY, 1.0), "memory.reinforce": (0.1, 0.5, 30*DAY, 0.1),
+          "memory.access_half_life_days": (30, 90, 60*DAY, 1.0), "memory.access_gain": (0.1, 0.5, 30*DAY, 0.1),
           "mind.floor": (0.01, 0.03, 3*3600, 1.0), "memory.archive_floor": (0.05, 0.15, 150*DAY, 1.0),
           **{f"knowledge.half_life_days.{k}": (v, 3*v, 4*v*DAY, 1.0) for k, v in (("default", 30), ("memory", 60), ("episode", 7))}}
 
@@ -727,7 +727,7 @@ def test_replay_an_empty_or_flat_window_never_wins(name, base, candidate, rows):
     assert not got.win and got.reason
 
 
-@pytest.mark.parametrize("name", ["mind.tau_minutes", "memory.half_life_days", "mind.floor"])
+@pytest.mark.parametrize("name", ["mind.tau_minutes", "memory.access_half_life_days", "mind.floor"])
 def test_replay_is_deterministic_and_changes_nothing(name, monkeypatch):
     true, worse, _, _ = REPLAY[name]
     rows, before = window(name), lucy_config.get(name)

@@ -429,12 +429,19 @@
 "lucytop.yaml:memory.merge_min": {"type": "int", "min": 2, "max": 100, "desc": "Members at least that alike a cluster needs before dreaming coalesces them", "apply": "live"}
 "lucytop.yaml:memory.fragment_split": {"type": "float", "min": 0, "max": 1, "desc": "Cosine under which a memory's sentence groups are split apart while dreaming", "apply": "live"}
 "lucytop.yaml:memory.fragment_min_chars": {"type": "int", "min": 50, "max": 100000, "desc": "Characters a memory needs before dreaming may split it", "apply": "live"}
-"lucytop.yaml:memory.reinforce": {"type": "float", "min": 0, "max": 1, "desc": "Strength a reinforcing item adds to a memory (strength is at most 1)", "apply": "live"}
-"lucytop.yaml:memory.reinforce_form": {"type": "choice", "choices": ["add", "saturating"], "desc": "How reinforcing raises a memory's strength: add (min(1, s + reinforce)) or saturating (s + reinforce x (1 - s))", "apply": "live"}
-"lucytop.yaml:memory.initial_strength": {"type": "float", "min": 0.01, "max": 1, "desc": "A new memory's strength", "apply": "live"}
-"lucytop.yaml:memory.half_life_days": {"type": "float", "min": 0.1, "max": 36500, "desc": "Days after which an unused memory's strength halves (pinned and hard memories never decay)", "apply": "live"}
-"lucytop.yaml:memory.explicit_half_life_days": {"type": "float", "min": 0.1, "max": 36500, "desc": "The same for memories the owner asked for with remember", "apply": "live"}
-"lucytop.yaml:memory.archive_floor": {"type": "float", "min": 0, "max": 1, "desc": "Dreaming archives unpinned memories whose strength fell below this (never deletes them)", "apply": "live"}
+"lucytop.yaml:memory.access_initial": {"type": "float", "min": 0.01, "max": 1, "desc": "A new memory's accessibility (how easily it comes to mind)", "apply": "live"}
+"lucytop.yaml:memory.access_half_life_days": {"type": "float", "min": 0.1, "max": 36500, "desc": "A new memory's accessibility half-life in days (spaced use makes it grow; pinned and hard memories never decay)", "apply": "live"}
+"lucytop.yaml:memory.access_gain": {"type": "float", "min": 0, "max": 1, "desc": "Accessibility a use that helped adds: gain x spacing x (1 - accessibility)", "apply": "live"}
+"lucytop.yaml:memory.access_spacing_hours": {"type": "float", "min": 0.01, "max": 8760, "desc": "Hours that make a use count as spaced: spacing = 1 - exp(-hours since the last use / this)", "apply": "live"}
+"lucytop.yaml:memory.access_growth": {"type": "float", "min": 0, "max": 10, "desc": "Each use multiplies the half-life by 1 + growth x spacing", "apply": "live"}
+"lucytop.yaml:memory.access_max_half_life_days": {"type": "float", "min": 1, "max": 36500, "desc": "The accessibility half-life never grows past this", "apply": "live"}
+"lucytop.yaml:memory.confidence_step": {"type": "float", "min": 0.01, "max": 1, "desc": "A verified success moves a memory's confidence this share of the way to 1, a failure toward 0 (never repetition or use)", "apply": "live"}
+"lucytop.yaml:memory.confidence_prior.*": {"type": "float", "min": 0, "max": 1, "desc": "A new memory's confidence by who wrote it (owner, voice, task, auto, other)", "apply": "live"}
+"lucytop.yaml:memory.confidence_established": {"type": "float", "min": 0, "max": 1, "desc": "Read paths that speak of maturity: established at this confidence or more", "apply": "live"}
+"lucytop.yaml:memory.confidence_repeated": {"type": "float", "min": 0, "max": 1, "desc": "...repeated at this confidence or more, else unverified", "apply": "live"}
+"lucytop.yaml:lineage.max_sources": {"type": "int", "min": 1, "max": 1000, "desc": "Sources one derived item records at most (knowledge/lineage.py)", "apply": "live"}
+"lucytop.yaml:memory.explicit_half_life_days": {"type": "float", "min": 0.1, "max": 36500, "desc": "A new memory's accessibility half-life when the owner asked for it with remember", "apply": "live"}
+"lucytop.yaml:memory.archive_floor": {"type": "float", "min": 0, "max": 1, "desc": "Dreaming archives unpinned memories whose accessibility fell below this (never deletes them)", "apply": "live"}
 "lucytop.yaml:memory.ask_patterns": {"type": "strlist", "max_length": 50, "desc": "Phrases marking an owner preference: remember this? is asked instead of recording", "apply": "live"}
 "lucytop.yaml:memory.correct_patterns": {"type": "strlist", "max_length": 50, "desc": "Phrases marking a correction of the nearest memory: remember this? is asked", "apply": "live"}
 "lucytop.yaml:memory.asks_per_day": {"type": "int", "min": 0, "max": 100, "desc": "Remember-this asks at most per day", "apply": "live"}
@@ -505,6 +512,7 @@
 "lucytop.yaml:mind.rhythm_rate": {"type": "float", "min": 0.001, "max": 1, "desc": "How fast each stream's hour-of-week offset (its rhythm) learns (doc 51 mechanism 13)", "apply": "live"}
 "lucytop.yaml:mind.trend_rate": {"type": "float", "min": 0.001, "max": 1, "desc": "How fast each stream's trend (slope) follows new readings", "apply": "live"}
 "lucytop.yaml:mind.forecast_hours": {"type": "float", "min": 0.1, "max": 168, "desc": "How far ahead a trend is forecast to cross the surprise bound", "apply": "live"}
+"lucytop.yaml:mind.full_days": {"type": "float", "min": 0.5, "max": 60, "desc": "How many days ahead a storage-space stream is forecast to be full (that forecast wakes a voice)", "apply": "live"}
 "lucytop.yaml:mind.floor": {"type": "float", "min": 0, "max": 1, "desc": "Activations decayed below this are dropped", "apply": "live"}
 "lucytop.yaml:mind.working_set": {"type": "int", "min": 1, "max": 500, "desc": "Nodes in a voice's working set", "apply": "live"}
 "lucytop.yaml:mind.inject_form": {"type": "choice", "choices": ["add", "saturating"], "desc": "How an input raises a node's activation: add (min(1, a + gain)) or saturating (a + gain x (1 - a))", "apply": "live"}
@@ -581,8 +589,6 @@
 "lucytop.yaml:memory.link_discount": {"type": "float", "min": 0, "max": 1, "desc": "A memory reached through a link scores this share of the hit that led to it", "apply": "live"}
 "lucytop.yaml:memory.field_chars": {"type": "int", "min": 10, "max": 10000, "desc": "Longest id, kind or ref of an experience item handed to memory_propose", "apply": "live"}
 "lucytop.yaml:memory.page": {"type": "int", "min": 10, "max": 100000, "desc": "Memories read per page (archiving, listings, Lazy's memories field)", "apply": "live"}
-"lucytop.yaml:memory.repeat_uses": {"type": "int", "min": 1, "max": 1000, "desc": "Uses (reinforcements) after which an unverified memory becomes repeated; maturity never falls", "apply": "live"}
-"lucytop.yaml:memory.established_successes": {"type": "int", "min": 1, "max": 1000, "desc": "Verified successes after which a repeated memory becomes established", "apply": "live"}
 "lucytop.yaml:memory.thresholds.fast.novel_similarity": {"type": "float", "min": 0, "max": 1, "desc": "Cosine at which a soft item counts as alike when judging novelty (MiniLM's fast space; wins over the flat memory.novel_similarity, read only as a fallback)", "apply": "live"}
 "lucytop.yaml:memory.thresholds.fast.novel": {"type": "float", "min": 0, "max": 1, "desc": "A novel item is below this cosine to every memory cluster centroid; otherwise it reinforces the nearest memory (MiniLM's fast space; wins over the flat memory.novel, read only as a fallback)", "apply": "live"}
 "lucytop.yaml:memory.thresholds.fast.join": {"type": "float", "min": 0, "max": 1, "desc": "Cosine at which a memory joins the nearest cluster (online leader clustering); below it starts one (MiniLM's fast space; wins over the flat memory.join, read only as a fallback)", "apply": "live"}

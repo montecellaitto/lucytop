@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from tests.knowledge.conftest import FakeEmbedder
+from tests.knowledge.replay.conftest import embedder
 from tests.knowledge.replay import machine
 
 pytestmark = [pytest.mark.real_tools("git"), pytest.mark.replay]
@@ -18,7 +18,7 @@ def test_machine_day_scores(tmp_path, settings, monkeypatch, capsys):
     data = machine.load()
     clock = machine.harness.Clock(time.time())
     monkeypatch.setattr(time, "time", clock)
-    day = machine.MachineDay(data, clock, FakeEmbedder())
+    day = machine.MachineDay(data, clock, embedder())
     try:
         day.run()
         report = day.score()

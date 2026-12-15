@@ -76,10 +76,10 @@ def _section(context):
 def test_turn_packet_carries_pages_fenced_within_wait(case, stacks, settings, monkeypatch):
     """Within knowledge.hook_wait the hook's wake packet carries the fenced nearest items: pages by kind, path and
     author, quoted; a people/ page like any other (owner, Dec 14: the voices learn preferences there); at most k items,
-    each within item_bytes; the items that went in wake their nodes (on_recall). No librarian: the one notice line; a
+    each within item_bytes; the items that went in wake their nodes (on_recall). No librarian: the hook's own packet, saying so; a
     failed search: one line, finding by meaning is down."""
     if case == "no_librarian":
-        assert _hook("C", "zqgarden") == lucy_monologue.NOTICE
+        assert lucy_monologue.DOWN in _hook("C", "zqgarden")   # degraded, said so, never blank
         return
     lib = lucy_librarian.Librarian(store.local_host(), embedder=None)
     woke = []

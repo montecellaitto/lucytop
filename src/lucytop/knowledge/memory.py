@@ -2,8 +2,9 @@
 `memories`, with strength, provenance (`sources`) and history, linked to each other by `memory_links`. A memory is never a
 pointer to a file or the current truth about the machine (the collector and the baseline are).
 
-- **The owner's own words write directly:** `remember`, `pin`, `forget` (archives, never deletes) and `link` are records,
-  journaled kind `finding`; the librarian embeds new memories on its next pass (`index`).
+- **The owner's own words write directly:** `remember`, `pin`, `forget` (archives) and `link` are records, journaled kind
+  `finding`; the librarian embeds new memories on its next pass (`index`). The owner's forget at an owner door erases
+  (knowledge/erase.py, ruling (a)); `forget` here is the soft archive the voices keep.
 - **Experience items are candidates** (`candidate`, called by the librarian for each soft item it embeds; hard items never):
   novel when fewer than `memory.novel_min_neighbours` soft items are at least `memory.novel_similarity` alike and it is
   below `memory.novel` to every cluster centroid. A novel item is published as `memory.novel` and joins the queued
@@ -24,10 +25,19 @@ pointer to a file or the current truth about the machine (the collector and the 
   `remember(..., ask=id)` or `dismiss_ask(id)`.
 - **Clusters:** online leader clustering (`memory.join`) of active memories' vectors, one state meta row per cluster
   (`memory.cluster.<id>`: centroid and members); dreaming recomputes them (`recluster`) and coalesces close members.
-- **Maturity** (plan 35 T1) only rises (I16): `promote` makes a memory `repeated` at `memory.repeat_uses` uses and then
-  `established` at `memory.established_successes` verified successes; it runs inside `reinforce` and `succeed` (a
-  verified outcome; a reinforcing action item whose effect the collector saw is one).
-- **Decay** is computed when read (`strength`): `strength·exp(-Δt·ln2/half_life)` from the last use; pinned and hard none.
+- **Two numbers** (doc 51 mechanism 4). **Accessibility** (`accessibility`, stored in the `strength` column at the last
+  use, with its half-life in `half_life`): rises with use that helped, spread over time (`use`: gain x spacing x (1-a),
+  massed use adds almost nothing, and each spaced use lengthens the half-life), and decays when read,
+  `a·exp(-Δt·ln2/half_life)`; pinned and hard none. **Confidence** (`confidence` column): from who wrote it
+  (`memory.confidence_prior`), raised or lowered only by evidence (`succeed`, a verified outcome) or the owner's word
+  (`remember`, `pin` by the owner), never by repetition or use; a derived memory takes the lowest confidence of its
+  sources (coalesce, fragment). Neither number decides an action: only facts and the owner act (grammar.may_act).
+  The old read paths map onto them: `strength` is accessibility, `promote` reads maturity off confidence
+  (`memory.confidence_established`/`repeated`).
+- **Validity in time** (mechanism 5): a superseded memory is closed (`valid_to`), never overwritten; the owner's own
+  words carry the date they were said and their subject (hints `said`, `about`).
+- **Lineage** (mechanism 8): coalesce, fragment, automatic and approved memories record what they were made from
+  (knowledge/lineage.py), so the owner's forget erases everything made only from what it erases.
 
 A link is a statement (design 32, knowledge/grammar.py): `memory_links.roles` holds its compact form
 `src kind dst {role: value, ...}` (masked); roles that are not in the compact form are kept after it as text."""
@@ -143,16 +153,53 @@ def listing(db, status="active", limit=1000):
                                          (status, int(limit)))]
 
 
-def strength(row, now=None, half_life_days=None):
-    """The memory's strength now: decayed from its last use by its half-life (days; its own, else memory.half_life_days,
-    or half_life_days: a trial replay's value); pinned and hard memories keep theirs."""
+def accessibility(row, now=None, half_life_days=None):
+    """How easily the memory comes to mind now (doc 51 mechanism 4): its accessibility at its last use (the `strength`
+    column), decayed by its half-life (days; its own, else memory.access_half_life_days, or half_life_days: a trial
+    replay's value); pinned and hard memories keep theirs. Never truth: see confidence()."""
     s = float(row["strength"] or 0)
     if row["pinned"] or row["hard"]:
         return s
     now = time.time() if now is None else now
     age = max(0.0, now-float(row["last_used"] or row["created"] or now))
-    days = row["half_life"] or (_cfg("half_life_days") if half_life_days is None else half_life_days)
+    days = row["half_life"] or (_cfg("access_half_life_days") if half_life_days is None else half_life_days)
     return s*math.exp(-age*math.log(2)/(max(float(days), 1e-6)*86400))
+
+
+strength = accessibility   # the old read paths (recall's ordering, Lazy's memories field, Control's rows): accessibility
+
+
+def _prior_key(sources):
+    """Who wrote a memory, from its sources: owner, voice, auto, task or other (memory.confidence_prior)."""
+    first = [str(s) for s in sources or ()]
+    if AUTO in first:
+        return "auto"
+    if any(s in OWNER for s in first):
+        return "owner"
+    if any(s in VOICES or s == "lucy-claude" for s in first):
+        return "voice"
+    if any(s.startswith("task") for s in first):
+        return "task"
+    return "other"
+
+
+def prior(sources) -> float:
+    """A new memory's confidence by who wrote it (memory.confidence_prior)."""
+    table = _cfg("confidence_prior") or {}
+    return min(1.0, max(0.0, float(table.get(_prior_key(sources), table.get("other", 0.4)))))
+
+
+def confidence(row) -> float:
+    """How sure the mind is of the memory (doc 51 mechanism 4), in [0, 1]: its stored confidence, else (a row from
+    before doc 51) the prior of its sources, or 1 for a hard one. It rises only with evidence or the owner's word; it
+    never lets a remembered item act (grammar.may_act reads statements, never this)."""
+    keys = row.keys() if hasattr(row, "keys") else row
+    if "confidence" in keys and row["confidence"] is not None:
+        return float(row["confidence"])
+    if row["hard"]:
+        return 1.0
+    sources = row["sources"] if isinstance(row["sources"], list) else _loads(row["sources"], [])
+    return prior(sources)
 
 
 VOICES = ("lucy", "luke")      # a voice's own records journal as lucy-claude (the pane's source)
@@ -166,19 +213,25 @@ def _journal_source(source):
 
 
 def _insert(db, text, form, *, pinned=False, explicit=False, sources=(), now, uses=0, successes=0, failures=0,
-            maturity="unverified", strength=None, history=(), hints=None):
-    """One active memory inside the caller's transaction (text and sources masked), its strength memory.initial_strength
-    unless given. ValueError past memory.max_rows."""
-    strength = float(_cfg("initial_strength")) if strength is None else strength
+            maturity=None, strength=None, history=(), hints=None, confidence=None, half_life=None, made_from=()):
+    """One active memory inside the caller's transaction (text and sources masked): accessibility (the strength column)
+    memory.access_initial unless given, its half-life memory.access_half_life_days (explicit_half_life_days for an
+    explicit one) unless given, confidence the prior of its sources unless given, maturity read off it. made_from: the
+    refs it was derived from (lineage). ValueError past memory.max_rows."""
+    import lucytop.knowledge.lineage as lucy_lineage
+    strength = float(_cfg("access_initial")) if strength is None else strength
     if db.execute("SELECT COUNT(*) FROM memories").fetchone()[0] >= int(_cfg("max_rows")):
         raise ValueError(f"memory.max_rows ({_cfg('max_rows')}) reached: no new memories")
     id = "m:"+secrets.token_hex(6)
-    half = _cfg("explicit_half_life_days" if explicit else "half_life_days")
+    half = half_life or _cfg("explicit_half_life_days" if explicit else "access_half_life_days")
+    conf = min(1.0, max(0.0, prior(sources) if confidence is None else float(confidence)))
     db.execute("INSERT INTO memories(id,text,form,hard,pinned,explicit,strength,half_life,uses,successes,failures,maturity,"
-               "status,supersedes,sources,created,last_used,history,hints) VALUES(?,?,?,0,?,?,?,?,?,?,?,?,'active',NULL,?,?,?,?,?)",
+               "status,supersedes,sources,created,last_used,history,hints,confidence) "
+               "VALUES(?,?,?,0,?,?,?,?,?,?,?,?,'active',NULL,?,?,?,?,?,?)",
                (id, text, form, int(bool(pinned)), int(bool(explicit)), float(strength), float(half), int(uses),
-                int(successes), int(failures), maturity, json.dumps(_sources([], sources)), now, now,
-                json.dumps(lucy_store.mask(list(history))), json.dumps(lucy_store.mask(hints or {}))))
+                int(successes), int(failures), maturity or maturity_of(conf), json.dumps(_sources([], sources)), now, now,
+                json.dumps(lucy_store.mask(list(history))), json.dumps(lucy_store.mask(hints or {})), conf))
+    lucy_lineage.record(db, PREFIX+id, made_from, now)
     return id
 
 
@@ -211,10 +264,12 @@ def remember(text, form="episode", pinned=False, source="owner", links=(), *, as
     compact lines kept in hints["statements"] (masked; design 32 §4). Returns the new id."""
     text, form = _text(text), _form(form)
     now = time.time() if now is None else now
-    hints = {"statements": [_clean(s) for s in statements][:lucy_config.number("memory.max_statements", MAX_STATEMENTS)]} if statements else None
+    hints = {"statements": [_clean(s) for s in statements][:lucy_config.number("memory.max_statements", MAX_STATEMENTS)]} if statements else {}
+    if str(source) in OWNER:   # the owner's words carry the date they were said and what they are about (mechanism 5)
+        hints.update(said=time.strftime("%Y-%m-%d", time.localtime(now)), **({"about": a} if (a := _about(text, statements)) else {}))
     with _db(db) as d:
         with d:
-            id = _insert(d, text, form, pinned=pinned, explicit=True, sources=[source], now=now, hints=hints)
+            id = _insert(d, text, form, pinned=pinned, explicit=True, sources=[source], now=now, hints=hints or None)
             for l in links:
                 dst, kind = (l.get("to"), l.get("kind")) if isinstance(l, dict) else l
                 _link(d, id, dst, kind, 1.0, "", now)
@@ -224,9 +279,20 @@ def remember(text, form="episode", pinned=False, source="owner", links=(), *, as
     return id
 
 
+def _about(text, statements=()):
+    """What the owner's words are about: the subject of their first formal statement, else of the text read as one."""
+    import lucytop.knowledge.grammar as lucy_grammar
+    for line in [*statements, text]:
+        st = lucy_grammar.parse(_clean(line))
+        if st.formal() and st.subj:
+            return _clean(st.subj)[:FIELD_CHARS]
+    return None
+
+
 def pin(id, db=None, now=None, source="owner") -> bool:
-    """Pinned memories never decay and are never archived by upkeep or merged away. The strength is frozen at its
-    decayed value now (design 33 §F.2 pin): pinning never raises it. source: who pinned it (journal)."""
+    """Pinned memories never decay and are never archived by upkeep or merged away. The accessibility is frozen at its
+    decayed value now (design 33 §F.2 pin): pinning never raises it. The owner's pin is the owner's word: its
+    confidence rises to the owner's prior (never lowered). source: who pinned it (journal)."""
     now = time.time() if now is None else now
     with _db(db) as d:
         with d:
@@ -235,7 +301,9 @@ def pin(id, db=None, now=None, source="owner") -> bool:
                 raise ValueError(f"no memory {id}")
             if r["pinned"]:
                 return False
-            d.execute("UPDATE memories SET pinned=1, strength=? WHERE id=?", (strength(r, now), id))
+            conf = max(confidence(r), prior([source])) if str(source) in OWNER else confidence(r)
+            d.execute("UPDATE memories SET pinned=1, strength=?, confidence=?, maturity=? WHERE id=?",
+                      (strength(r, now), conf, maturity_of(conf), id))
             lucy_journal.record_now(d, _journal_source(source), "finding", f"pinned {id}", refs={"memory": id})
     return True
 
@@ -244,7 +312,8 @@ OWNER = ("owner", "user")   # who `forget` treats as the owner's own word
 
 
 def forget(id, db=None, source="owner") -> bool:
-    """Archive (never delete) an active memory; True when it changed. The owner's explicit forget (an owner door, e.g.
+    """The soft forget: archive (never delete) an active memory; True when it changed. The voices' MCP forget and
+    upkeep use it; the owner's forget at an owner door erases instead (knowledge/erase.py, ruling (a)). The owner's explicit forget (an owner door, e.g.
     Lazy's `forget <id>`) wins over a pin: it archives a pinned memory too, journaled as an owner action. Anyone
     else's (a voice's, a task's) forget of a pinned memory is refused (ValueError, nothing written) (design 33 §F.2
     archive)."""
@@ -660,60 +729,81 @@ def _propose(db, engine, item, text, vec, auto=None):
 
 
 def reinforce(db, id, source, now=None) -> None:
-    """Design 33 §F.2 reinforce(m, src): what a non-novel experience item does to its nearest memory (one more use, the
-    source kept, strength raised by memory.reinforce in memory.reinforce_form, the decay clock restarted)."""
+    """Design 33 §F.2 reinforce(m, src), doc 51: what a non-novel experience item does to its nearest memory: one use
+    (accessibility raised by spaced use, use()), the source kept. Confidence never moves: repetition is not evidence."""
     _reinforce(db, id, {"ref": source}, time.time() if now is None else now)
 
 
+def maturity_of(conf) -> str:
+    """The maturity the old read paths show, read off confidence: established at memory.confidence_established or more,
+    repeated at memory.confidence_repeated or more, else unverified."""
+    conf = float(conf or 0)
+    return "established" if conf >= float(_cfg("confidence_established")) else \
+        "repeated" if conf >= float(_cfg("confidence_repeated")) else "unverified"
+
+
 def promote(row) -> str:
-    """Design 26 §7 item 7, design 33 §F.2: a memory's maturity from its counters, never lower than it is (I16):
-    unverified → repeated at memory.repeat_uses uses, repeated → established at memory.established_successes verified
-    successes (in that order: successes alone never skip repeated)."""
-    level = MATURITY.index(row["maturity"]) if row["maturity"] in MATURITY else 0
-    if level == 0 and int(row["uses"] or 0) >= int(_cfg("repeat_uses")):
-        level = 1
-    if level == 1 and int(row["successes"] or 0) >= int(_cfg("established_successes")):
-        level = 2
-    return MATURITY[level]
-
-
-def _promote(db, mid):
-    """Inside the caller's transaction: store promote(row) when it rose; the maturity now (None for no such memory)."""
-    r = get(db, mid)
-    if r is None:
-        return None
-    level = promote(r)
-    if level != r["maturity"]:
-        db.execute("UPDATE memories SET maturity=? WHERE id=?", (level, mid))
-    return level
+    """A memory's maturity (design 26 §7 item 7), now read off its confidence (doc 51: the maturity counters are
+    retired): maturity_of(confidence(row))."""
+    return maturity_of(confidence(row))
 
 
 def succeed(id, ok: bool, db=None) -> str | None:
-    """A verified outcome of an active memory (plan 35 T1): one more success (ok) or failure, then promote. Its maturity
-    after, or None when there is no such active memory (nothing written)."""
+    """A verified outcome of an active memory (plan 35 T1), the evidence that moves confidence (doc 51): one more success
+    (ok) or failure, confidence memory.confidence_step of the way to 1 (ok) or to 0. Its maturity after, or None when
+    there is no such active memory (nothing written)."""
     with _db(db) as db, db:
         r = get(db, id)
         if r is None or r["status"] != "active":
             return None
+        step, c = float(_cfg("confidence_step")), confidence(r)
+        c = c+step*(1-c) if ok else c*(1-step)
         column = "successes" if ok else "failures"
-        db.execute(f"UPDATE memories SET {column}=COALESCE({column},0)+1 WHERE id=?", (id,))
-        return _promote(db, id)
+        db.execute(f"UPDATE memories SET {column}=COALESCE({column},0)+1, confidence=?, maturity=? WHERE id=?",
+                   (c, maturity_of(c), id))
+        return maturity_of(c)
 
 
-def _raised(s, step=None):
-    step = float(_cfg("reinforce") if step is None else step)   # step: a trial replay's value
-    return s+step*(1-s) if _cfg("reinforce_form") == "saturating" else min(1.0, s+step)
+def spacing(since_seconds, hours=None) -> float:
+    """How spaced a use is, in [0, 1): 1 - exp(-Δt / memory.access_spacing_hours); a use right after another is ~0."""
+    hours = float(_cfg("access_spacing_hours") if hours is None else hours)
+    return 1-math.exp(-max(0.0, float(since_seconds))/(max(hours, 1e-6)*3600))
 
 
-def _reinforce(db, mid, item, now):
+def _raised(s, step=None, spaced=1.0):
+    """Accessibility after a use that helped: s + gain x spaced x (1 - s), bounded by 1 (step: a trial replay's gain)."""
+    step = float(_cfg("access_gain") if step is None else step)
+    return min(1.0, s+step*float(spaced)*(1-s))
+
+
+def use(db, id, now=None) -> float | None:
+    """A use that helped (doc 51 mechanism 4): accessibility rises by spaced use (_raised with spacing()), the half-life
+    grows by 1 + memory.access_growth x spacing (at most max_half_life_days) and the decay clock restarts. Confidence
+    never moves. The accessibility after, or None for no such active memory."""
+    now = time.time() if now is None else now
+    with _db(db) as d:
+        return _use(d, id, None, now)
+
+
+def _use(db, mid, ref, now):
     with db:
         r = get(db, mid)
         if r is None or r["status"] != "active":
-            return
-        db.execute("UPDATE memories SET uses=COALESCE(uses,0)+1, strength=?, last_used=?, sources=? WHERE id=?",
-                   (_raised(strength(r, now)), now,
-                    json.dumps(_sources(r["sources"], [item.get("ref") or item.get("id")])), mid))
-        _promote(db, mid)
+            return None
+        spaced = spacing(now-float(r["last_used"] or r["created"] or now))
+        half = float(r["half_life"] or _cfg("access_half_life_days"))
+        if not (r["pinned"] or r["hard"]):
+            half = min(float(_cfg("access_max_half_life_days")), half*(1+float(_cfg("access_growth"))*spaced))
+        a = _raised(strength(r, now), spaced=spaced)
+        db.execute("UPDATE memories SET uses=COALESCE(uses,0)+1, strength=?, half_life=?, last_used=?, sources=? WHERE id=?",
+                   (a, half, now, json.dumps(_sources(r["sources"], [ref] if ref else [])), mid))
+    return a
+
+
+def _reinforce(db, mid, item, now):
+    if _use(db, mid, item.get("ref") or item.get("id"), now) is None:
+        return
+    with db:
         for cid, c in clusters(db).items():
             if mid in c["members"] and len(c["members"]) >= int(_cfg("merge_min")):
                 noted = _meta(db, MERGE, [])
@@ -869,7 +959,7 @@ def auto_write(db, text, why, *, form="episode", sources=(), links=(), now=None,
     step = {"at": now, "op": AUTO, "why": why, **({"similarity": round(float(similarity), 4)} if similarity is not None else {})}
     with db:
         id = _insert(db, text, form, pinned=False, explicit=False, sources=[AUTO, *[s for s in sources if s]], now=now,
-                     history=[step], hints=hints)
+                     history=[step], hints=hints, made_from=[s for s in sources if s])
         for to, kind in links or ():
             try:
                 _link(db, id, to, kind, 1.0, "", now)
@@ -924,7 +1014,8 @@ def carry(db, payload, now=None) -> str:
     local = bool(payload.get("local_only")) or not lucy_stacks.cloud_ok({"sources": list(payload.get("sources") or [])})
     with db:
         id = _insert(db, text, form, sources=payload.get("sources") or [], now=now,
-                     hints={"local_only": True} if local else None)   # never cloud-recallable
+                     hints={"local_only": True} if local else None,   # never cloud-recallable
+                     made_from=payload.get("sources") or [])
         for to, kind in payload.get("links") or []:
             try:
                 _link(db, id, to, kind, 1.0, "", now)
@@ -969,14 +1060,16 @@ def fragment(db, id, parts, index, now=None) -> str:
         if r is None or r["status"] != "active" or r["pinned"] or r["hard"]:
             raise ValueError(f"{id} is not an active, unpinned memory")
         common = dict(explicit=r["explicit"], sources=r["sources"], now=now, uses=int(r["uses"] or 0),
-                      maturity=r["maturity"] or "unverified", strength=strength(r, now))
+                      strength=strength(r, now), confidence=confidence(r), half_life=r["half_life"],
+                      made_from=[PREFIX+r["id"]])   # derived: the original's confidence and lineage
         top = _insert(db, index, "index", history=[{"at": now, "op": "fragment", "from": {"id": r["id"], "text": r["text"]}}],
                       **common)
         for text, form in parts:
             part = _insert(db, text, form or r["form"], **common)
             db.execute("INSERT INTO memory_links(src,dst,kind,weight,at,roles) VALUES(?,?,'part_of',1,?,?)",
                        (part, top, now, link_statement(part, "part_of", top)))
-        db.execute("UPDATE memories SET status='superseded', supersedes=? WHERE id=? AND status='active'", (top, id))
+        db.execute("UPDATE memories SET status='superseded', supersedes=?, valid_to=? WHERE id=? AND status='active'",
+                   (top, now, id))
         _repoint(db, [id], top, now)
         _set_meta(db, DIRTY, True)
         lucy_journal.record_now(db, "task", "finding", f"split {id} into {len(parts)} parts under {top}: {index}",
@@ -1008,6 +1101,24 @@ def splits(text, embedder) -> list | None:
     return groups if len(groups) >= 2 else None
 
 
+def summarised(db, ids=None) -> set:
+    """Of ids (None: every memory), those that are a coalesce summary or a source of an active one: never coalesced
+    again (doc 51: the originals stay recallable beside their summary)."""
+    where, args = "", []
+    if ids is not None:
+        ids = list(ids)
+        if not ids:
+            return set()
+        where, args = f" AND m.id IN ({','.join('?'*len(ids))})", ids
+    out = {r[0] for r in db.execute("SELECT m.id FROM memories m WHERE json_extract(CASE WHEN json_valid(m.hints) THEN "
+                                    f"m.hints END, '$.summary') IS NOT NULL{where}", args)}
+    out |= {r[0][len(PREFIX):] for r in db.execute(
+        "SELECT l.source FROM lineage l JOIN memories s ON 'memory:'||s.id=l.item WHERE s.status='active' AND "
+        "json_extract(CASE WHEN json_valid(s.hints) THEN s.hints END, '$.summary')='coalesce' AND l.source LIKE 'memory:%'"
+        + (f" AND l.source IN ({','.join('?'*len(args))})" if args else ""), [PREFIX+i for i in args])}
+    return out
+
+
 def unmergeable(db, ids, engine=None) -> str | None:
     """Why these memories may not be coalesced (design 33 §F.2 coalesce), else None: at least memory.merge_min distinct
     memories, all active and soft, all members of one cluster, and, where their vectors are at hand (engine), pairwise
@@ -1017,10 +1128,13 @@ def unmergeable(db, ids, engine=None) -> str | None:
     least = int(_cfg("merge_min"))
     if len(ids) < least:
         return f"coalesce needs at least {least} memories (memory.merge_min)"
+    done = summarised(db, ids)
     for i in ids:
         r = get(db, i)
         if r is None or r["status"] != "active" or r["hard"]:
             return f"{i} is not an active, soft memory"
+        if i in done:
+            return f"{i} is a summary or already summarised"
     if not any(set(ids) <= set(c["members"]) for c in clusters(db).values()):
         return "the memories are not in one cluster"
     if engine is not None:
@@ -1034,11 +1148,13 @@ def unmergeable(db, ids, engine=None) -> str | None:
 
 
 def coalesce(db, ids, text, form=None, now=None, engine=None) -> str:
-    """One new memory from the members, in ONE transaction: counters summed, sources and links united (links between
-    the members dropped), the highest maturity, strength the maximum of their decayed strengths, `history` keeping the
-    originals' texts; the originals are superseded (supersedes = the new id), pinned ones stay active. ValueError
-    (nothing written) when the precondition fails (unmergeable: with engine, the pairwise similarity too). Returns the
-    new id."""
+    """One summary memory of the members, in ONE transaction (doc 51: a summary points to its sources, never replaces
+    them): counters summed, sources united, the members' links copied to it (links between the members dropped),
+    accessibility the maximum of their decayed ones, confidence the LOWEST of theirs (a derived item is no surer than
+    its weakest source), lineage to each member, hints {"summary": "coalesce"}, `history` keeping the originals' texts.
+    The originals stay active and recallable, untouched; a summarised memory is never coalesced again (unmergeable).
+    ValueError (nothing written) when the precondition fails (unmergeable: with engine, the pairwise similarity too).
+    Returns the new id."""
     np = _numpy()
     now = time.time() if now is None else now
     text = _text(text)
@@ -1054,13 +1170,11 @@ def coalesce(db, ids, text, form=None, now=None, engine=None) -> str:
         new = _insert(db, text, form, explicit=any(r["explicit"] for r in rows), sources=sources, now=now,
                       uses=sum(int(r["uses"] or 0) for r in rows), successes=sum(int(r["successes"] or 0) for r in rows),
                       failures=sum(int(r["failures"] or 0) for r in rows),
-                      maturity=max((r["maturity"] for r in rows), key=lambda m: MATURITY.index(m) if m in MATURITY else 0),
+                      confidence=min(confidence(r) for r in rows), made_from=[PREFIX+r["id"] for r in rows],
                       strength=max(strength(r, now) for r in rows),
-                      history=[{"at": now, "op": "coalesce", "from": [{"id": r["id"], "text": r["text"]} for r in rows]}])
-        for r in rows:
-            if not r["pinned"]:
-                db.execute("UPDATE memories SET status='superseded', supersedes=? WHERE id=?", (new, r["id"]))
-        _repoint(db, ids, new, now, keep={r["id"] for r in rows if r["pinned"]})
+                      history=[{"at": now, "op": "coalesce", "from": [{"id": r["id"], "text": r["text"]} for r in rows]}],
+                      hints={"summary": "coalesce"})
+        _repoint(db, ids, new, now, keep=set(ids))   # the originals keep their links; the summary gets copies
         _set_meta(db, DIRTY, True)
         lucy_journal.record_now(db, "task", "finding", f"coalesced {len(rows)} memories into {new}: {text}",
                                 refs={"memory": new})
@@ -1068,7 +1182,7 @@ def coalesce(db, ids, text, form=None, now=None, engine=None) -> str:
 
 
 def archive_decayed(db, now=None, limit=200, stop=lambda: False) -> int:
-    """Dreaming: archive at most `limit` active memories (never pinned or hard) whose strength fell under
+    """Dreaming: archive at most `limit` active memories (never pinned or hard) whose accessibility fell under
     memory.archive_floor, oldest use first, reading PAGE rows at a time and checking stop() between pages. Returns how
     many."""
     now = time.time() if now is None else now

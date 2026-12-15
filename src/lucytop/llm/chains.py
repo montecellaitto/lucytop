@@ -757,8 +757,8 @@ def _walk(steps, where, depth, ctx):
                 why.append(f"{at}: {name}: a chain never runs or proposes a chain, decides an action or pauses")
             elif ctx["role"] not in t.roles:
                 why.append(f"{at}: {name} is not a {ctx['role']} tool")
-            if not isinstance(s.get("args", {}), (dict, str)):   # text: an act's exact args as approved (a habit, mechanism
-                why.append(f"{at}: args must be a mapping")      # 12); a tool that takes named args refuses it when run
+            if not isinstance(s.get("args", {}), dict):
+                why.append(f"{at}: args must be a mapping")
             _check_refs(_template_refs(s.get("args") or {}), at, ctx)
             _name(s, "as", at, ctx)
         elif kind in ("if", "while"):

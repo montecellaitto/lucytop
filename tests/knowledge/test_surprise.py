@@ -27,7 +27,8 @@ def raised(got):
     return [bool(g and g.raised) for g in got]
 
 
-@pytest.mark.parametrize("case", ["steady", "spike", "habituates", "dishabituates", "forecast", "rhythm"])
+@pytest.mark.parametrize("case", ["steady", "spike", "habituates", "dishabituates", "forecast", "rhythm", "young rhythm",
+                                  "norm forecast", "rare", "full"])
 def test_perception(case):
     if case == "steady":   # a steady stream never wakes, whatever its own noise
         _, got = feed(STEADY*20)
@@ -47,10 +48,38 @@ def test_perception(case):
         p, got = feed([100.0+2*i for i in range(60)])
         forecasts = [i for i, g in enumerate(got) if g and g.lead is not None]
         now = [i for i, g in enumerate(got) if g and g.lead is None and g.raised]
-        assert forecasts and got[forecasts[0]].raised and got[forecasts[0]].lead > 0
+        assert forecasts and got[forecasts[0]].attended and not got[forecasts[0]].wakes and got[forecasts[0]].lead > 0
         assert not now or forecasts[0] < now[0]
         made, hits = p.outcomes()
         assert made and hits and hits[0][2] > hits[0][1]   # crossed after it was forecast: a hit with lead time
+    elif case == "young rhythm":   # a daily peak: the hour of day expects it by the third day, long before the week does
+        _, got = feed([500.0 if h % 24 == 9 else 100.0+(h % 2) for h in range(4*24)], step=3600.0)
+        assert raised(got)[9] and not raised(got)[3*24+9]
+    elif case == "norm forecast":   # a slow fill the running prediction follows still crosses its norm: forecast
+        p = lucy_surprise.Perception()
+        p.prior("metric:job:x", 83.0, 1.0)
+        p.norm("metric:job:x", 83.0, 1.0)
+        got = [p.observe("metric:job:x", 83.0+0.5*i, MONDAY+i*3600.0) for i in range(12)]
+        assert any(g and g.lead is not None for g in got) and p.outcomes()[0]
+    elif case == "rare":   # a count that is always 0 (a stable label gone): one is a surprise, whatever the scale
+        p = lucy_surprise.Perception()
+        p.prior("gone:job", 0.0, 0.0, rare=True, rhythmic=False)
+        got = [p.observe("gone:job", v, MONDAY+i*60.0, rare=True, rhythmic=False) for i, v in enumerate([0]*20+[1])]
+        assert raised(got) == [False]*20+[True]
+    elif case == "full":   # a volume filling: "full in about N days" wakes once; only after its trend ended, again
+        assert [lucy_surprise.storage_limit(*a) for a in (("Disk used", 50), ("Data · free GiB", 30), ("CPU", 50),
+                                                          ("Disk used", 500))] == [100.0, 0.0, None, None]
+        p, key = lucy_surprise.Perception(), "metric:disk:Disk used"
+        values = [80+0.2*i for i in range(30)]
+        values += [values[-1]-0.5*i for i in range(1, 11)]
+        values += [values[-1]+0.2*i for i in range(1, 30)]
+        got = []
+        for i, v in enumerate(values):
+            got.append(p.observe(key, v, MONDAY+i*3600.0))
+            p.limit(key, lucy_surprise.storage_limit("Disk used", v))
+        full = [i for i, g in enumerate(got) if g and g.full]
+        assert len(full) == 2 and full[0] < 30 < 40 < full[1] and all(got[i].raised and got[i].bound == 100 for i in full)
+        assert [m[4] for m in p.outcomes()[0]].count(True) == 2
     else:   # hourly readings: hour 30 of each week is high; after two weeks that is expected there, not elsewhere
         week = [500.0 if h == 30 else 100.0+(h % 2) for h in range(168)]
         p, got = feed(week*3, step=3600.0)

@@ -24,7 +24,8 @@ Lucy and Luke are the control plane's two inner voices (pane C is `lucy`, pane C
   candidates see like any other experience.
 - **context(voice, prompt)** is what the journal hook (lucy/panes.py) gives Claude Code on every `UserPromptSubmit` and on
   `SessionStart` (startup, resume, compact): the librarian assembles it (build()) over its socket within
-  `knowledge.hook_wait`; when it does not answer the context is one line, NOTICE, and the prompt goes on.
+  `knowledge.hook_wait`; when it does not answer the hook builds the exact parts itself and the nearest by keywords
+  (the packet says finding by meaning is down); NOTICE only when even that fails, and the prompt goes on.
   build() is the **wake packet** (doc 51 principle 8, mechanism 9; it retired the nine fixed slots of design 26/44:
   working memory, focus, streams, anticipated, ideas, mind.now, since, pending, relevant pages), assembled, not
   accumulated, within `mind.context_bytes` (the Laws come first in every voice's system prompt, never here):
@@ -671,6 +672,8 @@ def _sure(hit, state):
     """How sure: a confidence when the item carries one (doc 51 mechanism 4), else its provenance."""
     if isinstance(hit.get("confidence"), (int, float)):
         return f"confidence {float(hit['confidence']):.2f}"
+    if isinstance(hit.get("who"), str):   # an experience item: who said or did it, and how sure (its record's conf)
+        return f"by {clean(hit['who'], 80, False)}, {clean(hit.get('conf') or 'unconfirmed', 40, False)}"
     if hit.get("kind") == "memory":
         return _memory_origin(state, str(hit.get("ref") or hit["id"]).removeprefix("memory:"))
     if hit.get("kind") == lucy_stacks.HIT_KIND:
@@ -683,7 +686,7 @@ def _why(hit, state, now):
     """The line that says why an item is here: source, when, how sure, match strength."""
     kind = clean(hit.get("stack_kind") and f"{hit['stack_kind']} page" or hit.get("kind") or "?", 40, False)
     where = clean(hit.get("ref") or hit.get("id") or "", 160, False)
-    title = clean(hit.get("title") or "", 120, False)
+    title = "" if hit.get("who") else clean(hit.get("title") or "", 120, False)   # an experience title repeats who/when
     at = float(hit.get("at") or 0)
     parts = [f"{kind} {where}"+(f" · {title}" if title and title != where else ""),
              f"{ago(now-at)} ago" if at else "undated", _sure(hit, state)]
@@ -695,12 +698,29 @@ def _why(hit, state, now):
         parts.append("old: re-check before acting")
     if hit.get("status") == "archived":
         parts.append("archived")
+    if hit.get("also"):
+        parts.append(f"and {int(hit['also'])} more like it")
+    if hit.get("episode") is not None and hit.get("kind") != "episode":   # summary attached: the episode it was in
+        parts.append(f"in episode {clean(str(hit['episode']), 80, False)}")
     return clean(" · ".join(parts), ITEM_LINE, False)
+
+
+OWNER_SELF = re.compile(r"\b(?:me|my|mine|myself)\b", re.IGNORECASE)   # the owner as the object: about themselves
+
+
+def _woke_row(state, prompt, now):
+    """The journal id of the line that woke the voice: the newest row up to now whose text holds the prompt, or None."""
+    cue = " ".join(re.sub(r"^\s*\[[^\]]*\]", "", str(prompt)).split()).casefold()   # without a delivery head
+    try:
+        rows = state.execute("SELECT id, text FROM journal WHERE at<=? ORDER BY id DESC LIMIT 50", (now,)).fetchall()
+    except sqlite3.Error:
+        return None
+    return next((i for i, t in rows if cue and cue in " ".join(str(t or "").split()).casefold()), None)
 
 
 def _nearest(voice, prompt, search, now, state, marks):
     """The nearest few items in meaning to what woke the voice (doc 51 mechanisms 3, 6 and 9): one fused recall over
-    raw items (the librarian's search, local view), diverse (at most context.packet.per_kind of one kind), at most
+    raw items (the librarian's search, local view, near-duplicates folded into one with a count), diverse (at most context.packet.per_kind of one kind), at most
     context.packet.k; each item its why line (source, when, how sure, calibrated match strength) and its ORIGINAL text,
     within context.packet.item_bytes. A summary whose sources are among the items is folded into them as a pointer;
     one found alone is shown as a summary pointing to its sources. A hit stacks.cloud_ok refuses is one line saying a
@@ -709,12 +729,20 @@ def _nearest(voice, prompt, search, now, state, marks):
     k = _packet_k()
     if not k or prompt is None or not prompt.strip():
         return [], [], False
+    query = clean(prompt, PROMPT_CHARS, lines=False)
+    about_owner = woken_by(prompt).startswith("the owner") and bool(OWNER_SELF.search(query))
+    if about_owner:   # the owner's "me", "my", "I" is the owner the library speaks of
+        query = OWNER_SELF.sub("the owner", query)
     try:
-        got = (search or _search)(clean(prompt, PROMPT_CHARS, lines=False), 3*k)
+        got = (search or _search)(query, 3*k)
     except Exception:   # a search that failed or ran out of time: one short line, the turn goes on
         return [DOWN], [], True
     got = got if isinstance(got, dict) else {"hits": got}
-    hits = [h for h in got.get("hits") or () if isinstance(h, dict) and isinstance(h.get("id"), str) and not _let_go(h, marks)]
+    woke = _woke_row(state, prompt, now)
+    hits = [h for h in got.get("hits") or () if isinstance(h, dict) and isinstance(h.get("id"), str) and not _let_go(h, marks)
+            and (woke is None or h.get("journal") != woke)]   # the line that woke the voice is in "woke"
+    if about_owner:   # principle 4: asked about themselves, the owner's own words and memories come first
+        hits.sort(key=lambda h: {"stays": 0, True: 1}.get(h.get("owner"), 2))
     down = bool(got.get("down"))
     summaries = {}   # source id -> the summaries citing it (doc 51 principle 9: a summary points to its sources)
     for h in hits:
@@ -887,8 +915,12 @@ def _context(voice, prompt, wait, full):
                              "full": bool(full), "since": "" if full else read_token(voice)}, wait)
     got = reply.get("context") if isinstance(reply, dict) else None
     token = reply.get("token") if isinstance(reply, dict) and isinstance(reply.get("token"), str) else None
-    if not isinstance(got, str) or not got.strip():
-        return NOTICE, None
+    if not isinstance(got, str) or not got.strip():   # doc 51 principle 10: degrade and say so, never blank
+        try:   # the exact parts from state.sqlite3 here, nearest by keywords (recall's fallback, knowledge.fallback_wait)
+            got, token = build(voice, prompt, fresh=True), None
+            got = got if DOWN in got else got+"\n"+DOWN
+        except Exception:
+            return NOTICE, None
     budget = context_budget()
     if len(got.encode()) <= budget:
         return got, token

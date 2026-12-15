@@ -123,6 +123,16 @@ def test_memory_tools_write_records_as_the_voice(monkeypatch):
     assert [r[0] for r in found] == ["lucy-claude"]*5   # a pin or forget that changes nothing writes nothing
     assert [r[1].split(" ")[0] for r in found] == ["remembered", "pinned", "remembered", "forgot", "remembered"]
     assert [(r[0], r[1]) for r in owner] == [("user", "action")]   # the owner's act, journaled as one
+    # doc 51 ruling (a): a voice never erases; erase=True files an `erase` Decision only an owner door approves
+    out = lucy_mcp.forget(loose, erase=True)
+    n = int(re.search(r"#(\d+)", out).group(1))
+    with store.connect() as db:
+        assert lucy_memory.get(db, loose) is not None and actions.get(db, n).kind == "erase"
+        with pytest.raises(ValueError):
+            actions.decide(db, n, "approve", "lucy-prompt")
+        monkeypatch.delenv("LUCY_PANE")   # Control, the owner's door, is no voice's pane
+        actions.decide(db, n, "approve", "control")
+        assert lucy_memory.get(db, loose) is None and actions.get(db, n).state == "done"
 
 
 def test_dismiss_ask_tool():
@@ -197,7 +207,8 @@ def test_memory_paths_without_numpy(monkeypatch):
     mid = re.search(r"m:[0-9a-f]{12}", out).group(0)
     assert lucy_mcp.pin(mid).startswith("OK") and lucy_mcp.forget(mid).startswith("Error")   # pinned: the owner's
     assert lazy_route.memory("remember the spare key is in the drawer").startswith("Remembered m:")
-    assert lazy_route.memory(f"forget {mid}").startswith("Forgot")
+    monkeypatch.delenv("LUCY_PANE", raising=False)   # Lazy, the owner's door, is no voice's pane
+    assert lazy_route.memory(f"forget {mid} yes").startswith("Forgot")
     fields = recipes.assemble("lazy_answer", "where is the backup disk")
     assert "spare key" in fields["memories"]
     with store.connect() as db:

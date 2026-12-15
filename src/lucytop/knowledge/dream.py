@@ -306,6 +306,7 @@ class Dreamer:
         alike, least = lucy_memory.threshold("merge_similarity"), int(lucy_config.get("memory.merge_min"))
         most = int(_cfg("group_max"))
         active = {r[0] for r in db.execute("SELECT id FROM memories WHERE status='active'")}
+        active -= lucy_memory.summarised(db)   # doc 51: a summary and its sources stay apart, never merged again
         examined, places = 0, {c: i for i, c in enumerate(rest)}
         for cid in order:
             members = [m for m in groups[cid]["members"] if m in active]

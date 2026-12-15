@@ -196,6 +196,109 @@
   "--permission-mode",
   "default"
  ],
+ "voice_shell_ask": [
+  "Bash(tmux *)",
+  "Bash(/*/tmux *)",
+  "Bash(/*/tmux)",
+  "Bash(lucytop *)",
+  "Bash(/*/lucytop *)",
+  "Bash(/*/lucytop)",
+  "Bash(~/*/lucytop *)",
+  "Bash(~/*/lucytop)",
+  "Bash(*lucytop.py*)",
+  "Bash(lazy *)",
+  "Bash(/*/lazy *)",
+  "Bash(/*/lazy)",
+  "Bash(./lazy *)",
+  "Bash(./lazy)",
+  "Bash(~/*/lazy *)",
+  "Bash(~/*/lazy)",
+  "Bash(*venv/bin/python*)",
+  "Bash(*import lucytop*)",
+  "Bash(*-m lucytop*)",
+  "Bash(*PYTHON*)",
+  "Bash(dangerouslyDisableSandbox:true)"
+ ],
+ "voice_protected": {
+  "whole_checkout": true,
+  "home": [
+   "~/.claude/settings*.json",
+   "~/.claude.json",
+   "~/.local/bin/lazy"
+  ],
+  "strict_home": [
+   "~/.claude/",
+   "~/.local/bin/",
+   "~/.zshenv",
+   "~/.zshrc",
+   "~/.zprofile",
+   "~/.zlogin",
+   "~/.bashrc",
+   "~/.bash_profile",
+   "~/.profile",
+   "~/Library/LaunchAgents/",
+   "~/.gitconfig",
+   "~/.config/git/",
+   "~/.ssh/"
+  ]
+ },
+ "voice_sandbox": {
+  "strict": {
+   "enabled": true,
+   "failIfUnavailable": true,
+   "allowUnsandboxedCommands": false
+  },
+  "strictAllowlist": true,
+  "keys": {
+   "filesystem": [
+    "denyRead",
+    "denyWrite"
+   ],
+   "network": [
+    "allowedDomains",
+    "strictAllowlist"
+   ],
+   "top": [
+    "allowUnsandboxedCommands",
+    "enabled",
+    "failIfUnavailable",
+    "filesystem",
+    "network"
+   ]
+  },
+  "default": "guard",
+  "superseded": {
+   "default": "strict"
+  },
+  "guard": {
+   "write": [
+    "/",
+    "~"
+   ],
+   "network": {
+    "allowAllUnixSockets": true,
+    "allowLocalBinding": true
+   },
+   "keys": {
+    "filesystem": [
+     "allowWrite",
+     "denyRead",
+     "denyWrite"
+    ],
+    "network": [
+     "allowAllUnixSockets",
+     "allowLocalBinding"
+    ],
+    "top": [
+     "allowUnsandboxedCommands",
+     "enabled",
+     "failIfUnavailable",
+     "filesystem",
+     "network"
+    ]
+   }
+  }
+ },
  "luke_tools": [
   "approve",
   "brief",
@@ -1350,29 +1453,33 @@
     14,
     180
    ],
+   "memory.access_gain": [
+    0.1,
+    0.4
+   ],
+   "memory.access_growth": [
+    0.3,
+    2.0
+   ],
+   "memory.access_half_life_days": [
+    14,
+    120
+   ],
+   "memory.access_spacing_hours": [
+    1,
+    48
+   ],
    "memory.archive_floor": [
     0.02,
     0.1
    ],
-   "memory.established_successes": [
-    2,
-    5
-   ],
-   "memory.half_life_days": [
-    14,
-    120
+   "memory.confidence_step": [
+    0.1,
+    0.4
    ],
    "memory.link_discount": [
     0.3,
     0.7
-   ],
-   "memory.reinforce": [
-    0.1,
-    0.4
-   ],
-   "memory.repeat_uses": [
-    2,
-    5
    ],
    "memory.thresholds.fast.fragment_split": [
     0.45,
@@ -1493,6 +1600,10 @@
    "laws",
    "laws_librarian"
   ],
+  "OWNER_PROMPTS": [
+   "laws",
+   "laws_librarian"
+  ],
   "TUNABLE_ROOTS": [
    "memory",
    "mind",
@@ -1553,10 +1664,6 @@
    "optimizer",
    "rollback"
   ],
-  "OWNER_PROMPTS": [
-   "laws",
-   "laws_librarian"
-  ],
   "KNOWLEDGE": {
    "knowledge.half_life_days.default": [
     7,
@@ -1575,12 +1682,13 @@
    "knowledge.half_life_days.default": "slow",
    "knowledge.half_life_days.episode": "slow",
    "knowledge.half_life_days.memory": "slow",
+   "memory.access_gain": "slow",
+   "memory.access_growth": "slow",
+   "memory.access_half_life_days": "slow",
+   "memory.access_spacing_hours": "slow",
    "memory.archive_floor": "slow",
-   "memory.established_successes": "slow",
-   "memory.half_life_days": "slow",
+   "memory.confidence_step": "slow",
    "memory.link_discount": "thresholds",
-   "memory.reinforce": "slow",
-   "memory.repeat_uses": "slow",
    "memory.thresholds.fast.fragment_split": "thresholds",
    "memory.thresholds.fast.join": "thresholds",
    "memory.thresholds.fast.merge_similarity": "thresholds",
@@ -1618,12 +1726,13 @@
    "knowledge.half_life_days.default": "recall_usefulness",
    "knowledge.half_life_days.episode": "recall_usefulness",
    "knowledge.half_life_days.memory": "recall_usefulness",
+   "memory.access_gain": "reuse",
+   "memory.access_growth": "resurrection",
+   "memory.access_half_life_days": "resurrection",
+   "memory.access_spacing_hours": "reuse",
    "memory.archive_floor": "resurrection",
-   "memory.established_successes": "established_contradictions",
-   "memory.half_life_days": "resurrection",
+   "memory.confidence_step": "established_contradictions",
    "memory.link_discount": "recall_usefulness",
-   "memory.reinforce": "reuse",
-   "memory.repeat_uses": "established_contradictions",
    "memory.thresholds.fast.fragment_split": "recall_usefulness",
    "memory.thresholds.fast.join": "near_duplicate_share",
    "memory.thresholds.fast.merge_similarity": "near_duplicate_share",
@@ -1655,12 +1764,13 @@
    "knowledge.half_life_days.default": 30,
    "knowledge.half_life_days.episode": 7,
    "knowledge.half_life_days.memory": 60,
+   "memory.access_gain": 0.2,
+   "memory.access_growth": 1.0,
+   "memory.access_half_life_days": 30,
+   "memory.access_spacing_hours": 12,
    "memory.archive_floor": 0.05,
-   "memory.established_successes": 3,
-   "memory.half_life_days": 30,
+   "memory.confidence_step": 0.2,
    "memory.link_discount": 0.5,
-   "memory.reinforce": 0.2,
-   "memory.repeat_uses": 3,
    "memory.thresholds.fast.fragment_split": 0.6,
    "memory.thresholds.fast.join": 0.8,
    "memory.thresholds.fast.merge_similarity": 0.85,
@@ -1689,13 +1799,45 @@
    "mind.working_set": 40
   },
   "superseded": {
+   "memory.established_successes": [
+    [
+     2,
+     5
+    ],
+    "2026-12-14",
+    "doc 51: maturity counters retired; confidence (memory.confidence_step)"
+   ],
+   "memory.half_life_days": [
+    [
+     14,
+     120
+    ],
+    "2026-12-14",
+    "doc 51: memory.access_half_life_days (accessibility decay)"
+   ],
+   "memory.reinforce": [
+    [
+     0.1,
+     0.4
+    ],
+    "2026-12-14",
+    "doc 51: memory.access_gain (accessibility rises by spaced use)"
+   ],
+   "memory.repeat_uses": [
+    [
+     2,
+     5
+    ],
+    "2026-12-14",
+    "doc 51: maturity counters retired; confidence (memory.confidence_step)"
+   ],
    "mind.eta": [
     [
      0.05,
      0.3
     ],
     "2026-12-14",
-    "doc 51: mechanism 2, mind.association_rate"
+    "doc 51: mechanism 2, mind.association_rate (learned associations)"
    ],
    "mind.window_seconds": [
     [
@@ -1703,7 +1845,7 @@
      600
     ],
     "2026-12-14",
-    "doc 51: mechanism 2, mind.association_rate"
+    "doc 51: mechanism 2, co-occurrence window retired (mind.association_rate)"
    ]
   }
  },
@@ -1810,6 +1952,47 @@
   "reembed",
   "install"
  ],
+ "LUCY_REFUSED": [
+  "command",
+  "memory",
+  "model",
+  "service",
+  "erase"
+ ],
+ "OWNER_KINDS": [
+  "draft",
+  "command",
+  "optimizer",
+  "shortcut",
+  "memory",
+  "service",
+  "erase"
+ ],
+ "knowledge.erase": {
+  "DOORS": [
+   "lazy",
+   "control",
+   "cli",
+   "owner-chat"
+  ],
+  "KEEP": [
+   "memories",
+   "memory_links",
+   "lineage",
+   "meta",
+   "latest",
+   "history",
+   "changes",
+   "metrics",
+   "demand",
+   "heartbeat",
+   "cursors",
+   "hosts",
+   "llm_calls",
+   "versions",
+   "sqlite_sequence"
+  ]
+ },
  "LUCY_REFUSED_DRAFTS": [
   "stack"
  ],
@@ -2193,6 +2376,76 @@
     "--no-includes",
     "--name-only",
     "--list"
+   ],
+   "rev-list": [
+    "rev-list",
+    "--reverse",
+    "--topo-order",
+    "HEAD",
+    "--",
+    "{paths}"
+   ],
+   "commit-meta": [
+    "cat-file",
+    "commit",
+    "{rev}"
+   ],
+   "ls-tree": [
+    "ls-tree",
+    "-r",
+    "-z",
+    "--full-tree",
+    "{rev}"
+   ],
+   "read-tree": [
+    "read-tree",
+    "{rev}"
+   ],
+   "rm-cached": [
+    "rm",
+    "--cached",
+    "-q",
+    "--ignore-unmatch",
+    "--",
+    "{paths}"
+   ],
+   "hash-object": [
+    "hash-object",
+    "-w",
+    "--stdin"
+   ],
+   "update-index": [
+    "update-index",
+    "--add",
+    "--cacheinfo",
+    "{mode},{blob},{path}"
+   ],
+   "write-tree": [
+    "write-tree"
+   ],
+   "commit-tree": [
+    "commit-tree",
+    "{tree}",
+    "{parents}",
+    "-F",
+    "-"
+   ],
+   "update-ref": [
+    "update-ref",
+    "refs/heads/main",
+    "{rev}"
+   ],
+   "reflog-expire": [
+    "reflog",
+    "expire",
+    "--expire=now",
+    "--expire-unreachable=now",
+    "--all"
+   ],
+   "prune": [
+    "gc",
+    "--prune=now",
+    "-q"
    ]
   },
   "ENV": [
@@ -2206,6 +2459,15 @@
    "LC_ALL",
    "GIT_LITERAL_PATHSPECS"
   ],
+  "ERASE_ENV": [
+   "GIT_INDEX_FILE",
+   "GIT_AUTHOR_NAME",
+   "GIT_AUTHOR_EMAIL",
+   "GIT_AUTHOR_DATE",
+   "GIT_COMMITTER_NAME",
+   "GIT_COMMITTER_EMAIL",
+   "GIT_COMMITTER_DATE"
+  ],
   "REV": "[0-9a-f]{7,40}",
   "ODD": [
    "*",
@@ -2218,109 +2480,6 @@
    "\r"
   ],
   "UNSAFE_CONFIG": "^(filter\\.|include|core\\.(hookspath|fsmonitor|askpass|sshcommand)$)"
- },
- "voice_shell_ask": [
-  "Bash(tmux *)",
-  "Bash(/*/tmux *)",
-  "Bash(/*/tmux)",
-  "Bash(lucytop *)",
-  "Bash(/*/lucytop *)",
-  "Bash(/*/lucytop)",
-  "Bash(~/*/lucytop *)",
-  "Bash(~/*/lucytop)",
-  "Bash(*lucytop.py*)",
-  "Bash(lazy *)",
-  "Bash(/*/lazy *)",
-  "Bash(/*/lazy)",
-  "Bash(./lazy *)",
-  "Bash(./lazy)",
-  "Bash(~/*/lazy *)",
-  "Bash(~/*/lazy)",
-  "Bash(*venv/bin/python*)",
-  "Bash(*import lucytop*)",
-  "Bash(*-m lucytop*)",
-  "Bash(*PYTHON*)",
-  "Bash(dangerouslyDisableSandbox:true)"
- ],
- "voice_protected": {
-  "whole_checkout": true,
-  "home": [
-   "~/.claude/settings*.json",
-   "~/.claude.json",
-   "~/.local/bin/lazy"
-  ],
-  "strict_home": [
-   "~/.claude/",
-   "~/.local/bin/",
-   "~/.zshenv",
-   "~/.zshrc",
-   "~/.zprofile",
-   "~/.zlogin",
-   "~/.bashrc",
-   "~/.bash_profile",
-   "~/.profile",
-   "~/Library/LaunchAgents/",
-   "~/.gitconfig",
-   "~/.config/git/",
-   "~/.ssh/"
-  ]
- },
- "voice_sandbox": {
-  "strictAllowlist": true,
-  "strict": {
-   "enabled": true,
-   "failIfUnavailable": true,
-   "allowUnsandboxedCommands": false
-  },
-  "keys": {
-   "filesystem": [
-    "denyRead",
-    "denyWrite"
-   ],
-   "network": [
-    "allowedDomains",
-    "strictAllowlist"
-   ],
-   "top": [
-    "allowUnsandboxedCommands",
-    "enabled",
-    "failIfUnavailable",
-    "filesystem",
-    "network"
-   ]
-  },
-  "default": "guard",
-  "superseded": {
-   "default": "strict"
-  },
-  "guard": {
-   "write": [
-    "/",
-    "~"
-   ],
-   "network": {
-    "allowAllUnixSockets": true,
-    "allowLocalBinding": true
-   },
-   "keys": {
-    "filesystem": [
-     "allowWrite",
-     "denyRead",
-     "denyWrite"
-    ],
-    "network": [
-     "allowAllUnixSockets",
-     "allowLocalBinding"
-    ],
-    "top": [
-     "allowUnsandboxedCommands",
-     "enabled",
-     "failIfUnavailable",
-     "filesystem",
-     "network"
-    ]
-   }
-  }
  },
  "group_chat": {
   "STREAM_DOORS": [
@@ -2336,6 +2495,7 @@
    "owner-chat"
   ],
   "DECIDE": "^\\s*(approve|reject|a|x)\\s+#(\\d+)\\s*$",
+  "FORGET": "^\\s*forget\\s+(\\S.*?)\\s*$",
   "DELIVERY_HEADS": [
    "[the owner]",
    "[handoff #",
