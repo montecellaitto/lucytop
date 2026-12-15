@@ -305,6 +305,7 @@ ui:
       - "The left column lists the sections (0–9, or a click); the right, the selected section's rows; the leaf pane under it follows the selected row."
       - "The dim line over the footer says what the selected row does; the reversed chips in the footer press their keys."
       - "F8 opens Decisions while decisions wait: what Lucy and Luke propose applies only after your a and y."
+      - "9 Stacks is the library you and the voices keep: every change is a commit you can revert (r), nothing is deleted (F archives), and people/ pages are where the voices learn preferences. Running's Initiative rows set how much Lucy and Luke do unasked (only you)."
   empty:                      # empty states (B5; wording from docs/guide): what a list will show and how it gets there
     decisions_open: "No decisions waiting · what Lucy and Luke propose (drafts, tools, models, commands) waits here for a (approve) or x (reject)"
     decisions_recent: "None decided yet · what you approve or reject stays here"
@@ -828,7 +829,7 @@ selfmod:                      # guarded self-modification (knowledge/selfmod.py,
 stacks:                       # Stacks (design 41, plan 42; knowledge/stacks.py): the voices' library of Markdown pages, one git repo per folder; AUTHORS, the owner-only kinds and fields, the git argv and the hard caps (stacks.CAPS) are in code
   folder: ""                  # empty: <data folder>/stacks; else an absolute folder of yours (e.g. ~/Documents/Stacks); never a never-read place, HOME or above; a non-empty folder or git repo is adopted only with .lucytop-stacks in it
   kinds: [references, projects, people, ideas, remember, instructions, research, media, books, journals, sets, concepts]   # one folder per kind (archive/ is reserved); instructions/ is owner-only for writes (in code)
-  cloud_kinds: [references, projects, ideas, remember, instructions, research, media, books, journals, sets, concepts]   # kinds whose pages may reach a cloud model (CLI providers, a non-loopback base); people/ is left out (owner ruling); a page's own front matter cloud: allowed (set by the owner only) opts it in
+  cloud_kinds: [references, projects, people, ideas, remember, instructions, research, media, books, journals, sets, concepts]   # kinds whose pages may reach a cloud model (CLI providers, a non-loopback base): every kind (owner, Dec 14: "people pages are for luke and lucy to learn preferences"); a kind left out is kept local (fenced, never sent to a cloud route); a page's own front matter cloud: allowed (set by the owner only) opts it in
   autonomous: true            # false stops the voices' own (initiative turns), dreaming's and the librarian's writes; the owner's writes and those in a turn the owner started go on; F12 also pauses them
   max_page_kb: 64             # largest page (front matter and body, after masking); never above 512 (stacks.CAPS)
   writes_per_hour: 30         # page writes per hour by the voices' stack_* tools (explicit or on their own initiative) and the other autonomous writers, all together; never above 120 (stacks.CAPS)
@@ -860,7 +861,7 @@ stacks:                       # Stacks (design 41, plan 42; knowledge/stacks.py)
     overlap: 0.8              # a page is revised only when it entered attention recently and a newer memory or page overlaps it at least this much (fast-space cosine)
     min_interval: 24          # hours: a page revised more recently than this is skipped (anti-thrash)
     per_day: 6                # cohere revisions queued per day at most (the task's own calls_per_day bounds it too)
-  context:                    # relevant pages in each Lucy/Luke turn, fenced as data, never instructions
+  context:                    # relevant pages in each Lucy/Luke turn, fenced as data, never instructions; their room sits on top of mind.context_bytes
     k: 3                      # pages at most
     max_bytes: 4096           # bytes of page text at most per turn
   gist:                       # dreaming's stacks_gist (owner: "things that are continually in use from the stacks will end up in memory eventually")

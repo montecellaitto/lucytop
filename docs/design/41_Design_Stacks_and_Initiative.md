@@ -1,6 +1,6 @@
 # 41 · Stacks (the voices' own document library) and Initiative
 
-**Status:** accepted with the recommended answers to §4 (owner Dec 14: "come up with plans and begin to execute"). See 40, "Stacks and Initiative: execution".
+**Status:** built (plan 42, T1–T12, merged on feature/p42). Accepted with the recommended answers to §4 (owner Dec 14: "come up with plans and begin to execute"). See 40, "Stacks and Initiative: execution".
 **Date:** Dec 14
 **Owner's words:** "the stacks is the document library of md documents, your own personal notes ... it has references that need to be remembered for later, projects we are working on, profiles of people like the user (preferences, subjective assessments), ideas for later, things to remember, instructions to reference, research that has been done, pictures, documents, videos — everything that you want outside of your mind, but with a way to constantly be writing and reading and modifying it, both explicitly and by yourself on your own volition ... we also need to take an initiative control"
 **Builds on:**

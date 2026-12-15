@@ -99,8 +99,7 @@ def test_seed_memories_pinned_and_owner_sourced(folder, case):
 @pytest.mark.parametrize("voice", ["lucy", "luke"])
 def test_book_recallable_and_enters_attention(folder, fake_embedder, voice):
     """The seeded book is in the library and recalled (labelled stack, kind books), its fixed statements are owner facts
-    (the seed ran through an owner door), and a recall by a voice brings its page node into that voice's working set.
-    The owner's profile is local only: absent from a cloud recall."""
+    (the seed ran through an owner door), and a recall by a voice brings its page node into that voice's working set."""
     lucy_seed.run("cli")
     lib = lucy_librarian.Librarian("h", embedder=fake_embedder)
     kdb = lucy_library.connect()
@@ -111,7 +110,7 @@ def test_book_recallable_and_enters_attention(folder, fake_embedder, voice):
         hits = lucy_recall.search(kdb, "how our mind works attention focus stream", lib.embedder, lib.engine, k=20,
                                   lock=lib.lock, local=False)
         (hit,) = [h for h in hits if h["id"] == "stack:"+BOOK]
-        assert hit["stack_kind"] == "books" and "stack:"+OWNER not in [h["id"] for h in hits]
+        assert hit["stack_kind"] == "books"
         (meta,) = [json.loads(m) for (m,) in kdb.execute("SELECT meta FROM docs WHERE id=?", ("stack:"+BOOK,))]
         facts = [s for s in meta["statements"] if lucy_grammar.may_act(lucy_grammar.parse(s))]
         assert facts and all("owner@" in s for s in facts)

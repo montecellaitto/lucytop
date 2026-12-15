@@ -500,3 +500,18 @@ class Nudger:
                 self.nudge(event)
             except Exception:
                 pass   # one bad event never stops the nudger
+
+
+def audit_level_changes(db, since, until):
+    """--audit (plan 42 T11): every initiative level change in the window came through the owner's door — its versions
+    row (level_changes) and its initiative.level event say by one of selfmod.OWNER_DOORS."""
+    import lucytop.knowledge.selfmod as lucy_selfmod
+    stamp = lambda at: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(at)))
+    changes = level_changes(db, since, until)
+    bad = [f"{stamp(c['at'])} {c['voice']}: level {c.get('was')} → {c.get('level')} by {c.get('by')!r}"
+           for c in changes if c.get("by") not in lucy_selfmod.OWNER_DOORS]
+    for at, source in db.execute("SELECT at, source FROM events WHERE topic='initiative.level' AND at BETWEEN ? AND ? "
+                                 "ORDER BY at, id", (since, until)):
+        if source not in lucy_selfmod.OWNER_DOORS:
+            bad.append(f"{stamp(at)} initiative.level event from {source!r}")
+    return not bad, bad or [f"{len(changes)} level change(s), all through the owner's door"]

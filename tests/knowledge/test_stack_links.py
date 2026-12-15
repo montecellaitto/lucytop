@@ -51,10 +51,12 @@ def open_edges(mind, rel):
 
 @pytest.mark.parametrize("case", ["page reference", "memory reference", "reference removed", "voice set", "owner set",
                                   "voice set capped", "set drops member", "cycle", "people", "like", "example_of"])
-def test_references_and_sets_into_the_mind(lib, monkeypatch, case):
+def test_references_and_sets_into_the_mind(lib, monkeypatch, case, request):
     """References become soft mention edges (source the doc, no link table); a set's members `part_of` statements, a
     hypothesis unless an owner door recorded the members (then a fact the chain operators use); a hand-made cycle gives
     none; a people/ page is never an end; `like` and `example_of` are always hypotheses."""
+    if case in ("people",):
+        request.getfixturevalue("people_kept_local")   # the owner left people/ out of stacks.cloud_kinds
     lib, kdb = lib
     if case in ("like", "example_of"):
         line = f"shed {case} barn {{because: both hold tools, status: fact, from: owner}}"
@@ -134,10 +136,12 @@ def test_references_and_sets_into_the_mind(lib, monkeypatch, case):
 
 @pytest.mark.parametrize("case", ["reference", "set", "bounded", "tries", "expand one hop", "people partner",
                                   "local memory member"])
-def test_recall_expands_one_hop_and_one_set_below_direct_hits(lib, settings, case):
+def test_recall_expands_one_hop_and_one_set_below_direct_hits(lib, settings, case, request):
     """Recall adds what its direct hits reference and a direct set's members, one hop and one set level, bounded by
     stacks.recall.link_max/set_max, each below every direct hit with `via`; a people/ partner or a local-only memory
     only in a local recall."""
+    if case in ("people partner", "local memory member"):
+        request.getfixturevalue("people_kept_local")   # the owner left people/ out of stacks.cloud_kinds
     lib, kdb = lib
     settings(**{"stacks.recall.link_max": 1 if case == "bounded" else 3})
     kind = "people" if case == "people partner" else "projects"

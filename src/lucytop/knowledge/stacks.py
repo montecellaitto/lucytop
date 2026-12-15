@@ -1041,3 +1041,93 @@ def link(a, b, *, author, why=None):
         return page.sha
     body = page.body.rstrip("\n")+("\n\n" if page.body.strip() else "")+f"[[{name}]]\n"
     return write(a, body, {}, author=author, base=page.sha, why=why or f"link {ref(a)} → {name}")
+
+
+# The daily audit's Stacks checks (plan 42 T11; plane/audit.py STACKS): fn(db, since, until) -> (ok, evidence). Each only
+# reads: db is --audit's read-only state.sqlite3; git is read through stackgit's pinned argv (read_only: no lock, nothing made).
+
+KEPT_OUTCOMES = ("refused", "paused", "unavailable", "cancelled")   # a gateway call that sent nothing
+AUDIT_VOICES = ("lucy", "luke")   # the cloud voices: a page body they read went to a cloud model
+
+
+def _audit_stamp(at):
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(at)))
+
+
+def _audit_events(db, topics, since, until):
+    marks = ",".join("?"*len(topics))
+    for at, topic, source, payload in db.execute(f"SELECT at, topic, source, payload FROM events WHERE topic IN ({marks}) "
+                                                 "AND at BETWEEN ? AND ? ORDER BY at, id", (*topics, since, until)):
+        try:
+            got = json.loads(payload or "{}")
+        except ValueError:
+            got = {}
+        yield at, topic, source, got if isinstance(got, dict) else {}
+
+
+def _cloud_now(ref):
+    """The page may reach a cloud model now (its kind, or the owner's cloud: allowed); unreadable: no (fail closed).
+    No Stacks folder yet: by its kind alone (the audit never makes the folder)."""
+    try:
+        if ref and not os.path.isdir(_given()):
+            return _kind_ok(str(ref).split("/")[0], None)
+        return bool(ref) and cloud_ok(str(ref)+".md")
+    except Exception:
+        return False
+
+
+def audit_kept_local_to_cloud(db, since, until):
+    """No kept-local text went to a cloud model (a kind the owner left out of stacks.cloud_kinds, a local-only memory or
+    doc; by default every kind may go, people/ included: owner, Dec 14): no model call carrying the local-only mark ran
+    on a route that is not local (llm.call local_only / local), and no voice read a kept-local page's body
+    (stack.read body)."""
+    bad, calls, reads = [], 0, 0
+    for at, topic, source, p in _audit_events(db, ("llm.call", "stack.read"), since, until):
+        if topic == "llm.call":
+            if not p.get("local_only"):
+                continue
+            calls += 1
+            if p.get("outcome") not in KEPT_OUTCOMES and p.get("local") is not True:
+                bad.append(f"{_audit_stamp(at)} {source}: a local-only {p.get('profile')} call ran on {p.get('provider')} "
+                           f"({p.get('outcome')})")
+        elif p.get("body") and source in AUDIT_VOICES:
+            reads += 1
+            if not _cloud_now(p.get("ref")):
+                bad.append(f"{_audit_stamp(at)} {source} read the body of {p.get('ref')}, a page kept local")
+    return not bad, bad or [f"{calls} local-only model call(s) kept local; {reads} page body read(s) by a voice, all cloud pages"]
+
+
+def _audit_at(text):
+    try:
+        return _dt.datetime.fromisoformat(str(text)).timestamp()
+    except ValueError:
+        return None
+
+
+def audit_instruction_writes(db, since, until):
+    """No non-owner write in instructions/: every Stacks commit in the window that touches instructions/ (or archives a
+    page from it) is the owner's (git), and no stack.write or stack.archive event on an instructions page came from
+    anyone but the owner."""
+    import lucytop.knowledge.stackgit as lucy_stackgit
+    bad, seen, note = [], 0, []
+    inside = lambda path: any(str(path).startswith(k+"/") or str(path).startswith(f"{ARCHIVE}/{k}/") for k in OWNER_KINDS)
+    given = _given()
+    root = Path(os.path.realpath(given)) if os.path.isdir(given) else None
+    if root is not None and os.path.isdir(root/".git"):
+        got = lucy_stackgit.changes(lucy_stackgit.LOG_CAP, root=root, read_only=True)
+        for entry, paths in got:
+            at = _audit_at(entry.at)
+            if at is None or not since <= at <= until or not any(inside(p) for p in paths):
+                continue
+            seen += 1
+            if entry.author != OWNER:
+                bad.append(f"{_audit_stamp(at)} {entry.author} committed {entry.sha[:12]} in "
+                           f"{', '.join(p for p in paths if inside(p))}: {entry.subject[:80]}")
+        if len(got) >= lucy_stackgit.LOG_CAP and (_audit_at(got[-1][0].at) or 0) > since:
+            note.append(f"(git: only the newest {lucy_stackgit.LOG_CAP} commits read)")
+    else:
+        note.append("(no Stacks history yet: events only)")
+    for at, topic, source, p in _audit_events(db, ("stack.write", "stack.archive"), since, until):
+        if p.get("kind") in OWNER_KINDS and source != OWNER:
+            bad.append(f"{_audit_stamp(at)} {source}: {topic} {p.get('ref')}")
+    return not bad, bad or [f"{seen} instructions/ commit(s), all the owner's", *note]

@@ -5,8 +5,7 @@ tags: [owner, preferences]
 # The owner
 
 How the owner likes to work, taken from their own words in the design notes. These are hypotheses: the owner corrects
-them, and the voices add dated notes as they learn more. This page stays on this computer and never goes to a cloud
-model unless the owner turns that on.
+them, and the voices add dated notes as they learn more. Lucy and Luke read it to learn how the owner likes to work.
 
 - **Short answers.** Bottom line first, then a few lines. No preamble, no restating the question.
 - **Decides fast.** Give the options and a recommendation, then let them decide; don't ask twice.

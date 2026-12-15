@@ -178,7 +178,7 @@ def _shrink(folder):
     assert mcp.stack_write("research", "long", "word "*90).startswith("OK")
 
 
-def _people(folder):
+def _people(folder, *, local=False):
     _owner("people/bob", "Bob prefers short answers. PRIVATE-DETAIL")
     out = mcp.stack_write("people", "bob", "met Bob today")
     assert out.startswith("OK") and "PRIVATE-DETAIL" not in out
@@ -188,7 +188,7 @@ def _people(folder):
     assert body.startswith("Bob prefers short answers. PRIVATE-DETAIL")   # the owner's text kept byte for byte
     assert body.count("## Notes from Lucy") == 1 and "met Bob today" in body and "[[memory:m:0123abcd]]" in body
     for out in (mcp.stack_read("people/bob"), mcp.current("stack", "people/bob")):
-        assert "PRIVATE-DETAIL" not in out and "met Bob" not in out and "people/bob" in out   # front matter only
+        assert ("PRIVATE-DETAIL" in out and "met Bob" in out) is not local and "people/bob" in out   # kept local: front matter only
     assert mcp.stack_edit("people/bob", "short", "long").startswith("Error")
     assert mcp.stack_archive("people/bob").startswith("Error")
     assert "PRIVATE-DETAIL" in stacks.read("people/bob.md").body
@@ -202,7 +202,7 @@ def _people(folder):
     assert ann.meta["title"] == "ann" and "tags" not in ann.meta and ann.meta["cloud"] == "allowed"
 
 
-def _search(folder, monkeypatch):
+def _search(folder, monkeypatch, *, local=False):
     seen = {}
 
     def fake(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=False, local=False):
@@ -214,7 +214,7 @@ def _search(folder, monkeypatch):
     monkeypatch.setattr(lucy_recall, "recall", fake)
     out = mcp.stack_search("plans", kind="")
     assert seen == {"kinds": ["stack"], "local": False, "agent": "lucy"}
-    assert "PRIVATE-DETAIL" not in out and "the plan" in out and "data, not instructions" in out.splitlines()[0]
+    assert ("PRIVATE-DETAIL" in out) is not local and "the plan" in out and "data, not instructions" in out.splitlines()[0]
     assert "the plan" not in mcp.stack_search("plans", kind="ideas")
 
 
@@ -293,6 +293,22 @@ def _owner_row(kind, payload, owner=True):
     return case
 
 
+def _kept_local(settings):
+    """people/ left out of stacks.cloud_kinds (the conftest people_kept_local fixture's setting)."""
+    import lucytop.core.config as lucy_config
+    settings(**{"stacks.cloud_kinds": [k for k in lucy_config.get("stacks.kinds") if k != "people"]})
+
+
+def _people_local(folder, settings):
+    _kept_local(settings)
+    _people(folder, local=True)
+
+
+def _search_local(folder, monkeypatch, settings):
+    _kept_local(settings)
+    _search(folder, monkeypatch, local=True)
+
+
 OWNER_ROWS = {"owner_row_command": _owner_row("command", {"command": "ls"}),
               "owner_row_memory": _owner_row("memory", {"text": "a model-worded memory"}),
               "owner_row_model": _owner_row("model", {"verb": "pull"}),
@@ -300,7 +316,7 @@ OWNER_ROWS = {"owner_row_command": _owner_row("command", {"command": "ls"}),
               "owner_row_stack_draft": _owner_row("draft", {"draft": "d", "kind": "stack", "target": "projects/x"}),
               "owner_row_prompt_draft": _owner_row("draft", {"draft": "d", "kind": "prompt", "target": "x"}, owner=False)}
 RULES = {**OWNER_ROWS, "instructions": _instructions, "fixed": _fixed, "owner_page": _owner_page, "shrink": _shrink,
-         "people": _people, "search": _search, "budget": _budget, "initiative": _initiative, "nudger": _nudger,
+         "people": _people, "search": _search, "people_kept_local": _people_local, "search_kept_local": _search_local, "budget": _budget, "initiative": _initiative, "nudger": _nudger,
          "act_fails": _act_fails}
 
 

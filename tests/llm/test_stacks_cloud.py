@@ -1,4 +1,4 @@
-"""The cloud boundary (plan 42 T3): a Stacks page whose kind is not in stacks.cloud_kinds (people/ by default), unless
+"""The cloud boundary (plan 42 T3): a Stacks page whose kind is not in stacks.cloud_kinds (people/ here: the owner left it out), unless
 its front matter says cloud: allowed, never reaches a non-loopback route: the gateway refuses fenced text there,
 recall drops it unless the caller is local, and the recipes leave it out of a cloud-bound payload. Scratch HOME; fake
 claude, fake model server; no network."""
@@ -28,6 +28,7 @@ from lucytop.knowledge.stacks import LOCAL_FENCE, LOCAL_FENCE_ASCII
 from lucytop.llm.adapters.http import Ollama, OpenAICompatible
 from fake_server import FakeServer
 
+pytestmark = pytest.mark.usefixtures("people_kept_local")
 BODY = "the owner's sister lives in Quito"
 
 

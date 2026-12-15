@@ -18,7 +18,7 @@
 **Spec:** design 41 (all of it), with the binding defaults in design 40, "Stacks and Initiative: execution":
 1. Stacks live in `<data folder>/stacks/`, and `stacks.folder` overrides that.
 2. Every change is a commit in a local git repo in the Stacks folder. The author is owner, lucy, luke or librarian, and pages are archived, never deleted.
-3. `people/` is never sent to a cloud model (`stacks.cloud_kinds` leaves it out).
+3. ~~`people/` is never sent to a cloud model (`stacks.cloud_kinds` leaves it out).~~ **Superseded (owner, Dec 14: "people pages are for luke and lucy to learn preferences"; doc 23):** `stacks.cloud_kinds` carries every kind, people/ included; Lucy and Luke read people/ through `stack_read`, recall and the turn context. The kept-local mechanism (T3) stays for any kind the owner leaves out; people/ stays append-only for voices, secrets are masked, and the `--audit` check is `audit_kept_local_to_cloud`. The `people/` rules below describe the plan as first built.
 4. Initiative is level 2 for both voices.
 5. Media are linked, each with a `.md` card.
 6. Plan 42 is built after fw1b, in the beta.
@@ -60,7 +60,7 @@ Rules on every task:
 | T12 Seeds | 3 | The book `books/how-our-mind-works`, with its core model in fixed blocks. 5–8 pinned owner seed memories with provenance. `people/owner.md` (`cloud: allowed` off). `lucy.md`/`luke.md` point to the book, and the prompt golden is re-recorded. Idempotent; never overwrites an edit. | 3 |
 | T9 Dreaming tidy | 4 | The `stacks_gist` step (mind → memory). **cohere:** direct to non-owner pages with a one-key revert; owner pages and `instructions/` get a draft; `people/` loopback only; shrink and anti-thrash guards; fixed bytes stay identical. **Concepts** via the existing reflect/labels steps. Set proposals are drafts only. Per-task review (a model write that applies itself). | 4 |
 | T10 Control and CLI | 5 | Section 9 (`ui/sections` widened to 0–9), the Initiative row, cohere revert, a make-set key, fixed text shown, computed "Referenced by"/"In sets", every region clickable. No link keys. | 2 |
-| T11 Invariant, audit, docs | 6 | I22 (with "collector never writes memories, Stacks or the stream"); the three `--audit` Stacks checks (`audit_people_to_cloud`, `audit_instruction_writes`, `audit_level_changes`); docs; the live check on scratch. | 1 |
+| T11 Invariant, audit, docs | 6 | I22 (with "collector never writes memories, Stacks or the stream"); the three `--audit` Stacks checks (`audit_kept_local_to_cloud`, first `audit_people_to_cloud`, `audit_instruction_writes`, `audit_level_changes`); docs; the live check on scratch. | 1 |
 
 **Test cap: 40** (T1 has used 4).
 
@@ -74,7 +74,7 @@ Rules on every task:
 
 - **Tunables in config:**
   - `stacks.*` (folder, kinds, cloud_kinds, autonomous, max_page_kb, writes_per_hour, tidy.*, context.k/max_bytes) and `initiative.*` (levels.lucy/luke, events, budget.*) go in `config/lucytop.yaml` + `config/schema.yaml` + `config/README.md`. T1 adds all of them up front, plus every narrative and key-table entry, so later tasks never touch those shared files.
-  - `stacks.cloud_kinds` defaults to every kind except `people`, and the owner may change it.
+  - `stacks.cloud_kinds` defaults to every kind (people/ included since Dec 14; it first left `people` out), and the owner may change it.
 - **Security stays in code:**
   - the git argv builders (`stackgit.ARGV`, pinned in `security.json` as `stacks.git`);
   - the author set `AUTHORS = ("owner","lucy","luke","librarian")`;
