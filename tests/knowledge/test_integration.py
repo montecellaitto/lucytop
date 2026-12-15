@@ -60,8 +60,9 @@ def test_doc_to_recall_to_memory_to_mind_to_dreaming(fake_embedder, monkeypatch,
         assert lib.memories(kdb) == 2
         hits = lucy_recall.search(kdb, "photos external archive disk", fake_embedder, lib.engine, kinds=["memory"], k=1,
                                   expand=1, lock=lib.lock)
-        assert hits[0]["id"] == "memory:"+mem["id"] and hits[0]["kind"] == "memory"
-        assert [h["id"] for h in hits[1:]] == ["memory:"+other] and hits[1]["why"] == "link"
+        # doc 51 principle 4: the owner's own words (remember) lead a model-proposed memory the owner approved
+        assert hits[0]["id"] == "memory:"+other and hits[0]["kind"] == "memory"
+        assert [h["id"] for h in hits[1:]] == ["memory:"+mem["id"]] and hits[1]["why"] == "link"
         # 5. the journal's record of the memory makes a memory node in the state of mind
         (jid,) = db.execute("SELECT id FROM journal WHERE refs LIKE ?", (f'%"{mem["id"]}"%',)).fetchone()
         nodes = mind.ingest({"topic": "journal.task", "payload": {"id": jid}})

@@ -1014,6 +1014,7 @@ def carry(db, payload, now=None) -> str:
     local = bool(payload.get("local_only")) or not lucy_stacks.cloud_ok({"sources": list(payload.get("sources") or [])})
     with db:
         id = _insert(db, text, form, sources=payload.get("sources") or [], now=now,
+                     confidence=max(prior(payload.get("sources") or []), prior(["owner"])),   # principle 5: approved = the owner's word (confidence only, not explicit)
                      hints={"local_only": True} if local else None,   # never cloud-recallable
                      made_from=payload.get("sources") or [])
         for to, kind in payload.get("links") or []:
