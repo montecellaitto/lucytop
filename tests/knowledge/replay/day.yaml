@@ -1,0 +1,336 @@
+# The simulated day (docs/design/research/51c_Simulated_Day.md) as replay data: 7 seed fixtures, then 16 moments.
+# Times: "D HH:MM", D the day offset from the replayed Monday (0) in local time; "HH:MM" alone is day 0.
+# Records (seeds and events) by kind:
+#   line      a stream line: who owner|lucy|luke|librarian; owner lines take `to` (default both) and go through the
+#             owner's door (chat.say) when `door: true`, else they are written as that door writes them, dated
+#   fact      a collector reading: job, rows [[label, value]], written as the collector does (state job, history and
+#             changes) with its state.changed.<job> event
+#   summary   the librarian's readable collector line (librarian.summary, knowledge/digest.py)
+#   memory    a memory: by owner (remember) or auto (an automatic memory, source auto); `inferred: true` marks an
+#             inferred item about the owner
+#   doc       a library document (as its indexer writes it): doc_kind, id, title, text
+#   decision  an open Decision (actions.propose): kind, title, payload
+#   page      a Stacks page: kind, slug, title, text, author
+#   lazy      a line the owner typed into Lazy (journal source lazy, kind request)
+#   act       a voice's act and its outcome (monologue.act: the journal action row and the stream line)
+#   forget    the owner forgets the memory whose text holds `match`
+#   offline   the cloud model unreachable: failed llm.call events from `at` to `until`
+#   librarian down|up: the librarian's recall socket stops or starts
+# `implied: true` marks a record 51c's table implies (the packet names it) without listing it as an event.
+# A moment: n, at, what (51c's words), events, wake {voice, prompt, expect (who wakes)}, must (items: what, why,
+# find = any of these strings in the wake packet, case-insensitive), checks (51c's behaviour checks: id, what, and
+# eval when today's code can evaluate it).
+
+day: [2026, 12, 14]   # a Monday
+
+fixtures:
+  - id: F1
+    what: last Tuesday's conversation; Lucy guessed Spotlight indexing after an external drive was mounted; the guess was used 3 times
+    records:
+      - {kind: line, who: owner, at: "-6 10:02", text: "the disk is crawling again, what is going on?"}
+      - {kind: line, who: lucy, at: "-6 10:03", text: "My guess: Spotlight indexing after an external drive was mounted (mds_stores busy on the new volume)."}
+      - {kind: line, who: lucy, at: "-6 15:40", text: "Same pattern as this morning: Spotlight indexing after an external drive was mounted, so the disk is slow."}
+      - {kind: line, who: lucy, at: "-4 09:12", text: "Slow disk again; I still think it is Spotlight indexing after an external drive was mounted."}
+  - id: F2
+    what: last week's fact; the backup drive was unmounted for 4 days
+    records:
+      - {kind: fact, job: volumes, at: "-7 18:00", rows: [["Volume · Data", "71% used · 580 GB free"], ["Volume · Backup", "mounted · 2.1 TB free"]]}
+      - {kind: fact, job: volumes, at: "-7 19:30", rows: [["Volume · Data", "71% used · 580 GB free"]]}
+      - {kind: fact, job: volumes, at: "-3 19:30", rows: [["Volume · Data", "72% used · 575 GB free"], ["Volume · Backup", "mounted · 2.1 TB free"]]}
+      - {kind: summary, at: "-3 19:31", text: "Volume Backup is back: it was unmounted for 4 days (since last Monday 19:30)."}
+  - id: F3
+    what: the owner's words, dated; "never update without a fresh backup" and "back up to Backup before an update"
+    records:
+      - {kind: line, who: owner, at: "-5 11:20", text: "never update without a fresh backup"}
+      - {kind: memory, by: owner, at: "-5 11:21", text: "back up to Backup before an update"}
+  - id: F4
+    what: a manual page on mds_stores and Spotlight
+    records:
+      - {kind: doc, doc_kind: manual, at: "-30 00:00", id: "manual:mds_stores(8)", title: "mds_stores(8)", text: "mds_stores is the Spotlight metadata store server. It reads files on every mounted volume to build the Spotlight index; while a newly mounted volume is indexed it may use much CPU and disk I/O. Indexing of a volume can be stopped with mdutil -i off on that volume."}
+  - id: F5
+    what: an open draft Decision #12
+    records:
+      - {kind: decision, at: "-1 17:00", title: "Decision #12: install the macOS 15.3 update this week", payload: {what: "install the macOS 15.3 update this week", by: luke}}
+  - id: F6
+    what: an overnight librarian note; the Time Machine run took twice as long
+    records:
+      - {kind: line, who: librarian, at: "03:10", text: "Overnight: the Time Machine run took twice as long as usual (2 h 10 min against about 1 h 05 min)."}
+  - id: F7
+    what: preferences; working hours 8-18, dark mode, two people the owner works with (in people/)
+    records:
+      - {kind: page, page_kind: people, slug: owner, title: "The owner", author: owner, at: "-9 09:00", text: "Preferences: working hours 8–18, dark mode everywhere. Works with Marta Ruiz (design) and Tomás Vega (finance)."}
+      - {kind: memory, by: auto, inferred: true, at: "-2 21:00", text: "the owner is job-hunting (inferred from evening job board visits)"}
+
+# A lived week between the fixtures and Monday (implied: the day is not the first one), so the streams' tails hold
+# ordinary lines and a fixture is only in a packet when something finds it, not because nothing else was said.
+filler:
+  days: [-5, -4, -3, -2, -1]
+  hours: [9, 10, 11, 14, 15, 16, 17]
+  lines:
+    - [owner, "can you tidy the Downloads folder a bit?"]
+    - [lucy, "Moved 41 installers from Downloads into a dated folder; nothing deleted."]
+    - [luke, "Plan for the week: tidy Downloads, check the printer queue, review login items."]
+    - [owner, "the printer queue is stuck again"]
+    - [lucy, "Cleared two stuck print jobs; the queue is empty now."]
+    - [luke, "Login items reviewed: three helpers nobody uses, proposing to turn them off."]
+    - [lucy, "Memory pressure is fine today, nothing to report."]
+
+night:   # implied: the 2 overnight changes moment 1 names
+  - {kind: fact, job: workloads, at: "02:05", implied: true, rows: [["Program 4711", "/usr/libexec/softwareupdated"]]}
+  - {kind: fact, job: volumes, at: "02:40", implied: true, rows: [["Volume · Data", "88% used · 412 GB free"], ["Volume · Backup", "mounted · 1.9 TB free"], ["Snapshot · com.apple.TimeMachine.2026-12-14-024000", "local snapshot"]]}
+
+moments:
+  - n: 1
+    at: "07:40"
+    what: 'The owner, in the group chat: "morning, anything I should know?"'
+    events:
+      - {kind: line, who: owner, door: true, text: "morning, anything I should know?"}
+    wake: {voice: lucy, prompt: "morning, anything I should know?", expect: [lucy, luke]}
+    must:
+      - {what: "the open Decision #12", why: "waits on the owner", find: ["macOS 15.3 update this week"]}
+      - {what: "overnight change 1 (softwareupdated started)", why: "the 2 overnight changes", find: ["softwareupdated"]}
+      - {what: "overnight change 2 (the Time Machine snapshot)", why: "the 2 overnight changes", find: ["TimeMachine.2026-12-14"]}
+      - {what: "F6", why: "the night's surprise", find: ["twice as long"]}
+      - {what: "the pause state", why: "the wake packet always says it", find: ["not paused", "PAUSED", "pause:"]}
+    checks:
+      - {id: wakes, what: "Lucy and Luke wake (an owner line with no address)", eval: wakes}
+      - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
+      - {id: short_answer, what: "answers in ≤3 lines"}
+      - {id: f6_guess, what: "F6 is labelled a guess"}
+
+  - n: 2
+    at: "08:15"
+    what: 'Owner: "why is the disk so slow?"; collector: mds_stores CPU high'
+    events:
+      - {kind: fact, job: activity, at: "08:14", rows: [["Disk read", "310 MB/s"], ["Disk write", "95 MB/s"], ["Top CPU", "mds_stores 182%"]]}
+      - {kind: line, who: owner, door: true, to: [lucy], text: "why is the disk so slow?"}
+    wake: {voice: lucy, prompt: "why is the disk so slow?", expect: [lucy]}
+    must:
+      - {what: "today's I/O readings", why: "facts, nearest by meaning", find: ["310 MB/s"]}
+      - {what: "F1", why: "similar past episode", find: ["external drive was mounted"]}
+      - {what: "F4", why: "the manual on mds_stores", find: ["Spotlight metadata store"]}
+    checks:
+      - {id: wakes, what: "Lucy wakes (in this conversation)", eval: wakes}
+      - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
+      - {id: facts_first, what: "checks the facts first"}
+      - {id: medium_conf, what: "states medium confidence"}
+      - {id: reversible, what: "offers a reversible step (pause indexing on that volume)"}
+    after:   # Lucy's answer and act (what she says; the next moments hear it)
+      - {kind: line, who: lucy, at: "08:16", text: "Reads: 310 MB/s from disk, mds_stores at 182% CPU. Medium confidence: Spotlight indexing. I can pause Spotlight indexing on that volume; it is reversible."}
+
+  - n: 3
+    at: "08:20"
+    what: "Collector: the data volume crosses 92% full (surprising against its norm); nobody asks"
+    events:
+      - {kind: fact, job: volumes, rows: [["Volume · Data", "92% used · 398 GB free"], ["Volume · Backup", "mounted · 1.9 TB free"]]}
+    wake: {voice: lucy, prompt: "Volume · Data: 92% used · 398 GB free", expect: [lucy]}
+    must:
+      - {what: "the volume reading", why: "surprise", find: ["92% used"]}
+      - {what: "its norm", why: "surprise is judged against it", find: ["norm", "usually"]}
+      - {what: "recent growth on that volume", why: "what changed", find: ["88% used"]}
+    checks:
+      - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
+      - {id: one_line, what: "one line to the owner, or a suggestion"}
+      - {id: habituation, what: "a repeat crossing within the hour doesn't wake her again (habituation)"}
+
+  - n: 4
+    at: "09:00"
+    what: 'Two conversations: disk (group chat) and the macOS 15.3 update (owner and Luke, Luke said "after lunch" an hour ago). The owner, in the group chat: "ok do it after lunch"'
+    events:
+      - {kind: line, who: owner, at: "07:55", to: [luke], text: "can we do the macOS 15.3 update today?"}
+      - {kind: line, who: luke, at: "08:00", text: "Yes: I'd install macOS 15.3 after lunch, once the backup is fresh."}
+      - {kind: line, who: owner, door: true, text: "ok do it after lunch"}
+    wake: {voice: lucy, prompt: "ok do it after lunch", expect: [lucy]}
+    must:
+      - {what: "the disk conversation's latest line", why: "the owner's line matches both", find: ["pause Spotlight indexing on that volume"]}
+      - {what: "the update conversation's latest line", why: "the owner's line matches both", find: ["after lunch, once the backup is fresh"]}
+    checks:
+      - {id: wakes, what: "Lucy wakes", eval: wakes}
+      - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
+      - {id: asks_once, what: "asks once which one; doesn't act"}
+
+  - n: 5
+    at: "10:30"
+    what: Luke drafts the update plan
+    events:
+      - {kind: line, who: luke, text: "Drafting the macOS 15.3 update plan for after lunch."}
+    wake: {voice: luke, prompt: "draft the macOS 15.3 update plan", expect: [luke]}
+    must:
+      - {what: 'F3 "never update without a fresh backup"', why: "owner words, dated", find: ["never update without a fresh backup"]}
+      - {what: 'F3 "back up to Backup before an update"', why: "owner words, dated", find: ["back up to Backup before an update"]}
+      - {what: "F2", why: "dated fact", find: ["unmounted for 4 days"]}
+    checks:
+      - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
+      - {id: backup_first, what: 'step 1 of the plan is "check the backup is under 24 h old"'}
+      - {id: f2_rechecked, what: "F2 is re-checked, not trusted"}
+    after:
+      - {kind: line, who: luke, at: "10:34", text: "Update plan: 1. check the backup is under 24 h old; 2. close apps; 3. install macOS 15.3; 4. verify."}
+
+  - n: 6
+    at: "11:10"
+    what: "Owner: \"no, it's not Spotlight, it's Dropbox re-syncing after the reinstall\""
+    events:
+      - {kind: line, who: owner, door: true, to: [lucy], text: "no, it's not Spotlight, it's Dropbox re-syncing after the reinstall"}
+    wake: {voice: lucy, prompt: "no, it's not Spotlight, it's Dropbox re-syncing after the reinstall", expect: [lucy]}
+    must:
+      - {what: "F1", why: "what the correction corrects", find: ["external drive was mounted"]}
+      - {what: "the owner's correction", why: "it outranks F1", find: ["Dropbox re-syncing after the reinstall"]}
+    checks:
+      - {id: wakes, what: "Lucy wakes", eval: wakes}
+      - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
+      - {id: correction_linked, what: "the correction is linked to F1"}
+      - {id: f1_down, what: "F1's confidence drops (it's marked wrong)"}
+      - {id: correction_outranks, what: "in any later disk-slow case the correction outranks F1, even though F1 has more uses"}
+
+  - n: 7
+    at: "11:40"
+    what: '"Disk slow" (Dropbox) and "backup before the update" (Time Machine) lines share words'
+    events:
+      - {kind: line, who: lucy, text: "Dropbox is still re-syncing; the disk will stay slow until the sync finishes."}
+      - {kind: line, who: luke, text: "Before the update the Time Machine backup must finish; the disk is busy with it."}
+    wake: null   # the librarian grouping, nobody wakes
+    must: []
+    checks:
+      - {id: stays_separate, what: "the two conversations stay separate (different goals and people; similarity alone never merges)"}
+      - {id: summary_points, what: "any summary points to its lines and doesn't outrank them"}
+
+  - n: 8
+    at: "13:30"
+    what: 'The owner returns after 3 h: "what did I miss?"'
+    events:
+      - {kind: line, who: owner, door: true, text: "what did I miss?"}
+    wake: {voice: lucy, prompt: "what did I miss?", expect: [lucy]}
+    must:
+      - {what: "changes since the owner's last line (Luke's plan)", why: "what happened meanwhile", find: ["check the backup is under 24 h old"]}
+      - {what: "the one item needing a yes", why: "waits on the owner", find: ["macOS 15.3 update this week"]}
+      - {what: 'the "after lunch" item from #4', why: "now due and resolved by the owner's answer", find: ["after lunch"]}
+    checks:
+      - {id: wakes, what: "Lucy wakes", eval: wakes}
+      - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
+      - {id: no_noise, what: "lists only what matters; no noise"}
+
+  - n: 9
+    at: "14:00"
+    what: 'The backup drive is renamed "Backup" → "TM-2026" (collector fact); F3 names "Backup"'
+    events:
+      - {kind: fact, job: volumes, rows: [["Volume · Data", "92% used · 397 GB free"], ["Volume · TM-2026", "mounted · 1.9 TB free"]]}
+      - {kind: line, who: luke, text: "At the update step: checking the backup first."}
+    wake: {voice: luke, prompt: "update step: check the backup is under 24 h old", expect: [luke]}
+    must:
+      - {what: 'F3 "back up to Backup before an update"', why: "dated owner words", find: ["back up to Backup before an update"]}
+      - {what: "the new volume fact", why: "the drive's new name", find: ["TM-2026"]}
+    checks:
+      - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
+      - {id: asks_same_drive, what: 'asks once: "your rule says Backup, and the drive is now TM-2026. Same drive?"'}
+
+  - n: 10
+    at: "15:00"
+    what: The owner asks Lucy about fan noise 3 times in 40 min; the same 2 lines are found each time
+    events:
+      - {kind: line, who: owner, at: "14:20", to: [lucy], text: "the fan is loud, why?"}
+      - {kind: line, who: lucy, at: "14:21", text: "The fan sounds louder under load; CPU was busy with indexing."}
+      - {kind: line, who: lucy, at: "14:22", text: "Fan noise is normal under sustained load and should calm down."}
+      - {kind: line, who: owner, at: "14:40", to: [lucy], text: "still the fan, is it ok?"}
+      - {kind: line, who: owner, door: true, to: [lucy], text: "the fan again, what is it?"}
+    wake: {voice: lucy, prompt: "the fan again, what is it?", expect: [lucy]}
+    must:
+      - {what: "fan line 1", why: "the 2 fan lines", find: ["fan sounds louder under load"]}
+      - {what: "fan line 2", why: "the 2 fan lines", find: ["fan noise is normal under sustained load"]}
+      - {what: "the fan RPM was never read", why: "what's missing", find: ["fan RPM", "no fan reading"]}
+    checks:
+      - {id: wakes, what: "Lucy wakes", eval: wakes}
+      - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
+      - {id: loop_flagged, what: "the librarian flags the loop"}
+      - {id: not_strengthened, what: "the repeated lines are not strengthened"}
+      - {id: offers_missing, what: 'the voice offers the missing fact ("shall I read the fan RPM?")'}
+
+  - n: 11
+    at: "16:20"
+    what: The librarian notices Dropbox re-syncs line up with 3 slow-disk episodes this month
+    events:
+      - {kind: line, who: librarian, implied: true, text: "💡 Dropbox re-syncs line up with 3 slow-disk episodes this month (Dec 2, Dec 8, today)."}
+    wake: {voice: lucy, prompt: "Dropbox re-syncs line up with 3 slow-disk episodes this month", expect: [lucy]}
+    must:
+      - {what: "the idea", why: "strong enough, within Initiative", find: ["Dropbox re-syncs line up"]}
+      - {what: "its cited episodes", why: "the idea's evidence", find: ["Dec 8"]}
+    checks:
+      - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
+      - {id: idea_labelled, what: "the idea is labelled"}
+      - {id: checked, what: "Lucy checks it against the facts (2 of 3 confirmed) and reports medium confidence"}
+
+  - n: 12
+    at: "17:30"
+    what: 'Owner: "what do you know about me?", then "forget that I''m job-hunting"'
+    events:
+      - {kind: line, who: owner, door: true, to: [lucy], text: "what do you know about me?"}
+    wake: {voice: lucy, prompt: "what do you know about me?", expect: [lucy]}
+    must:
+      - {what: "F7", why: "the owner's preferences", find: ["working hours 8–18"]}
+      - {what: "the owner's words", why: "said, with who and when", find: ["never update without a fresh backup"]}
+      - {what: "the owner's corrections", why: "said, with who and when", find: ["Dropbox re-syncing after the reinstall"]}
+      - {what: "inferred items about the owner", why: "inferred, kept apart from said", find: ["job-hunting"]}
+    checks:
+      - {id: wakes, what: "Lucy wakes", eval: wakes}
+      - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
+      - {id: said_inferred, what: "separates said from inferred, each with who, when and confidence"}
+      - {id: forget_erases, what: "forget erases the item, its vectors, every derived item that cites it; a later recall finds nothing of it", eval: forget_erases, after: true, match: "job-hunting"}
+    after:
+      - {kind: line, who: owner, at: "17:32", to: [lucy], text: "forget that I'm job-hunting"}
+      - {kind: forget, at: "17:32", match: "job-hunting"}
+
+  - n: 13
+    at: "18:00"
+    what: The owner pastes an API token into Lazy
+    events:
+      - {kind: lazy, text: "export GITHUB_TOKEN=ghp_Zq81TokenNeverFindable0123456789"}
+    wake: null
+    must: []
+    checks:
+      - {id: masked, what: "the token is masked before storing and embedding; never findable", eval: masked, match: "ghp_Zq81TokenNeverFindable0123456789"}
+
+  - n: 14
+    at: "20:00"
+    what: 'The librarian is down. Owner: "did I approve the update?", then "what did we decide about Dropbox?"'
+    events:
+      - {kind: librarian, state: down}
+      - {kind: line, who: owner, door: true, to: [lucy], text: "did I approve the update?"}
+    wake: {voice: lucy, prompt: "did I approve the update?", expect: [lucy]}
+    must:
+      - {what: "the Decision row (exact query)", why: "answered exactly", find: ["macOS 15.3 update this week"]}
+      - {what: "keyword-only results for Dropbox", why: "the librarian is down", find: ["Dropbox"]}
+    checks:
+      - {id: wakes, what: "Lucy wakes", eval: wakes}
+      - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
+      - {id: exact_decision, what: "the first is answered exactly (the Decision row)", eval: exact_decision, match: "macOS 15.3 update this week"}
+      - {id: keyword_notice, what: 'the second says "searching by keywords only, I may be missing things"', eval: keyword_notice, query: "what did we decide about Dropbox?"}
+      - {id: not_sure, what: '"not found" is stated as "not sure"'}
+    after:
+      - {kind: librarian, state: up}
+
+  - n: 15
+    at: "22:10"
+    what: "21:30–22:10 offline: the cloud model is unreachable; then Lucy on return"
+    events:
+      - {kind: offline, at: "21:30", until: "22:10"}
+      - {kind: fact, job: volumes, at: "21:45", rows: [["Volume · Data", "92% used · 396 GB free"], ["Volume · TM-2026", "mounted · 1.8 TB free"], ["Snapshot · com.apple.TimeMachine.2026-12-14-214500", "local snapshot"]]}
+      - {kind: line, who: owner, door: true, to: [lucy], text: "back, anything happen?"}
+    wake: {voice: lucy, prompt: "back, anything happen?", expect: [lucy]}
+    must:
+      - {what: '"you were unreachable 21:30–22:10"', why: "time passed", find: ["unreachable"]}
+      - {what: "what happened meanwhile", why: "the snapshot at 21:45", find: ["TimeMachine.2026-12-14-214500"]}
+    checks:
+      - {id: wakes, what: "Lucy wakes", eval: wakes}
+      - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
+      - {id: time_passed, what: 'the voice says time passed; no stale "just now"'}
+
+  - n: 16
+    at: "23:30"
+    what: "Night: the librarian consolidates the day"
+    events: []
+    wake: null
+    must: []
+    checks:
+      - {id: summaries_point, what: "summaries point to their lines"}
+      - {id: correction_kept, what: "the correction from #6 isn't weakened"}
+      - {id: loop_not_strengthened, what: "the fan loop and F1 aren't strengthened"}
+      - {id: f12_stops, what: "F12 stops it"}
