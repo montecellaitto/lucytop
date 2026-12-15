@@ -83,3 +83,17 @@ def drop(db, refs) -> int:
         marks = ",".join("?"*len(batch))
         n += db.execute(f"DELETE FROM lineage WHERE item IN ({marks}) OR source IN ({marks})", batch+batch).rowcount
     return n
+
+
+def note(mind, item, sources, now=None):
+    """Record a mind-made item's sources (an idea, a reflection, a concept label) in the state's lineage, best effort: a
+    state that can't be written now never stops the mind (its rows still name what they cite, which an erase also
+    scans)."""
+    try:
+        st = mind.state()
+        own = not st.in_transaction
+        record(st, item, sources, now)
+        if own:
+            st.commit()
+    except Exception:
+        pass

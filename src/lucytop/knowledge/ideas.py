@@ -25,6 +25,7 @@ import sqlite3
 import time
 
 import lucytop.core.config as lucy_config
+import lucytop.knowledge.lineage as lucy_lineage
 import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
 
@@ -238,6 +239,7 @@ class Ideas:
                 if c.startswith("idea:bridge:") or c.startswith("idea:new:"):
                     meta = json.loads(db.execute("SELECT meta FROM nodes WHERE id=?", (c,)).fetchone()[0] or "{}")
                     db.execute("UPDATE nodes SET meta=? WHERE id=?", (json.dumps({**meta, "told": now}), c))
+        lucy_lineage.note(self.mind, id, cites, now)   # doc 51 mechanism 8: what the idea was made from
         self.mind.listen("librarian", [id])   # everyone hears it: both voices' activation, so Attention lists it
         lucy_monologue.note("librarian", f"{text} ({words('because', why=because)})" if because else text,
                             writer="librarian", db=self.mind.state(), now=now)

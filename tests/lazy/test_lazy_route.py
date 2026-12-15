@@ -98,10 +98,14 @@ def test_lazy_remember_and_forget_local(tmp_path, monkeypatch, capsys):
     assert row["status"] == "active" and row["text"] == "the backup disk is called Vault" and row["sources"] == ["owner"]
     code, out = typed("forget Vault")   # not an id: the matches are listed, nothing is forgotten
     assert code == 1 and mid in out and "forget <id>" in out
-    code, out = typed(f"forget {mid}")
+    code, out = typed(f"forget {mid}")   # doc 51 ruling (a): the ⚠ names what goes; only "yes" erases
+    assert code == 1 and out.startswith("⚠") and f"forget {mid} yes" in out
+    with store.connect() as db:
+        assert lucy_memory.get(db, mid)["status"] == "active"
+    code, out = typed(f"forget {mid} yes")
     assert code == 1 and out.startswith(f"Forgot {mid}")
     with store.connect() as db:
-        assert lucy_memory.get(db, mid)["status"] == "archived"   # archived, never deleted
+        assert lucy_memory.get(db, mid) is None   # erased everywhere
     code, out = typed("forget m:000000000000")
     assert code == 1 and "No memory" in out
     from lucytop.core.config import ROOT

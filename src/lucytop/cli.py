@@ -1721,13 +1721,15 @@ def main(argv=None):
     return lucy_journal.run_cli(args) if lucy_journal.wanted(args) else lucy_plane.run_cli(args)
 
 
-STACKS_USAGE="--stacks status | log [PATH] | revert PATH REV | edit PATH"
+STACKS_USAGE="--stacks status | log [PATH] | revert PATH REV | edit PATH | erase PATH [PASSAGE]"
 INITIATIVE_USAGE="--initiative status | set VOICE N"
 
 
-def stacks_cli(words,door="cli",out=None):
+def stacks_cli(words,door="cli",out=None,ask=None):
     """--stacks: status and log only read; revert and edit are the owner's writes through the door cli (Lucy Control's
-    e opens edit with --door control). Exit 0, or 2 with the reason."""
+    e opens edit with --door control); erase PATH [PASSAGE] is the owner's forget of a page (or one passage of it) from
+    the tree and the Stacks' git history (doc 51 ruling (a), knowledge/erase.py) after a ⚠ naming what it erases and a
+    typed y (ask: the prompt function, input by default). Exit 0, or 2 with the reason."""
     import lucytop.knowledge.stacks as lucy_stacks
     import lucytop.ui.sections.stacks as lucy_section_stacks
     out=out or sys.stdout
@@ -1741,10 +1743,20 @@ def stacks_cli(words,door="cli",out=None):
             text=lucy_section_stacks.revert_change(lucy_stacks.ref(rest[0])+".md",rest[1],"cli")
         elif cmd=="edit" and len(rest)==1:
             text=lucy_section_stacks.edit_page(rest[0],door)
+        elif cmd=="erase" and len(rest) in (1,2):
+            import lucytop.knowledge.erase as lucy_erase
+            items,passages=["stack:"+lucy_stacks.ref(rest[0])],rest[1:]
+            said=lucy_erase.describe(lucy_erase.plan(items,passages=passages))
+            answer=(ask or input)(f"⚠ Forget {items[0][6:]}{' (one passage)' if passages else ''} everywhere? This {said}. y/n? ")
+            if str(answer).strip().lower() not in ("y","yes"):
+                print("nothing erased",file=out,flush=True)
+                return 0
+            got=lucy_erase.erase(items,by="cli",passages=passages)
+            text=lucy_erase.describe(got).replace("will erase","erased")
         else:
             print(f"usage: lucytop.py {STACKS_USAGE}",file=out,flush=True)
             return 2
-    except (ValueError,OSError,lucy_stacks.Refused) as exc:
+    except (ValueError,OSError,PermissionError,lucy_stacks.Refused) as exc:
         print(f"refused: {exc}",file=out,flush=True)
         return 2
     print(text,file=out,flush=True)

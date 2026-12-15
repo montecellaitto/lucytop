@@ -143,11 +143,14 @@ def test_coalesce_creates_one_archives_originals(db, engine, fake_embedder, gate
     (new,) = [r for r in memory.listing(db) if r["id"] not in (a, b, c, other)]
     assert new["form"] == "relation" and new["history"][0]["op"] == "coalesce"
     assert {x["text"] for x in new["history"][0]["from"]} == {variant(0), variant(1), variant(2)}
-    for mid in (a, b, c):
+    for mid in (a, b, c):   # doc 51: the originals stay recallable; the summary points to them
         r = memory.get(db, mid)
-        assert r["status"] == "superseded" and r["supersedes"] == new["id"]
+        assert r["status"] == "active" and r["supersedes"] is None
+    assert {r[0] for r in db.execute("SELECT source FROM lineage WHERE item=?", ("memory:"+new["id"],))} == \
+        {"memory:"+m for m in (a, b, c)}
     assert [(l["dst"], l["kind"]) for l in memory.links(db, new["id"])] == [(other, "about")]   # union, internal dropped
     assert db.execute("SELECT COUNT(*) FROM memories").fetchone()[0] == 5   # nothing deleted
+    assert memory.unmergeable(db, [a, b, c]) is not None   # a summarised memory is never coalesced again
 
 
 def test_coalesce_never_archives_pinned(db, engine, fake_embedder, settings):
@@ -155,7 +158,7 @@ def test_coalesce_never_archives_pinned(db, engine, fake_embedder, settings):
     a, b, c = cluster(db, engine, fake_embedder, pinned=(0,))
     new = memory.coalesce(db, [a, b, c], "merged text")
     assert memory.get(db, a)["status"] == "active" and memory.get(db, a)["pinned"] == 1
-    assert memory.get(db, b)["status"] == "superseded" and memory.get(db, new)["status"] == "active"
+    assert memory.get(db, b)["status"] == "active" and memory.get(db, new)["status"] == "active"
 
 
 def test_half_done_coalesce_rolls_back(db, engine, fake_embedder, monkeypatch):
@@ -389,8 +392,8 @@ def test_links_repointed_after_fragment_and_coalesce(db, engine, fake_embedder, 
     memory.recluster(db, engine)
     merged = memory.coalesce(db, [index, other], "nginx reload failures and the photo library, kept apart")
     assert dangling() == 0
-    assert [(l["dst"], l["kind"]) for l in memory.links(db, x)] == [(merged, "about")]
-    assert (y, "supports") in [(l["dst"], l["kind"]) for l in memory.links(db, merged)]
+    assert sorted((l["dst"], l["kind"]) for l in memory.links(db, x)) == sorted([(index, "about"), (merged, "about")])
+    assert (y, "supports") in [(l["dst"], l["kind"]) for l in memory.links(db, merged)]   # the summary gets copies
     assert len(db.execute("SELECT * FROM memory_links WHERE dst=? AND kind='part_of'", (merged,)).fetchall()) == 2
 
 

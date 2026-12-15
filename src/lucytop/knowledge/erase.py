@@ -287,15 +287,16 @@ def _scrub_meta(db, needles, erased):
             db.execute("DELETE FROM meta WHERE key=?", (key,))
 
 
-def _mind(p, now):
-    """Erase from mind.sqlite3: the erased items' nodes, their edges, activation and anticipation, and every row holding
-    an erased text. Returns rows deleted."""
+def _mind(p, now, db=None):
+    """Erase from mind.sqlite3 (db: an open connection to it, else the data folder's): the erased items' nodes, their
+    edges, activation and anticipation, and every row holding an erased text. Returns rows deleted."""
     import lucytop.knowledge.mind as lucy_mind
-    if not lucy_mind.path().exists():
+    own = db is None
+    if own and not lucy_mind.path().exists():
         return 0
     nodes = [MEMORY+m for m in p["memories"]]+list(p["derived"])+[n for rel in p["pages"] if not p["passages"]
                                                                    for n in ("stack:"+rel, "stack:"+rel[:-3])]
-    db = lucy_mind.connect()
+    db = lucy_mind.connect() if own else db
     n = 0
     try:
         with db:
@@ -315,7 +316,8 @@ def _mind(p, now):
                                 n += db.execute(f"DELETE FROM edges WHERE src IN ({marks}) OR dst IN ({marks})", g+g).rowcount
                         n += db.execute(f'DELETE FROM "{table}" WHERE {_like_any(col, batch)}', batch).rowcount
     finally:
-        db.close()
+        if own:
+            db.close()
     return n
 
 
@@ -362,7 +364,9 @@ def _snapshots(job):
             continue
         with np.load(path, allow_pickle=False) as snap:
             model, dim = str(snap["model"]), int(snap["dim"])
-        engines.append(lucy_engine.NumpyEngine(model, dim).load(path))
+        engine = lucy_engine.NumpyEngine(model, dim)
+        engine.load(path)
+        engines.append(engine)
         paths.append(path)
     if lucy_library.path().exists():
         kdb = lucy_library.connect()
@@ -447,9 +451,11 @@ def _in_voice_pane():
         return True   # fail closed: unknown counts as a voice's pane
 
 
-def erase(items, *, by, passages=(), now=None, db=None) -> dict:
+def erase(items, *, by, passages=(), now=None, db=None, mind_db=None, library_db=None, engines=None) -> dict:
     """The owner's forget (module doc): plan, then erase everywhere. by: the owner door (DOORS); anything else, or a
-    call from inside a voice's pane, is refused before anything is read. Returns the plan with "done" counts."""
+    call from inside a voice's pane, is refused before anything is read. db, mind_db, library_db and engines: open
+    stores to erase from (an in-process caller's; default the data folder's and the librarian's). Returns the plan with
+    "done" counts."""
     if by not in DOORS:
         raise Refused(f"erasing is the owner's (from {', '.join(DOORS)}), not {by!r}'s: a voice files an erase Decision")
     if os.environ.get("LUCY_PANE") or _in_voice_pane():
@@ -479,14 +485,95 @@ def erase(items, *, by, passages=(), now=None, db=None) -> dict:
                                     refs={"forgotten": target, "by": by, "at": round(now, 3)})
             lucy_store.publish(db, "knowledge.erased", "owner", {"forgotten": target, "by": by, "at": round(now, 3),
                                                                  "memories": len(erased)}, commit=False)
-        mind = _mind(p, now)
+        mind = _mind(p, now, mind_db)
         stacks = None
         for rel in p["pages"]:
             import lucytop.knowledge.stackgit as lucy_stackgit
             stacks = lucy_stackgit.erase(rel, by=by, passages=p["passages"])
-        where = finish(db, key)
+        if library_db is not None:   # an in-process caller's own library and engines
+            library(library_db, list(engines or ()), owe(db, key))
+            with db:
+                db.execute("DELETE FROM meta WHERE key=?", (JOB+key,))
+            where = "here"
+        else:
+            where = finish(db, key)
         _views(p["needles"], tombstone(target, by, now))
         return {**p, "done": {"rows": rows, "mind": mind, "library": where, "stacks": stacks}}
     finally:
         if own:
             db.close()
+
+
+# The owner's chat line `forget <what>` (the Mind line, door owner-chat; parsed locally, never by a voice) ----------
+
+FIND_K = 8          # recall hits one `forget <what>` looks at
+FIND_LINES = 20     # lines of one page it offers to cut at most
+WORD = re.compile(r"[\w'-]{3,}")
+
+
+def _words(text):
+    return {w.lower() for w in WORD.findall(str(text or ""))}
+
+
+def find(what, k=FIND_K) -> dict:
+    """What `forget <what>` would erase, found by meaning (recall: the librarian within knowledge.recall_wait, else
+    keywords) plus the memories whose text holds it: {"what", "items" (memory refs), "passages" ({page rel: [lines
+    sharing at least half of what's words]})}. Bounded; nothing written. Run off any UI thread."""
+    import lucytop.knowledge.recall as lucy_recall
+    import lucytop.knowledge.stacks as lucy_stacks
+    what = lucy_store.mask_text(str(what or "").strip())[0]
+    want = _words(what)
+    if not want:
+        return {"what": what, "items": [], "passages": {}}
+    items, pages = [], []
+    try:
+        hits = lucy_recall.recall(what, kinds=["memory", "stack"], k=k, local=True)
+    except Exception:
+        hits = []
+    for h in hits:
+        found = re.search(r"m:[0-9a-f]{12}", " ".join(str(h.get(x) or "") for x in ("id", "ref", "cite")))
+        if h.get("kind") == "memory" and found:
+            items.append(found.group(0))
+        elif h.get("kind") == "stack" and h.get("ref"):
+            pages.append(str(h["ref"]))
+    with lucy_store.connect() as db:   # the memories that say it in so many words (the keyword side, exact)
+        for mid, text in db.execute("SELECT id, text FROM memories ORDER BY created DESC LIMIT 2000"):
+            if len(want & _words(text))*2 >= len(want):
+                items.append(mid)
+        mids = list(dict.fromkeys(items))
+        mids = [m for m in mids if db.execute("SELECT 1 FROM memories WHERE id=?", (m,)).fetchone()]
+    passages = {}
+    for rel in dict.fromkeys(pages):
+        rel = rel if rel.endswith(".md") else rel+".md"
+        try:
+            body = lucy_stacks.read(rel).body or ""
+        except Exception:
+            continue
+        lines = [ln.strip() for ln in body.split("\n") if ln.strip() and len(want & _words(ln))*2 >= len(want)]
+        if lines:
+            passages[rel] = lines[:FIND_LINES]
+    return {"what": what, "items": mids[:k*4], "passages": passages}
+
+
+def describe_found(found, db=None) -> str:
+    """The ⚠ card for `forget <what>`: what each part would erase, e.g. "will erase: 3 memories, 1 summary, 2 lines in
+    people/x.md and their history"."""
+    bits = []
+    if found["items"]:
+        said = describe(plan(found["items"], db=db))
+        bits.append(said.removeprefix("will erase: ").removesuffix(" and their history"))
+    for rel, lines in found["passages"].items():
+        bits.append(f"{len(lines)} line{'' if len(lines) == 1 else 's'} in {rel}")
+    return "will erase: "+", ".join(bits)+" and their history" if bits else "nothing to erase"
+
+
+def erase_found(found, *, by) -> str:
+    """Erase what find() found (after the owner's y on the ⚠ card): the memories, then each page's lines."""
+    done = []
+    if found["items"]:
+        got = erase(found["items"], by=by)
+        done.append(f"{len(got['memories'])} memories")
+    for rel, lines in found["passages"].items():
+        erase(["stack:"+rel], by=by, passages=lines)
+        done.append(f"{len(lines)} lines in {rel}")
+    return "erased everywhere: "+", ".join(done) if done else "nothing to erase"

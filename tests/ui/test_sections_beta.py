@@ -174,9 +174,9 @@ def test_new_automatic_memories_rows_pin_and_forget(monkeypatch):
     assert s.act("pin", knowledge.AUTO).result().startswith("⊘")          # p and F act on one memory's row
     assert "forget" in keys.DESTRUCTIVE and s.needs_confirm("forget", f"auto:{mid}")
     q = s.question("forget", f"auto:{mid}")
-    assert mid in q and "never deleted" in q
+    assert mid in q and "everywhere" in q
     assert s.act("pin", f"auto:{mid}").result() == f"pinned {mid}"
-    assert s.act("forget", f"auto:{mid}").result() == f"forgot {mid}"      # the owner's forget: even a pinned one
+    assert s.act("forget", f"auto:{mid}").result().startswith(f"forgot {mid}")   # the owner's forget: even a pinned one
     with lucy_store.connect() as db:
-        assert lucy_memory.get(db, mid)["status"] == "archived"           # archived, never deleted
+        assert lucy_memory.get(db, mid) is None                           # doc 51 ruling (a): erased
     assert f"auto:{mid}" not in s.rows(loaded(s))

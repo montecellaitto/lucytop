@@ -13,7 +13,7 @@ and one row per initialization recipe (its state from the cursor); ! (run) runs 
 refused while the librarian is not running; Enter shows the recipe.
 Automatic memories (owner: "make small memories or highly unique memories automatic"): the New automatic memories row
 (the last memory.auto.recent_hours, at most memory.auto.recent_rows) and one row per memory under it (auto:<id>), the
-undo: F forgets it (⚠, archived, never deleted), p pins it; Enter shows it.
+undo: F forgets it (⚠, erased everywhere), p pins it; Enter shows it.
 Plan 35 T12: the Self-modification row (enabled or frozen, the trial in progress with its numbers, the last promotion,
 discard or rollback), one row per self-modified name (its newest version) and per recent checkpoint. o freezes or
 unfreezes, Enter shows the versions with their diffs in the leaf, r reverts the selected name's newest version, c
@@ -228,7 +228,9 @@ class Knowledge(sources.Base):
                 return self.refuse("p and F act on a New automatic memories row (one memory)")
             if verb == "pin":
                 return sources.done(f"{r['id']} is pinned already") if r.get("pinned") else sources.Run(lambda: pin_memory(r["id"]))
-            return self.confirm(f"Forget automatic memory {r['id']} “{r['text']}”? (archived, never deleted)", forget_memory, r["id"])
+            return self.confirm(f"Forget automatic memory {r['id']} “{r['text']}” everywhere? This erases it, its vectors, "
+                                "everything made from it, and its text in the journal, streams and events (tombstones "
+                                "stay)", forget_memory, r["id"])
         if verb in ("revert", "restore"):
             return self.refuse(f"{_key('revert')+' reverts' if verb == 'revert' else _key('restore')+' restores'} on the Self-modification rows")
         if verb == "toggle" and key == "librarian":
@@ -327,18 +329,18 @@ def auto_view(got):
     lines = [f"# New automatic memories · the last {got.get('hours', 24):g} h", "",
              "Kept with no Decision because they were small or highly unique (owner ruling). Soft, never pinned, they"
              " decay and are archived like any other memory; their statements are only hypotheses. p pins one, F forgets it"
-             " (⚠, archived, never deleted).", ""]
+             " (⚠, erased everywhere).", ""]
     lines += [f"- {r['id']} · {r.get('why')} · {time.strftime('%m-%d %H:%M', time.localtime(r['created']))}"
               + (" · pinned" if r.get("pinned") else "")+f"\n  {r['text']}" for r in got.get("rows") or ()]
     return "\n".join(lines if got.get("rows") else lines+["None in this window."])+"\n"
 
 
 def forget_memory(id):
-    """F on an automatic memory's row, after its ⚠: the owner's forget (archives, never deletes)."""
-    import lucytop.knowledge.memory as lucy_memory
-    import lucytop.plane.store as lucy_store
-    with lucy_store.connect() as db:
-        return f"forgot {id}" if lucy_memory.forget(id, db=db, source="owner") else f"{id} was not active"
+    """F on an automatic memory's row, after its ⚠: the owner's forget, which erases (doc 51 ruling (a),
+    knowledge/erase.py, door control)."""
+    import lucytop.knowledge.erase as lucy_erase
+    got = lucy_erase.erase([id], by="control")
+    return f"forgot {id}: {lucy_erase.describe(got).replace('will erase', 'erased')}"
 
 
 def pin_memory(id):

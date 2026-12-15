@@ -109,6 +109,15 @@ def test_memory_tools_write_records_as_the_voice(monkeypatch):
     assert lucy_memory.forget(mid, source="owner") is True   # only the owner's own forget archives a pinned memory
     with store.connect() as db:
         assert lucy_memory.get(db, mid)["status"] == "archived"
+    # doc 51 ruling (a): a voice never erases; erase=True files an `erase` Decision only an owner door approves
+    out = lucy_mcp.forget(loose, erase=True)
+    n = int(re.search(r"#(\d+)", out).group(1))
+    with store.connect() as db:
+        assert lucy_memory.get(db, loose) is not None and actions.get(db, n).kind == "erase"
+        with pytest.raises(ValueError):
+            actions.decide(db, n, "approve", "lucy-prompt")
+        actions.decide(db, n, "approve", "control")
+        assert lucy_memory.get(db, loose) is None and actions.get(db, n).state == "done"
     assert lucy_mcp.remember("x", form="bogus").startswith("Error")
     assert lucy_mcp.remember("   ").startswith("Error")
     monkeypatch.setenv("LUCY_PANE", "CC")

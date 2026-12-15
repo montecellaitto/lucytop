@@ -27,6 +27,7 @@ import time
 from collections import Counter
 
 import lucytop.core.config as lucy_config
+import lucytop.knowledge.lineage as lucy_lineage
 import lucytop.knowledge.memory as lucy_memory
 import lucytop.knowledge.mind as lucy_mind
 import lucytop.plane.pause as lucy_pause
@@ -161,6 +162,9 @@ def bridges(mind, voice, now=None) -> list:
                 mind.edge(idea, c, "about", "bridge", now, confidence=float(setting("default_conf")), created_by=BRIDGE,
                           status="hypothesis")
             made.append(idea)
+    for idea in made:   # doc 51 mechanism 8
+        lucy_lineage.note(mind, idea, json.loads(mind.db.execute("SELECT meta FROM nodes WHERE id=?", (idea,)).fetchone()[0]
+                                                 or "{}").get("cites") or [], now)
     return made
 
 
@@ -297,6 +301,8 @@ def accept_reflection(body, mind=None, run=None, now=None) -> str | None:
             for rel, to in cites:
                 if to != id:
                     mind.edge(id, to, rel, source, now, confidence=conf, created_by=MODEL, status="hypothesis")
+    for kind, label, text, cites in plan:   # doc 51 mechanism 8: each reflection names what it cites
+        lucy_lineage.note(mind, f"{kind}:{_hash(kind, label.casefold())}", [to for _, to in cites], now)
     return None
 
 
@@ -393,6 +399,7 @@ def accept_label(db, run, body, got, mind=None, now=None):
             for m in active[:int(setting("label_members"))]:
                 node = mind._memory(m, now)
                 mind.edge(cid, node, "about", f"task:{LABEL}", now, confidence=conf, created_by=MODEL, status="hypothesis")
+        lucy_lineage.note(mind, cid, ["memory:"+m for m in active], now)   # doc 51 mechanism 8: the label's members
         return None
     finally:
         if own:

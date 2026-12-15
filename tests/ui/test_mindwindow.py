@@ -1099,3 +1099,81 @@ def test_legend_lists_every_glyph_used():
     used = {*lucy_config.get("mind.attention.glyphs").values(), *lucy_config.get("mind.attention.trends").values(),
             lucy_config.get("ui.mind_window.graph.center")}
     assert {g for g in used if g not in legend} == set()
+
+
+@pytest.mark.real_tools("git")
+def test_scenario_12_forget_through_the_chat_door(tmp_path, settings):
+    """Doc 51 ruling (a), 51c scenario 12: the owner's `forget <what>` on the Mind line finds the items (no voice, no
+    model), shows the ⚠ card naming them, and only y erases. Afterwards (I-forget) nothing of it remains: memories and
+    the summary citing them, library chunks and the vectors snapshot, journal, events, streams, mind, the Stacks page's
+    lines and every git version of them; tombstones say who forgot what and when, with no content."""
+    import re
+    import subprocess
+    import numpy as np
+    import lucytop.knowledge.engine as lucy_engine
+    import lucytop.knowledge.library as lucy_library
+    import lucytop.knowledge.lineage as lucy_lineage
+    import lucytop.knowledge.memory as lucy_memory
+    import lucytop.knowledge.recall as lucy_recall
+    import lucytop.knowledge.spaces as lucy_spaces
+    import lucytop.knowledge.stacks as lucy_stacks
+    import lucytop.plane.journal as lucy_journal
+    secret, kept = "my sister Ana moved to Porto last spring", "the owner prefers tea in the morning"
+    settings(**{"stacks.folder": str(tmp_path/"stacks")})
+    page = lucy_stacks.page_path("people", "ana")
+    lucy_stacks.write(page, f"{kept}\n\n{secret}\n", {}, author="owner", why="seed")
+    lucy_stacks.write(page, f"{kept}\n\n{secret}\nshe visits in June\n", {}, author="owner", why="more")
+    mid = lucy_memory.remember(secret, source="owner")
+    other = lucy_memory.remember(kept, source="owner")
+    gist = lucy_memory.remember("Ana lives abroad", source="auto")
+    with store.connect() as db:
+        with db:
+            lucy_lineage.record(db, "memory:"+gist, ["memory:"+mid])   # a summary citing it
+            lucy_journal.record_now(db, "lucy-claude", "reply", f"noted: {secret}")
+            store.publish(db, "stream.lucy", "lucy", {"text": f"I heard {secret}"}, commit=False)
+        lucy_monologue.note("lucy", f"remember that {secret}", db=db)
+    kdb = lucy_library.connect()
+    engine = lucy_engine.NumpyEngine("test", 4)
+    for doc, text, kind, ref in ((f"memory:{mid}", secret, "memory", f"memory:{mid}"), ("stack:people/ana.md", secret, "stack", "people/ana.md"),
+                                 (f"memory:{other}", kept, "memory", f"memory:{other}")):
+        lucy_library.upsert_doc(kdb, {"id": doc, "ref": ref, "kind": kind, "source": "memories" if kind == "memory" else "stacks"}, [text])
+        (cid, h), = kdb.execute("SELECT id, hash FROM chunks WHERE doc=?", (doc,)).fetchall()
+        engine.add([lucy_recall.engine_id(cid, h), doc], np.ones((2, 4), dtype=np.float32), [{"kind": kind}]*2)
+    kdb.close()
+    snap = lucy_spaces.snapshot("fast")
+    snap.parent.mkdir(parents=True, exist_ok=True)
+    engine.save(snap)
+    win = window()
+    win.legend = False
+    try:
+        win.key(">")
+        for ch in "forget Ana moved to Porto\n":
+            win.key(ch)
+        settle(win)
+        settle(win)
+        assert win.confirm is not None and "will erase" in win.confirm.text and "people/ana.md" in win.confirm.text
+        with store.connect() as db:
+            assert lucy_memory.get(db, mid) is not None   # nothing erased before y
+        win.key("y")
+        settle(win)
+        settle(win)
+    finally:
+        win.close()
+    with store.connect() as db:
+        assert lucy_memory.get(db, mid) is None and lucy_memory.get(db, gist) is None and lucy_memory.get(db, other)
+        rows = [" ".join(map(str, r)) for (t,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+                for r in db.execute(f'SELECT * FROM "{t}"')]
+        assert any("forgotten #" in r for r in rows)
+    stores = rows+[" ".join(map(str, r)) for path in (lucy_library.path(), lucy_mind.path()) if path.exists()
+                   for db in [__import__("sqlite3").connect(path)]
+                   for (t,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+                   for r in db.execute(f'SELECT * FROM "{t}"')]
+    root = tmp_path/"stacks"
+    git = subprocess.run(["git", "-C", str(root), "cat-file", "--batch-all-objects", "--batch"], capture_output=True).stdout
+    files = [p.read_text(errors="replace") for p in root.rglob("*") if p.is_file() and ".git" not in p.parts]
+    for needle in ("Ana moved to Porto", mid, "Ana lives abroad"):
+        assert not [r for r in stores if needle in re.sub(r'forgotten #\S+|"forgotten": "[^"]*"', "", r)], needle
+        assert needle.encode() not in git and not [f for f in files if needle in f], needle
+    with np.load(snap) as s:
+        assert not [i for i in s["ids"] if mid in str(i) or "people/ana" in str(i)] and len(s["ids"]) == 2
+    assert kept in lucy_stacks.read(page).body and "she visits in June" in lucy_stacks.read(page).body
