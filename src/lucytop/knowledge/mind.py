@@ -120,6 +120,33 @@ def path():
     return lucy_config.data_dir()/FILE
 
 
+RARE = 0.5   # a changes stream usually this few changes per reading, or fewer: it "rarely" changes
+
+
+def breach_words(state, stream, value, expected, at=None):
+    """A departure in words (doc 51 mechanism 1): a changes stream says what changed (the job's changes rows of the
+    reading at, else its newest, readers.change_detail; a gone stream its removed rows) and then how rare that is; any
+    other stream names its reading and its usual level."""
+    import lucytop.knowledge.ideas as lucy_ideas
+    import lucytop.plane.readers as lucy_readers
+    kind, _, name = stream.partition(":")
+    if kind not in ("changes", "gone"):   # gone: stable rows that vanished (_gone), said by their removed rows
+        return lucy_ideas.words("breach", stream=name.replace(":", " ") or kind, value=f"{value:.3g}", usual=f"{expected:.3g}")
+    like, host = "removed" if kind == "gone" else "%", lucy_store.local_host()
+    when = at if at is not None else (state.execute("SELECT MAX(at) FROM changes WHERE host=? AND job=? AND kind LIKE ?",
+                                                    (host, name, like)).fetchone() or (None,))[0]
+    rows = state.execute("SELECT kind, label, before, after FROM changes WHERE host=? AND job=? AND kind LIKE ? AND at=? "
+                         "LIMIT 3", (host, name, like, when)).fetchall()
+    said = []
+    for k, label, before, after in rows:
+        detail = lucy_readers.change_detail({"kind": k, "before": before, "after": after})
+        old, _, new = detail.partition(" -> ")
+        said.append(lucy_ideas.words(f"change_{k}", label=label, before=old[:80], after=new[:80], value=detail[:80]))
+    what = "; ".join(said) or lucy_ideas.words("change_count", job=name, n=f"{value:.3g}")
+    usual = lucy_ideas.words("rarely" if expected <= RARE else "usually", job=name, n=f"{expected:.2g}")
+    return lucy_ideas.words("breach_change", what=what, usual=usual)
+
+
 def _ago(seconds):
     import lucytop.knowledge.monologue as lucy_monologue
     return lucy_monologue.ago(seconds)
@@ -1855,6 +1882,10 @@ class Loop(threading.Thread):
         self._surprised(got)
         return got
 
+    def _breach(self, s):
+        """A departure now in words (doc 51 mechanism 1), for every reader (breach_words)."""
+        return breach_words(self.mind.state(), s.stream, s.value, s.expected)
+
     def _churn(self):
         """{job: [(kind, label)]}: the labels added and removed since the last call (changes rows after the last seen,
         bounded; the first call starts from now)."""
@@ -2055,7 +2086,7 @@ class Loop(threading.Thread):
         self.raised_at = now
         name = s.stream.split(":", 1)[1] if ":" in s.stream else s.stream
         if s.lead is None:
-            why = lucy_ideas.words("breach", stream=name, value=f"{s.value:.3g}", usual=f"{s.expected:.3g}")
+            why = self._breach(s)
         elif s.full:   # mechanism 13 against the real limit: acted on before the event
             why = lucy_ideas.words("full", stream=name, value=f"{s.value:.3g}", lead=_ago(s.lead))
         else:   # mechanism 13: a forecast surprise, before the event

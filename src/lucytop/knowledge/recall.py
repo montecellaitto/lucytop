@@ -425,6 +425,8 @@ def _own_spaces(found):
     return best
 
 
+FOLDED = 20   # the ids a near-duplicate fold keeps of what it stands for
+
 def _collapse(ranked, found, lock):
     """ranked [(total, hit, why)] best first, with near-duplicates folded into the best-ranked of them, which counts
     them (hit "also"): hits of one episode, the same text, or stored vectors in one space at least as close as the
@@ -444,6 +446,7 @@ def _collapse(ranked, found, lock):
             vec is not None and k["vec"] is not None and space == k["space"] and float(np.dot(vec, k["vec"])) >= k["top"])), None)
         if twin is not None:
             twin["hit"]["also"] = twin["hit"].get("also", 0)+1
+            twin["hit"]["folded"] = [*twin["hit"].get("folded", ()), hit["id"]][:FOLDED]   # what the fold stands for
             continue
         null = null_of(space) if space is not None else None
         kept.append({"ep": ep, "text": text, "vec": vec, "space": space, "hit": hit,
@@ -495,6 +498,8 @@ def _out(hit, score, why):
         out["sources"] = [mask(x) for x in hit["sources"]]   # a summary points to its sources, never replaces them
     out.update({k: mask(hit[k]) for k in ("who", "conf") if isinstance(hit.get(k), str)})   # an experience item's
     out.update({k: hit[k] for k in ("journal", "episode", "lines", "also") if isinstance(hit.get(k), (int, str))})
+    if hit.get("folded"):
+        out["folded"] = [mask(x) for x in hit["folded"]]
     if hit.get("owner"):   # the owner said or wrote it; "stays" when it is a rule, a correction or their own memory
         out["owner"] = "stays" if float(hit.get("importance") or 0) >= 1.0 or hit["kind"] in ("memory", lucy_stacks.HIT_KIND) else True
     return out

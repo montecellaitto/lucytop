@@ -694,7 +694,14 @@ ideas:                        # ideas on the fly (plan 44 T4c, knowledge/ideas.p
     missed: "${voice}'s turn needed ${what}, which wasn't anticipated"
     forecast: "${stream} is ${value} and at this trend crosses ${bound} in about ${lead}"   # a forecast surprise (doc 51 mechanism 13)
     full: "the disk is filling up: ${stream} is at ${value} and at this trend is full in about ${lead}"   # a storage-space forecast against its real limit (mind.full_days)
-    breach: "${stream} was ${value}, usually about ${usual}"   # a machine surprise (doc 51 mechanism 1): its stream, value and prediction
+    breach: "${stream} reads ${value}, against a usual level of about ${usual}"   # a machine surprise (doc 51 mechanism 1): its reading and the usual level
+    breach_change: "${what}; ${usual}"   # a changes surprise: what changed, then how rare that is
+    change_changed: "${label} went from ${before} to ${after}"
+    change_added: "${label} appeared (${value})"
+    change_removed: "${label} is gone"
+    change_count: "${n} rows of ${job} came or went"
+    rarely: "${job} rarely change"
+    usually: "${job} usually change about ${n} rows a reading"
 context:                      # the turn hook's wake packet (doc 51 mechanism 9; knowledge/monologue.py build)
   packet:                     # the wake packet: what woke the voice, what waits on the owner, the pause, the nearest few items; then the voice's tools
     k: 5                      # nearest items in meaning to what woke the voice, at most (one fused recall over every kind; at most 20 in code)
@@ -707,6 +714,7 @@ context:                      # the turn hook's wake packet (doc 51 mechanism 9;
     bytes: 1500               # most bytes of those lines (whole lines; older ones are counted, not shown)
     window_hours: 12          # a fresh session (SessionStart) or no confirmed turn: the catch-up covers this many hours, the voice's own lines too
     top_events: 3             # busiest bus topics named after the event count
+    notable: 3                # the notable changes since the window starts named in words, most surprising first: the machine's surprises, then readings that changed more rows than their norm says (doc 51)
     event_window: 20000       # newest events looked at for the count (an id range, so the read stays bounded)
     words:                    # repo only (${...}: the values)
       title: "Since your last turn (last turn ${ago} ago)"
@@ -716,6 +724,9 @@ context:                      # the turn hook's wake packet (doc 51 mechanism 9;
       closed: "${who} closed the focus ${task}"
       events: "${n} events; most: ${top}"
       ask: "(this could belong to ${list}: ask the owner once which)"
+      librarian_down: "the librarian was down at your last turn (${at}): that packet was by keywords only"
+      heartbeat: "; its last heartbeat before that was at ${at}"
+      model_down: "the model was unreachable: ${n} calls failed, the first at ${first}, the last at ${last} (${why})"
 knowledge:                    # the knowledge library (design 26): limits on what its indexers read and run; the never-read list and the tool list are in code (knowledge/guard.py)
   max_file_kb: 1024           # files larger than this many KB are never read (listed only)
   tool_timeout: 30            # seconds at most for one indexer tool call (man, mandoc, mdfind, mdls, brew, git); a caller may ask for less

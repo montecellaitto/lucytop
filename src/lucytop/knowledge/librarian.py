@@ -297,7 +297,6 @@ class Librarian:
         self.queue = []                   # the indexers waiting for a pass, the one in hand first (status: Control, --knowledge)
         self.init = None                  # the initialization recipes' runner (knowledge/init.py) while run() runs
         self.batches = {}                 # {indexer: embed batch} an initialization step asked for its next pass
-        self.contexts = {}                # voice -> {token: {section: text}}, its last turns' contexts (design 37 R7)
         self.built = {}                   # (voice, token) -> when that context was built (plan 44 T4c: the since cursor)
         self.dirty, self.monotonic = set(), time.monotonic   # spaces whose engine changed since its snapshot was saved
         self._saved = self.monotonic()                        # when the snapshots were last saved (design 37 R3)
@@ -613,17 +612,17 @@ class Librarian:
         if "context" in message:   # a voice's working memory for its turn (knowledge/monologue.py, plan 29 Task 11)
             import lucytop.knowledge.monologue as lucy_monologue
             prompt, refs, voice = message.get("prompt"), [], message["context"]
-            since = message.get("since")
-            with self.touch_lock:   # design 37 R7: the context the pane's hook last received, by its token (else everything)
-                kept = self.contexts.get(voice, {})
-                previous = dict(kept.get(since, {})) if isinstance(since, str) and message.get("full") is not True else {}
-                got_at = self.built.get((voice, since)) if isinstance(since, str) else None
-            now = self.clock()
+            since, now = message.get("since"), self.clock()
+            down = lucy_monologue.down_token(since, now)   # the hook's own degraded packet, confirmed: built then
+            with self.touch_lock:   # the context the pane's hook last received, by its token: when it was built
+                got_at = down[0] if down else self.built.get((voice, since)) if isinstance(since, str) else None
             last = self.since_cursor(voice, got_at)
             placed = []   # doc 51: the wake packet's nearest items by this process's own search, no second round trip
-            got = lucy_monologue.build(voice, prompt if isinstance(prompt, str) else None, refs=refs, previous=previous,
+            got = lucy_monologue.build(voice, prompt if isinstance(prompt, str) else None, refs=refs,
                                        now=now, since=last, search=self.packet_search, placed=placed,
-                                       fresh=message.get("full") is True)
+                                       fresh=message.get("full") is True, down=down,
+                                       vectors=(lambda texts: lucy_recall.vectors(texts, self.embedder).get("vectors"))
+                                       if self.engine is not None else None)
             if placed and self.on_recall is not None:   # the nearest items that went in wake their nodes
                 self.on_recall(voice, placed)
             self._read(prompt, now, placed)
@@ -634,12 +633,10 @@ class Librarian:
             if voice in lucy_monologue.PANE_OF:   # the hook sends this token back only once it got this context
                 token = os.urandom(8).hex()
                 with self.touch_lock:
-                    kept = self.contexts.setdefault(voice, {})
-                    kept[token] = previous
                     self.built[(voice, token)] = now
-                    while len(kept) > lucy_monologue.TOKENS_KEPT:   # the oldest first (dicts keep insertion order)
-                        self.built.pop((voice, next(iter(kept))), None)
-                        kept.pop(next(iter(kept)))
+                    mine = [k for k in self.built if k[0] == voice]
+                    for k in mine[:-lucy_monologue.TOKENS_KEPT]:   # the oldest first (dicts keep insertion order)
+                        self.built.pop(k)
             if refs and self.mind is not None:   # what this turn uses of the voice's mind (mark_used on the mind loop)
                 self.mind.used(voice, refs)
             return {"context": got, "token": token}
