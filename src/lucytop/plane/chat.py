@@ -337,13 +337,13 @@ def loops(db, vectors, now=None, after=0):
     return newest, caught
 
 
-def _owner_line(db, text, to, door, unsure=False, thread=None, new=None, ask=None):
+def _owner_line(db, text, to, door, unsure=False, thread=None, new=None, ask=None, at=None):
     """One line in the owner's stream (journal source user, refs voice owner, monologue stream) and its bus event.
     thread: the tag() of the conversation it joins; new: the name of the one it starts (its id is this line's journal
-    id); ask: the conversations it could belong to ({topic, last}), so the voice asks once."""
+    id); ask: the conversations it could belong to ({topic, last}), so the voice asks once; at: when it was said."""
     refs = {"voice": OWNER, "monologue": "stream", "from": UNSURE if unsure else OWNER, "to": list(to), "door": door,
             **({"thread": thread} if thread else {}), **({"ask": ask} if ask else {})}
-    entry = lucy_journal.record_now(db, "user", "finding", text, refs=refs)
+    entry = lucy_journal.record_now(db, "user", "finding", text, refs=refs, at=at)
     if new is not None:   # the line starts its conversation: tagged with its own id
         refs["thread"] = tag(entry, new)
         db.execute("UPDATE journal SET refs=? WHERE id=?", (json.dumps(lucy_store.mask(refs)), entry))
@@ -377,7 +377,8 @@ def say(text, door, *, tmux=None):
         raise ValueError("nothing to say")
     shown = body if len(to) > 1 else f"→ {NAME[to[0]]}: {body}"
     go = GO.match(body) if len(to) > 1 else None
-    filed = file_line(body, to) or {}   # bounded, outside any write; None: a new conversation
+    at = time.time()   # when the owner said it: filing takes a moment, the line keeps its time
+    filed = file_line(body, to, at) or {}   # bounded, outside any write; None: a new conversation
     conv = filed.get("conv")
     wake = list(to) if len(to) == 1 else [v for v in VOICES if v in conv["people"]] or list(VOICES) if conv else list(VOICES)
     ask = [{"topic": c["topic"], "last": _clean(filed["lines"][c["lines"][-1]]["text"], 300)}
@@ -388,13 +389,13 @@ def say(text, door, *, tmux=None):
             t = _thread(db)
             if go and t and t.get("state") == "open":   # the owner settles the thread: the line first, then the note
                 thread = t["id"]
-                entry = _owner_line(db, shown, to, door, thread=tag_of(db, thread))
+                entry = _owner_line(db, shown, to, door, thread=tag_of(db, thread), at=at)
                 for v in to:
                     _queue(db, KEY[v], "owner", OWNER_HEAD+body, thread)
                 settled = _settle(db, t, (go.group(1) or "").lower())
                 return {"to": list(to), "journal": entry, "thread": thread, "settled": settled}
             entry = _owner_line(db, shown, wake, door, thread=tag(conv["id"], conv["topic"]) if conv else None,
-                                new=None if conv else name(body), ask=ask)
+                                new=None if conv else name(body), ask=ask, at=at)
             thread = conv["id"] if conv else entry
             if len(wake) > 1 and not (t and t.get("id") == thread and t.get("state") == "open"):
                 if t:
