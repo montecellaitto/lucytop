@@ -312,7 +312,8 @@ def signals_line(got):
         v = vals.get(name)
         return "—" if v is None else f"{v:g}"+(" ⚑" if off(name) else "")
     return (f"Signals    {sum(off(n) for n in vals)} of {len(vals)} off target · agreement {show('agreement_rate')}"
-            f" · calibration {show('confidence_calibration')} · models {show('model_mismatch')}")
+            f" · calibration {show('confidence_calibration')} · models {show('model_mismatch')}"
+            f" · surprise wakes {show('surprise_wakes')}")
 
 
 def norms_view():

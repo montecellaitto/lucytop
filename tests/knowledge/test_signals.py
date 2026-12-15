@@ -81,6 +81,14 @@ def seed(state, mind):
                           ("rejected" if i == 1 else "approved", NOW-100))
             state.execute("INSERT INTO events(at, topic, source, payload) VALUES(?, 'mind.now', 'librarian', ?)",
                           (NOW-100+10*(i-1) if i < 4 else NOW-10, json.dumps({"voice": "lucy", "what": "ABAC"[i-1]})))
+            state.execute("INSERT INTO events(at, topic, source, payload) VALUES(?, 'mind.surprise', 'librarian', ?)",
+                          (NOW-50, json.dumps({"wake": True, "stream": f"changes:j{i}"})))   # 4 machine surprises raised to wake
+        for at, topic, payload in [(NOW-60, "mind.surprise", {"voice": "lucy", "why": "missed"}),   # a missed anticipation: no wake
+                                   (NOW-2*DAY, "mind.surprise", {"wake": True}),                     # before the window
+                                   (NOW-40, "initiative.nudge", {"voice": "Lucy", "event": "mind.surprise"}),
+                                   (NOW-30, "initiative.nudge", {"voice": "Luke", "event": "mind.surprise"}),
+                                   (NOW-20, "initiative.nudge", {"voice": "Luke", "event": "stream.owner"})]:   # the owner woke it
+            state.execute("INSERT INTO events(at, topic, source, payload) VALUES(?, ?, 'librarian', ?)", (at, topic, json.dumps(payload)))
         mem(state, "n1", "old 1", created=NOW-DAY)      # a1 re-created
         mem(state, "d1", "est 1")                       # a near-duplicate
         state.execute("INSERT INTO memory_links(src, dst, kind, weight, at) VALUES('n1', 'e1', 'contradicts', 1, ?)", (NOW-DAY,))
@@ -110,7 +118,8 @@ SEEDED = [   # (signal, value, n, ok against its target; None: no target and no 
     ("resurrection", 0.5, 4, False), ("gist_adoption", 0.5, 4, True), ("hypothesis_calibration", 0.4, 4, False),
     ("established_contradictions", 0.25, 4, False), ("false_skips", 0.25, 4, False),
     ("focus_flicker", round(1/24, 4), 4, True), ("agreement_rate", 0.6, 5, True),
-    ("confidence_calibration", 0.475, 4, False), ("model_mismatch", 0.5, 4, False)]   # bins: 0.9 (two, half right) 0.4·2, low 0.25 right 0.75, medium 0.65 right 0.35
+    ("confidence_calibration", 0.475, 4, False), ("model_mismatch", 0.5, 4, False),
+    ("surprise_wakes", 2, 4, None)]   # doc 51: 2 turns woken by a machine surprise of 4 raised to wake; a count, never judged   # bins: 0.9 (two, half right) 0.4·2, low 0.25 right 0.75, medium 0.65 right 0.35
 
 
 @pytest.mark.parametrize("name, value, n, ok", SEEDED)

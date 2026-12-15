@@ -3,7 +3,7 @@ consciousness that luke and lucy can use").
 
 A thread of nothing new: the librarian's mind loop (knowledge/mind.py Loop) calls hear() for each new stream line of a
 voice or the owner and surprise() for a surprise (a missed anticipation: a turn used nothing the mind predicted; a
-norm breach: one reading changed far more rows than the job's norm, knowledge/norms.py), then step() on its own
+machine surprise: a stream departing from its prediction past mind.surprise_raise, knowledge/surprise.py), then step() on its own
 cycle. No timer of its own: step() runs only with something heard, and at most once per `ideas.window_seconds`
 (a line after a quiet spell runs at once, a burst coalesces into the next window).
 
@@ -91,12 +91,15 @@ class Ideas:
         if text and speaker != "librarian":
             self.heard = (self.heard+[(speaker, text)])[-HEARD_MAX:]
 
-    def surprise(self, why, voice=None):
+    def surprise(self, why, voice=None, **detail):
+        """A surprise heard (detail: a machine surprise's stream, value, expected, z, felt and wake, doc 51)."""
         why = mask(why).strip()
         if why:
             self.surprises = (self.surprises+[(voice, why)])[-HEARD_MAX:]
-            try:   # plan 44 T5: the voice's next stream line is expanded (monologue.surprised); a breach is for both
-                lucy_store.publish(self.mind.state(), "mind.surprise", voice or "librarian", {"voice": voice, "why": why})
+            try:   # plan 44 T5: the voice's next stream line is expanded (monologue.surprised); a machine surprise is for both;
+                   # with wake true it is Initiative's machine event (plane/initiative.py TOPICS)
+                lucy_store.publish(self.mind.state(), "mind.surprise", voice or "librarian",
+                                   {"voice": voice, "why": why, **{k: mask(v) if isinstance(v, str) else v for k, v in detail.items()}})
             except Exception:
                 pass
 
@@ -241,7 +244,7 @@ class Ideas:
         self.mind.listen("librarian", [id])   # everyone hears it: both voices' activation, so Attention lists it
         lucy_monologue.note("librarian", f"{text} ({words('because', why=because)})" if because else text,
                             writer="librarian", db=self.mind.state(), now=now)
-        if len(cites) >= int(setting("strong_cites")):   # 42x44: a strong idea is an Initiative event (initiative.events)
+        if len(cites) >= int(setting("strong_cites")):   # 42x44: a strong idea is an Initiative event (initiative.TOPICS)
             try:
                 st = self.mind.state()
                 own = not st.in_transaction   # as monologue.note: a caller's open transaction is the caller's to commit
