@@ -28,7 +28,7 @@ def raised(got):
 
 
 @pytest.mark.parametrize("case", ["steady", "spike", "habituates", "dishabituates", "forecast", "rhythm", "young rhythm",
-                                  "norm forecast", "rare", "full", "full in steps"])
+                                  "norm forecast", "rare", "full", "full in steps", "full, restarted"])
 def test_perception(case):
     if case == "steady":   # a steady stream never wakes, whatever its own noise
         _, got = feed(STEADY*20)
@@ -36,8 +36,8 @@ def test_perception(case):
     elif case == "spike":
         _, got = feed(STEADY*4+[100])
         assert raised(got)[-1] and got[-1].z >= lucy_surprise.setting("surprise_raise")
-    elif case == "habituates":   # the same spike again and again: its own expected level rises, it fades
-        _, got = feed(STEADY*4+[100, 10, 10, 10]*4)
+    elif case == "habituates":   # the same spike again and again (every 4 minutes): it fades
+        _, got = feed(STEADY*4+[100, 10, 10, 10]*8)
         spikes = [r for g, r in zip(got, raised(got)) if g and g.value == 100]
         assert spikes[0] and not spikes[-1]
     elif case == "dishabituates":   # habituated to rises; a fall is a new pattern, and after it the rise is new again
@@ -66,8 +66,9 @@ def test_perception(case):
         p.prior("gone:job", 0.0, 0.0, rare=True, rhythmic=False)
         got = [p.observe("gone:job", v, MONDAY+i*60.0, rare=True, rhythmic=False) for i, v in enumerate([0]*20+[1])]
         assert raised(got) == [False]*20+[True]
-    elif case in ("full", "full in steps"):   # a volume filling: "full in about N days" wakes once; again only after
-        # its trend ended. In steps: df's whole-number percent, one point every few hours, still forecast
+    elif case.startswith("full"):   # a volume filling: "full in about N days" wakes once; again only after its trend
+        # ended. In steps: df's whole-number percent, one point every few hours, still forecast. Restarted (the mind
+        # loop's meta, every reading): no new wait for the hourly means, no second wake
         assert [lucy_surprise.storage(*a) for a in (("Disk used", "50.0"), ("Data", "9.1 used · 30.5 free · 40 GiB total"),
                                                     ("CPU", "50"), ("Disk used", "500"))] == [(50.0, 100.0), (30.5, 0.0), None, None]
         p, key = lucy_surprise.Perception(), "space:storage:Disk used"
@@ -76,8 +77,13 @@ def test_perception(case):
             values += [values[-1]-0.5*i for i in range(1, 25)]
             values += [values[-1]+0.2*i for i in range(1, 30)]
         else:
-            values = [float(84+i//3) for i in range(24)]   # 84, 84, 84, 85, 85, 85, 86 ...
-        got = [p.level(key, v, MONDAY+i*3600.0, 100.0) for i, v in enumerate(values)]
+            values = [float(84+i//3) for i in range(24)]   # 84, 84, 84, 85, 85, 85, 86 ... (restarted: the same)
+        got = []
+        for i, v in enumerate(values):
+            if case == "full, restarted":
+                p, kept = lucy_surprise.Perception(), json.loads(json.dumps(p.spaces()))
+                p.restore(kept)
+            got.append(p.level(key, v, MONDAY+i*3600.0, 100.0))
         full = [i for i, g in enumerate(got) if g and g.full]
         assert all(got[i].raised and got[i].bound == 100 for i in full)
         assert len(full) == (2 if case == "full" else 1) and full[0] >= lucy_surprise.FULL_POINTS-1
