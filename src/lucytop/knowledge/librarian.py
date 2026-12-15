@@ -21,6 +21,7 @@ wanted ones (knowledge/summaries.py), and a finished `file_summary` run's answer
 it embeds new memories (memory.index), hands each newly embedded soft item to memory.candidate() and, every
 DREAM_SECONDS, lets the Dreamer (knowledge/dream.py) dream, with its seams plugged in: chunk archiving (summaries.decay),
 re-summaries (summaries.ask) and the uncertain-belief cap over the state of mind (mind.Mind.cap_hypotheses)."""
+import fnmatch
 import json
 import os
 import shutil
@@ -51,7 +52,18 @@ STACK_TOPICS = ("stack.write", "stack.archive", "stack.revert", "stack.adopt")  
 # An archived memory's chunk vector joins the fast engine under its own kind, so memory.py never mistakes it for one.
 _NOT_ACTIVE_MEMORY = "NOT (c.kind='memory' AND COALESCE(json_extract(d.meta,'$.status'),'active')='active')"
 SNAPSHOT = "knowledge-vectors.npz"
-TOPICS = ("knowledge.reindex", "task.finished", "init.run", *STACK_TOPICS)   # init.run: an initialization recipe (knowledge/init.py)
+# Doc 51 step 1 (mechanism 3, §5 row 3.4): what is experienced becomes library items (source "experience"), recalled by
+# meaning; the exact records stay in the journal, episodes, changes and events (§4) and an item goes when its record goes.
+EXPERIENCE = ("line", "act", "episode", "change")   # their library kinds
+EXPERIENCE_TOPICS = ("journal.*", "episode.ended", "librarian.summary")   # bus events that start a coalesced pass
+LINES = ("user:finding", "lucy-claude:finding", "lucy-claude:reply", "librarian:finding", "task:finding", "lazy:request",
+         "lazy:reply")   # journal source:kind of conversation and stream lines (a finding only as a stream or focus line)
+ACTS = ("lucy-claude:action", "lucy-claude:command", "lucy-claude:approval", "lazy:command", "control:*")   # journal acts
+EVENT_ITEMS = {"librarian.summary": "line", "plan.handoff": "act", "plan.result": "act", "initiative.act": "act",
+               "stack.read": "act", "stack.revert": "act"}   # bus lines and the acts the journal does not echo
+XP_CHECKS = {"journal": "SELECT 1 FROM journal WHERE id=?", "event": "SELECT 1 FROM events WHERE id=?",
+             "change": "SELECT 1 FROM changes WHERE rowid=?", "episode": "SELECT 1 FROM episodes WHERE id=?"}
+TOPICS = ("knowledge.reindex", "task.finished", "init.run", *STACK_TOPICS, *EXPERIENCE_TOPICS)   # init.run: an initialization recipe (knowledge/init.py)
 SUMMARY_TASK = "file_summary"   # its answers are stored here (knowledge/summaries.py apply), never by the task runner
 CANDIDATES = 50                 # soft items handed to memory.candidate() per call at most
 MEMORY_SECONDS = 5.0            # between memory upkeeps (embed new memories, candidates) while idle
@@ -118,6 +130,95 @@ def status(wait=None):
     return {"up": True, **reply} if reply and "pid" in reply else {"up": False}
 
 
+def _xp_who(source, kind, refs):
+    """Who said or did a journal record: owner, owner? (a You? line), lucy, luke, librarian, or its source."""
+    if refs.get("from") == "owner?":
+        return "owner?"
+    if refs.get("voice") in ("owner", "lucy", "luke", "librarian"):
+        return refs["voice"]
+    if source == "user" or (source == "lazy" and kind in ("request", "command")):
+        return "owner"
+    return {"C": "lucy", "CC": "luke"}.get(refs.get("pane"), source) if source == "lucy-claude" else str(refs.get("from") or source)
+
+
+def _xp_local(text, refs):
+    """A record no cloud model may see: the local-only mark, or refs naming a kept-local page (stacks.cloud_ok)."""
+    return lucy_stacks.fenced(text) or lucy_stacks.fenced(json.dumps(refs)) or not lucy_stacks.cloud_ok(
+        {k: refs.get(k) for k in ("source", "page", "sources", "local_only", "hints")})
+
+
+def _xp_item(kind, id, ref, who, at, conf, text, local, **meta):
+    """(doc, chunks) of one item: who, when (the record's exact time) and how sure in meta and title, the raw text."""
+    size, most = lucy_config.number("knowledge.focus_chunk_chars", FOCUS_CHUNK), lucy_config.number("knowledge.focus_chunks", FOCUS_CHUNKS)
+    text = str(text or "")
+    title = f"{kind} · {who if isinstance(who, str) else ', '.join(who)} · {time.strftime('%Y-%m-%d %H:%M', time.localtime(at))} · {conf}"
+    return ({"id": id, "kind": kind, "source": "experience", "ref": ref, "hard": False, "at": at, "title": title,
+             "importance": lucy_config.number("knowledge.focus_importance", 0.5),
+             "meta": {"who": who, "at": at, "conf": conf, **meta, **({"local_only": True} if local else {})}},
+            [text[i:i+size] for i in range(0, min(len(text), size*most), size)])
+
+
+def _xp_kind(source, kind, text, refs):
+    """'line', 'act' or None for a journal row (narrations and memories' own lines are not; memories are items)."""
+    if refs.get("narrator") or refs.get("memory") or not str(text or "").strip():
+        return None
+    if any(fnmatch.fnmatchcase(f"{source}:{kind}", p) for p in ACTS):
+        return "act"
+    if kind == "finding" and refs.get("monologue") not in ("stream", "focus"):
+        return None
+    return ("act" if refs.get("act") else "line") if any(fnmatch.fnmatchcase(f"{source}:{kind}", p) for p in LINES) else None
+
+
+def _xp_journal(row):
+    id, at, source, kind, episode, text, refs = row
+    refs = lucy_recall._loads(refs, {})
+    item = _xp_kind(source, kind, text, refs)
+    if item is None:
+        return None
+    who, act = _xp_who(source, kind, refs), refs.get("act") if isinstance(refs.get("act"), dict) else {}
+    conf = ("ok" if act.get("ok") else "failed") if act else str(refs.get("confidence") or {"owner": "owner", "owner?": "unsure who"}.get(who, "unconfirmed"))
+    return _xp_item(item, f"{item}:{id}", f"journal {id}", who, at, conf, text, _xp_local(text, refs), journal=id,
+                    **({"episode": episode} if episode else {}))
+
+
+def _xp_event(row):
+    id, at, topic, source, payload = row
+    p = lucy_recall._loads(payload, {})
+    text = next((p[k] for k in ("text", "what") if isinstance(p.get(k), str) and p[k].strip()), None) or \
+        f"{topic}: {json.dumps(p, sort_keys=True, ensure_ascii=False)[:300]}"
+    page = p.get("ref") if topic.startswith("stack.") and isinstance(p.get("ref"), str) else None
+    local = _xp_local(text, p) or (page is not None and not lucy_stacks.cloud_ok(page))
+    item = EVENT_ITEMS[topic]
+    return _xp_item(item, f"{item}:event:{id}", f"event {id}", str(p.get("voice") or source), at, "unconfirmed", text, local,
+                    event=id, topic=topic)
+
+
+def _xp_episode(state, row):
+    """An ended episode: its line and act rows in order, "HH:MM who: text" (lineage: meta lines)."""
+    id, started, ended, source = row
+    lines, ids, who, local = [], [], [], False
+    for jid, at, src, kind, _, text, refs in state.execute("SELECT id, at, source, kind, episode, text, refs FROM journal "
+                                                           "WHERE episode=? ORDER BY id LIMIT 200", (id,)):
+        refs = lucy_recall._loads(refs, {})
+        if _xp_kind(src, kind, text, refs):
+            w = _xp_who(src, kind, refs)
+            lines.append(f"{time.strftime('%H:%M', time.localtime(at))} {w}: {' '.join(str(text).split())}")
+            ids, who, local = ids+[jid], who+[w]*(w not in who), local or _xp_local(text, refs)
+    return _xp_item("episode", f"episode:{id}", f"episode {id}", who, float(ended), f"{len(ids)} lines", "\n".join(lines),
+                    local, episode=id, lines=ids, started=started) if lines else None
+
+
+def _xp_change(rows):
+    """One collector write's row changes of a state job (plane/readers.change_detail each): who collector, sure fact,
+    meta job (norms.fold archives batches past their job's norm window)."""
+    import lucytop.plane.readers as lucy_readers
+    first, (_, host, job, at, *_) = rows[0][0], rows[0]
+    text = "\n".join(f"{job}: {kind} {label}: {lucy_readers.change_detail({'kind': kind, 'before': b, 'after': a})}"
+                     for _, _, _, _, kind, label, b, a in rows)
+    return _xp_item("change", f"change:{first}", f"changes {job}", "collector", at, "fact", text, False, change=first, job=job,
+                    host=host)
+
+
 class Librarian:
     def __init__(self, host, registry=None, embedder=LOAD, clock=time.time):
         self.host, self.registry, self.embedder, self.clock = host, registry, embedder, clock
@@ -141,6 +242,7 @@ class Librarian:
         self._saved = self.monotonic()                        # when the snapshots were last saved (design 37 R3)
         self.stacks_due = None            # when the coalesced Stacks pass is due after a stack.* event (plan 42 T4a)
         self.stacks_checked = None        # when the idle stat-only check of the Stacks tree last ran (plan 42 T4b)
+        self.experience_due = None        # when the coalesced experience pass is due after a bus event (doc 51 step 1)
 
     # -- state store (main thread) -----------------------------------------------------------------------------------
     def _state(self):
@@ -398,14 +500,17 @@ class Librarian:
             return []
         vec = self.embedder.embed([lucy_recall.mask(text)])[0]
         with self.lock:
-            found = self.engine.search(vec, 3*k, {"archived": False})
+            # what is experienced (doc 51 step 1) is recalled, but never an association of the mind (that is step 5's)
+            found = self.engine.search(vec, 3*k, self.engine.mask({"archived": False}) &
+                                       ~self.engine.mask({"kinds": list(EXPERIENCE)}))
         if not found:
             return []
         docs = {eid: s for eid, s in found if eid.startswith(lucy_recall.MEMORY)}   # memories: memory:<id> as is
         score = {eid.rsplit(":", 1)[0]: s for eid, s in found if not eid.startswith(lucy_recall.MEMORY)}
         db = lucy_recall.open_library(wait=.5) if score else None
         try:
-            for cid, doc in (db.execute(f"SELECT id, doc FROM chunks WHERE id IN ({','.join('?'*len(score))})", list(score))
+            for cid, doc in (db.execute(f"SELECT id, doc FROM chunks WHERE id IN ({','.join('?'*len(score))}) AND kind NOT IN "
+                                        f"({','.join('?'*len(EXPERIENCE))})", [*score, *EXPERIENCE])
                              if db is not None else ()):
                 docs[doc] = max(docs.get(doc, -1.0), score[cid])
         finally:
@@ -700,8 +805,9 @@ class Librarian:
         import lucytop.knowledge.memory as lucy_memory
         since = float(lucy_library.meta(kdb, "memory.candidates_at") or 0)
         rows = kdb.execute("SELECT c.doc, c.kind, c.text, c.at, d.ref, v.vec FROM chunks c JOIN docs d ON d.id=c.doc JOIN vecs v "
-                           "ON v.hash=c.hash AND v.model=? WHERE c.hard=0 AND c.archived=0 AND c.seq=0 AND c.at>? "
-                           "ORDER BY c.at LIMIT ?", (self.embedder.model, since, lucy_config.number("knowledge.memory_candidates", CANDIDATES))).fetchall()
+                           "ON v.hash=c.hash AND v.model=? WHERE c.hard=0 AND c.archived=0 AND c.seq=0 AND c.at>? AND d.source!=? "
+                           "ORDER BY c.at LIMIT ?", (self.embedder.model, since, "experience",
+                                                      lucy_config.number("knowledge.memory_candidates", CANDIDATES))).fetchall()
         for doc, kind, text, at, ref, vec in rows:
             item = {"id": doc, "kind": kind, "text": text, "vec": np.frombuffer(vec, dtype=np.float32), "hard": False,
                     "at": at, "ref": ref}
@@ -760,6 +866,83 @@ class Librarian:
         is open, so a burst of writes is one pass."""
         if topic in STACK_TOPICS and self.stacks_due is None:
             self.stacks_due = self.monotonic()+max(0.0, float(lucy_config.number("stacks.index_coalesce_ms", 2000)))/1000
+
+    def experience_event(self, topic):
+        """A bus event naming new experience starts the coalescing window (knowledge.experience_coalesce_ms) unless one
+        is open: a burst of lines is one pass. Never a timer."""
+        if self.experience_due is None and any(fnmatch.fnmatchcase(str(topic or ""), p) for p in EXPERIENCE_TOPICS):
+            self.experience_due = self.monotonic()+max(0.0, lucy_config.number("knowledge.experience_coalesce_ms", 2000))/1000
+
+    def experience_ready(self):
+        """True once when the window has passed (not while F12 pauses: the pass waits for the resume)."""
+        if self.experience_due is None or self.monotonic() < self.experience_due or self.paused():
+            return False
+        self.experience_due = None
+        return True
+
+    def experience(self, kdb, halt=None):
+        """One bounded pass on this thread: at most knowledge.embed_batch new journal rows, events, ended episodes and
+        collector change rows (cursors in library meta) become items, those whose record is gone are removed, the new
+        texts are embedded outside any transaction (the indexers' path) and the engine synced; a full batch makes the
+        next pass due at once. {stored, removed, more}; nothing while paused."""
+        got = {"stored": 0, "removed": 0, "more": False}
+        if self.paused():
+            return got
+        import lucytop.knowledge.indexers as lucy_indexers
+        state, most = self._state(), max(1, int(setting("embed_batch")))
+        model = getattr(self.embedder, "model", None) if self.embedder not in (None, LOAD) else None
+        cur = lambda key: float(lucy_library.meta(kdb, "experience."+key) or 0)
+        pending, cursors = [], {}
+        rows = state.execute("SELECT id, at, source, kind, episode, text, refs FROM journal WHERE id>? ORDER BY id LIMIT ?",
+                             (cur("journal"), most)).fetchall()
+        items = [_xp_journal(r) for r in rows]
+        cursors["journal"] = rows[-1][0] if rows else None
+        events = state.execute(f"SELECT id, at, topic, source, payload FROM events WHERE id>? AND topic IN "
+                               f"({','.join('?'*len(EVENT_ITEMS))}) ORDER BY id LIMIT ?", (cur("event"), *EVENT_ITEMS, most)).fetchall()
+        items += [_xp_event(r) for r in events]
+        cursors["event"] = events[-1][0] if events else None
+        eps = state.execute("SELECT id, started, ended, source FROM episodes WHERE ended>? ORDER BY ended LIMIT ?",
+                            (cur("episode"), most)).fetchall()
+        items += [_xp_episode(state, r) for r in eps]
+        cursors["episode"] = eps[-1][2] if eps else None
+        changes = state.execute("SELECT rowid, host, job, at, kind, label, before, after FROM changes WHERE rowid>? ORDER BY "
+                                "rowid LIMIT ?", (cur("change"), most)).fetchall()
+        batches = {}
+        for r in changes:
+            batches.setdefault(r[1:4], []).append(r)
+        keys = list(batches)[:-1] if len(changes) >= most and len(batches) > 1 else list(batches)   # a cut write waits
+        items += [_xp_change(batches[k]) for k in keys]
+        cursors["change"] = batches[keys[-1]][-1][0] if keys else None
+        got["more"] = any(len(x) >= most for x in (rows, events, eps, changes))
+        for item in filter(None, items):
+            try:
+                pending += lucy_library.upsert_doc(kdb, item[0], item[1], model=model)
+                got["stored"] += 1
+            except ValueError:
+                pass   # an id or ref masking would change: never stored
+        checked = kdb.execute("SELECT rowid, id, meta FROM docs WHERE source='experience' AND rowid>? ORDER BY rowid LIMIT ?",
+                              (cur("checked"), most)).fetchall()   # a record gone (retention, forget): its item goes
+        for _, doc, meta in checked:
+            meta = json.loads(meta or "{}")
+            key = next((k for k in XP_CHECKS if k in meta and (k != "episode" or doc.startswith("episode:"))), None)
+            if key and state.execute(XP_CHECKS[key], (meta[key],)).fetchone() is None:
+                lucy_library.remove_doc(kdb, doc)
+                got["removed"] += 1
+        cursors["checked"] = checked[-1][0] if len(checked) >= most else 0
+        with lucy_library.write(kdb):
+            for k, v in cursors.items():
+                if v is not None:
+                    lucy_library.set_meta(kdb, "experience."+k, v)
+        pending = list(dict.fromkeys(pending))
+        while model and pending and not (halt and halt()):
+            if not lucy_indexers._embed(kdb, self.embedder, pending[:most], {"errors": 0}):
+                break
+            pending = pending[most:]
+        if (got["stored"] or got["removed"]) and self.engine is not None:
+            self.sync(kdb)
+        if got["more"]:
+            self.experience_due = self.monotonic()
+        return got
 
     def stacks_ready(self):
         """True once when the coalescing window has passed (not while F12 pauses: the pass waits for the resume)."""
@@ -1011,11 +1194,17 @@ class Librarian:
                         except Exception as exc:
                             self.report("init", exc)
                     self.stack_event(e.get("topic"))
+                    self.experience_event(e.get("topic"))
                     if e.get("topic") == "knowledge.reindex":
                         name = (e.get("payload") or {}).get("name") if isinstance(e.get("payload"), dict) else None
                         queue += [n for n in ([name] if name in ORDER else ORDER) if n not in queue]
                 if self.stacks_ready() and "stacks" not in queue:
                     queue.append("stacks")
+                if self.experience_ready():   # bounded (knowledge.experience.batch), between indexer steps
+                    try:
+                        self.experience(kdb, halt)
+                    except Exception as exc:
+                        self.report("experience", exc)
                 if not queue and not self.paused():
                     try:
                         if self.stacks_check(kdb, halt):

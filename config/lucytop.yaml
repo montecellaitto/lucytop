@@ -797,6 +797,7 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   focus_importance: 0.5       # importance (0..1) of a closed focus monologue stored as a library doc
   focus_chunk_chars: 1500     # characters per chunk of a closed focus
   focus_chunks: 8             # chunks of a closed focus kept
+  experience_coalesce_ms: 2000   # doc 51 step 1: an experience pass (lines, acts, episodes, collector changes into the library as kinds line, act, episode, change; knowledge.embed_batch records per pass, chunked and weighted like a closed focus) runs this long after the first journal.*, episode.ended or librarian.summary event, never on a timer
   summary_archive_below: 0.25 # a file summary whose decayed weight falls under this share is archived
   summary_line_chars: 300     # characters kept of a file summary's what and purpose
   summary_point_chars: 200    # characters kept of each key point of a file summary
