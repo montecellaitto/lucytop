@@ -723,7 +723,7 @@ context:                      # the turn hook's wake packet (doc 51 mechanism 9;
       steer: "the owner steered you: ${verb} ${item}"
       closed: "${who} closed the focus ${task}"
       events: "${n} events; most: ${top}"
-      ask: "(this could belong to ${list}: ask the owner once which)"
+      ask: "(this may continue one of these: ${list}. If it clearly stands on its own, just answer; ask the owner once which only if you can't tell)"
       librarian_down: "the librarian was down at your last turn (${at}): that packet was by keywords only"
       heartbeat: "; its last heartbeat before that was at ${at}"
       model_down: "the model was unreachable: ${n} calls failed, the first at ${first}, the last at ${last} (${why})"

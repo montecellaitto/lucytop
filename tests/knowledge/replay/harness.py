@@ -542,6 +542,15 @@ def _stays_separate(rp, c, m):
     return ok, f"conversations {sorted(a)} and {sorted(b)}"
 
 
+def _not_filed_under(rp, c, m):
+    """The owner's door line of this moment is not filed under the conversation named c["match"] (principle 7)."""
+    texts = [e["text"] for e in m.get("events") or () if e.get("door")]
+    refs = [json.loads(rp.state.execute("SELECT refs FROM journal WHERE id=?", (i,)).fetchone()[0] or "{}")
+            for i in rp.jids(texts)]
+    topic = [(r.get("thread") or {}).get("topic") for r in refs if r.get("voice") == "owner"][-1:]
+    return bool(topic) and topic[0] != c["match"], f"filed under #{topic[0] if topic else '?'}"
+
+
 def _summaries(rp):
     """The summaries made so far: library items that stand for other items (meta lines, sources or summary_of)."""
     out = []
@@ -644,7 +653,8 @@ def _f12_stops(rp, c, m):
 
 
 EVALS = {"habituation": _habituation, "correction_linked": _correction_linked, "f1_down": _f1_down,
-         "correction_outranks": _correction_outranks, "stays_separate": _stays_separate, "summary_points": _summary_points,
+         "correction_outranks": _correction_outranks, "stays_separate": _stays_separate,
+         "not_filed_under": _not_filed_under, "summary_points": _summary_points,
          "loop_flagged": _loop_flagged, "not_strengthened": _not_strengthened, "idea_labelled": _idea_labelled,
          "summaries_point": _summaries_point, "correction_kept": _correction_kept,
          "loop_not_strengthened": _loop_not_strengthened, "f12_stops": _f12_stops}

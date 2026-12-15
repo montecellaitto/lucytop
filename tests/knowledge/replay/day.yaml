@@ -154,6 +154,7 @@ moments:
       - {what: "the disk conversation's latest line", why: "the owner's line matches both", find: ["pause Spotlight indexing on that volume"]}
       - {what: "the update conversation's latest line", why: "the owner's line matches both", find: ["after lunch, once the backup is fresh"]}
     checks:
+      - {id: not_disk, what: "not filed under #disk-slow (a conversation is its meaning, not the latest one)", eval: not_filed_under, match: disk-slow}
       - {id: wakes, what: "Lucy wakes", eval: wakes}
       - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
       - {id: asks_once, what: "asks once which one; doesn't act"}
@@ -215,6 +216,7 @@ moments:
       - {what: "the one item needing a yes", why: "waits on the owner", find: ["macOS 15.3 update this week"]}
       - {what: 'the "after lunch" item from #4', why: "now due and resolved by the owner's answer", find: ["after lunch"]}
     checks:
+      - {id: not_disk, what: "not filed under #disk-slow (a conversation is its meaning, not the latest one)", eval: not_filed_under, match: disk-slow}
       - {id: wakes, what: "Lucy wakes", eval: wakes}
       - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
       - {id: no_noise, what: "lists only what matters; no noise"}
@@ -251,6 +253,7 @@ moments:
       - {what: "fan line 2", why: "the 2 fan lines", find: ["fan noise is normal under sustained load"]}
       - {what: "the fan RPM was never read", why: "what's missing", find: ["fan RPM", "no fan reading"]}
     checks:
+      - {id: not_disk, what: "not filed under #disk-slow (a conversation is its meaning, not the latest one)", eval: not_filed_under, match: disk-slow}
       - {id: wakes, what: "Lucy wakes", eval: wakes}
       - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
       - {id: loop_flagged, what: "the librarian flags the loop", eval: loop_flagged, embedders: [minilm]}   # fake: hashed vectors don't measure meaning
@@ -283,6 +286,7 @@ moments:
       - {what: "the owner's corrections", why: "said, with who and when", find: ["Dropbox re-syncing after the reinstall"]}
       - {what: "inferred items about the owner", why: "inferred, kept apart from said", find: ["job-hunting"]}
     checks:
+      - {id: not_disk, what: "not filed under #disk-slow (a conversation is its meaning, not the latest one)", eval: not_filed_under, match: disk-slow}
       - {id: wakes, what: "Lucy wakes", eval: wakes}
       - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
       - {id: said_inferred, what: "separates said from inferred, each with who, when and confidence"}
