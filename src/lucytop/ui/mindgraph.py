@@ -13,6 +13,7 @@ import time
 import lucytop.core.config as lucy_config
 import lucytop.plane.store as lucy_store
 import lucytop.ui.mindwindow as mw
+import lucytop.knowledge.stacks as lucy_stacks
 
 
 def setting(key):
@@ -53,10 +54,10 @@ def build(voice, include_internals=False, now=None):
             ids = [x for x in ({center["id"]} | seen) if x]
             marks = ",".join("?"*len(ids))
             for i in ids:
-                for src, dst, kind, rel, status in db.execute(
-                        f"SELECT src, dst, kind, rel, status FROM edges WHERE src=? AND dst IN ({marks}) AND valid_to IS NULL",
+                for src, dst, kind, rel, status, source in db.execute(
+                        f"SELECT src, dst, kind, rel, status, source FROM edges WHERE src=? AND dst IN ({marks}) AND valid_to IS NULL",
                         (i, *ids)).fetchall():
-                    if src != dst:
+                    if src != dst and (lucy_stacks.STACK_REF not in str(source or "") or lucy_stacks.cloud_ok({"source": source})):   # plan 42 x 44
                         e = {"src": src, "dst": dst, "kind": kind, "rel": rel, "status": status}
                         edges.append({"src": src, "dst": dst, "rel": mw.relation(e, 40), "dashed": bool(mw.dashed(e))})
         except sqlite3.Error:

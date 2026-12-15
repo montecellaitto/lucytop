@@ -1,8 +1,9 @@
 """Seeds (plan 42 T12; design 23, Dec 14: "LucyTop's own theory of mind should be things that are in stacks and
 memories"): the owner's starting pages and memories, shipped in the repo and written at install or upgrade.
 
-- **Pages:** config/data/stacks/seed/<kind>/<slug>.md (kinds in stacks.kinds only; the book books/how-our-mind-works
-  and the owner's profile people/owner) are written through stacks.write as the owner, through the owner door that
+- **Pages:** config/data/stacks/seed/<kind>/<slug>.md (kinds in stacks.kinds only; the book books/how-our-mind-works,
+  the owner's profile people/owner and the starting models/ pages, hypotheses only) are written through stacks.write
+  as the owner, through the owner door that
   ran the install or upgrade (selfmod.OWNER_DOORS: cli, control), so the book's ```fixed text is recorded as the
   owner's (stacks.record_fixed) and its statements become owner facts. A page that is there is never overwritten,
   unless it is exactly what the seeder last wrote (its sha, store meta stacks.seed.<path>) and the seed itself changed:

@@ -445,6 +445,9 @@ def attention(voice, include_internals=False, *, state=None, mind_db=None, now=N
                         back.append({"id": ref, "kind": kind, "glyph": glyph(kind), "text": label or ref, "at": at})
             except sqlite3.Error:
                 pass
+        if mind is not None:   # plan 42 x 44: the one boundary (Mind.cloud_node) on what working_set did not already pass
+            concepts = [c for c in concepts if mind.cloud_node(c["id"])]
+            back = [b for b in back if mind.cloud_node(b["id"])]
         aside = []
         for act in mark["let_go"]:
             aside.append({"text": act["item"], "at": act["at"], "by": OWNER})

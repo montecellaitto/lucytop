@@ -429,6 +429,37 @@ class Mind:
         self._contradict([r for r, _ in old], now)
         return True
 
+    def models(self, pages, now=None):
+        """The statements of hypotheses-only pages (stacks.hypothesis_kinds, models/: {page doc id: (compact lines,
+        author)}) as the author's hypotheses (never may_act), source the page id, so hypotest can confirm or contradict
+        them (signals.model_mismatch). Bounded by the grammar's statements limit per page. One the testing already
+        resolved is never opened again (its verdict counts once); one the page no longer says is closed (kept).
+        Returns how many are open."""
+        now = self.clock() if now is None else now
+        conf, held = lucy_config.number("mind.default_conf", DEFAULT_CONF), 0
+        with self.db:
+            for page, (lines, by) in pages.items():
+                source, keep = mask(page), set()
+                for line in lines[:lucy_grammar.limit_of("statements")]:
+                    st = lucy_grammar.parse(line)
+                    if not (st.formal() and st.obj):
+                        continue
+                    src, dst = self._term(st.subj, now), self._term(st.obj, now)
+                    if self.db.execute("SELECT 1 FROM edges WHERE src=? AND dst=? AND kind='statement' AND source=? AND "
+                                       "status IN ('confirmed', 'contradicted') LIMIT 1", (src, dst, source)).fetchone():
+                        continue
+                    self.edge(src, dst, "statement", source, now, confidence=conf, created_by=by, rel=st.rel,
+                              status="hypothesis", of=st.of, for_=st.for_, in_=st.in_, not_=bool(st.not_))
+                    got = self.db.execute("SELECT rowid FROM edges WHERE src=? AND dst=? AND kind='statement' AND source=? "
+                                          "AND status='hypothesis' AND valid_to IS NULL", (src, dst, source)).fetchone()
+                    if got:
+                        keep.add(got[0])
+                gone = [r[0] for r in self.db.execute("SELECT rowid FROM edges WHERE source=? AND status='hypothesis' AND "
+                                                      "valid_to IS NULL", (source,)) if r[0] not in keep]
+                self.db.executemany("UPDATE edges SET valid_to=MAX(?, valid_from) WHERE rowid=?", [(now, r) for r in gone])
+                held += len(keep)
+        return held
+
     def fixed(self, pages, now=None):
         """The owner facts of the Stacks pages' fixed text ({page doc id: [compact statement lines]}, from the library)
         as hard statements: kind `statement`, status fact, created_by owner, source the page (FIXED+path), pinned (no
@@ -1103,14 +1134,19 @@ class Mind:
         return used/made if made else None
 
     # -- mind.now (plan 44 T4d, ToM 4): each voice's current focus, with hysteresis --------------------------------
-    def now_of(self, voice):
-        """{what, ref, by, at} of the voice's current focus (mind meta now.<voice>), or None."""
+    def now_of(self, voice, raw=False):
+        """{what, ref, by, at} of the voice's current focus (mind meta now.<voice>), or None. A focus on a thing a cloud
+        model may not see (cloud_node: a kept-local page or its terms) reads mind.now.kept_local instead of its words
+        (plan 42 x 44: the header, card, graph, status line and context all read it here); raw: as stored (update_now)."""
         row = self.db.execute("SELECT value FROM meta WHERE key=?", (NOW+voice,)).fetchone()
         try:
             got = json.loads(row[0]) if row else None
         except ValueError:
             got = None
-        return got if isinstance(got, dict) and got.get("what") else None
+        got = got if isinstance(got, dict) and got.get("what") else None
+        if got and not raw and got.get("ref") and not Mind.cloud_node(self, str(got["ref"])):
+            got = {**got, "what": str(setting("now.kept_local"))}
+        return got
 
     def _strength(self, cur, now):
         """How strongly the current focus holds now: its node's decayed activation, or for the owner's line its
@@ -1125,7 +1161,7 @@ class Mind:
         published as the bus act mind.now {voice, what, ref, by}. True when it changed."""
         now = self.clock() if now is None else now
         what = mask(" ".join(str(what).split()))[:int(setting("now.owner_chars")) if by == "owner" else int(setting("line_chars"))]
-        cur = self.now_of(voice)
+        cur = self.now_of(voice, raw=True)
         if not what or (cur and cur.get("what") == what and cur.get("ref") == ref):
             return False
         got = {"voice": voice, "what": what, "ref": ref, "by": by, "at": now}
@@ -1142,7 +1178,7 @@ class Mind:
                     and not i["id"].startswith("episode:user|")), None)   # the owner's lines set it themselves (_hear: to whom)
         if top is None:
             return False
-        cur = self.now_of(voice)
+        cur = self.now_of(voice, raw=True)
         if cur and cur.get("ref") == top["id"]:
             return False
         if cur and float(top["a"]) < self._strength({**cur, "voice": voice}, now)+float(setting("now.margin")):
@@ -1190,7 +1226,7 @@ class Mind:
         source)."""
         if str(node).startswith(FIXED) and not lucy_stacks.cloud_ok({"src": node}):
             return False
-        if str(node).startswith("memory:") and not self._memory_cloud(str(node)[len("memory:"):]):
+        if str(node).startswith("memory:") and not Mind._memory_cloud(self, str(node)[len("memory:"):]):   # a Reader too
             return False   # a local-only memory's node: its label is the memory's text
         most = int(setting("branch_limit"))
         sources = [str(r[0] or "") for r in self.db.execute(

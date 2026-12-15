@@ -250,6 +250,9 @@ sources:
   signals.flag.confidence_calibration:  # plan 46 T4e (33 §14.11 #3) {value, n, target}: confidence lines off from outcomes
     prose: true
     say: "The voices' confidence lines are off from how their acts turned out by ${value} (calibration error over ${n} turns, target ${target} at most). Watch: say low when unsure, and recall or ask before acting."
+  signals.flag.model_mismatch:          # plan 42 x 44 (ToM 1) {value, n, target}: the voices' models/ hypotheses often wrong
+    prose: true
+    say: "${value} of the voices' last ${n} resolved hypotheses about the owner and each other (models/ pages) came out wrong, over ${target}. Watch: revise those models/ pages, and ask the owner before leaning on them."
   selfmod.explain.pruned:       # {count, from, to}: explanations the store pruned before they reached the Stacks journal
     prose: true
     say: "${count} explanations were pruned before the journal existed (dates ${from} to ${to}); the store keeps its journal for journal.days."
@@ -357,6 +360,9 @@ sources:
   bus.mind.monologue:
     prose: true
     say: ["${text}", "noted something"]
+  bus.idea.strong:         # 42x44: an idea citing enough things to nudge a voice {id, text, cites}
+    prose: true
+    say: ["a strong idea: ${text}", "a strong idea"]
   bus.stream:              # a voice's own stream (stream.<voice>)
     prose: true
     say: ["${text}", "noted something"]

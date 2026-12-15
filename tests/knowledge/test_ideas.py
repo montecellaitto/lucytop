@@ -7,6 +7,7 @@ import time
 
 import pytest
 
+import lucytop.core.config as lucy_config
 import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.knowledge.ideas as lucy_ideas
 import lucytop.knowledge.mind as lucy_mind
@@ -37,10 +38,18 @@ def ideas(mind):
             mind.db.execute("SELECT id, label, meta FROM nodes WHERE kind='idea' AND json_extract(meta, '$.by')='ideas' ORDER BY created")]
 
 
-@pytest.mark.parametrize("case", ["heard", "cap", "f12", "missed", "breach", "next_day"])
+@pytest.mark.parametrize("case", ["heard", "cap", "f12", "missed", "breach", "next_day", "kept_local"])
 def test_ideas_on_the_fly(case, state, settings):
     settings(**{"ideas.per_hour": 1 if case == "cap" else 12})
-    loop = lucy_mind.Loop(threading.Event(), similar=lambda text, k: [("memory:m1", 0.9)])
+    if case == "kept_local":   # plan 42 x 44: recall(local=False)'s rule: a kept-local page is never an analogy
+        import lucytop.knowledge.library as lucy_library
+        settings(**{"stacks.cloud_kinds": [k for k in lucy_config.get("stacks.kinds") if k != "people"]})
+        kdb = lucy_library.connect()
+        with kdb:
+            kdb.execute("INSERT INTO docs(id, kind, source, ref, title, meta) VALUES('doc:p', 'stack', 'stacks', 'people/sis.md', "
+                        "'the disk cleanup notes', '{\"stack_kind\": \"people\"}')")
+        kdb.close()
+    loop = lucy_mind.Loop(threading.Event(), similar=lambda text, k: [("doc:p" if case == "kept_local" else "memory:m1", 0.9)])
     wall = [time.time()]
     loop.mind = lucy_mind.Mind(state=state, similar=loop.similar, clock=lambda: wall[0])
     loop.ideas = lucy_ideas.Ideas(loop.mind, loop.similar)
@@ -68,6 +77,9 @@ def test_ideas_on_the_fly(case, state, settings):
         lucy_monologue.note("luke", "the disk is filling up again", db=state)
         run(100.0)
     made = ideas(loop.mind)
+    if case == "kept_local":   # its title, "the disk cleanup notes", never comes back as an analogy
+        assert not [m for m in made if "the disk cleanup notes" in m[1]]
+        return
     if case == "f12":
         assert made == [] and librarian_lines(state) == [] and not loop.ideas.heard   # nothing kept for later either
         return

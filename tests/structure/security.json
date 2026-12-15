@@ -2185,7 +2185,9 @@
    "[handoff #",
    "[Lucy's proposal",
    "[Luke's proposal",
-   "[LucyTop"
-  ]
+   "[LucyTop",
+   "[initiative]"
+  ],
+  "RELAY_BUDGET": "nudges_per_hour"
  }
 }

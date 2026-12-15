@@ -1553,6 +1553,14 @@ def leaf_plain(path, width, which=None, run=None):
     return got.stdout if got.returncode == 0 and got.stdout.strip() else None
 
 
+def presence_word(state, offline):
+    """The header's word for a voice in state: while the voices' provider is unavailable an idle voice is offline
+    (llm.offline.voice, as on the status line), never "idle" (B48)."""
+    if offline and state == "idle":
+        return str(lucy_config.get("llm.offline.voice"))
+    return str((setting("presence") or {}).get(state, {}).get("word") or "")
+
+
 def read_offline():
     """True while the voices' provider is unavailable (B48, llm/offline.py); False when unknown."""
     try:
@@ -2625,7 +2633,7 @@ class MindWindow(Feed):
             line = self.feeds["attention"].header(v) if state != "off" else None
             name = _voice_words(v)["name"]
             text = line or name
-            word = str(look.get("word") or "")
+            word = presence_word(state, self.offline)
             tail = " · "+word if word else ""
             x = put(y, 0, dot+" ", "tone:"+role, W)
             x += put(y, x, text, "tone:"+v if v == self.voice else "norm", W-x-cells(tail))   # the word keeps its room

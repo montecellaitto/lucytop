@@ -628,6 +628,7 @@ def test_header_is_always_present(width, state):
             with mock.patch.object(mw, "read_offline", return_value=True):
                 win.event({"id": 9, "topic": "llm.call", "payload": {"outcome": "unavailable"}})
             assert win.offline and win.top() == len(lucy_mind.VOICES)+1
+            win.presence = {v: "idle" for v in lucy_mind.VOICES}   # an idle voice reads offline, as on the status line
         if state == "legend":   # remembered beside Home's own key, neither lost under concurrent writes
             import lucytop.ui.home as home
             from concurrent.futures import ThreadPoolExecutor
@@ -649,7 +650,8 @@ def test_header_is_always_present(width, state):
         if state == "off":
             assert not any("STALE" in x for x in out)
         for i, v in enumerate(lucy_mind.VOICES):   # the presence word always shows whole
-            word = (mw.setting("presence").get(win.presence[v]) or {}).get("word")
+            word = mw.presence_word(win.presence[v], win.offline)
+            assert word != "idle" or not win.offline
             assert not word or out[i].rstrip().endswith(" · "+word)
         if state == "thinking":
             look = mw.setting("presence")["thinking"]

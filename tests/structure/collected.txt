@@ -616,6 +616,7 @@ test_ideas::test_ideas_on_the_fly[breach]
 test_ideas::test_ideas_on_the_fly[cap]
 test_ideas::test_ideas_on_the_fly[f12]
 test_ideas::test_ideas_on_the_fly[heard]
+test_ideas::test_ideas_on_the_fly[kept_local]
 test_ideas::test_ideas_on_the_fly[missed]
 test_ideas::test_ideas_on_the_fly[next_day]
 test_indexers::test_apps_info_plist_doc
@@ -2250,6 +2251,10 @@ test_service_control::test_refused_and_nothing_runs[io.test.svc-gui/501-stop-loa
 test_service_control::test_system_daemon_becomes_a_command_for_lazy
 test_service_control::test_user_agent_restart_stop_start
 test_service_control::test_voices_only_propose
+test_signals::test_each_signal_on_a_seeded_store[model_mismatch-0.5-4-False]
+test_signals::test_model_mismatch[4-16-0-0.2-True]
+test_signals::test_model_mismatch[4-16-30-0.2-True]
+test_signals::test_model_mismatch[5-15-0-0.25-False]
 test_snapshot::test_snapshot_capped_per_day
 test_snapshot::test_snapshot_of_an_empty_mind_writes_nothing
 test_snapshot::test_snapshot_on_each_notable_reason
@@ -2298,6 +2303,7 @@ test_stack_index::test_every_page_and_memory_indexed_and_recalled[memory forgott
 test_stack_index::test_every_page_and_memory_indexed_and_recalled[memory owner]
 test_stack_index::test_every_page_and_memory_indexed_and_recalled[memory superseded]
 test_stack_index::test_every_page_and_memory_indexed_and_recalled[memory voice pinned]
+test_stack_index::test_every_page_and_memory_indexed_and_recalled[models]
 test_stack_index::test_every_page_and_memory_indexed_and_recalled[people]
 test_stack_index::test_every_page_and_memory_indexed_and_recalled[projects]
 test_stack_index::test_every_page_and_memory_indexed_and_recalled[references]
@@ -2308,6 +2314,7 @@ test_stack_index::test_fixed_statements_hard_owner_facts_and_one_decision[archiv
 test_stack_index::test_fixed_statements_hard_owner_facts_and_one_decision[fixed block]
 test_stack_index::test_fixed_statements_hard_owner_facts_and_one_decision[fixed by hand]
 test_stack_index::test_fixed_statements_hard_owner_facts_and_one_decision[fixed page]
+test_stack_index::test_fixed_statements_hard_owner_facts_and_one_decision[models]
 test_stack_index::test_fixed_statements_hard_owner_facts_and_one_decision[no owner door]
 test_stack_index::test_fixed_statements_hard_owner_facts_and_one_decision[people]
 test_stack_index::test_fixed_statements_hard_owner_facts_and_one_decision[plain]
@@ -2433,6 +2440,7 @@ test_stacks_cloud::test_recipe_drops_excluded_kinds_for_cloud_profile[mind]
 test_stacks_cloud::test_recipe_drops_excluded_kinds_for_cloud_profile[pane_bus]
 test_stacks_cloud::test_recipe_drops_excluded_kinds_for_cloud_profile[pane_mind]
 test_stacks_cloud::test_recipe_drops_excluded_kinds_for_cloud_profile[pane_thoughts]
+test_stacks_cloud::test_recipe_drops_excluded_kinds_for_cloud_profile[pane_window]
 test_stacks_cloud::test_recipe_drops_excluded_kinds_for_cloud_profile[recall]
 test_stacks_cloud::test_recipe_drops_excluded_kinds_for_cloud_profile[recall_tool]
 test_stacks_cloud::test_recipe_drops_excluded_kinds_for_cloud_profile[stacks]

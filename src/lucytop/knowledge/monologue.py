@@ -1116,6 +1116,9 @@ def _gather_items(state, mind_db, since, voice, cursors, limit):
         if voice and who != voice and voice not in (refs.get("to") or ()):   # the owner's line to this voice too (plan 44 T4b)
             continue
         stream = BEFORE_LABEL if kind == BEFORE else f"stream of {who}" if kind == STREAM else "narration"
+        if not lucy_stacks.cloud_ok({k: refs.get(k) for k in ("source", "page", "sources", "local_only", "hints")}):
+            text = str(lucy_config.get("mind.now.kept_local"))+(f": {clean(refs['title'], 120, False)}" if refs.get("title") else "")   # plan 42 x 44:
+            refs = {**refs, "statements": ()}   # a line from a kept-local page: its title only
         if refs.get("from"):   # a task's note (or the owner's steering): its own line, never the voice's words
             out.append((at, _thought(at, refs["from"], text, f"{stream}, from {refs['from']}")))
             continue

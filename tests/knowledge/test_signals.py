@@ -91,8 +91,9 @@ def seed(state, mind):
         for n in ("memory:e1", "memory:g1", "memory:g2", "memory:g3"):
             mind.execute("INSERT INTO activation(voice, node, a, t) VALUES('lucy', ?, 1, ?)", (n, NOW))
         for i, status in enumerate(("confirmed", "confirmed", "contradicted", "contradicted")):
-            mind.execute("INSERT INTO edges(src, dst, kind, weight, source, confidence, valid_from, status) "
-                         "VALUES(?, 'b', 'runs', 1, 'lucy', 0.9, ?, ?)", (f"s{i}", NOW-DAY, status))
+            mind.execute("INSERT INTO edges(src, dst, kind, weight, source, confidence, valid_from, valid_to, status) "
+                         "VALUES(?, 'b', 'runs', 1, 'stack:models/owner.md', 0.9, ?, ?, ?)",   # a voice's model of the owner
+                         (f"s{i}", NOW-DAY, NOW-DAY if status == "contradicted" else None, status))
         for i in range(4):
             need(mind, f"doc:x{i}", NOW-7200, i == 0)
         need(mind, "memory:g2", NOW-2*DAY, True)
@@ -109,7 +110,7 @@ SEEDED = [   # (signal, value, n, ok against its target; None: no target and no 
     ("resurrection", 0.5, 4, False), ("gist_adoption", 0.5, 4, True), ("hypothesis_calibration", 0.4, 4, False),
     ("established_contradictions", 0.25, 4, False), ("false_skips", 0.25, 4, False),
     ("focus_flicker", round(1/24, 4), 4, True), ("agreement_rate", 0.6, 5, True),
-    ("confidence_calibration", 0.475, 4, False)]   # bins: 0.9 (two, half right) 0.4·2, low 0.25 right 0.75, medium 0.65 right 0.35
+    ("confidence_calibration", 0.475, 4, False), ("model_mismatch", 0.5, 4, False)]   # bins: 0.9 (two, half right) 0.4·2, low 0.25 right 0.75, medium 0.65 right 0.35
 
 
 @pytest.mark.parametrize("name, value, n, ok", SEEDED)
@@ -160,6 +161,27 @@ def test_theory_of_mind_measures(stores, cfg, name, agreed, said, value, n, ok):
     lucy_signals.record(mind, NOW-DAY, values=got)                          # the same value yesterday: not said again
     assert lucy_signals.explain(state, mind, got, NOW) == [] and lines() == (ok is False)
     assert name in lucy_signals.READ_ONLY and name not in lucy_selfmod.SIGNAL.values()
+
+
+@pytest.mark.parametrize("wrong, right, old, value, ok", [
+    (5, 15, 0, 0.25, False),    # over 0.2 of the week's resolved model hypotheses wrong: flagged
+    (4, 16, 0, 0.2, True),      # at 0.2: not flagged
+    (4, 16, 30, 0.2, True)])    # resolved before the window: not counted
+def test_model_mismatch(stores, cfg, wrong, right, old, value, ok):
+    """Plan 42 x 44 (ToM 1): the share of the voices' models/ hypotheses resolved within signals.model_days that came
+    out contradicted, read-only (said when flagged, never tuned); other sources and older ones are not counted."""
+    state, mind = stores
+    cfg["signals.min_samples"] = 20
+    rows = [("contradicted", NOW-DAY)]*wrong+[("confirmed", NOW-DAY)]*right+[("contradicted", NOW-9*DAY)]*old
+    rows += [("contradicted", NOW-DAY)]*10   # a hypothesis from another page: not a model
+    for i, (status, at) in enumerate(rows):
+        source = "stack:projects/x.md" if i >= wrong+right+old else "stack:models/owner.md"
+        mind.execute("INSERT INTO edges(src, dst, kind, source, valid_from, valid_to, seen, status) VALUES(?,?,?,?,?,?,?,?)",
+                     (f"a{i}", "b", "statement", source, at-1, at if status == "contradicted" else None, at, status))
+    got = lucy_signals.compute(NOW, state=state, mind_db=mind, names=("model_mismatch",))["model_mismatch"]
+    assert (got["value"], got["n"], got["ok"]) == (pytest.approx(value), 20, ok)
+    assert len(lucy_signals.explain(state, mind, {"model_mismatch": got}, NOW)) == (ok is False)
+    assert "model_mismatch" in lucy_signals.READ_ONLY and "model_mismatch" not in lucy_selfmod.SIGNAL.values()
 
 
 @pytest.mark.parametrize("days, baseline", [(0, None), (6, None), (7, 0.5)])

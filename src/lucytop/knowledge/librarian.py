@@ -654,15 +654,20 @@ class Librarian:
 
     def fixed_truths(self, kdb):
         """The owner facts of the Stacks pages' fixed text (library meta owner_facts) into the state of mind, hard and
-        pinned (Mind.fixed); a page whose fixed text went away has its facts closed, kept. Returns the facts held."""
-        pages = {}
+        pinned (Mind.fixed); a page whose fixed text went away has its facts closed, kept. A hypotheses-only page's
+        statements (models/) become its author's hypotheses (Mind.models). Returns the facts held."""
+        pages, models = {}, {}
         for doc, meta in kdb.execute("SELECT id, meta FROM docs WHERE source='stacks'"):
             try:
-                facts = (json.loads(meta or "{}") or {}).get("owner_facts") or []
+                meta = json.loads(meta or "{}") or {}
             except ValueError:
-                facts = []
+                meta = {}
+            facts = meta.get("owner_facts") or [] if isinstance(meta, dict) else []
             pages[doc] = [f for f in facts if isinstance(f, str)]
-        return self._with_mind(lambda m: m.fixed(pages))
+            if isinstance(meta, dict) and lucy_stacks.hypotheses_only(meta.get("stack_kind")) and meta.get("status") != "archived":
+                by = meta.get("by") if meta.get("by") in ("lucy", "luke") else "librarian"   # models/: the voices' hypotheses
+                models[doc] = ([s for s in meta.get("statements") or [] if isinstance(s, str)], by)
+        return self._with_mind(lambda m: (m.models(models), m.fixed(pages))[1])
 
     # -- file summaries, memories and dreaming (Tasks 6, 8, 9) ---------------------------------------------------------
     def _summaries(self, kdb):

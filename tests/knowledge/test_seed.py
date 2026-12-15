@@ -19,6 +19,7 @@ import lucytop.plane.store as lucy_store
 
 pytestmark = pytest.mark.real_tools("git")   # every seed write is an owner commit (scratch repo only)
 BOOK, OWNER = "books/how-our-mind-works.md", "people/owner.md"
+MODELS = ("models/lucy.md", "models/luke.md", "models/owner.md")   # plan 42 x 44: the voices' models, hypotheses only
 
 
 @pytest.fixture
@@ -41,7 +42,7 @@ def test_seeding_idempotent_never_overwrites_an_edit(folder, monkeypatch, case):
         assert not list(folder.rglob("*.md"))
         return
     first = lucy_seed.run("cli")
-    assert first["pages"] == {BOOK: "wrote", OWNER: "wrote"} and first["memories"]
+    assert first["pages"] == {BOOK: "wrote", OWNER: "wrote", **dict.fromkeys(MODELS, "wrote")} and first["memories"]
     assert {e.author for e in lucy_stackgit.log(root=folder)} == {"owner"}
     if case == "owner edit":
         page = lucy_stacks.read(BOOK)
@@ -65,7 +66,7 @@ def test_seeding_idempotent_never_overwrites_an_edit(folder, monkeypatch, case):
     want = {"again": {BOOK: "kept", OWNER: "kept"}, "owner edit": {BOOK: "kept", OWNER: "kept"},
             "hand edit": {BOOK: "kept", OWNER: "kept"}, "archived": {BOOK: "archived", OWNER: "kept"},
             "missing": {BOOK: "kept", OWNER: "wrote"}, "seed changed": {BOOK: "updated", OWNER: "updated"}}[case]
-    assert again["pages"] == want
+    assert again["pages"] == {**dict.fromkeys(MODELS, "updated" if case == "seed changed" else "kept"), **want}
     after = {p: p.read_bytes() for p in folder.rglob("*.md")}
     if case == "seed changed":
         assert all(b"New line." in lucy_stacks.read(rel).body.encode() for rel in (BOOK, OWNER))
