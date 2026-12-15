@@ -426,6 +426,8 @@ def decide(db, id, verb, by) -> str:
         raise ValueError(f"{verb} {a.payload.get('kind')} drafts in Lucy Control (F8)")
     if a.kind in LUCY_REFUSED and by == "lucy-prompt":   # hotfix: a voice never decides these, approve or reject
         raise ValueError(f"{verb} " + {"command": "commands", "memory": "memories", "model": "model actions", "service": "service actions"}[a.kind] + " in Lucy Control")
+    if a.kind == "shortcut" and a.payload.get("habit") and by == "lucy-prompt":   # doc 51 mechanism 12: a habit runs its
+        raise ValueError(f"{verb} habits in Lucy Control")   # steps (commands too) with no voice: never a voice's approval
     if verb == "reject":
         reject(db, id, by)
         if a.kind == "draft":

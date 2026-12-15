@@ -367,7 +367,7 @@ def test_selfmod_rollback_is_narrow():
     v2 = lucy_selfmod.apply(NAME, candidate(), {"why": "two"})
     before = state()
     for name, version, evidence, match in (
-            ("selfmod.enabled", v2, why, "scope"), ("lucytop_claude", v2, why, "scope"), ("mind.eta", v2, why, "most recent"),
+            ("selfmod.enabled", v2, why, "scope"), ("lucytop_claude", v2, why, "scope"), ("mind.gain", v2, why, "most recent"),
             (NAME, v1, why, "most recent"),        # an older version
             (NAME, v2, None, "evidence"), (NAME, v2, {}, "evidence"), (NAME, v2, {"why": " "}, "evidence")):
         with pytest.raises(ValueError, match=match):
@@ -487,7 +487,7 @@ def test_selfmod_propose_is_a_proposal():
     meta = {"target": NAME, "kind": "tunable", "current": cur, "lo": lo, "hi": hi, "step": step, "measures": {"reuse": 0.2}}
     run = {"id": "selfmod_propose:1:aa", "input": {"meta": meta}}
     with lucy_store.connect() as db:
-        assert "target" in lucy_trial.accept(db, run, {"name": "mind.eta", "value": 0.1, "why": "x"}, None)
+        assert "target" in lucy_trial.accept(db, run, {"name": "mind.gain", "value": 0.7, "why": "x"}, None)
         assert "step" in lucy_trial.accept(db, run, {"name": NAME, "value": cur+2*step, "why": "x"}, None)
         assert "outside" in lucy_trial.accept(db, run, {"name": NAME, "value": hi+1, "why": "x"}, None)
         assert "number" in lucy_trial.accept(db, run, {"name": NAME, "value": True, "why": "x"}, None)

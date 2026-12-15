@@ -26,7 +26,17 @@ window_seconds). A later label replaces an earlier one; label_by and label_at sa
 
 The table `outcomes` lives in state.sqlite3 (created by ensure(), written only by step(), on the librarian's loop:
 bounded by BATCH rows per pass and per part, pruned past `outcomes.keep_days`). read() is the read-only API
-(knowledge/facts.py outcomes(): habits and associations learn from it)."""
+(knowledge/facts.py outcomes(): habits and associations learn from it).
+
+**Habits** (doc 51 mechanism 12; habits(), on the librarian's loop after step()): an owner's approved Decision on an act
+(a tool, command or service action: its exact tool and args) whose outcome closed well (ok, label approved) within
+window_seconds after a raised machine surprise (bus mind.surprise with wake) answers that kind of surprise
+(knowledge/surprise.py kind). The same act answering the same kind well REPEATS times, with no rejection, failure or
+correction of it, is proposed once as a habit: a shortcut Decision (llm/chains.py propose, source librarian) whose card
+names its irreversible steps. An approved habit's run is checked here too: an outcome of chain:<name> that failed or
+that the owner rejected, marked wrong or corrected withdraws it (chains.withdraw); it may be proposed again from the
+answers after that."""
+import hashlib
 import json
 import re
 import time
@@ -43,6 +53,8 @@ WHAT_CHARS = 160
 MIN_WORD = 3       # letters a word of an act's text needs to name a job
 BATCH = 500        # journal rows, events, outcomes and pointer rows one pass reads at most
 DEDUPE = 5.0       # seconds: a voice's tool call journaled twice (the hook's row and its act line) is one act
+REPEATS = 3        # doc 51 mechanism 12, "again and again": good answers of one kind of surprise by one act before a habit
+BAD = ("rejected", "wrong", "corrected")
 READ_LIMIT = 200   # outcomes one read returns at most
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS outcomes(id INTEGER PRIMARY KEY, at REAL, kind TEXT, act TEXT, what TEXT, who TEXT,
@@ -107,7 +119,8 @@ def _act_of(row):
     if source == "chain" and kind == "action":
         m = _CHAIN_TOOL.match(text or "")
         if m:
-            return "chain", f"chain:{m.group('chain')}", f"{m.group('tool')}{m.group('rest')}", "chain", None, None, None
+            return "chain", f"chain:{m.group('chain')}", f"{m.group('tool')}{m.group('rest')}", "chain", \
+                "→ Error" not in m.group("rest"), None, None
         return None
     if source == "lazy" and kind == "command":
         m = _LAZY.match(text or "")
@@ -298,4 +311,85 @@ def read(db, act=None, kind=None, since=None, limit=None):
         for k in ("jobs", "before", "after"):
             d[k] = json.loads(d[k]) if d[k] else ({} if k != "jobs" else [])
         out.append(d)
+    return out
+
+
+# -- habits (doc 51 mechanism 12) ------------------------------------------------------------------------------------
+
+def _step_of(db, action):
+    """(role, tool, args) of an action an approved habit can repeat exactly (a tool or command Decision: its payload's
+    tool and args; a service action: service_control with its label, domain and action), else None."""
+    import lucytop.llm.tools as lucy_tools
+    row = db.execute("SELECT kind, source, payload FROM actions WHERE id=?", (action,)).fetchone()
+    if row is None:
+        return None
+    kind, source, p = row[0], str(row[1] or "").partition(":")[0], _json(row[2])
+    if isinstance(p.get("tool"), str) and kind in ("tool", "command"):
+        tool, args = p["tool"], p.get("args") if p.get("args") is not None else {}
+    elif kind == "service" and isinstance(p.get("service"), dict):
+        tool, args = "service_control", {k: p["service"].get(k) for k in ("label", "domain", "action")}
+    else:
+        return None
+    t = lucy_tools.CATALOG.get(tool)
+    if t is None:
+        return None
+    role = source if source in t.roles and source in VOICE_OF_PANE.values() else "task" if "task" in t.roles else None
+    return None if role is None else (role, tool, args)
+
+
+def habits(db, now=None):
+    """One bounded habits pass (see the module doc): withdraw approved habits whose runs went badly, then propose the
+    new ones. Returns {"proposed", "withdrawn"}."""
+    import lucytop.knowledge.surprise as lucy_surprise
+    import lucytop.llm.chains as lucy_chains
+    now = time.time() if now is None else float(now)
+    out = {"proposed": 0, "withdrawn": 0}
+    if not _has(db):
+        return out
+    for name, h in lucy_chains.habits(db):
+        bad = db.execute("SELECT 1 FROM outcomes WHERE at>=? AND ((act=? AND (ok=0 OR label IN (?,?,?))) OR (kind='action' "
+                         "AND label IN (?,?,?) AND ref IN (SELECT 'action:'||id FROM actions WHERE source=?))) LIMIT 1",
+                         (float(h.get("at") or 0), f"chain:{name}", *BAD, *BAD, f"chain:{name}")).fetchone()
+        if bad:
+            out["withdrawn"] += lucy_chains.withdraw(db, name, "a run of it went badly (its outcome)")
+    window, since = float(setting("window_seconds")), now-float(setting("keep_days"))*86400
+    surprises = [(at, _json(p)) for at, p in db.execute(
+        "SELECT at, payload FROM events WHERE topic='mind.surprise' AND at>=? AND json_extract(payload, '$.wake')=1 "
+        "ORDER BY at DESC LIMIT ?", (since, BATCH))]
+    if not surprises:
+        return out
+    answers = {}
+    for at, ref, jobs, ok, label in db.execute(
+            "SELECT at, ref, jobs, ok, label FROM outcomes WHERE kind='action' AND state=? AND at>=? AND ref LIKE 'action:%' "
+            "ORDER BY at DESC LIMIT ?", (CLOSED, since, BATCH)).fetchall():
+        p = next((p for t, p in surprises if at-window <= t <= at), None)   # the newest raised surprise just before it
+        stream = str((p or {}).get("stream") or "")
+        if p is None or (stream.startswith(("changes:", "metric:")) and stream.split(":")[1] not in json.loads(jobs or "[]")):
+            continue
+        step = _step_of(db, int(ref.partition(":")[2]))
+        if step is None:
+            continue
+        kind = p.get("kind") or lucy_surprise.kind(stream, p.get("value"), p.get("expected"), p.get("lead"))
+        good = ok == 1 and label == "approved"
+        answers.setdefault((kind, json.dumps(step, sort_keys=True, default=str)), []).append((at, good))
+    for (kind, key), seen in answers.items():
+        role, tool, args = json.loads(key)
+        name = "habit_"+hashlib.sha256(f"{kind} {key}".encode()).hexdigest()[:12]
+        withdrawn = db.execute("SELECT MAX(at) FROM events WHERE topic='habit.withdrawn' AND json_extract(payload, '$.name')=?",
+                               (name,)).fetchone()[0] or 0
+        seen = [g for at, g in seen if at > withdrawn]
+        if len(seen) < REPEATS or not all(seen) or any(n == name for n, _ in lucy_chains.habits(db)) or db.execute(
+                "SELECT 1 FROM actions WHERE kind='shortcut' AND json_extract(payload, '$.name')=? AND (state IN "
+                "('proposed','approved','running','rejected') OR created>?) LIMIT 1", (name, withdrawn)).fetchone():
+            continue
+        what = f"{tool} {args if isinstance(args, str) else json.dumps(args, sort_keys=True, default=str)}"
+        chain = {"name": name, "purpose": _mask(f"when {kind}: {what}", 100), "role": role, "inputs": {},
+                 "steps": [{"tool": tool, "args": args}]}
+        try:
+            lucy_chains.propose(db, json.dumps(chain), f"{kind} was answered well by {_mask(what, 80)} {len(seen)} times, "
+                                "never rejected or corrected", source="librarian",
+                                habit={"kind": kind, "irreversible": lucy_chains.irreversible(tool, args)})
+            out["proposed"] += 1
+        except ValueError:
+            continue
     return out

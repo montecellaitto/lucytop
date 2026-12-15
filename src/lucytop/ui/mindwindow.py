@@ -1152,7 +1152,7 @@ class ThoughtsFeed(Picks, Feed):
 VIEW = "mind-window.md"
 FOCUS = "mind-focus.json"
 GROUPS = (("lucy", "Lucy"), ("luke", "Luke"), ("shared", "Shared"))
-DASHED = ("similar", "co_occurs")   # soft kinds drawn dashed beside hypotheses
+DASHED = ("similar", "predicts", "co_occurs")   # soft kinds drawn dashed beside hypotheses
 SYNTAX = re.compile(r'["`<>|\[\]{};#]')   # characters Mermaid would read as syntax: a quote in a label
 
 

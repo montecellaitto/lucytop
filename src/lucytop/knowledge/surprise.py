@@ -86,6 +86,16 @@ def hour_of_week(at):
     return t.tm_wday*24+t.tm_hour
 
 
+def kind(stream, value, expected, lead=None):
+    """The kind of a surprise (doc 51 mechanism 12: what a habit answers): its stream, the direction of the departure,
+    and whether it is a forecast, e.g. "changes:processes up"."""
+    try:
+        up = float(value) >= float(expected)
+    except (TypeError, ValueError):
+        up = True
+    return f"{stream} {'up' if up else 'down'}{' forecast' if lead is not None else ''}"
+
+
 def sigma(felt):
     """A felt surprise as 0..1 (felt / mind.surprise_raise, capped): the attention gain's breakthrough."""
     return min(1.0, max(0.0, float(felt)/max(1e-9, setting("surprise_raise"))))

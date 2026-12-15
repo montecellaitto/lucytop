@@ -149,9 +149,18 @@ def security():
                                   "CLASS": dict(sorted(selfmod.CLASS.items())), "WATCH_DAYS": dict(selfmod.WATCH_DAYS),
                                   "COUNT_RANGE_MAX": selfmod.COUNT_RANGE_MAX, "SIGNAL": dict(sorted(selfmod.SIGNAL.items())),
                                   # plan 46 T4: the research prior each tunable moves toward (45a §2)
-                                  "PRIOR": dict(sorted(selfmod.PRIOR.items()))},
+                                  "PRIOR": dict(sorted(selfmod.PRIOR.items())),
+                                  # doc 51 (ruling b): retired tunables, with their range, when and why
+                                  "superseded": {"mind.eta": [[0.05, 0.3], "2026-12-14", "doc 51: mechanism 2, mind.association_rate"],
+                                                 "mind.window_seconds": [[60, 600], "2026-12-14",
+                                                                         "doc 51: mechanism 2, mind.association_rate"]}},
             # pre-beta security pass: constants that bound what init, approved model actions, MCP keys and embedders may do
             "init": {"TARGETS": list(load("lucy_init.py").TARGETS), "JOBS": sorted(load("lucy_init.py").JOBS)},
+            # doc 51 mechanism 12 (owner 39 Q2): a habit step is args-hashed (a command's exact argv; any change refuses),
+            # and a step naming one of these irreversible verbs asks the owner every time
+            "habits": {"STEP_HASH": {"command": load("lucy_chains.py").step_hash("run_command", {"cmd": "ls -l /tmp"}),
+                                     "tool": load("lucy_chains.py").step_hash("snapshot", {"section": "disk"})},
+                       "IRREVERSIBLE": {k: sorted(v) for k, v in load("lucy_chains.py").IRREVERSIBLE.items()}},
             "MODEL_VERBS": list(load("lucy_actions.py").MODEL_VERBS),
             "LUCY_REFUSED_DRAFTS": list(load("lucy_actions.py").LUCY_REFUSED_DRAFTS),   # plan 42 T5: stack drafts, Control only
             "mcp_keys": {"SEQUENCE": mcp.SEQUENCE.pattern, "GUARDED": sorted(mcp.GUARDED)},

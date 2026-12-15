@@ -12,15 +12,25 @@ Caps (chains.*): steps, nesting, loop iterations across all loops, wall seconds,
 
 Shortcuts: chain_propose creates a Decision of kind shortcut (payload: the parsed chain, masked); approving it stores
 the chain as the document chain:<name> plus an active versions row (base hash: an edit approved meanwhile makes it
-stale). chain_run queues an approved shortcut on the task runner."""
+stale). chain_run queues an approved shortcut on the task runner.
+
+Habits (doc 51 mechanism 12; owner 39 Q2): a shortcut the librarian proposes (knowledge/outcomes.py habits) for a kind
+of surprise answered well by the same act again and again. Approved, it is queued by the mind loop when that surprise
+recurs (habit_run: run chain:<name>, meta habit; never while F12 pauses) and runs with no voice. In such a run every
+tool step must be exactly what the owner approved (step_hash: tool and args, a command's as its argv): any change is
+refused and withdraws the habit (it needs re-approval). A step above the role's grades runs alone, a command step as its
+exact argv (shell-free, bounded), unless it is irreversible (IRREVERSIBLE: delete, kill, send, spend, system settings):
+then it asks the owner every time, as any chain step does. A bad outcome withdraws it (withdraw: kept, never deleted)."""
 import difflib
 import hashlib
 import json
 import re
+import shlex
 import subprocess
 import sys
 import threading
 import time
+from types import MappingProxyType
 from typing import NamedTuple
 
 import yaml
@@ -52,6 +62,19 @@ MAX_TERMS = 20      # default of chains.max_terms
 MAX_PATTERN = 200   # default of chains.max_pattern
 STATUSES = ("done", "stopped", "waiting", "rejected", "failed", "paused", "cancelled")
 HANDED = "handed to the owner (commands are never run by LucyTop)"
+# Doc 51 mechanism 12 (owner 39 Q2, Law 1): a habit step that names one of these (its tool, or a word of its args or
+# argv) can't be undone and asks the owner every time; pinned in tests/structure/security.json. Errs toward asking.
+IRREVERSIBLE = MappingProxyType({
+    "delete": ("rm", "rmdir", "unlink", "srm", "shred", "truncate", "trash", "delete", "remove", "erase", "purge",
+               "uninstall", "model_remove"),
+    "kill": ("kill", "killall", "pkill", "stop", "halt", "shutdown", "reboot", "bootout", "terminate", "server_stop"),
+    "send": ("send", "mail", "sendmail", "mailx", "curl", "wget", "scp", "sftp", "ssh", "rsync", "nc", "osascript",
+             "upload", "post", "publish", "push"),
+    "spend": ("spend", "buy", "purchase", "pay", "install", "pull", "model_pull", "softwareupdate", "mas"),
+    "system settings": ("sudo", "defaults", "systemsetup", "networksetup", "pmset", "scutil", "nvram", "csrutil", "spctl",
+                        "dscl", "tccutil", "fdesetup", "profiles", "chmod", "chown", "setting"),
+})
+HABIT_CHANGED = "changed since the owner approved the habit: refused, it needs re-approval"
 NUMBER = re.compile(r"\s*-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?\s*")
 
 
@@ -734,8 +757,8 @@ def _walk(steps, where, depth, ctx):
                 why.append(f"{at}: {name}: a chain never runs or proposes a chain, decides an action or pauses")
             elif ctx["role"] not in t.roles:
                 why.append(f"{at}: {name} is not a {ctx['role']} tool")
-            if not isinstance(s.get("args", {}), dict):
-                why.append(f"{at}: args must be a mapping")
+            if not isinstance(s.get("args", {}), (dict, str)):   # text: an act's exact args as approved (a habit, mechanism
+                why.append(f"{at}: args must be a mapping")      # 12); a tool that takes named args refuses it when run
             _check_refs(_template_refs(s.get("args") or {}), at, ctx)
             _name(s, "as", at, ctx)
         elif kind in ("if", "while"):
@@ -816,6 +839,7 @@ class _Run:
         self.began = _clock()
         self.most_seconds, self.most_iterations = float(_get("max_seconds")), int(_get("max_iterations"))
         self._facts = None
+        self.habit = _habit_run_of(db, chain.name, run_id)   # an approved habit's run (mechanism 12), else None
         self.guards = []   # (statements, about) per enclosing grammar guard: act() checks each before a tool step
 
     def elapsed(self):
@@ -913,18 +937,37 @@ class _Run:
             out = self.carry(name, where)
         else:
             args = render(s.get("args") or {}, self.vars)
-            if t.grade not in DIRECT[role]:
+            if self.habit is not None and self.habit["steps"].get(_path(where)) != step_hash(name, args):
+                withdraw(self.db, self.chain.name, f"step {_path(where)} {name} {HABIT_CHANGED}")
+                raise _Halt("failed", f"{name}: {HABIT_CHANGED}", where)
+            if self.habit is not None and t.grade not in DIRECT[role] and not irreversible(name, args):
+                out = self.alone(name, args, t.grade, where)
+            elif t.grade not in DIRECT[role]:
                 aid = self.ask(name, args, t.grade, where)
                 self.note(where, "approval", f"tool {name} waits on decision #{aid}")
                 raise _Halt("waiting", f"waits on decision #{aid}", where, aid)
-            out = _tools.dispatch(name, args, role=role)
-            self.limits(where)
-            self.note(where, "action", f"tool {name} {json.dumps(args, default=str, ensure_ascii=False)[:200]} → "
-                                       f"{out[:160]}")
+            else:
+                out = _tools.dispatch(name, args, role=role)
+                self.limits(where)
+                self.note(where, "action", f"tool {name} {json.dumps(args, default=str, ensure_ascii=False)[:200]} → "
+                                           f"{out[:160]}")
         if out.startswith("Error"):
             raise ValueError(f"{name}: {out}")
         if s.get("as"):
             self.vars[s["as"]] = out
+
+    def alone(self, name, args, grade, where):
+        """An approved habit's step that can be undone, run without asking: a command as its exact argv (shell-free,
+        bounded by what is left of chains.max_seconds), any other tool through dispatch."""
+        if grade == "command":
+            out = _argv_run(_argv((args or {}).get("cmd") if isinstance(args, dict) else args),
+                            max(1.0, self.most_seconds-self.elapsed()))
+        else:
+            out = _tools.dispatch(name, args, role=self.chain.role)
+        self.limits(where)
+        self.note(where, "action", f"tool {name} {json.dumps(args, default=str, ensure_ascii=False)[:200]} (habit) → "
+                                   f"{out[:160]}")
+        return out
 
     def ask(self, name, args, grade, where):
         """The Decision for a step the role may not run directly (request_tool's rules: kind command for a command
@@ -1132,16 +1175,22 @@ def shortcuts(db) -> list:
     return [(load(r["text"]), r["at"]) for r in db.execute("SELECT text, at FROM documents WHERE kind='chain' ORDER BY ref")]
 
 
-def propose(db, text, why, source="lucy") -> int:
-    """Validate a chain and create its Decision (kind shortcut, risk from its highest-grade step); never runs it."""
+def propose(db, text, why, source="lucy", habit=None) -> int:
+    """Validate a chain and create its Decision (kind shortcut, risk from its highest-grade step); never runs it.
+    habit: {kind, irreversible} for a habit (mechanism 12; the librarian's): its card names the irreversible steps."""
     chain = load(text)
     problems = validate(chain, chain.role)
     if problems:
         raise ValueError("; ".join(problems[:6]))
     why = str(why or "").strip()[:300]
     b = base(db, chain.name)
-    return lucy_actions.propose(db, "shortcut", f"shortcut {chain.name}: {chain.purpose or why}"[:120], risk(chain), source,
-                                {"name": chain.name, "chain": as_dict(chain), "why": why, "base": b}, target_base=b)
+    head = f"shortcut {chain.name}: {chain.purpose or why}"
+    if habit:
+        asks = ", ".join(habit.get("irreversible") or ())
+        head = f"habit {chain.name}: {chain.purpose}" + (f" ⚠ asks you every time: {asks}" if asks else "")
+    return lucy_actions.propose(db, "shortcut", head[:120], risk(chain), source,
+                                {"name": chain.name, "chain": as_dict(chain), "why": why, "base": b,
+                                 **({"habit": dict(habit)} if habit else {})}, target_base=b)
 
 
 CHANGED = "Changed since this draft — ask Lucy again"
@@ -1170,13 +1219,107 @@ def save(db, a) -> str:
     chain = from_dict(a.payload["chain"])
     text = yaml.safe_dump(as_dict(chain), sort_keys=False, allow_unicode=True)
     now = time.time()
+    habit = a.payload.get("habit")
+    if isinstance(habit, dict):   # mechanism 12: what the owner approved, args-hashed per step
+        habit = {"kind": habit.get("kind"), "at": now, "steps": {_path([i]): step_hash(s["tool"], s.get("args") or {})
+                                                                 for i, s in enumerate(chain.steps) if "tool" in s}}
     with db:
         db.execute("UPDATE versions SET active=0 WHERE kind=?", (_doc(chain.name),))
         db.execute("INSERT INTO versions(kind,version,created,body,active,metrics) VALUES(?,?,?,?,1,?)",
                    (_doc(chain.name), str(time.time_ns()), now, text, json.dumps({"action": a.id})))
         db.execute("INSERT OR REPLACE INTO documents(id,kind,ref,host,at,text,meta) VALUES(?,?,?,?,?,?,?)",
                    (_doc(chain.name), "chain", chain.name, lucy_store.local_host(), now, text,
-                    json.dumps({"hash": digest(chain), "action": a.id, "role": chain.role})))
+                    json.dumps({"hash": digest(chain), "action": a.id, "role": chain.role,
+                                **({"habit": habit} if isinstance(habit, dict) else {})})))
         lucy_settings.journal(db, f"shortcut {chain.name} approved (#{a.id})")
     lucy_store.publish(db, "chain.saved", "control", {"name": chain.name, "action": a.id})
     return f"saved shortcut ★ {chain.name}"
+
+
+# Habits (doc 51 mechanism 12) ---------------------------------------------------------------------------------------
+
+def _argv(cmd):
+    try:
+        return shlex.split(str(cmd or ""))
+    except ValueError:
+        return [str(cmd or "")]
+
+
+def step_hash(tool, args) -> str:
+    """The approved form of a habit step (args-hashed, pinned): sha256 of [tool, args] as sorted JSON, a command's
+    (run_command) args as its exact argv, so any change of the argv is another hash."""
+    if _tools.CATALOG.get(tool) is not None and _tools.CATALOG[tool].grade == "command":
+        args = {"argv": _argv(args.get("cmd") if isinstance(args, dict) else args)}
+    return hashlib.sha256(json.dumps([tool, args], sort_keys=True, default=str).encode()).hexdigest()
+
+
+def irreversible(tool, args) -> list:
+    """The irreversible verbs (IRREVERSIBLE) a step names by its tool or a word of its args: it asks every time."""
+    words = set(re.split(r"[^\w.@-]+", f"{tool} {json.dumps(args, default=str)}".casefold()))   # /bin/rm -> bin, rm
+    return [verb for verb, names in IRREVERSIBLE.items() if words & set(names)]
+
+
+def _argv_run(argv, seconds):
+    """An approved habit's command, its exact argv: no shell, no input, bounded; its output masked and capped."""
+    if not argv:
+        return "Error: no command"
+    try:
+        got = subprocess.run(argv, shell=False, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=seconds)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    out = _tools.cap(f"exit {got.returncode}: {(got.stdout or '')+(got.stderr or '')}".strip())
+    return out if got.returncode == 0 else "Error: "+out
+
+
+def habits(db) -> list:
+    """[(name, habit)] of the approved habits not withdrawn ({kind, at, steps})."""
+    out = []
+    for name, meta in db.execute("SELECT ref, meta FROM documents WHERE kind='chain' AND json_extract(meta, '$.habit') "
+                                 "IS NOT NULL AND json_extract(meta, '$.habit.withdrawn') IS NULL ORDER BY ref"):
+        h = json.loads(meta or "{}").get("habit")
+        if isinstance(h, dict) and isinstance(h.get("steps"), dict):
+            out.append((name, h))
+    return out
+
+
+def _habit_run_of(db, name, run_id):
+    """The approved habit of a run that the habit itself queued (tasks meta habit), else None: a voice's chain_run of
+    the same shortcut keeps the ordinary grades."""
+    row = db.execute("SELECT input FROM tasks WHERE id=?", (run_id,)).fetchone()
+    try:
+        queued = (json.loads(row[0] or "{}").get("meta") or {}).get("habit") if row else None
+    except (TypeError, ValueError, AttributeError):
+        queued = None
+    return next((h for n, h in habits(db) if n == name), None) if queued else None
+
+
+def withdraw(db, name, why) -> bool:
+    """A habit withdrawn (a bad outcome, a changed step): kept, never deleted, no longer run; a new proposal brings it
+    back once the owner approves it. Journaled, bus habit.withdrawn."""
+    row = _row(db, name)
+    meta = json.loads(row[2] or "{}") if row else {}
+    if not isinstance(meta.get("habit"), dict) or meta["habit"].get("withdrawn"):
+        return False
+    meta["habit"] = {**meta["habit"], "withdrawn": time.time(), "why": lucy_store.mask_text(str(why))[0][:200]}
+    with db:
+        db.execute("UPDATE documents SET meta=? WHERE id=?", (json.dumps(meta), _doc(name)))
+        lucy_journal.record_now(db, "librarian", "finding", f"habit {name} withdrawn: {meta['habit']['why']}",
+                                refs={"habit": name})
+        lucy_store.publish(db, "habit.withdrawn", "librarian", {"name": name, "why": meta["habit"]["why"]}, commit=False)
+    return True
+
+
+def habit_run(db, kind) -> str | None:
+    """The approved habit for this kind of surprise (knowledge/surprise.py kind) queued on the task runner as run
+    chain:<name> (meta habit: its exact steps run alone) and published as habit.run; its name, or None when there is
+    none or F12 pauses (then the surprise is raised as before)."""
+    if lucy_pause.blocks(db, "task"):
+        return None
+    for name, h in habits(db):
+        if h.get("kind") == kind:
+            import lucytop.plane.tasks as lucy_tasks
+            role = (json.loads(_row(db, name)[2] or "{}").get("role")) or "task"
+            run = lucy_tasks.queue_chain(db, name, {}, role, habit=kind)
+            lucy_store.publish(db, "habit.run", "librarian", {"name": name, "kind": kind, "run": run})
+            return name
+    return None

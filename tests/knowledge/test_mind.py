@@ -94,29 +94,38 @@ def test_entity_gone_sets_valid_to(mind, state):
 def test_mentions_rules(mind, state):
     machine(state)
     mind.resync(["workloads", "system_jobs"])
-    got = mind.mentions("restarted pid 42 and pid 999, port 5432 busy, edited /etc/hosts, mind.eta tuned, "
+    got = mind.mentions("restarted pid 42 and pid 999, port 5432 busy, edited /etc/hosts, mind.gain tuned, "
                         "com.example.db reloaded, postgres slow, nosuch.key.here and port 1")
-    assert {"process:42", "port:tcp:5432", "path:/etc/hosts", "setting:mind.eta", "service:com.example.db"} <= set(got)
+    assert {"process:42", "port:tcp:5432", "path:/etc/hosts", "setting:mind.gain", "service:com.example.db"} <= set(got)
     assert "process:999" not in got and not any(g.startswith("setting:nosuch") for g in got)   # unresolved stay words
     assert mind.mentions("token ghp_abcdefghijklmnopqrstuvwxyz0123456789 at /tmp/x/ghp_abcdefghijklmnopqrstuvwxyz0123456789") == [] or \
         all("ghp_abcdefghij" not in g for g in mind.mentions("/tmp/x/ghp_abcdefghijklmnopqrstuvwxyz0123456789"))
 
 
-def test_cooccurs_hebbian(mind, settings):
-    settings(mind__eta=0.2)
+@pytest.mark.parametrize("sigma, target, want", [
+    (1.0, 1.0, 0.2), (0.0, 1.0, None),          # a surprising B is learnt from what was active; an expected one teaches nothing
+    (0.5, 1.0, 0.1), (1.0, 0.0, None)])         # half as surprising, half the step; a bad outcome opens no link
+def test_associations_learned_from_prediction(mind, settings, sigma, target, want):
+    """Doc 51 mechanism 2: A active before a surprising B (or B's good outcome) -> A predicts B, error-driven, no
+    co-occurrence window; it spreads at recall time, never on the tick."""
+    settings(mind__association_rate=0.2, mind__spread_min=0.01, mind__spread_factor=0.5, mind__recall_gain=0.5)
+    now = 1000.0
+    mind.clock = lambda: now
     with mind.db:
         for n in ("a", "b", "c"):
-            mind.node(n, "entity", n)
-        mind.cooccur(["a", "b"], now=1000.0)
-    w = mind.db.execute("SELECT weight FROM edges WHERE src='a' AND dst='b' AND kind='co_occurs'").fetchone()[0]
-    assert w == pytest.approx(0.2)
-    with mind.db:
-        mind.cooccur(["b", "a"], now=1001.0)
-    w2 = mind.db.execute("SELECT weight FROM edges WHERE src='a' AND dst='b' AND kind='co_occurs'").fetchone()[0]
-    assert w2 == pytest.approx(0.2+0.2*0.8)
-    with mind.db:
-        mind.cooccur(["c"], now=1000.0+10_000)                 # outside the window, no shared episode: no link
-    assert not mind.db.execute("SELECT 1 FROM edges WHERE 'c' IN (src, dst)").fetchone()
+            mind.node(n, "entity", n, now=now)
+    mind.inject("lucy", ["a"], gain=1.0, now=now)
+    mind.associate(["b"], sigma, now, target=target)
+    got = mind.db.execute("SELECT weight FROM edges WHERE src='a' AND dst='b' AND kind='predicts'").fetchone()
+    assert (got and got[0]) == (want and pytest.approx(want))
+    assert not mind.db.execute("SELECT 1 FROM edges WHERE 'c' IN (src, dst)").fetchone()   # never active: no link
+    if want:
+        mind.tick(now)
+        assert "b" not in active(mind, "lucy", now)                     # the tick does not spread learned links
+        mind.on_recall("luke", [{"id": "a", "kind": "entity"}])
+        assert active(mind, "luke", now)["b"] == pytest.approx(0.5*0.5*want)   # recall does
+        mind.associate(["b"], 1.0, now, target=0.0)                     # a bad outcome weakens it
+        assert mind.db.execute("SELECT weight FROM edges WHERE kind='predicts'").fetchone()[0] < want
 
 
 def graph(mind, now):
@@ -230,22 +239,22 @@ def test_prune_keeps_the_cap(mind, settings):
 
 
 def test_soft_edges_decay_and_are_pruned(mind, settings):
-    settings(mind__edge_half_life_days=1.0, mind__prune_weight=0.1, mind__eta=0.2)
+    settings(mind__edge_half_life_days=1.0, mind__prune_weight=0.1, mind__association_rate=0.2)
     day = 86400.0
     with mind.db:
         for n in ("a", "b", "c", "d"):
             mind.node(n, "entity", n, now=0.0)
-        mind.cooccur(["a", "b"], now=0.0)                              # weight 0.2, soft
+        mind.edge("a", "b", "predicts", "mind", 0.0, created_by="mind", hebbian=True)   # weight 0.2, soft
         mind.edge("c", "d", "runs", "collector:x", 0.0)                # a fact: never decays
     assert mind.neighbours("a", now=day)[0][0][1] == pytest.approx(0.1)   # halved after one half-life
     with mind.db:
-        mind.cooccur(["a", "b"], now=day)                              # seen again: decayed, then strengthened
-    w, seen = mind.db.execute("SELECT weight, seen FROM edges WHERE kind='co_occurs'").fetchone()
+        mind.edge("a", "b", "predicts", "mind", day, created_by="mind", hebbian=True)   # again: decayed, then learnt
+    w, seen = mind.db.execute("SELECT weight, seen FROM edges WHERE kind='predicts'").fetchone()
     assert w == pytest.approx(0.1+0.2*0.9) and seen == day
     mind.prune(day)
-    assert mind.db.execute("SELECT 1 FROM edges WHERE kind='co_occurs'").fetchone()           # still above the floor
+    assert mind.db.execute("SELECT 1 FROM edges WHERE kind='predicts'").fetchone()            # still above the floor
     mind.prune(day+2*day)                                                                     # 0.28 → 0.07 < 0.1
-    assert not mind.db.execute("SELECT 1 FROM edges WHERE kind='co_occurs'").fetchone()
+    assert not mind.db.execute("SELECT 1 FROM edges WHERE kind='predicts'").fetchone()
     assert mind.db.execute("SELECT 1 FROM edges WHERE kind='runs'").fetchone()
 
 
@@ -611,8 +620,8 @@ def test_used_jump_becomes_similar_edge(state):
         assert not open_edges(m, "similar")
         m.mark_used("lucy", ["concept:far"])
         row = m.db.execute("SELECT src, dst, weight, confidence, created_by, status FROM edges WHERE kind='similar'").fetchone()
-        assert row == ("concept:seed", "concept:far", pytest.approx(lucy_mind.setting("eta")), pytest.approx(0.9), "engine",
-                       None)   # Hebbian (starts at eta, its cosine the confidence); soft, never a fact
+        assert row == ("concept:seed", "concept:far", pytest.approx(lucy_mind.setting("association_rate")), pytest.approx(0.9), "engine",
+                       None)   # learnt (starts at the association rate, its cosine the confidence); soft, never a fact
         m.inject("lucy", ["concept:seed"])
         m.tick()                                                     # now linked: spread along the edge, not jumped
         assert "concept:far" not in m.jumps["lucy"]
@@ -645,10 +654,13 @@ def test_hub_damping_and_degree_cap(mind, settings):
     plain = spread("hub")
     assert damped == pytest.approx(plain*5/20)                     # (degree_cap / fan) ** hub_damping
     assert spread("small") > plain                                 # an ordinary node is untouched by hub damping
-    with mind.db:   # soft edges stop at degree_cap per node; Hebbian strengthening of the old ones goes on
-        mind.cooccur(["t"]+[f"f{i}" for i in range(10)], now=now)
-    for n in ["t"]+[f"f{i}" for i in range(10)]:
-        soft = mind.db.execute(f"SELECT COUNT(*) FROM edges WHERE (src=? OR dst=?) AND kind='co_occurs' AND valid_to IS NULL",
+    linked = ["t"]+[f"f{i}" for i in range(10)]
+    with mind.db:   # soft edges stop at degree_cap per node; learning on the old ones goes on
+        for i, a in enumerate(linked):
+            for b in linked[i+1:]:
+                mind.edge(a, b, "predicts", "mind", now, created_by="mind", hebbian=True)
+    for n in linked:
+        soft = mind.db.execute(f"SELECT COUNT(*) FROM edges WHERE (src=? OR dst=?) AND kind='predicts' AND valid_to IS NULL",
                                (n, n)).fetchone()[0]
         assert 0 < soft <= 5, (n, soft)
     assert mind._degree("f0") == 5

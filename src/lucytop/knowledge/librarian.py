@@ -1028,10 +1028,12 @@ class Librarian:
 
     def outcomes(self, kdb):
         """Doc 51 mechanism 11: one bounded outcomes pass (knowledge/outcomes.py: new acts with their readings before,
-        the owner's labels, outcomes closed once their after window passed), the norm jobs from the library. No model."""
+        the owner's labels, outcomes closed once their after window passed), the norm jobs from the library; then the
+        habits pass (mechanism 12: withdraw, propose). No model."""
         import lucytop.knowledge.norms as lucy_norms
         import lucytop.knowledge.outcomes as lucy_outcomes
-        return lucy_outcomes.step(self._state(), self.clock(), norm_jobs=set(lucy_norms.covered(kdb)))
+        got = lucy_outcomes.step(self._state(), self.clock(), norm_jobs=set(lucy_norms.covered(kdb)))
+        return {**got, **lucy_outcomes.habits(self._state(), self.clock())}   # mechanism 12: habits from the outcomes
 
     def _once(self, name, fn):
         """A dream seam that runs once per dream() call (decay and asks change a little every time they run)."""
