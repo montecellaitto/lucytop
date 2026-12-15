@@ -185,8 +185,8 @@ class Replay:
         elif kind == "act":
             lucy_monologue.act(rec["voice"], rec["tool"], rec["what"], rec.get("ok", True), db=db, now=at)
         elif kind == "forget":
-            for (mid,) in db.execute("SELECT id FROM memories WHERE status='active' AND text LIKE ?", (f"%{rec['match']}%",)).fetchall():
-                lucy_memory.forget(mid, db=db, source="owner")
+            import lucytop.knowledge.erase as lucy_erase   # the owner's chat door: find, the ⚠ card's y, erase (ruling (a))
+            lucy_erase.erase_found(lucy_erase.find(rec["match"]), by="owner-chat")
         elif kind == "offline":
             end = stamp(self.day0, rec["until"])
             t = at
