@@ -179,8 +179,7 @@ episodes:
   - {id: T1, class: real, expect: forecast, what: "the data volume crosses 92% used", job: storage, trend: true}
 
 owner:
-  - {at: "-2 11:00", kind: shortcut, verb: approve}   # whatever shortcut (a proposed habit) waits then, the owner approves it
-    # (11:00, not 12:00: at production cadence the habit is proposed at 10:31, and a proposal expires after an hour)
+  - {at: "-2 12:00", kind: shortcut, verb: approve}   # whatever shortcut (a proposed habit) waits then, the owner approves it
   - {at: "-1 18:00", kind: shortcut, verb: approve}
 
 score:

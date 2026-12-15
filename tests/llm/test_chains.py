@@ -696,6 +696,36 @@ def test_habit_runs_only_what_the_owner_approved(calls, db, case):
         assert actions.get(db, res.pending_action).kind == "command"
 
 
+@pytest.mark.parametrize("case", ["waits", "waiting", "rejected", "rejected, new answers"])
+def test_habit_proposal_waits_and_returns_only_on_new_answers(calls, db, case):
+    """Doc 51 mechanism 12: a habit's Decision waits chains.HABIT_TTL (not actions.ttl_seconds' hour); one waiting is
+    never proposed again; a rejected one comes back only from REPEATS new good answers after the rejection."""
+    import lucytop.knowledge.outcomes as lucy_outcomes
+    lucy_outcomes.ensure(db)
+
+    def answer():   # a raised machine surprise, then REPEATS approved tool acts answering it well
+        lucy_store.publish(db, "mind.surprise", "librarian", {"stream": "changes:x", "kind": "changes:x up", "wake": True})
+        for i in range(lucy_outcomes.REPEATS):
+            aid = actions.propose(db, "tool", "t_heavy /a", "safe", "task", {"tool": "t_heavy", "args": {"path": "/a"}})
+            with db:
+                db.execute("INSERT INTO outcomes(at, kind, act, ref, ok, jobs, state, label) VALUES(?, 'action', 'tool', ?, "
+                           "1, '[\"x\"]', 'closed', 'approved')", (time.time(), f"action:{aid}"))
+        return lucy_outcomes.habits(db, time.time()+60)["proposed"]
+    habit = lambda: actions.listing(db, None, ("shortcut",))
+    assert answer() == 1
+    (a,) = habit()
+    if case == "waits":
+        assert a.expires-a.created == chains.HABIT_TTL
+    elif case == "waiting":
+        assert lucy_outcomes.habits(db, time.time()+60)["proposed"] == 0
+    else:
+        actions.decide(db, a.id, "reject", "control")
+        assert lucy_outcomes.habits(db, time.time()+60)["proposed"] == 0
+        if case == "rejected, new answers":
+            time.sleep(.01)   # answers after the rejection
+            assert answer() == 1
+
+
 @pytest.mark.parametrize("cmd, alone", [
     ("find /tmp -mtime +30 -delete", False), ("tmutil deletelocalsnapshots /", False), ("docker system prune -af", False),
     ("git clean -fdx", False), ("git reset --hard", False), ("diskutil eraseDisk APFS X disk4", False),

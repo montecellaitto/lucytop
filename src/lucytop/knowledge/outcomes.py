@@ -33,9 +33,10 @@ bounded by BATCH rows per pass and per part, pruned past `outcomes.keep_days`). 
 window_seconds after a raised machine surprise (bus mind.surprise with wake) answers that kind of surprise
 (knowledge/surprise.py kind). The same act answering the same kind well REPEATS times, with no rejection, failure or
 correction of it, is proposed once as a habit: a shortcut Decision (llm/chains.py propose, source librarian) whose card
-names its irreversible steps. An approved habit's run is checked here too: an outcome of chain:<name> that failed or
-that the owner rejected, marked wrong or corrected withdraws it (chains.withdraw); it may be proposed again from the
-answers after that."""
+names its irreversible steps; it waits chains.HABIT_TTL (14 days) for the owner, and is never proposed again while
+one waits. An approved habit's run is checked here too: an outcome of chain:<name> that failed or that the owner
+rejected, marked wrong or corrected withdraws it (chains.withdraw). A withdrawn, rejected, expired or stale one may be
+proposed again only from REPEATS new answers after that."""
 import hashlib
 import json
 import re
@@ -384,10 +385,12 @@ def habits(db, now=None):
         name = "habit_"+hashlib.sha256(f"{kind} {key}".encode()).hexdigest()[:12]
         withdrawn = db.execute("SELECT MAX(at) FROM events WHERE topic='habit.withdrawn' AND json_extract(payload, '$.name')=?",
                                (name,)).fetchone()[0] or 0
-        seen = [g for at, g in seen if at > withdrawn]
+        ended = db.execute("SELECT MAX(COALESCE(decided_at, expires)) FROM actions WHERE kind='shortcut' AND "
+                           "json_extract(payload, '$.name')=? AND state IN ('rejected','expired','stale')", (name,)).fetchone()[0] or 0
+        seen = [g for at, g in seen if at > max(withdrawn, ended)]   # a rejected (or lapsed) one only on new answers
         if len(seen) < REPEATS or not all(seen) or any(n == name for n, _ in lucy_chains.habits(db)) or db.execute(
-                "SELECT 1 FROM actions WHERE kind='shortcut' AND json_extract(payload, '$.name')=? AND (state IN "
-                "('proposed','approved','running','rejected') OR created>?) LIMIT 1", (name, withdrawn)).fetchone():
+                "SELECT 1 FROM actions WHERE kind='shortcut' AND json_extract(payload, '$.name')=? AND state IN "
+                "('proposed','approved','running') LIMIT 1", (name,)).fetchone():   # one waiting is never proposed again
             continue
         what = f"{tool} {args if isinstance(args, str) else json.dumps(args, sort_keys=True, default=str)}"
         chain = {"name": name, "purpose": _mask(f"when {kind}: {what}", 100), "role": role, "inputs": {},
