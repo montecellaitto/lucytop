@@ -216,15 +216,11 @@ class MachineDay(harness.Replay):
         return sorted(out, key=lambda r: (r[0], r[1], r[2], str(r[3])[:40]))
 
     def run(self):
-        """The timeline in order; the librarian and the mind loop settle before time moves on, at most once per
-        settle_minutes of readings alone (an act or a Decision settles at once)."""
-        last, every, settled = None, int(self.data.get("settle_minutes") or 0)*60, None
+        last = None
         for at, _, what, arg in self.timeline():
-            if last is not None and at != last and (what != "read" or not every or settled is None
-                                                     or at-settled >= every):
+            if last is not None and at != last:
                 self.clock.set(last)
                 self.settle()
-                settled = at
             if what == "read":
                 self.read(arg, at)
             elif what == "act":

@@ -1854,22 +1854,33 @@ class Loop(threading.Thread):
     def _gone(self, job, rows, at):
         """One reading of gone:<job> (doc 51 mechanism 1): how many stable labels vanished, a label being stable when it
         was there (since its last added row, else since the job's first history row) for at least WARMUP of the job's
-        reading intervals (latest). A rare-event stream, warm from the first such loss (its stability is that many
+        reading intervals (latest) and an hour (surprise.LEVEL_SECONDS: at a cadence of seconds, five readings is no
+        stability). A rare-event stream, warm from the first such loss (its stability is that many
         readings without one): a stable label vanishing surprises whatever the row count (the backup volume gone); a
-        label that came and went is churn, not counted. A state job's unchanged reading publishes nothing, so this
+        label that came and went is churn, not counted, nor a repeated label's row that changed value. A state job's unchanged reading publishes nothing, so this
         is measured in time, not in events."""
         import lucytop.knowledge.surprise as lucy_surprise
         removed = [label for kind, label in rows if kind == "removed"]
+        replaced = {}   # a repeated label is keyed by its value (store._identity): a row of it that changed value is
+        for kind, label in rows:   # one removed and one added in the same reading, a change, not a loss
+            if kind == "added":
+                base = label.partition(lucy_store.FIELD_SEP)[0]
+                replaced[base] = replaced.get(base, 0)+1
         gone, key = 0, "gone:"+job
         if removed:
             state, host = self.mind.state(), lucy_store.local_host()
             every = (state.execute("SELECT expires_at-collected_at FROM latest WHERE host=? AND job=?", (host, job)).fetchone() or [None])[0]
             first = state.execute("SELECT MIN(at) FROM history WHERE host=? AND job=?", (host, job)).fetchone()[0]
             for label in removed:
+                base = label.partition(lucy_store.FIELD_SEP)[0]
+                if replaced.get(base):
+                    replaced[base] -= 1
+                    continue
                 came = state.execute("SELECT MAX(at) FROM changes WHERE host=? AND job=? AND label=? AND kind='added' AND at<?",
                                      (host, job, label, at)).fetchone()[0]
                 start = came if came is not None else first
-                gone += bool(every and every > 0 and start is not None and at-start >= lucy_surprise.WARMUP*every)
+                gone += bool(every and every > 0 and start is not None and
+                             at-start >= max(lucy_surprise.WARMUP*every, lucy_surprise.LEVEL_SECONDS))
         if gone and not self.perception.known(key):
             self.perception.prior(key, 0.0, 0.0, rare=True, rhythmic=False)
         return self.perception.observe(key, gone, at, rare=True, rhythmic=False) if self.perception.known(key) else None

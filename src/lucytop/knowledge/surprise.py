@@ -333,7 +333,10 @@ class Perception:
         dev = x-pred
         d = max(-raise_*sd, min(raise_*sd, dev))
         s.dvar = (1-rate)*(s.dvar+rate*d*d)
-        away = abs(x-s.mean-off) > abs(last-s.mean-loff)
+        known = lambda b: s.offn is not None and s.offn[b] >= RHYTHM_MIN   # the rhythm is the normal a jump is judged
+        # against once it knows this hour of the week; a younger one only widens the expectation (a weekday's peak
+        # learned by the hour of day never makes a weekend burst read as normal, and its end as a fall)
+        away = abs(x-s.mean-(off if known(bucket) else 0)) > abs(last-s.mean-(loff if known(lbucket) else 0))
         return (abs(dev)/sd, dev, pred) if away and sd > 0 else None
 
     def _full(self, key, s, x, at):
