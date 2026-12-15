@@ -92,6 +92,8 @@ import pytest
     ("free + inactive 4.0 GB of 48.0 GB", 21, "free + inactive…"),                          # ... with its unit
     ("Lucy · now: disk cleanup · 12 in mind · idle", 34, "Lucy · now: disk cleanup…"),       # a field with a number: whole
     ("Compute & processes", 15, "Compute…"),                                                 # no separator left hanging
+    ("held lucy 1, luke 3 · 0 notes today", 21, "held lucy 1, luke…"),                     # a number never ends a cut
+    ("› ebook2audiobook-kokoro-ebook2  running", 30, "› ebook2audiobook-kokoro…"),           # a long name: at a part
     ("short", 10, "short"),
 ])
 def test_fit_cuts_at_words_never_numbers(text, width, want):

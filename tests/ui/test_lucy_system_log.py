@@ -87,7 +87,7 @@ class SummaryLayoutTests(unittest.TestCase):
         self.assertLessEqual(len(text),70)
         self.assertEqual(text[x:x+n],"FAIL")
         self.assertTrue(text.endswith("×2"))
-        self.assertIn("configd-network-r…",text)
+        self.assertIn("configd-network…",text)   # cut at a part of the name, never mid-word
         warn,_=summary_row(fold([Entry("10:00:01","warning","WARN","summary","Entry 2 skipped")])[0],60)
         self.assertIn("WARN",warn)
         lines=detail_lines(item,{1:"kernel: dns timeout",2:"mDNSResponder retry"},60)
