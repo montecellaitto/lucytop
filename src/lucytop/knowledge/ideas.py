@@ -196,10 +196,12 @@ class Ideas:
             meta = json.loads(doc[1]) if doc and doc[1] else {}
         except ValueError:
             meta = {}
-        hit = {"id": ref, "kind": doc[2] if doc else None, "ref": doc[3] if doc else None, "meta": meta if isinstance(meta, dict) else {}}
-        if doc and not lucy_recall.cloud_safe([hit]):
+        if doc is None:
+            return None   # not in the library: nothing to check it against, so nothing reaches a voice (fail closed)
+        hit = {"id": ref, "kind": doc[2], "ref": doc[3], "meta": meta if isinstance(meta, dict) else {}}
+        if not lucy_recall.cloud_safe([hit]):
             return None   # the cloud boundary (recall(local=False)): a kept-local page or local-only doc never reaches a voice
-        title = (doc[0] if doc else None) or (row[0] if row else None)
+        title = doc[0] or (row[0] if row else None)
         return ((mask(ref) if row else None), mask(title)) if title else None
 
     def _bridges(self, since):
