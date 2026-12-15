@@ -1,0 +1,354 @@
+"""The replay harness of doc 51 (docs/design/research/51c_Simulated_Day.md, 51 §6): the simulated day's 7 seed fixtures
+and 16 moments (day.yaml) replayed into a scratch data folder, then, at each wake, the packet the woken voice gets
+(monologue.context through the librarian's socket, as the pane hook asks for it) checked for each must-have item.
+
+Deterministic: a fake clock (time.time) carries the day's times; the librarian runs in this process with the fake
+embedder (tests/knowledge/conftest.py FakeEmbedder), its recall socket answering the context request; the mind loop's
+cycle and the librarian's upkeep run synchronously between events (settle()). No network, no model, no real data
+folder. Score: hits over must-have items, per moment and in total; a missed item says why (where it lives, whether the
+library holds it, whether recall finds it for the cue). Behaviour checks today's code can evaluate are pass/fail, the
+rest "n/a" with 51c's words."""
+import fnmatch
+import json
+import sqlite3
+import time
+from pathlib import Path
+
+import yaml
+
+import lucytop.knowledge.indexers as lucy_indexers
+import lucytop.knowledge.librarian as lucy_librarian
+import lucytop.knowledge.library as lucy_library
+import lucytop.knowledge.memory as lucy_memory
+import lucytop.knowledge.mind as lucy_mind
+import lucytop.knowledge.monologue as lucy_monologue
+import lucytop.knowledge.recall as lucy_recall
+import lucytop.knowledge.stacks as lucy_stacks
+import lucytop.plane.actions as lucy_actions
+import lucytop.plane.chat as lucy_chat
+import lucytop.plane.journal as lucy_journal
+import lucytop.plane.store as lucy_store
+
+DAY = Path(__file__).with_name("day.yaml")
+VOICES = ("lucy", "luke")
+
+
+def load(path=DAY):
+    return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+
+
+class Clock:
+    """The replayed day's time.time(): set() to a record's time; each call moves on 1 ms so writes keep their order."""
+    def __init__(self, at):
+        self.t = float(at)
+
+    def set(self, at):
+        self.t = float(at)
+
+    def __call__(self):
+        self.t += 0.001
+        return self.t
+
+
+def stamp(day0, when, default=None):
+    """'HH:MM' (day 0) or 'D HH:MM' (D days from day 0) -> epoch seconds; None -> default."""
+    if when is None:
+        return default
+    parts = str(when).split()
+    days, hm = (int(parts[0]), parts[1]) if len(parts) == 2 else (0, parts[0])
+    h, m = (int(x) for x in hm.split(":"))
+    return day0+days*86400+h*3600+m*60
+
+
+class Replay:
+    """One replay of the day: seed(), then moment(m) for each moment in order; report() the score."""
+    def __init__(self, data, clock, embedder):
+        self.data, self.clock, self.embedder = data, clock, embedder
+        y, mo, d = data["day"]
+        self.day0 = time.mktime((y, mo, d, 0, 0, 0, 0, 0, -1))
+        self.state = lucy_store.open_db()
+        self.kdb = lucy_library.connect()
+        self.lib = lucy_librarian.Librarian(lucy_store.local_host(), registry={}, embedder=embedder, clock=clock)
+        self.lib._load_engine(self.kdb)
+        self.loop = lucy_mind.Loop(__import__("threading").Event(), self.lib.similar)
+        self.loop.mind = lucy_mind.Mind(similar=self.lib.similar, clock=clock)   # its default binds the real time.time
+        import lucytop.knowledge.ideas as lucy_ideas
+        self.loop.ideas = lucy_ideas.Ideas(self.loop.mind, self.lib.similar)
+        self.loop.mind.resync()
+        self.lib.mind, self.lib.on_recall = self.loop, self.loop.recalled
+        self.seen_event = self.state.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
+        self.server = None
+        self.up()
+        self.results = []
+
+    # -- the librarian ------------------------------------------------------------------------------------------------
+    def up(self):
+        if self.server is None:
+            self.server = lucy_recall.Server(self.lib.answer)
+            assert self.server.start(), self.server.error
+
+    def down(self):
+        if self.server is not None:
+            self.server.stop()
+            self.server = None
+
+    def close(self):
+        self.down()
+        for db in (self.state, self.kdb):
+            try:
+                db.close()
+            except Exception:
+                pass
+        try:
+            self.loop._close()
+        except Exception:
+            pass
+        if self.lib._db is not None:
+            self.lib._db.close()
+            self.lib._db = None
+
+    def settle(self):
+        """What the librarian's loops do between events, synchronously: index the Stacks and memories (versioned),
+        close focuses, embed new memories, sync the engine, then the mind loop's cycle over the new bus events."""
+        lucy_journal.flush(2)
+        if self.server is None:   # the librarian is down: nothing indexes, nothing listens
+            return
+        for name in ("stacks", "memories"):
+            lucy_indexers.run(name, self.kdb, self.embedder, None)
+        self.lib.focus(self.kdb)
+        self.lib.memories(self.kdb)
+        experience = getattr(self.lib, "experience", None)   # doc 51 step 1 (mechanism 3), when present
+        if experience is not None:
+            experience(self.kdb)
+        self.lib.sync(self.kdb)
+        rows = self.state.execute("SELECT id, at, topic, source, payload FROM events WHERE id>? ORDER BY id",
+                                  (self.seen_event,)).fetchall()
+        if rows:
+            self.seen_event = rows[-1][0]
+        events = [{"id": r[0], "at": r[1], "topic": r[2], "source": r[3], "payload": json.loads(r[4] or "null")}
+                  for r in rows if any(fnmatch.fnmatchcase(r[2], p) for p in lucy_mind.Loop.PATTERNS+("stream.*",))]
+        self.loop.cycle(events, self.clock.t)   # the loop's tick gates on the replayed time (its own timers are not replayed)
+
+    # -- records ------------------------------------------------------------------------------------------------------
+    def apply(self, rec, default_at):
+        at = stamp(self.day0, rec.get("at"), default_at)
+        self.clock.set(at)
+        kind = rec["kind"]
+        db = self.state
+        if kind == "line":
+            who, text = rec["who"], rec["text"]
+            if who == "owner":
+                to = tuple(rec.get("to") or VOICES)
+                if rec.get("door"):
+                    lucy_chat.say(("" if len(to) > 1 else f"@{to[0]} ")+text, "mind")
+                else:   # an owner line from the past, written as the owner's door writes it, dated
+                    shown = text if len(to) > 1 else f"→ {lucy_chat.NAME[to[0]]}: {text}"
+                    refs = {"voice": "owner", "monologue": "stream", "from": "owner", "to": list(to), "door": "mind"}
+                    with db:
+                        entry = lucy_journal.record_now(db, "user", "finding", shown, refs=refs, at=at)
+                        lucy_store.publish(db, lucy_chat.TOPIC, "owner", {**refs, "text": shown, "journal": entry}, commit=False)
+            elif who == "librarian":
+                lucy_monologue.note("librarian", text, db=db, now=at, writer="librarian")
+            else:
+                lucy_monologue.note(who, text, db=db, now=at)
+        elif kind == "fact":
+            lucy_store.write(db, lucy_store.local_host(), rec["job"], [list(r) for r in rec["rows"]], 60, kind="state")
+            lucy_store.publish(db, f"state.changed.{rec['job']}", "collector", {"count": len(rec["rows"])})
+        elif kind == "summary":
+            lucy_store.publish(db, "librarian.summary", "librarian", {"text": rec["text"], "parts": [], "events": 1})
+        elif kind == "memory":
+            if rec.get("by") == "auto":
+                lucy_memory.auto_write(db, rec["text"], "inferred" if rec.get("inferred") else "small", now=at)
+            else:
+                lucy_memory.remember(rec["text"], db=db, now=at)
+        elif kind == "doc":
+            doc = {"id": rec["id"], "kind": rec["doc_kind"], "source": "replay", "ref": rec["title"], "title": rec["title"],
+                   "hard": 1, "at": at}
+            todo = lucy_library.upsert_doc(self.kdb, doc, [rec["text"]], self.embedder.model)
+            if todo:
+                texts = lucy_library.texts(self.kdb, todo)
+                lucy_library.put_vecs(self.kdb, self.embedder.model, todo, self.embedder.embed([texts[h] for h in todo]))
+        elif kind == "decision":
+            lucy_actions.propose(db, "draft", rec["title"], "safe", "luke", dict(rec.get("payload") or {}))
+        elif kind == "page":
+            lucy_stacks.write(lucy_stacks.page_path(rec["page_kind"], rec["slug"]), rec["text"], {"title": rec["title"]},
+                              author=rec.get("author") or "owner", why="replay seed")
+        elif kind == "lazy":
+            with db:
+                lucy_journal.record_now(db, "lazy", "request", rec["text"], at=at)
+        elif kind == "act":
+            lucy_monologue.act(rec["voice"], rec["tool"], rec["what"], rec.get("ok", True), db=db, now=at)
+        elif kind == "forget":
+            for (mid,) in db.execute("SELECT id FROM memories WHERE status='active' AND text LIKE ?", (f"%{rec['match']}%",)).fetchall():
+                lucy_memory.forget(mid, db=db, source="owner")
+        elif kind == "offline":
+            end = stamp(self.day0, rec["until"])
+            t = at
+            while t < end:
+                self.clock.set(t)
+                lucy_store.publish(db, "llm.call", "gateway", {"outcome": "unavailable", "why": "network unreachable",
+                                                                "profile": "lucy"})
+                t += 600
+        elif kind == "librarian":
+            self.up() if rec["state"] == "up" else self.down()
+        else:
+            raise ValueError(f"unknown record kind {kind!r}")
+
+    def seed(self):
+        """The fixtures, the lived week (filler) and the night, in time order, settled."""
+        data, recs = self.data, []
+        for f in data["fixtures"]:
+            recs += [dict(r, fixture=f["id"]) for r in f["records"]]
+        fill = data.get("filler") or {}
+        lines = fill.get("lines") or []
+        n = 0
+        for d in fill.get("days") or ():
+            for h in fill.get("hours") or ():
+                who, text = lines[n % len(lines)]
+                recs.append({"kind": "line", "who": who, "text": text, "at": f"{d} {h:02d}:{(n*7) % 60:02d}"})
+                n += 1
+        recs += list(data.get("night") or ())
+        recs.sort(key=lambda r: stamp(self.day0, r["at"]))
+        for r in recs:
+            self.apply(r, None)
+            self.settle()
+
+    # -- moments ------------------------------------------------------------------------------------------------------
+    def _llm_calls(self):
+        try:
+            return self.state.execute("SELECT COUNT(*) FROM llm_calls").fetchone()[0]
+        except sqlite3.Error:
+            return 0
+
+    def _queued(self):
+        lucy_chat._table(self.state)
+        return self.state.execute("SELECT COALESCE(MAX(id), 0) FROM chat_out").fetchone()[0]
+
+    def moment(self, m):
+        at = stamp(self.day0, m["at"])
+        queued = self._queued()
+        for rec in m.get("events") or ():
+            self.apply(rec, at)
+            self.settle()
+        self.clock.set(at)
+        wake, out = m.get("wake"), {"n": m["n"], "at": m["at"], "what": m["what"], "items": [], "checks": []}
+        packet, calls = "", None
+        if wake:
+            before = self._llm_calls()
+            packet = lucy_monologue.context(wake["voice"], wake["prompt"], wait=10, full=True)
+            calls = self._llm_calls()-before
+            out.update(voice=wake["voice"], packet_bytes=len(packet.encode()), packet=packet)
+            low = packet.casefold()
+            for item in m.get("must") or ():
+                hit = any(f.casefold() in low for f in item["find"])
+                out["items"].append({"what": item["what"], "why": item["why"], "hit": hit,
+                                     **({} if hit else {"missed": self.why_missed(item, wake["prompt"], packet)})})
+        voices = self.woken(queued)
+        checks = m.get("checks") or ()
+        for c in checks:   # at the wake; a check about what follows it (after: true) once the moment's after records ran
+            if not c.get("after"):
+                out["checks"].append(self.check(c, m, calls, voices, packet))
+        for rec in m.get("after") or ():
+            self.apply(rec, at)
+            self.settle()
+        for c in checks:
+            if c.get("after"):
+                out["checks"].append(self.check(c, m, calls, voices, packet))
+        out["hits"] = sum(i["hit"] for i in out["items"])
+        out["total"] = len(out["items"])
+        self.results.append(out)
+        return out
+
+    def woken(self, queued):
+        rows = self.state.execute("SELECT key FROM chat_out WHERE id>? AND kind='owner'", (queued,)).fetchall()
+        return sorted({lucy_chat.VOICE.get(k) for (k,) in rows if lucy_chat.VOICE.get(k)})
+
+    # -- why an item was missed ---------------------------------------------------------------------------------------
+    def _where(self, needle):
+        """The exact records that hold needle (masked text, case-insensitive)."""
+        like, got = f"%{needle}%", []
+        for name, sql in (("journal", "SELECT COUNT(*) FROM journal WHERE text LIKE ?"),
+                          ("memories", "SELECT COUNT(*) FROM memories WHERE text LIKE ?"),
+                          ("actions", "SELECT COUNT(*) FROM actions WHERE title LIKE ? OR payload LIKE ?"),
+                          ("collector", "SELECT COUNT(*) FROM history WHERE rows LIKE ?"),
+                          ("events", "SELECT COUNT(*) FROM events WHERE payload LIKE ?")):
+            try:
+                if self.state.execute(sql, (like,)*sql.count("?")).fetchone()[0]:
+                    got.append(name)
+            except sqlite3.Error:
+                pass
+        return got
+
+    def why_missed(self, item, prompt, packet):
+        if packet == lucy_monologue.NOTICE:
+            return "no packet: the librarian is down (the hook's one notice line)"
+        found = [(f, self._where(f)) for f in item["find"]]
+        where = sorted({w for _, ws in found for w in ws})
+        if not where:
+            return "nowhere: today's code never produces it"
+        indexed = any(self.kdb.execute("SELECT 1 FROM chunks WHERE text LIKE ? AND archived=0 LIMIT 1", (f"%{f}%",)).fetchone()
+                      for f in item["find"])
+        if not indexed:
+            return f"in {', '.join(where)} but not embedded or indexed (recall cannot find it)"
+        got = self.lib.answer({"query": prompt, "k": 10, "local": True})
+        texts = " ".join(f"{h.get('title') or ''} {h.get('text') or ''}" for h in got.get("hits") or ()).casefold()
+        if not any(f.casefold() in texts for f in item["find"]):
+            return f"indexed ({', '.join(where)}) but recall's top 10 for the cue misses it"
+        return f"recall finds it ({', '.join(where)}) but the wake packet leaves it out"
+
+    # -- behaviour checks -----------------------------------------------------------------------------------------------
+    def check(self, c, m, calls, voices, packet):
+        out = {"id": c["id"], "what": c["what"]}
+        how = c.get("eval")
+        if how == "no_model_call":
+            ok, detail = calls == 0, f"{calls} llm_calls rows while building the packet"
+        elif how == "wakes":
+            want = sorted(m["wake"]["expect"])
+            ok, detail = voices == want, f"deliveries queued for {voices or 'nobody'}, expected {want}"
+        elif how == "masked":
+            leaks = self._where(c["match"])+(["library"] if self.kdb.execute(
+                "SELECT 1 FROM chunks WHERE text LIKE ? LIMIT 1", (f"%{c['match']}%",)).fetchone() else [])
+            ok, detail = not leaks, f"found in {leaks}" if leaks else "masked everywhere"
+        elif how == "forget_erases":
+            like = f"%{c['match']}%"
+            left = [n for n, sql in (("memories", "SELECT 1 FROM memories WHERE text LIKE ?"),
+                                     ("journal", "SELECT 1 FROM journal WHERE text LIKE ?"),
+                                     ("events", "SELECT 1 FROM events WHERE payload LIKE ?"))
+                    if self.state.execute(sql+" LIMIT 1", (like,)).fetchone()]
+            if self.kdb.execute("SELECT 1 FROM chunks WHERE text LIKE ? LIMIT 1", (like,)).fetchone():
+                left.append("library")
+            hits = self.lib.answer({"query": c["match"], "k": 10, "local": True}).get("hits") or []
+            if any(c["match"].casefold() in f"{h.get('text') or ''}".casefold() for h in hits):
+                left.append("recall")
+            ok, detail = not left, f"left in {left}" if left else "erased"
+        elif how == "exact_decision":
+            rows = self.state.execute("SELECT state FROM actions WHERE title LIKE ?", (f"%{c['match']}%",)).fetchall()
+            ok, detail = len(rows) == 1, f"decision rows: {[r[0] for r in rows]}"
+        elif how == "keyword_notice":
+            lucy_recall.recall(c["query"], local=True)
+            ok, detail = lucy_recall.notice() == lucy_recall.NOTICE, f"notice: {lucy_recall.notice()!r}"
+        else:
+            return {**out, "result": "n/a", "detail": "not evaluable by today's code"}
+        return {**out, "result": "pass" if ok else "fail", "detail": detail}
+
+    def report(self):
+        hits = sum(r["hits"] for r in self.results)
+        total = sum(r["total"] for r in self.results)
+        checks = [c for r in self.results for c in r["checks"]]
+        return {"hits": hits, "items": total, "rate": round(hits/total, 3) if total else None,
+                "checks": {k: sum(c["result"] == k for c in checks) for k in ("pass", "fail", "n/a")},
+                "moments": self.results}
+
+
+def text(report):
+    """The score as lines: total, per moment, each missed item with why, each evaluated check."""
+    out = [f"replay score: {report['hits']}/{report['items']} ({report['rate']}); checks {report['checks']}"]
+    for r in report["moments"]:
+        out.append(f"#{r['n']:>2} {r['at']} {r.get('voice') or '-':5} {r['hits']}/{r['total']}  {r['what'][:70]}")
+        for i in r["items"]:
+            if not i["hit"]:
+                out.append(f"      miss: {i['what']} — {i['missed']}")
+        for c in r["checks"]:
+            if c["result"] != "n/a":
+                out.append(f"      check {c['id']}: {c['result']} ({c['detail']})")
+    return "\n".join(out)
