@@ -253,7 +253,7 @@ moments:
       - {what: "fan line 2", why: "the 2 fan lines", find: ["fan noise is normal under sustained load"]}
       - {what: "the fan RPM was never read", why: "what's missing", find: ["fan RPM", "no fan reading"]}
     checks:
-      - {id: not_disk, what: "not filed under #disk-slow (a conversation is its meaning, not the latest one)", eval: not_filed_under, match: disk-slow}
+      - {id: not_disk, what: "not filed under #disk-slow (a conversation is its meaning, not the latest one)", eval: not_filed_under, match: disk-slow, embedders: [minilm]}   # fake: hashed vectors keep stop words (DP Dec 15)
       - {id: wakes, what: "Lucy wakes", eval: wakes}
       - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
       - {id: loop_flagged, what: "the librarian flags the loop", eval: loop_flagged, embedders: [minilm]}   # fake: hashed vectors don't measure meaning
