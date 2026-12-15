@@ -238,10 +238,11 @@ class Replay:
             packet = lucy_monologue.context(wake["voice"], wake["prompt"], wait=10, full=True)
             calls = self._llm_calls()-before
             out.update(voice=wake["voice"], packet_bytes=len(packet.encode()), packet=packet)
-            low = packet.casefold()
+            low, found = packet.casefold(), self.recalled(wake["prompt"])
             for item in m.get("must") or ():
                 hit = any(f.casefold() in low for f in item["find"])
                 out["items"].append({"what": item["what"], "why": item["why"], "hit": hit,
+                                     "recalled": any(f.casefold() in found for f in item["find"]),
                                      **({} if hit else {"missed": self.why_missed(item, wake["prompt"], packet)})})
         voices = self.woken(queued)
         checks = m.get("checks") or ()
@@ -255,9 +256,18 @@ class Replay:
             if c.get("after"):
                 out["checks"].append(self.check(c, m, calls, voices, packet))
         out["hits"] = sum(i["hit"] for i in out["items"])
+        out["recalled"] = sum(i["recalled"] for i in out["items"])
         out["total"] = len(out["items"])
         self.results.append(out)
         return out
+
+    def recalled(self, prompt):
+        """What one recall for the wake's cue returns (cloud view, as a voice's own recall; top
+        10), as one casefolded text: the recall score's haystack. "" while down."""
+        if self.server is None:
+            return ""
+        got = self.lib.answer({"query": prompt, "k": 10})
+        return " ".join(f"{h.get('title') or ''} {h.get('text') or ''}" for h in got.get("hits") or ()).casefold()
 
     def woken(self, queued):
         rows = self.state.execute("SELECT key FROM chat_out WHERE id>? AND kind='owner'", (queued,)).fetchall()
@@ -283,11 +293,11 @@ class Replay:
         if packet == lucy_monologue.NOTICE:
             return "no packet: the librarian is down (the hook's one notice line)"
         found = [(f, self._where(f)) for f in item["find"]]
-        where = sorted({w for _, ws in found for w in ws})
-        if not where:
-            return "nowhere: today's code never produces it"
         indexed = any(self.kdb.execute("SELECT 1 FROM chunks WHERE text LIKE ? AND archived=0 LIMIT 1", (f"%{f}%",)).fetchone()
                       for f in item["find"])
+        where = sorted({w for _, ws in found for w in ws} | ({"library"} if indexed else set()))
+        if not where:
+            return "nowhere: today's code never produces it"
         if not indexed:
             return f"in {', '.join(where)} but not embedded or indexed (recall cannot find it)"
         got = self.lib.answer({"query": prompt, "k": 10, "local": True})
@@ -335,16 +345,18 @@ class Replay:
         hits = sum(r["hits"] for r in self.results)
         total = sum(r["total"] for r in self.results)
         checks = [c for r in self.results for c in r["checks"]]
-        return {"hits": hits, "items": total, "rate": round(hits/total, 3) if total else None,
+        recalled = sum(r.get("recalled", 0) for r in self.results)
+        return {"hits": hits, "items": total, "rate": round(hits/total, 3) if total else None, "recalled": recalled,
                 "checks": {k: sum(c["result"] == k for c in checks) for k in ("pass", "fail", "n/a")},
                 "moments": self.results}
 
 
 def text(report):
     """The score as lines: total, per moment, each missed item with why, each evaluated check."""
-    out = [f"replay score: {report['hits']}/{report['items']} ({report['rate']}); checks {report['checks']}"]
+    out = [f"replay score: {report['hits']}/{report['items']} in the packet ({report['rate']}), {report['recalled']} found by "
+           f"recall for the cue; checks {report['checks']}"]
     for r in report["moments"]:
-        out.append(f"#{r['n']:>2} {r['at']} {r.get('voice') or '-':5} {r['hits']}/{r['total']}  {r['what'][:70]}")
+        out.append(f"#{r['n']:>2} {r['at']} {r.get('voice') or '-':5} {r['hits']}/{r['total']} (recall {r.get('recalled', 0)})  {r['what'][:70]}")
         for i in r["items"]:
             if not i["hit"]:
                 out.append(f"      miss: {i['what']} — {i['missed']}")
