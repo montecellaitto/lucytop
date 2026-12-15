@@ -1843,9 +1843,9 @@ class Loop(threading.Thread):
         signals.forecast_hits."""
         made, hits = self.perception.outcomes()
         state = self.mind.state()
-        for stream, at, lead, bound in made:
+        for stream, at, lead, bound, full in made:
             lucy_store.publish(state, "mind.forecast", "librarian", {"stream": mask(stream), "at": at, "lead": lead,
-                                                                      "bound": round(bound, 4)})
+                                                                      "bound": round(bound, 4), "full": full})
         for stream, at, hit in hits:
             lucy_store.publish(state, "mind.forecast_hit", "librarian", {"stream": mask(stream), "made": at,
                                                                           "lead": round(hit-at, 1)})
@@ -1889,6 +1889,7 @@ class Loop(threading.Thread):
             one = self.perception.observe(key, avg, (int(minute)+1)*60.0)
             if band:
                 self.perception.norm(key, *band)   # the forecast's fixed bound (mechanism 13), renewed with each window
+            self.perception.limit(key, lucy_surprise.storage_limit(label, avg))   # a storage-space stream: full
             if one is not None:
                 got.append(one)
         self._surprised(got)
@@ -1915,18 +1916,20 @@ class Loop(threading.Thread):
         if not loud:
             return None
         now = self.mind.clock()
-        if self.raised_at is not None and now-self.raised_at < self.RAISE_SECONDS:
-            return None
-        s = max(loud, key=lambda x: (x.raised, x.felt))
+        s = max(loud, key=lambda x: (x.full, x.raised, x.felt))
+        if self.raised_at is not None and now-self.raised_at < self.RAISE_SECONDS and not s.full:   # a full forecast
+            return None   # wakes once per pending forecast, so the cooldown never drops it
         self.raised_at = now
         name = s.stream.split(":", 1)[1] if ":" in s.stream else s.stream
         if s.lead is None:
             why = lucy_ideas.words("breach", stream=name, value=f"{s.value:.3g}", usual=f"{s.expected:.3g}")
+        elif s.full:   # mechanism 13 against the real limit: acted on before the event
+            why = lucy_ideas.words("full", stream=name, value=f"{s.value:.3g}", lead=_ago(s.lead))
         else:   # mechanism 13: a forecast surprise, before the event
             why = lucy_ideas.words("forecast", stream=name, value=f"{s.value:.3g}", bound=f"{s.bound:.3g}",
                                    lead=_ago(s.lead))
         detail = {"stream": s.stream, "value": s.value, "expected": round(s.expected, 4), "z": s.z, "felt": s.felt,
-                  "wake": s.raised, **({"lead": s.lead, "bound": round(s.bound, 4)} if s.lead is not None else {})}
+                  "wake": s.raised, **({"lead": s.lead, "bound": round(s.bound, 4), "full": s.full} if s.lead is not None else {})}
         if self.ideas is not None:
             self.ideas.surprise(why, **detail)
         else:

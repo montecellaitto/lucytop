@@ -38,6 +38,7 @@ activation boost, sigma = felt / raise as the gain's breakthrough, tasks.surpris
 on a machine stream is worth raising (an idea, and the bus mind.surprise with wake true, which Initiative's nudger
 takes as its machine event). The tasks' novelty gate measures "outside the norm" on the same scale (outside())."""
 import math
+import re
 import time
 from array import array
 from collections import OrderedDict
@@ -87,6 +88,15 @@ def hour_of_week(at):
     return t.tm_wday*24+t.tm_hour
 
 
+def storage_limit(label, x):
+    """The real limit of a storage-space stream, found by its label: a volume's free space is full at 0; its used
+    space, read as a percent (0-100), at 100. None for any other stream (or a used reading that is no percent)."""
+    words = set(re.findall(r"[a-z]+", str(label).lower()))
+    if "free" in words:
+        return 0.0
+    return 100.0 if "used" in words and 0 <= x <= 100 else None
+
+
 def sigma(felt):
     """A felt surprise as 0..1 (felt / mind.surprise_raise, capped): the attention gain's breakthrough."""
     return min(1.0, max(0.0, float(felt)/max(1e-9, setting("surprise_raise"))))
@@ -101,6 +111,7 @@ class Surprise(NamedTuple):
     wakes: bool     # a machine stream (may wake a voice), not a chat rate
     lead: float = None   # a forecast: seconds until the trend crosses the surprise bound (else None: a departure now)
     bound: float = None  # a forecast's bound
+    full: bool = False   # a forecast against a storage-space stream's real limit (mind.full_days): it wakes
 
     @property
     def attended(self):
@@ -113,7 +124,7 @@ class Surprise(NamedTuple):
 
 class _Stream:
     __slots__ = ("mean", "var", "n", "habit", "wakes", "off", "offn", "offv", "stage", "last", "slope", "svar", "sn",
-                 "fhabit", "pending", "norm", "rare", "rhythmic")
+                 "fhabit", "pending", "norm", "rare", "rhythmic", "limit", "fpend")
 
     def __init__(self, mean=0.0, var=0.0, n=0, wakes=True):
         self.mean, self.var, self.n, self.habit, self.wakes = float(mean), max(0.0, float(var)), int(n), None, wakes
@@ -121,6 +132,7 @@ class _Stream:
         # mean departure, its visits and its spread (made on first use)
         self.norm, self.rare = None, False   # the norm's band (centre, sd) when known; a rare-event count (gone:<job>)
         self.rhythmic = True   # a level with a daily and weekly rhythm (a metric); a count of events has none
+        self.limit, self.fpend = None, None   # a storage-space stream's real limit; its pending full forecast (sign, made, deadline)
         self.stage = None   # this hour's departures (absolute hour, bucket, sum, count), folded in when the hour ends
         self.last, self.slope, self.svar, self.sn = None, 0.0, 0.0, 0   # the trend: last (x, at), slope/s, its spread
         self.fhabit, self.pending = None, None   # a forecast's habituation; the pending forecast (bound, sign, made, deadline)
@@ -149,7 +161,7 @@ class Perception:
         self.made, self.hits = [], []   # forecasts made and their outcomes since the last outcomes()
 
     def outcomes(self):
-        """([(stream, made at, lead seconds, bound)] forecasts made, [(stream, made at, hit at)] hits) since the last
+        """([(stream, made at, lead seconds, bound, full)] forecasts made, [(stream, made at, hit at)] hits) since the last
         call (the mind loop publishes them: mind.forecast, mind.forecast_hit; signals.forecast_hits reads those)."""
         made, hits, self.made, self.hits = self.made, self.hits, [], []
         return made, hits
@@ -163,6 +175,12 @@ class Perception:
         s = self.streams.get(key)
         if s is not None:
             s.norm = (float(mid), float(sd))
+
+    def limit(self, key, value):
+        """The stream's real limit (storage_limit), or None: a trend toward it is forecast as full (mind.full_days)."""
+        s = self.streams.get(key)
+        if s is not None:
+            s.limit = None if value is None else float(value)
 
     def prior(self, key, mean, sd=0.0, wakes=True, rare=False, rhythmic=True):
         """Seed a new stream from a norm: trusted at once (WARMUP readings' worth). A known stream keeps its own."""
@@ -220,7 +238,36 @@ class Perception:
         self._learn(s, x, at, bucket, x-s.mean)   # the rhythm learns the real departure (one hour's mean, folded later)
         if z < attend:   # nothing surprising now: is the trend heading for it?
             out = self._forecast(key, s, x, at, pred, sd) or out
-        return out
+        full = self._full(key, s, x, at) if not out.raised else None
+        return full or out
+
+    def _full(self, key, s, x, at):
+        """A storage-space stream's forecast against its real limit: a consistent trend reaching it within
+        mind.full_days is a waking Surprise ("full in about N days"), once while it is pending; the pending forecast
+        ends hit (the limit reached), missed (past its deadline) or with its trend (no longer heading there), and only
+        then may the next one wake."""
+        if s.limit is None:
+            s.fpend = None
+            return None
+        if s.fpend is not None:
+            sign, made, deadline = s.fpend
+            if sign*(x-s.limit) >= 0:
+                s.fpend = None
+                self.hits.append((key, made, at))
+            elif at > deadline or s.slope*sign <= 0:
+                s.fpend = None
+            return None
+        sign = 1 if s.limit > x else -1
+        if s.sn < WARMUP or s.slope*sign <= 0 or abs(s.slope) < math.sqrt(s.svar):
+            return None
+        horizon = setting("full_days")*86400
+        lead = (s.limit-x)/s.slope
+        if not 0 < lead <= horizon:
+            return None
+        s.fpend = (sign, at, at+horizon)
+        self.made.append((key, at, round(lead, 1), s.limit, True))
+        z = setting("surprise_raise")*min(FORECAST_MAX, horizon/lead)
+        return Surprise(key, x, s.mean, round(z, 4), round(z, 4), s.wakes, round(lead, 1), s.limit, True)
 
     @staticmethod
     def _learn(s, x, at, bucket, departure):
@@ -268,7 +315,7 @@ class Perception:
         z = raise_*min(FORECAST_MAX, horizon/lead)
         felt = self._habituate(s, "fhabit", z, sign, at)
         s.pending = (bound, sign, at, at+horizon)
-        self.made.append((key, at, round(lead, 1), bound))
+        self.made.append((key, at, round(lead, 1), bound, False))
         return Surprise(key, x, pred, round(z, 4), round(felt, 4), False, round(lead, 1), bound)   # anticipation:
         # published (mind.forecast) and attended, never a wake; the crossing itself, if it surprises, wakes
 
