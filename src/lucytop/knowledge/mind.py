@@ -2291,12 +2291,14 @@ class Reader:
 
 def nows(wait=.2):
     """{voice: what} of each voice's current focus (mind.now, plan 44 T4d), read-only and bounded; {} when the mind
-    can't be read (the status line, the column headers)."""
+    can't be read (the status line, the column headers). A record or a raw internal is said in words, as the Mind
+    window says it (attention.now_words; display only)."""
+    import lucytop.knowledge.attention as lucy_attention
     db = read_only(wait=wait)
     if db is None:
         return {}
     try:
-        return {v: got["what"] for v in VOICES if (got := Mind.now_of(Reader(db), v))}
+        return {v: lucy_attention.now_words(got) for v in VOICES if (got := Mind.now_of(Reader(db), v))}
     except sqlite3.Error:
         return {}
     finally:
@@ -2306,7 +2308,9 @@ def nows(wait=.2):
 def cut(text, most):
     """text cut to most cells with … and made safe for tmux's drawing (# doubled: never a style, range or format)."""
     text = " ".join(str(text).split())
-    text = text if len(text) <= most else text[:max(0, most-1)].rstrip()+"…"
+    if len(text) > most:   # at a word, never a number in part (core/text.cut_words)
+        from lucytop.core.text import cut_words
+        text = cut_words(text, max(0, most-1))+"…"
     return text.replace("#", "##")
 
 

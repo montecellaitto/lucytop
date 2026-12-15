@@ -1508,8 +1508,10 @@ def _gather_items(state, mind_db, since, voice, cursors, limit):
             said = [f"now holding {', '.join(p['entered'])}" if p.get("entered") else "",
                     f"let go of {', '.join(p['left'])}" if p.get("left") else ""]
             came, went = ([str(x) for x in p.get(k) or () if not _internal_label(x)] for k in ("entered", "left"))
+            import lucytop.knowledge.attention as lucy_attention   # a record (an error, a remembered memory) in words, as Attention says it
+            words = lambda labels: ", ".join(dict.fromkeys(lucy_attention.episode_text(None, x) for x in labels))
             out.append((at, _thought(at, p.get("voice"), "; ".join(s for s in said if s), "working set",
-                                     said=_diary("working_set", None, entered=", ".join(came), left=", ".join(went)),
+                                     said=_diary("working_set", None, entered=words(came), left=words(went)),
                                      internal=not came and not went, nodes=came+went)))
         elif not voice:
             if topic == "dream.step":

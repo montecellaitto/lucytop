@@ -180,7 +180,8 @@ def tile_lines(name, samples, w, h, logs=None, specs=None):
         logs = logs or {}
         out = [fit(logs["status"], w)] if logs.get("status") and (logs.get("overview") or logs.get("lines")) else []
         out += [fit(line, w) for line in str(logs.get("overview") or "").splitlines() if line.strip()]
-        lines = logs.get("lines") or []
+        raw = logs.get("status") and not logs.get("overview") and not logs.get("journal")   # the system log with no summary yet
+        lines = [] if raw else logs.get("lines") or []   # (the AI offline): its state line alone; the raw lines on zoom (F7)
         out += [fit(t, w) for t in lines[-max(0, h-len(out)):]] if h > len(out) else []
         return (out or [fit(logs.get("status") or lucy_config.get("ui.home.empty_logs", "No log lines yet"), w)])[:h]
     return ["".join(p for p, _ in row).rstrip() for row in tile_rows(name, samples, w, h, logs, specs)]   # the cards
@@ -276,7 +277,7 @@ def read_logs():
     lines = [f"{time.strftime('%H:%M', time.localtime(i['at']))} {i['source']} {' '.join(str(i['text'] or '').split())}"
              for i in items]
     at = max([a for a in (got["at"], items[-1]["at"] if items else None) if a is not None], default=None)
-    return dict(got, lines=lines, at=at)
+    return dict(got, lines=lines, at=at, journal=True)   # LucyTop's own readable lines: shown even with no summary
 
 
 def panel_zoom(panel):

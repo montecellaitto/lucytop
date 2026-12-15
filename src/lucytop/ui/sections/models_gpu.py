@@ -43,7 +43,7 @@ class ModelsGPU(sources.Base):
         if not data["servers"]:
             out.append(("  no model servers yet (probed: config/data/llm_providers.yaml bases, models.extra_ports, listening processes)", "dim"))
         out.append(("GPU and memory", "head"))
-        gpu = [f"{k:<22} {v}" for k, v in data["gpu"].items()] or ["GPU                    no reading yet"]
+        gpu = [f"{k:<22} {lucy_model_jobs.percent(v)}" for k, v in data["gpu"].items()] or ["GPU                    no reading yet"]
         out.append(sources.pick(gpu[0], sel == "gpu", w))
         out += [(lucy_layout.fit("  "+line, w), "norm") for line in gpu[1:]]
         mem = data["memory"]

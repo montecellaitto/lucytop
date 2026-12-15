@@ -765,6 +765,20 @@ def card(key, cause, last=""):
     return out
 
 
+def why_stopped(cli, code, last=""):
+    """The card's cause for a voice run that ended: missing (no claude CLI found, or it could not be run), exited (it
+    ended well), signin (what it printed last says it is signed out, llm.unavailable_when; or it printed nothing and
+    no local sign-in is found), else error (its own last line is shown: a guess never overrides what it said)."""
+    if not cli or code in (126, 127):
+        return "missing"
+    if code == 0:
+        return "exited"
+    import lucytop.llm.gateway as lucy_gateway
+    if lucy_gateway._signed_out(last) or (not str(last or "").strip() and not signed_in()):
+        return "signin"
+    return "error"
+
+
 def setup_hint(key):
     """The card's what-to-do line when Claude Code is missing or not signed in, else "" (Lazy's failed answers too)."""
     cause = "missing" if not lucy_config.claude_cli() else "" if signed_in() else "signin"
@@ -817,16 +831,25 @@ def launch(key):
             last = last_line(set(banner().splitlines()))
         if code == 0:
             kept = ""   # the voice ran: the question was its first message
-        cause = "missing" if not cli else "exited" if code == 0 else "error" if signed_in() else "signin"
-        print(flowed("\n".join(card(key, cause, last))), flush=True)
+        cause = why_stopped(cli, code, last)
         words = lucy_config.get("claude.card")
         name = words["names"].get(key, key)
-        if kept:
-            print(flowed("  "+str(words["kept"]).replace("$name", name).replace("$text", kept)), flush=True)
+        shown = card(key, cause, last)
+        said = lambda: "\n".join(shown+(["  "+str(words["kept"]).replace("$name", name).replace("$text", kept)] if kept else []))
+        prompt = str(words["ask"]).replace("$name", name)
+        print(flowed(said()), flush=True)
+
+        def redraw(*_):   # a resize (an attach at another size): the card again, wrapped at words for the new width,
+            print("\x1b[H\x1b[2J"+flowed(said()), flush=True)   # never tmux's reflow of the old lines mid-word
+            print(prompt, end="", flush=True)
+        try:
+            before = signal.signal(signal.SIGWINCH, redraw)
+        except (ValueError, OSError, AttributeError):   # not the main thread, or no SIGWINCH
+            before = None
         _mark_card(True)   # `?` and handoffs see the card, never type into it (plane/handoff.type_into)
         try:
             while True:
-                typed = _ask(str(words["ask"]).replace("$name", name))
+                typed = _ask(prompt)
                 if typed is None:
                     return code
                 if not typed.strip():
@@ -835,6 +858,8 @@ def launch(key):
                 print(flowed("  "+str(words["kept"]).replace("$name", name).replace("$text", kept)), flush=True)
         finally:
             _mark_card(False)
+            if before is not None:
+                signal.signal(signal.SIGWINCH, before)
         print("\x1b[H\x1b[2J", end="", flush=True)   # a retry starts on a clean pane: no banner or card twice (B41)
 
 

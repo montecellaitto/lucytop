@@ -636,7 +636,7 @@ def mind_command(kind):
 def mind_action():
     """The Mind window's F-key: plain tmux selects it when it exists, and --mind-window builds or heals it (a closed or
     dead pane comes back alone) in the background, never a synchronous Python start."""
-    heal=shlex.join(["run-shell","-b",shlex.join([sys.executable,LAUNCHER,"--mind-window"])+" >/dev/null 2>&1 || true"])
+    heal=shlex.join(["run-shell","-b",shlex.join([sys.executable,LAUNCHER,"--mind-window","--mind-window-from","#{window_id}"])+" >/dev/null 2>&1 || true"])   # B2-R1: the window at the keypress
     return shlex.join(["if-shell","-F","#{N/w:Mind}","select-window -t main:Mind"])+" ; "+heal
 
 
@@ -681,14 +681,15 @@ def _active_window():
         return None
 
 
-def mind_window(select=True,heal_only=False):
+def mind_window(select=True,heal_only=False,shown=None):
     """Window main:Mind: one view (ui/mindwindow.py MindWindow: the voices' header over Attention, Thinking and
     Happening), serialized by mind.lock. Its pane is found by title; a dead one is respawned. heal_only: only an
     existing window is repaired (restore_main); none is made. select: the Mind window is shown at the end, unless the
-    session moved to another window while it was built or healed (F10's background heal never undoes a later F8).
-    Returns {"window": pane}."""
+    session moved to another window while it was built or healed (F10's background heal never undoes a later F8). shown:
+    the window id when the key was pressed (F10 passes #{window_id}), so an F8 during this Python's own start counts as
+    a move (B2-R1); else the window now. Returns {"window": pane}."""
     import lucytop.ui.mindwindow as lucy_mindwindow
-    shown=_active_window() if select else None
+    shown=(shown or _active_window()) if select else None
     found=_locked("mind.lock",lucy_config.get("ui.mind_window.lock_wait"),lambda: _mind_window(heal_only))
     if found and select and _active_window()==shown:   # B2: never steal the screen from a window the owner moved to meanwhile (F10 then F8)
         main_call("select-window","-t","main:"+lucy_mindwindow.WINDOW)
@@ -1836,6 +1837,7 @@ def cli_main():
     parser.add_argument("--home",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--console",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--mind-window",action="store_true",help="Open the Mind window: the live state of mind, thoughts and event bus side by side")
+    parser.add_argument("--mind-window-from",metavar="WINDOW_ID",help=argparse.SUPPRESS)   # B2-R1: the window F10 was pressed on (#{window_id})
     parser.add_argument("--mind-pane",choices=("window","attention","mind","thoughts","bus"),help=argparse.SUPPRESS)
     parser.add_argument("--section",type=int,default=None,help=argparse.SUPPRESS)   # with --console: a pop-out console on that section (B9)
     parser.add_argument("--popout",metavar="PANE",help=argparse.SUPPRESS)          # B9: the status bar's ⧉ (ui/popout.py)
@@ -1946,7 +1948,7 @@ def cli_main():
     if args.mind_window:
         ensure_tmux_path()
         try:
-            mind_window()
+            mind_window(shown=args.mind_window_from or None)
         except (RuntimeError,OSError,subprocess.SubprocessError) as exc:
             raise SystemExit(f"Mind window: {exc}")
         raise SystemExit

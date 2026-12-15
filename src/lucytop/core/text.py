@@ -6,11 +6,40 @@ import textwrap
 
 
 def fit(text, width):
-    """Clip text to width, marking a cut with "…". Control characters become spaces."""
+    """Clip text to width, marking a cut with "…". Control characters become spaces. The cut falls at a word
+    boundary (cut_words): a word, a number or a number's unit is dropped whole, never shown in part."""
     text="".join(ch if ch.isprintable() else " " for ch in str(text))
     if width<=0:
         return ""
-    return text if len(text)<=width else text[:width-1]+"…"
+    return text if len(text)<=width else cut_words(text,width-1)+"…"
+
+
+_TRAIL=" ·›=,:;|-–—(/&+"   # what a cut never ends on: a separator left hanging before the "…"
+_UNIT=re.compile(r"[A-Za-z%°]{1,3}[,;.)]?")   # a short unit after a number (4.0 GB, 3 s, 12 %): kept with it or dropped with it
+
+
+def cut_words(text, size):
+    """The longest start of text within size characters that ends at a word boundary, with no separator left
+    hanging: a word is never split, a number never cut and never parted from its unit (the number goes too). One
+    word longer than size (a path, an id) is the last resort: cut there, but never inside a digit run."""
+    text=str(text)
+    if len(text)<=size:
+        return text
+    if size<=0:
+        return ""
+    if text[size]==" ":
+        head=text[:size]
+    else:
+        cut=text.rfind(" ",0,size)
+        head=text[:cut] if cut>0 else text[:_whole_digits(text,size)]
+    words=head.rstrip().split(" ")
+    rest=text[len(head):].split()
+    if len(words)>1 and _NUMBER.fullmatch(words[-1].strip("()[],;")) and rest and _UNIT.fullmatch(rest[0]):
+        head=head.rstrip()[:-len(words[-1])]   # "4.0" without its "GB": both go
+    field=head.rfind(" · ")
+    if field>0 and any(ch.isdigit() for ch in head[field:]):   # a "·" field with a number in it goes whole ("· 1 in…")
+        head=head[:field]
+    return head.rstrip(_TRAIL)
 
 
 def cap(text, most):
@@ -204,9 +233,7 @@ def elide(text, width, how=None):
     how = how or ("end" if " " in text.strip() else "middle")
     if how == "end":
         head = _head(text, width-1)
-        cut = head.rfind(" ")
-        size = cut if cut > 0 else _whole_digits(text, len(head))
-        return text[:size].rstrip()+"…"
+        return cut_words(text, len(head))+"…"
     if "/" in text.strip("/"):
         got = _path_middle(text, width)
         if got:

@@ -39,7 +39,7 @@ def build(voice, include_internals=False, now=None):
         current = lucy_mind.Mind.now_of(lucy_mind.Reader(db), voice) if db is not None else None
     except sqlite3.Error:
         current = None
-    center = {"id": (current or {}).get("ref") or None, "label": _plain(mw._masked((current or {}).get("what") or ""))}
+    center = {"id": (current or {}).get("ref") or None, "label": _plain(mw._masked(lucy_attention.now_words(current) if current else ""))}
     nodes, seen = [], {center["id"]} - {None}
     for section in ("in_mind", "ideas", "concepts"):
         for i in got.get(section) or ():
@@ -103,10 +103,14 @@ def _plain(text):
     return " ".join(_clean(text or "").split())
 
 
-def _box(node, center=False):
-    most = max(4, int(lucy_config.get("mind.graph_label_chars")))
+def _box(node, center=False, most=0):
+    """A node's mark and label, the label cut at a word (core/text elide: never a word or a number in part) to most
+    cells: at least mind.graph_label_chars, more where the drawing has room (_place: a ring's share of the width; the
+    list: the line); None: whole (its card)."""
+    from lucytop.core.text import elide
     text = _plain(node["label"] or node.get("id") or "")
-    text = text if len(text) <= most else text[:most-1].rstrip()+"…"
+    if most is not None:
+        text = elide(text, max(4, int(lucy_config.get("mind.graph_label_chars")), int(most)), "end")
     return _plain(f"{setting('center') if center else node['glyph']} {text}")
 
 
@@ -141,21 +145,22 @@ def _place(data, nodes, voice, w, h, sel):
     owner = [[None]*w for _ in range(h)]   # "n<i>" a label cell, "e<j>" an edge cell
     boxes = {}   # node index (-1 the centre) -> (row, x0, x1)
     cy, cx = h//2, w//2
-    text = _box(data["center"], True)
-    x0 = max(0, cx-cells(text)//2)
-    if x0+cells(text) > w:
-        return None
-    boxes[-1] = (cy, x0, x0+cells(text))
     ring = rings(data)
     by = {}
     for i, x in enumerate(nodes):
         by.setdefault(ring.get(x["id"], 1), []).append(i)
     K = max(by or {1: []})
-    widest = max([cells(_box(x)) for x in nodes] or [4])
+    room = {-1: (w-4)//2 if nodes else w-4, None: w//(2*K+2)-2}   # the centre half the width, a ring node its ring's share
+    text = _box(data["center"], True, room[-1])
+    x0 = max(0, cx-cells(text)//2)
+    if x0+cells(text) > w:
+        return None
+    boxes[-1] = (cy, x0, x0+cells(text))
+    labels = {i: _box(x, False, room[None]) for i, x in enumerate(nodes)}
+    widest = max([cells(t) for t in labels.values()] or [4])
     ry, rx = (h/2-1)/(K+0.3), (w/2-widest/2-1)/(K+0.3)
     if ry < 1 or rx < 2:
         return None
-    labels = {i: _box(x) for i, x in enumerate(nodes)}
 
     def free(row, a, b):
         return 0 <= row < h and a >= 0 and b <= w and all(owner[row][c] is None for c in range(max(0, a-1), min(w, b+1)))
@@ -217,7 +222,7 @@ def _place(data, nodes, voice, w, h, sel):
     regions = []
     for i, (row, a, b) in boxes.items():
         node = data["center"] if i == -1 else nodes[i]
-        t = _box(node, i == -1)
+        t = text if i == -1 else labels[i]
         st = ("tone:"+voice) if i == -1 else _style(node, voice, sel == i)
         if i == -1 and sel == -1:
             st = "select"
@@ -264,12 +269,12 @@ def as_list(data, nodes, voice, w, h, sel=None):
             t = fit(text, w)
             out.append((t, [(t, st)]))
 
-    add(_box(data["center"], True), "select" if sel == -1 else "tone:"+voice, "node:-1")
+    add(_box(data["center"], True, w), "select" if sel == -1 else "tone:"+voice, "node:-1")
     ring = rings(data)
     names = {x["id"]: x["label"] for x in nodes}
     names[data["center"]["id"]] = data["center"]["label"]
     for i in sorted(range(len(nodes)), key=lambda i: ring.get(nodes[i]["id"], 1)):
-        add("  "*ring.get(nodes[i]["id"], 1)+_box(nodes[i]), _style(nodes[i], voice, sel == i), f"node:{i}")
+        add("  "*ring.get(nodes[i]["id"], 1)+_box(nodes[i], False, w-2*ring.get(nodes[i]["id"], 1)-2), _style(nodes[i], voice, sel == i), f"node:{i}")
         for j, e in enumerate(data["edges"]):
             if e["src"] == nodes[i]["id"] and e["dst"] in names:
                 add("  "*ring.get(nodes[i]["id"], 1)+"   "+(str(setting("dashed") or "┄")[0] if e["dashed"] else str(setting("solid") or "─")[0])
@@ -378,7 +383,7 @@ class GraphFeed(mw.Feed):
         x = self.node(self.detail)
         if x is None:
             return [("that thing has left the graph · Esc returns", "dim")]
-        out = [(t, "head") for t in flow(_box(x, self.detail == -1), w)]
+        out = [(t, "head") for t in flow(_box(x, self.detail == -1, None), w)]
         if x.get("text") and x.get("text") != x.get("label"):
             out += [(t, "norm") for t in flow(x["text"], w, lead="  ")]
         for j, e in enumerate(self.data["edges"]):

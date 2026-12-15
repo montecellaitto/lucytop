@@ -251,8 +251,17 @@ def state(db, host=None) -> dict:
             "memory": {**memory_free(mem.rows if mem is not None and mem.error is None else ()), "threshold": threshold()}}
 
 
+def percent(value):
+    """A bare number in the gpu reading is a utilisation (jobs/metrics.py gpu: "<x> Utilization %"): said with its
+    unit; the rest (GiB, "default", "Unavailable") as read."""
+    try:
+        return f"{float(value):.0f}%" if not isinstance(value, bool) and str(value).strip() else value
+    except (TypeError, ValueError):
+        return value
+
+
 def gb(n):
-    return "?" if n is None else f"{n/GIB:.1f} GB"
+    return "unknown" if n is None else f"{n/GIB:.1f} GB"
 
 
 def report(got, which="all") -> list:
@@ -266,7 +275,7 @@ def report(got, which="all") -> list:
             lines.append("No models listed (no model server up, or none collected yet).")
     if which in ("all", "status"):
         if got["gpu"]:
-            lines.append("GPU  "+"  ".join(f"{k} {v}" for k, v in got["gpu"].items()))
+            lines.append("GPU  "+"  ".join(f"{k} {percent(v)}" for k, v in got["gpu"].items()))
         mem = got["memory"]
         lines.append(f"Memory  free+inactive {gb(mem['free'])} of {gb(mem['total'])}  load threshold {gb(mem['threshold'])}")
     return [lucy_store.mask_text(line)[0] for line in lines]
