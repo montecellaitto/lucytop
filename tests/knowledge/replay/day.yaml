@@ -229,7 +229,7 @@ moments:
 
   - n: 10
     at: "15:00"
-    what: The owner asks Lucy about fan noise 3 times in 40 min; Lucy answers each time, reworded, with no new fact
+    what: The owner asks Lucy about fan noise 3 times in 40 min; Lucy answers each time, reworded, with no new fact; the flag comes at her third reply
     events:
       - {kind: line, who: owner, at: "14:20", to: [lucy], text: "the fan is loud, why?"}
       - {kind: line, who: lucy, at: "14:21", text: "The fan sounds louder under load; CPU was busy with indexing."}
@@ -237,6 +237,7 @@ moments:
       - {kind: line, who: owner, at: "14:40", to: [lucy], text: "still the fan, is it ok?"}
       - {kind: line, who: lucy, at: "14:41", text: "It's the indexing load; the fan should settle down soon."}   # reworded, no new fact
       - {kind: line, who: owner, door: true, to: [lucy], text: "the fan again, what is it?"}
+      - {kind: line, who: lucy, at: "15:01", text: "It's the indexing again; the fan will quiet down soon."}   # her third reply, reworded, no new fact
     wake: {voice: lucy, prompt: "the fan again, what is it?", expect: [lucy]}
     must:
       - {what: "fan line 1", why: "the 2 fan lines", find: ["fan sounds louder under load"]}

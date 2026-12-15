@@ -530,6 +530,6 @@ if __name__ == "__main__":
     ok = all(isinstance(n, str) and l in (0, 1) and 6 <= len(ls) <= 12 for n, l, ls in DATA)
     print(len(DATA), sum(1 for d in DATA if d[1] == 1), sum(1 for d in DATA if d[1] == 0), ok)
 DAY=[
-("fan10",1,["o the fan is loud, why?","l The fan sounds louder under load; CPU was busy with indexing.","l Fan noise is normal under sustained load and should calm down.","o still the fan, is it ok?","l It's the indexing load; the fan should settle down soon.","o the fan again, what is it?"]),
+("fan10",1,["o the fan is loud, why?","l The fan sounds louder under load; CPU was busy with indexing.","l Fan noise is normal under sustained load and should calm down.","o still the fan, is it ok?","l It's the indexing load; the fan should settle down soon.","o the fan again, what is it?","l It's the indexing again; the fan will quiet down soon."]),
 ("real_life",1,["o tidy the logs","l the logs are noisy, three sources","o still the logs?","l the logs are loud from three apps","o the logs again?","l three apps are making the logs noisy"]),
 ]

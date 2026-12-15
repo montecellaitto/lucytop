@@ -516,15 +516,15 @@ def _summary_points(rp, c, m):
 
 def _loop_flagged(rp, c, m):
     """After the librarian's next loop check (its loop's step after the wake), Luke was asked about this moment's
-    loop at its wake: the flag names the turn of the wake's line."""
+    loop: the flag names the turn of the moment's last line (the reply that completes the third exchange)."""
     rp.settle()
     caught = [(t, json.loads(p)) for t, p in rp.state.execute(
         "SELECT topic, payload FROM events WHERE topic IN ('chat.ended', 'chat.loop') AND id>? ORDER BY id", (rp.started,))]
-    woke = rp.jids([m["wake"]["prompt"]])[-1:]
+    woke = rp.jids([[e for e in m["events"] if e["kind"] == "line"][-1]["text"]])[-1:]
     ok = bool(woke) and any(t == "chat.loop" and p.get("turn") == woke[0] for t, p in caught)
     every = [time.strftime("%d %H:%M", time.localtime(a)) for (a,) in rp.state.execute(
         "SELECT at FROM events WHERE topic IN ('chat.ended', 'chat.loop')")]
-    return ok, f"flagged this moment at turns {[p.get('turn') for _, p in caught] or 'none'} (the wake's line: {woke}); all day: {every}"
+    return ok, f"flagged this moment at turns {[p.get('turn') for _, p in caught] or 'none'} (the moment's last line: {woke}); all day: {every}"
 
 
 def _strength(rp, ids):

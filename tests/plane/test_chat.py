@@ -182,11 +182,11 @@ def test_group_chat_delivers_and_reaches_consensus(case, monkeypatch):
         assert reply(luke, "Muted.\ndone: the logs are quiet") == "closed" and thread()["state"] == "closed"
         assert narrations()[-1] == "done: the logs are quiet" and reply(lucy, "one more") is None
         return
-    if case.startswith("loop"):   # 51c #10: asked three times, answered alike each time (loop_new: a new answer;
-        # loop_reading: the third ask's packet placed a reading made since the first)
-        texts = ["tidy the logs", "the logs are noisy", "still the logs?", "the logs are loud", "the logs again?"]
-        new = [0.6, -0.8] if case == "loop_new" else [0.6, 0.8]
-        v = dict(zip(texts, ([1.0, 0.0], [0.6, 0.8], [1.0, 0.0], new, [1.0, 0.0])))
+    if case.startswith("loop"):   # 51c #10: asked three times, answered alike each time (loop_new: the third answer
+        # adds a concrete detail; loop_reading: a packet of the third ask placed a reading made since the first)
+        last = "rotate them at 03:00" if case == "loop_new" else "the logs are noisy again"
+        texts = ["tidy the logs", "the logs are noisy", "still the logs?", "the logs are loud", "the logs again?", last]
+        v = dict(zip(texts, ([1.0, 0.0], [0.6, 0.8], [1.0, 0.0], [0.6, 0.8], [1.0, 0.0], [0.6, 0.8])))
         alike = lambda got: [v[t] for t in got]
         monkeypatch.setattr(chat, "_vectors", alike)
         asks = [got["journal"]]
@@ -194,11 +194,14 @@ def test_group_chat_delivers_and_reaches_consensus(case, monkeypatch):
             lucy_monologue.note("lucy", answer)
             asks.append(chat.say(ask, "mind")["journal"])
         with store.connect() as db:
+            assert chat.loops(db, alike)[1] == []   # never on an ask alone
+            lucy_monologue.note("lucy", last, db=db)
+            third = db.execute("SELECT MAX(id) FROM journal").fetchone()[0]
             read = {asks[2]: time.time()+60} if case == "loop_reading" else None
             caught = chat.loops(db, alike, read=read)[1] + chat.loops(db, alike, read=read)[1]   # hinted once
             flagged = [json.loads(p)["turn"] for (p,) in db.execute("SELECT payload FROM events WHERE topic='chat.loop'")]
             ended = db.execute("SELECT COUNT(*) FROM events WHERE topic IN ('chat.ended', 'chat.closed')").fetchone()[0]
-        assert caught == (asks[:1] if case == "loop" else []) and flagged == ([asks[2]] if case == "loop" else [])
+        assert caught == (asks[:1] if case == "loop" else []) and flagged == ([third] if case == "loop" else [])   # at the third reply
         hint = [r[2] for r in rows(luke) if r[1] == "loop"]
         assert len(hint) == (case == "loop") and all("is this getting anywhere?" in h and texts[3] in h for h in hint)
         assert ended == 0 and thread()["state"] == "open" and [r[1] for r in rows(luke)].count("close") == 0   # a hint closes nothing
@@ -409,21 +412,20 @@ def test_loop_rates_on_minilm(case):
     vectors = lambda texts: lucy_recall.vectors(texts, emb).get("vectors")
     who = {"o": chat.OWNER, "l": "lucy", "k": "luke"}
 
-    def turn(lines, whole=False):   # the turn hinted at: on the whole conversation, or the first one line by line
+    def turn(lines):   # the first turn hinted at, line by line as the librarian checks
         conv = [{"who": who[x[0]], "text": x[2:], "id": i, "at": float(i)} for i, x in enumerate(lines)]
-        ends = [len(conv)] if whole else range(2*chat.LOOP_ASKS-1, len(conv)+1)
-        return next((t[1] for n in ends if (t := chat._circles(conv[:n], vectors))), None)
-    if case == "day":   # at the third ask
-        assert [turn(c[2]) for c in loops_data.DAY] == [[i for i, x in enumerate(c[2]) if x[0] == "o"][2] for c in loops_data.DAY]
+        return next((t[1] for n in range(2*chat.LOOP_ASKS, len(conv)+1) if (t := chat._circles(conv[:n], vectors))), None)
+    if case == "day":   # at the third reply
+        assert [turn(c[2]) for c in loops_data.DAY] == [[i for i, x in enumerate(c[2]) if x[0] == "o"][2]+1 for c in loops_data.DAY]
         return
-    total = {(w, y): [0, 0] for w in (True, False) for y in (0, 1)}
+    total = {0: [0, 0], 1: [0, 0]}
     for name in ("DEV", "HELD", "EXTRA", "HELD2", "BLIND3"):
-        for whole in (True, False):
-            got = [(convo, loop, turn(lines, whole) is not None) for convo, loop, lines in getattr(loops_data, name)]
-            for _, loop, hit in got:
-                total[whole, loop][0] += hit
-                total[whole, loop][1] += 1
-            print(f"{name} {'whole' if whole else 'line by line'}: loops {sum(h for _, l, h in got if l)}/{sum(l for _, l, _ in got)}, "
-                  f"useful {sum(h for _, l, h in got if not l)}/{sum(not l for _, l, _ in got)}, wrong {[c for c, l, h in got if l != h]}")
-    print({("whole" if w else "line by line", "loops" if y else "useful"): v for (w, y), v in total.items()})
-    assert total[True, 1][0] >= 0.8*total[True, 1][1] and total[True, 0][0] <= 0.2*total[True, 0][1]   # the rule, each conversation whole
+        got = [(convo, loop, turn(lines) is not None) for convo, loop, lines in getattr(loops_data, name)]
+        for _, loop, hit in got:
+            total[loop][0] += hit
+            total[loop][1] += 1
+        print(f"{name}: loops {sum(h for _, l, h in got if l)}/{sum(l for _, l, _ in got)}, useful "
+              f"{sum(h for _, l, h in got if not l)}/{sum(not l for _, l, _ in got)}, wrong {[c for c, l, h in got if l != h]}")
+    print(f"all: loops {total[1][0]}/{total[1][1]}, useful {total[0][0]}/{total[0][1]}")
+    # 25% hinted is accepted: Luke judges each hint and nothing closes on its own (DP, Dec 15)
+    assert total[1][0] >= 0.8*total[1][1] and total[0][0] <= 0.25*total[0][1]

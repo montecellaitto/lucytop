@@ -364,13 +364,13 @@ def _concrete(text):
 
 
 def _circles(conv, vectors):
-    """(the first ask's time, the last ask's line id, the run's lines) when a conversation's (lines oldest first: who,
+    """(the first ask's time, the last reply's line id, the run's lines) when a conversation's (lines oldest first: who,
     text, id, at) last LOOP_ASKS exchanges look like circles, else None: the asking side is the owner (else who spoke
     first); an exchange is its turn and the other side's (a side's consecutive lines are one turn). The lines after the
     first exchange add no concrete detail (_concrete) the run had not held (the owner's lines and lines ending in "?"
     aside; between two voices both sides count), the replies after the first are each, by their best cosine
     (vectors(texts) -> unit vectors, the fast space) to an earlier reply of the run, chat.loop.similar alike on average
-    (2 replies at least), and the owner corrected nothing in the run (outcomes.correction_words, correct_patterns)."""
+    (judged only once the latest exchange has its reply), and the owner corrected nothing in the run (outcomes.correction_words, correct_patterns)."""
     import lucytop.knowledge.memory as lucy_memory
     asker, turns = OWNER if any(x["who"] == OWNER for x in conv) else conv[0]["who"], []
     for x in conv:
@@ -380,8 +380,8 @@ def _circles(conv, vectors):
             turns.append((x["who"] == asker, [x]))
     asks = [i for i, t in enumerate(turns) if t[0]]
     run = turns[asks[-LOOP_ASKS]:] if len(asks) >= LOOP_ASKS else []
-    if sum(not t[0] for t in run) < 2:
-        return None
+    if not run or run[-1][0]:
+        return None   # never on an asking line alone: only after a reply
     seen = _concrete(" ".join(x["text"] for t in run[:2] for x in t[1]))
     for x in (x for t in run[2:] for x in t[1]):
         if x["who"] != OWNER and not x["text"].rstrip().endswith("?") and _concrete(x["text"])-seen:
@@ -396,7 +396,7 @@ def _circles(conv, vectors):
     if not v or sum(max(_dot(v[n], w) for w in v[:n]) for n in range(1, len(v)))/(len(v)-1) < float(setting("loop.similar")):
         return None
     lines = [x for t in run for x in t[1]]
-    return lines[0]["at"], [t for t in run if t[0]][-1][1][0]["id"], lines
+    return lines[0]["at"], run[-1][1][0]["id"], lines
 
 
 def _owner_line(db, text, to, door, unsure=False, thread=None, new=None, ask=None, at=None):
