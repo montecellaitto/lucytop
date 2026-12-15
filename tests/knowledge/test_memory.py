@@ -370,6 +370,9 @@ def test_promote_repeated_then_established(db):
     owner = memory.remember("the owner says the NAS is called Ark", source="owner")
     row = memory.get(db, owner)
     assert memory.confidence(row) == prior["owner"] and row["hints"]["said"]   # the owner's words carry their date
+    approved = memory.carry(db, {"text": "the archive disk holds the photo library", "form": "episode", "sources": ["task:memory_propose"]}).split()[-1]
+    row = memory.get(db, approved)   # principle 5: the owner's approval is the owner's word (confidence only, never explicit)
+    assert memory.confidence(row) == prior["owner"] and not row["explicit"]
     assert memory.succeed("nope", True, db=db) is None
     memory.forget(mid)
     assert memory.succeed(mid, True, db=db) is None   # archived: untouched
