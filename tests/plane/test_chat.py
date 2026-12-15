@@ -247,7 +247,7 @@ def test_only_owner_doors_write_the_owner_stream(case, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("case", ["relay_spends", "relay_over_budget", "relay_quiet_level", "owner_line_over_budget",
-                                  "owner_line_to_other", "owner_line_to_me", "unsure_line", "strong_idea"])
+                                  "owner_line_behind_held_relay", "owner_line_to_other", "owner_line_to_me", "unsure_line", "strong_idea"])
 def test_rounds_and_owner_lines_within_the_initiative_gate(case, settings):
     """42x44 (§4.3 item 9): a relayed round is an unprompted turn of the voice it reaches: delivered only while that
     voice's level is above 0 and one initiative budget unit fits (spent, visible in initiative.budget), else held,
@@ -280,12 +280,16 @@ def test_rounds_and_owner_lines_within_the_initiative_gate(case, settings):
             with db:
                 db.execute("UPDATE chat_out SET state='cancelled' WHERE kind='relay'")
         chat.say("@lucy and the fans", "mind")
+    if case == "owner_line_behind_held_relay":   # the held relay stays pending; the owner line queued after it goes
+        settings(**{"initiative.budget.nudges_per_hour": 0})
+        chat.say("@lucy and the fans", "mind")
     before = used("lucy")
     got = chat.deliver("C", tmux)
     if case == "relay_spends":
         assert got == "typed" and used("lucy") == before+1 and tmux.typed("%7")[-1].startswith("[Luke's proposal")
-    elif case == "owner_line_over_budget":
+    elif case in ("owner_line_over_budget", "owner_line_behind_held_relay"):
         assert got == "typed" and tmux.typed("%7")[-1] == "[the owner]: and the fans" and used("lucy") == before
+        assert [r[3] for r in rows("C") if r[1] == "relay"] == (["pending"] if case == "owner_line_behind_held_relay" else ["cancelled"])
     else:
         assert got == "held" and used("lucy") == before and [r[3] for r in rows("C") if r[1] == "relay"] == ["pending"]
 

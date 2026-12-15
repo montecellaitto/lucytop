@@ -451,9 +451,9 @@ class Nudger:
             mark = begin_turn(self.voice, event.get("topic"), db, now)   # the claim: committed with the checks above
             line = nudge_line(self.voice, n, event, mark["nonce"])
             import lucytop.plane.chat as lucy_chat
-            lucy_chat.mark(db, self.key, line)   # 42x44: the one "LucyTop typed this" mark (committed by use())
+            typed = lucy_chat.mark(db, self.key, line)   # 42x44: the one "LucyTop typed this" mark (committed by use())
             if not use(self.voice, "nudges_per_hour", db=db, now=now):
-                self._unmark(now)
+                self._unmark(now, typed)
                 return "over budget"
         try:
             lucy_handoff.type_into(self.tmux or lucy_handoff._tmux, self.key, line, enter=True)
@@ -461,23 +461,27 @@ class Nudger:
         except lucy_control.MaybeTyped:
             out = "maybe typed"   # counted and marked: never retyped
         except lucy_handoff.Busy:
-            self._undo(now)
+            self._undo(now, typed)
             return "owner typing"   # text in its input, or not at an empty prompt
         except Exception:   # missing, retitled, not Claude, waiting on a question, or anything unforeseen
-            self._undo(now)
+            self._undo(now, typed)
             return "not open"
         self._record(event, n, out)
         return out
 
-    def _undo(self, at):
+    def _undo(self, at, typed=None):
         _refund(self.voice, "nudges_per_hour", at)
-        self._unmark(at)
+        self._unmark(at, typed)
 
-    def _unmark(self, at):
+    def _unmark(self, at, typed=None):
+        """Drop our turn mark and our line's delivery mark (chat.mark row typed): the nudge was not typed."""
         with lucy_store.connect() as db:   # compare and delete: only our own mark, never a later one
             with db:
                 if not db.in_transaction:
                     db.execute("BEGIN IMMEDIATE")
+                if typed is not None:
+                    import lucytop.plane.chat as lucy_chat
+                    lucy_chat.unmark(db, typed)
                 mark = _meta(db, _META_TURN+self.voice)
                 if isinstance(mark, dict) and mark.get("at") == at:
                     db.execute("DELETE FROM meta WHERE key=?", (_META_TURN+self.voice,))

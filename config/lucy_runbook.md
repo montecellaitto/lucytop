@@ -615,6 +615,8 @@ Trap: "history of tab" came back empty; use "contents". Do not pipe a send and a
 3. Once agreed ("[LucyTop: plan <id> is agreed"), Luke writes it with plan_save and hands steps to Lucy with
    plan_handoff. Decisions stay the owner's: show "#12 … say approve #12", never decide it. `--say` is refused from a
    voice's pane.
+4. An owner line addressed to one voice (@lucy/@luke) may nudge the other voice through Initiative: an "[initiative]"
+   line, fenced as data, within that voice's level and nudges_per_hour budget (as are relayed rounds).
 
 ### What came since my last turn, and the librarian's ideas (plan 44 T4c)
 - Each turn's context opens with "Since your last turn (last turn N ago)": what the owner, the other voice and the librarian said meanwhile, the owner's steering, the events count, and each working-set fact's age. A fact marked "re-check before acting" is older than its job's normal interval: read it again (`summary`, `changes`, `read_pane`) before you act on it.
