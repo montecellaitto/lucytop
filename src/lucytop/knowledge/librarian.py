@@ -24,6 +24,7 @@ re-summaries (summaries.ask) and the uncertain-belief cap over the state of mind
 import fnmatch
 import json
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -182,11 +183,40 @@ def _xp_journal(row):
     conf = ("ok" if act.get("ok") else "failed") if act else str(refs.get("confidence") or {"owner": "owner", "owner?": "unsure who"}.get(who, "unconfirmed"))
     import lucytop.knowledge.memory as lucy_memory
     import lucytop.knowledge.outcomes as lucy_outcomes
-    stays = who == "owner" and (lucy_memory._matches(str(text), "ask_patterns") or lucy_memory._matches(str(text), "correct_patterns")
-                                or (lucy_outcomes._label_of(row[:4]+row[5:7]) or ("",))[0] == "corrected")
+    corrects = who == "owner" and (lucy_memory._matches(str(text), "correct_patterns")
+                                   or (lucy_outcomes._label_of(row[:4]+row[5:7]) or ("",))[0] == "corrected")
+    stays = corrects or (who == "owner" and lucy_memory._matches(str(text), "ask_patterns"))
+    wrong = sorted({w.casefold() for w in NEGATED.findall(str(text))}) if corrects else []   # "it's not X": X is wrong
     return _xp_item(item, f"{item}:{id}", f"journal {id}", who, at, conf, text, _xp_local(text, refs), journal=id,
                     importance=1.0 if stays else None,   # principle 4: the owner's rules and corrections stay
-                    **({"episode": episode} if episode else {}))
+                    **({"episode": episode} if episode else {}),
+                    **({"wrong": wrong, "to": [v for v in refs.get("to") or () if v in VOICE_WHO]} if wrong else {}))
+
+
+NEGATED = re.compile(r"\bnot\s+(?:the\s+|a\s+|an\s+)?([^\W\d_][\w.-]{2,})", re.IGNORECASE)   # what a correction says is wrong
+VOICE_WHO = ("lucy", "luke")
+
+
+def _corrected(kdb, doc):
+    """Principle 4: the owner's correction (doc: its item) marks the voices' earlier lines that said what it calls wrong
+    ("it's not X": lines of the voices it was said to, else any voice, holding X) as corrected, each pointing to it
+    (meta corrected_by), so recall brings the correction ahead of them. At most CANDIDATES lines; no model."""
+    meta = doc["meta"]
+    who = meta.get("to") or list(VOICE_WHO)
+    marked = []
+    for word in meta.get("wrong") or ():
+        for did, m in kdb.execute(
+                "SELECT DISTINCT d.id, d.meta FROM docs d JOIN chunks c ON c.doc=d.id WHERE d.source='experience' AND d.kind IN "
+                "('line', 'act', 'episode') AND d.at<? AND c.text LIKE ? LIMIT ?", (doc["at"], f"%{word}%", CANDIDATES)).fetchall():
+            m = json.loads(m or "{}")
+            said = m.get("who") if isinstance(m.get("who"), list) else [m.get("who")]
+            if set(said) & set(who) and m.get("corrected_by") != doc["id"]:
+                m.update(conf="corrected", corrected_by=doc["id"])
+                marked.append((json.dumps(m, sort_keys=True), did))
+    if marked:
+        with lucy_library.write(kdb):
+            kdb.executemany("UPDATE docs SET meta=? WHERE id=?", marked)
+    return len(marked)
 
 
 def _xp_event(row):
@@ -991,7 +1021,9 @@ class Librarian:
                 pending += lucy_library.upsert_doc(kdb, item[0], item[1], model=model)
                 got["stored"] += 1
             except ValueError:
-                pass   # an id or ref masking would change: never stored
+                continue   # an id or ref masking would change: never stored
+            if item[0]["meta"].get("wrong"):
+                _corrected(kdb, item[0])
         checked = kdb.execute("SELECT rowid, id, meta FROM docs WHERE source='experience' AND rowid>? ORDER BY rowid LIMIT ?",
                               (cur("checked"), most)).fetchall()   # a record gone (retention, forget): its item goes
         for _, doc, meta in checked:

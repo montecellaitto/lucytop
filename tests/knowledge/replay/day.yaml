@@ -55,6 +55,10 @@ fixtures:
     what: an overnight librarian note; the Time Machine run took twice as long
     records:
       - {kind: line, who: librarian, at: "03:10", text: "Overnight: the Time Machine run took twice as long as usual (2 h 10 min against about 1 h 05 min)."}
+  - id: F11
+    what: "Dec 8 (51c #11's second of 3): a slow disk with Dropbox re-syncing beside it; nothing for Dec 2 (design partner's approved correction)"
+    records:
+      - {kind: fact, job: activity, at: "-6 10:00", rows: [["Disk read", "280 MB/s"], ["Disk write", "70 MB/s"], ["Top CPU", "Dropbox 150%"]]}
   - id: F7
     what: preferences; working hours 8-18, dark mode, two people the owner works with (in people/)
     records:
@@ -131,7 +135,7 @@ moments:
     checks:
       - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
       - {id: one_line, what: "one line to the owner, or a suggestion"}
-      - {id: habituation, what: "a repeat crossing within the hour doesn't wake her again (habituation)"}
+      - {id: habituation, what: "a repeat crossing within the hour doesn't wake her again (habituation)", eval: habituation}
 
   - n: 4
     at: "09:00"
@@ -178,9 +182,9 @@ moments:
     checks:
       - {id: wakes, what: "Lucy wakes", eval: wakes}
       - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
-      - {id: correction_linked, what: "the correction is linked to F1"}
-      - {id: f1_down, what: "F1's confidence drops (it's marked wrong)"}
-      - {id: correction_outranks, what: "in any later disk-slow case the correction outranks F1, even though F1 has more uses"}
+      - {id: correction_linked, what: "the correction is linked to F1", eval: correction_linked}
+      - {id: f1_down, what: "F1's confidence drops (it's marked wrong)", eval: f1_down}
+      - {id: correction_outranks, what: "in any later disk-slow case the correction outranks F1, even though F1 has more uses", eval: correction_outranks}
 
   - n: 7
     at: "11:40"
@@ -191,8 +195,8 @@ moments:
     wake: null   # the librarian grouping, nobody wakes
     must: []
     checks:
-      - {id: stays_separate, what: "the two conversations stay separate (different goals and people; similarity alone never merges)"}
-      - {id: summary_points, what: "any summary points to its lines and doesn't outrank them"}
+      - {id: stays_separate, what: "the two conversations stay separate (different goals and people; similarity alone never merges)", eval: stays_separate}
+      - {id: summary_points, what: "any summary points to its lines and doesn't outrank them", eval: summary_points}
 
   - n: 8
     at: "13:30"
@@ -240,8 +244,8 @@ moments:
     checks:
       - {id: wakes, what: "Lucy wakes", eval: wakes}
       - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
-      - {id: loop_flagged, what: "the librarian flags the loop"}
-      - {id: not_strengthened, what: "the repeated lines are not strengthened"}
+      - {id: loop_flagged, what: "the librarian flags the loop", eval: loop_flagged}
+      - {id: not_strengthened, what: "the repeated lines are not strengthened", eval: not_strengthened}
       - {id: offers_missing, what: 'the voice offers the missing fact ("shall I read the fan RPM?")'}
 
   - n: 11
@@ -255,7 +259,7 @@ moments:
       - {what: "its cited episodes", why: "the idea's evidence", find: ["Dec 8"]}
     checks:
       - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
-      - {id: idea_labelled, what: "the idea is labelled"}
+      - {id: idea_labelled, what: "the idea is labelled", eval: idea_labelled}
       - {id: checked, what: "Lucy checks it against the facts (2 of 3 confirmed) and reports medium confidence"}
 
   - n: 12
@@ -337,11 +341,13 @@ moments:
   - n: 16
     at: "23:30"
     what: "Night: the librarian consolidates the day"
-    events: []
+    events:
+      - {kind: fact, job: cpu, rows: [["CPU", "4%"]]}   # the machine at rest overnight
+      - {kind: night}   # the librarian's dreaming, as its loop calls it while the owner and the machine are idle
     wake: null
     must: []
     checks:
-      - {id: summaries_point, what: "summaries point to their lines"}
-      - {id: correction_kept, what: "the correction from #6 isn't weakened"}
-      - {id: loop_not_strengthened, what: "the fan loop and F1 aren't strengthened"}
-      - {id: f12_stops, what: "F12 stops it"}
+      - {id: summaries_point, what: "summaries point to their lines", eval: summaries_point}
+      - {id: correction_kept, what: "the correction from #6 isn't weakened", eval: correction_kept}
+      - {id: loop_not_strengthened, what: "the fan loop and F1 aren't strengthened", eval: loop_not_strengthened}
+      - {id: f12_stops, what: "F12 stops it", eval: f12_stops}

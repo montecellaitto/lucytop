@@ -820,6 +820,8 @@ def _nearest(voice, prompt, search, now, state, marks):
             and (woke is None or h.get("journal") != woke)]   # the line that woke the voice is in "woke"
     if about_owner:   # principle 4: asked about themselves, the owner's own words and memories come first
         hits.sort(key=lambda h: {"stays": 0, True: 1}.get(h.get("owner"), 2))
+    hits.sort(key=lambda h: not (h.get("owner") == "stays" and h.get("strength") == "strong"))   # principle 4: a
+    # standing rule of the owner's that strongly matches the cue goes ahead of voice lines and readings
     down = bool(got.get("down"))
     summaries = {}   # source id -> the summaries citing it (doc 51 principle 9: a summary points to its sources)
     for h in hits:
