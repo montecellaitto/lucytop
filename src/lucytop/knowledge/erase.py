@@ -644,17 +644,21 @@ def _strings(payload):
 def card(found, db=None) -> list:
     """The ⚠ card's lines: every item the erase removes, one line each (memories with what cites them, the owner's
     earlier lines and experience items, page lines), then the matches left out. Never fewer than it erases."""
-    p = plan(found["items"], texts=found["said"], db=db) if found["items"] or found["said"] else None
-    own = lucy_store.open_db() if db is None else db
+    plans = [plan(found["items"], texts=found["said"], db=db)] if found["items"] or found["said"] else []
+    plans += [plan(["stack:"+rel], passages=cut, db=db) for rel, cut in found["passages"].items()]   # a passage's erase
+    own = lucy_store.open_db() if db is None else db   # also takes the page's gists and memories quoting it: listed too
     try:
-        out = []
-        for mid in (p or {}).get("memories", ()):
-            r = own.execute("SELECT text FROM memories WHERE id=?", (mid,)).fetchone()
-            out.append(("summary" if mid in p["summaries"] else "memory")+": "+_line(r[0] if r else mid))
-        out += ["derived: "+_line(ref) for ref in (p or {}).get("derived", ())]
+        out, seen = [], set()
+        for p in plans:
+            for mid in p["memories"]:
+                if mid not in seen:
+                    seen.add(mid)
+                    r = own.execute("SELECT text FROM memories WHERE id=?", (mid,)).fetchone()
+                    out.append(("summary" if mid in p["summaries"] else "memory")+": "+_line(r[0] if r else mid))
+        out += ["derived: "+_line(ref) for ref in dict.fromkeys(r for p in plans for r in p["derived"])]
         out += ["said: "+_line(t) for t in found["said"]]
         out += [f"line in {rel}: "+_line(t) for rel, cut in found["passages"].items() for t in cut]
-        rows = sum((p or {}).get("rows", {}).values())
+        rows = sum(n for p in plans for n in p["rows"].values())
         if rows:
             out.append(f"and {rows} journal, stream and event rows quoting them, each kept only as a tombstone")
         out += ["left out (fair match, kept): "+_line(t) for t in found["left_out"]]
