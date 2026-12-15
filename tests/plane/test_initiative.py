@@ -103,7 +103,8 @@ def _lucy_idle(at=None):
         db.commit()
 
 
-EVENT = {"id": 1, "topic": "task.finished", "source": "task", "payload": {"name": "log_summary", "state": "done"}}
+EVENT = {"id": 1, "topic": "mind.surprise", "source": "librarian",   # doc 51: a machine surprise worth raising wakes
+         "payload": {"why": "apps changed 40 rows", "stream": "changes:apps", "wake": True}}
 
 
 @pytest.mark.parametrize("case,want", [("idle", "typed"), ("level0", "quiet level"), ("paused", "paused"),
@@ -139,8 +140,8 @@ def test_nudge_respects_pause_budget_busy_level0(cfg, case, want):
         db.commit()
     if case == "over budget":
         cfg["initiative.budget.nudges_per_hour"] = 0
-    if case == "not an event":
-        event["topic"] = "state.changed.cpu"
+    if case == "not an event":   # a fixed topic of the old list: no longer a wake (doc 51: surprise is the source)
+        event["topic"] = "task.finished"
     if case == "own act":
         event["source"] = "lucy"
     got = initiative.Nudger("lucy", tmux=tmux).nudge(event)

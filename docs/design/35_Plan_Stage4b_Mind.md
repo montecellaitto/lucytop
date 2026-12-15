@@ -2,6 +2,8 @@
 
 > **For agentic workers:** use superpowers:subagent-driven-development or superpowers:executing-plans, task by task; follow `docs/design/11_Agent_Development_Framework.md`. One page on purpose (owner: "find efficiencies"). Every item is a thin first version: complete, minimal.
 
+> **Superseded in part by 51 / 23 (Dec 14).** This plan is delivered and kept as history. Doc 51 changes what it built: anticipation becomes forecasts (51 mechanism 13); maturity promotion and decayed strength become two numbers, accessibility and confidence (mechanism 4); snapshots and other derived items record lineage, so the owner's forget erases them with what they cite (was: archive, never delete); selfmod's `max_per_week` and cooldown count limits are 0, so self-tuning is continuous and paced by enough new samples to judge; the novelty gate folds into surprise-gated perception (mechanism 1).
+
 **Goal:** the 4b half of design 26: anticipation, semantic jumps, bridge ideas, reflection and concept labels, hypothesis testing, snapshots on notable events, `norms`, rerank, the Ollama embedding switch, maturity promotion, the Mind window, and guarded self-modification with checkpoints.
 **Architecture:** additions to `src/lucytop/knowledge/` on the librarian, as plan 29 built it. New modules: `norms.py`, `reflect.py`, `hypotest.py`, `snapshot.py`, `selfmod.py`, `trial.py`. Each new operation is a conservative extension (33 §F.5), so it writes the core only through core operations. Model calls go through plan 20 tasks. Wiring into the librarian, dreaming and the hooks is done once, in Task 11.
 **Tech Stack:** Python 3.11+, sqlite3, numpy, the existing MiniLM ONNX, Hypothesis (dev). No new dependency and no new model download.

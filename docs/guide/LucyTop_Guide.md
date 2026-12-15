@@ -541,18 +541,18 @@ Each window's right-hand column shows one **voice**. By default Home shows **Luc
 - A click on the column's title swaps the voices.
 
 Nothing restarts: each is the same conversation on both windows. The title says who's showing (`Lucy · acts` or
-`Luke · advises`) and the other voice's state: `busy`, or `●` when a handoff waits for Lucy or a result for Luke.
+`Luke · plans`) and the other voice's state: `busy`, or `●` when a handoff waits for Lucy or a result for Luke.
 
 ```text
 you press:  F9 (on Home)
-you see:    the column title becomes "Luke · advises", and Lucy moves to Lucy Control's column
+you see:    the column title becomes "Luke · plans", and Lucy moves to Lucy Control's column
 next:       F9 again returns focus to the pane you were in before
 ```
 
 ### Lucy Control (F8)
 
 ```text
-┌ Lucy Control ─────────────────────────────────────────────────┬ Luke · advises (F9) ─ Lucy ┐
+┌ Lucy Control ─────────────────────────────────────────────────┬ Luke · plans (F9) ─ Lucy ──┐
 │ 0 Decisions  2 │ ● ✎ draft   setting floor_seconds  safe  1m  │                            │
 │ 1 Running      │   ⬇ model   pull llama3.1         spends ◷4m │                            │
 │ 2 Activity     │                                              │                            │
@@ -2434,8 +2434,8 @@ turns (at most `stacks.context.k`, fenced as data, never instructions), and a pa
 How much Lucy and Luke do unasked, per voice (`initiative.levels`): 0 Quiet (nothing), 1 Notice (they read, take a
 note, remember or write a page), 2 Suggest (also propose: a Decision you approve), 3 Act light (also small light acts),
 within an hourly budget (`initiative.budget`). Never a heavy tool or a command. Only you
-change a level: F8 → 1, the Initiative row, `=` (⚠), or `lucytop --initiative set lucy 1`. An event on the bus
-(`initiative.events`) may nudge an idle voice once you haven't typed in its pane for `initiative.quiet_seconds`; F12
+change a level: F8 → 1, the Initiative row, `=` (⚠), or `lucytop --initiative set lucy 1`. A machine surprise or
+forecast worth raising (`mind.surprise`), your line to the other voice, or a strong idea may nudge an idle voice once you haven't typed in its pane for `initiative.quiet_seconds`; F12
 stops every nudge and every unasked Stacks write.
 
 ## 9. Safety and privacy

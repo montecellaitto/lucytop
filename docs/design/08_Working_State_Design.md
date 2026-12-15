@@ -3,6 +3,8 @@
 Status: approved design, revision 2 · Dec 11 2026 · Background in `07_Brainstorm_Log.md` §2a
 
 > **Superseded in part by `23_Direction_Decisions.md` (Dec 13).** Where they conflict, 23 wins. Changed lines below are marked **(23)**. Main changes: drafts only, forever (no auto-apply or auto-rollback); the task runner is its own process; every provider is swappable (claude default; ollama/openai-compatible in plan 20; codex, gemini, opencode later as plugins); one Decisions list and action lifecycle; F12 global pause; Lucy Control and Home rebuilt (§5.13 below is the earlier version); Lucy (acts) and Luke (advises); local Linux support before stage 6.
+>
+> **Superseded in part by 51 / 23 (Dec 14):** the mind's design is doc 51 (purpose: cheap emergent intelligence that reacts in real time to machine events; the mind is the intelligence, language models its voices). Luke is "Luke · plans" and leads Lucy's work (was "advises"); two numbers, accessibility and confidence, replace memory strength and maturity; the owner's forget erases the item and everything derived from it (was archive); the Laws of LucyTop (48) come first.
 
 ## 1. Why
 
@@ -357,7 +359,7 @@ The owner: "lucyclaude should also run context and prompt engineering tasks and 
 
 ### 5.13 LucyTop Control: the second dashboard (owner, Dec 11)
 
-> **(23) Superseded layout.** Lucy Control is being rebuilt as one view with sections (Decisions, Running, Activity, AI, Models·GPU, Context, Knowledge, Settings, Plans), an always-visible leaf pane, and Luke (advises) / Lucy (acts) in the right column; one key grammar shared with Home; F12 global pause. See `23_Direction_Decisions.md`. The capabilities listed below still apply; their placement in panes does not. Lucy's change rule is now: settings, prompts and specs are drafts; actions follow the light/heavy rule; one function per action serves both Control keys and Lucy.
+> **(23) Superseded layout.** Lucy Control is being rebuilt as one view with sections (Decisions, Running, Activity, AI, Models·GPU, Context, Knowledge, Settings, Plans), an always-visible leaf pane, and Luke (plans; was "advises") / Lucy (acts) in the right column; one key grammar shared with Home; F12 global pause. See `23_Direction_Decisions.md`. The capabilities listed below still apply; their placement in panes does not. Lucy's change rule is now: settings, prompts and specs are drafts; actions follow the light/heavy rule; one function per action serves both Control keys and Lucy.
 "the front dashboards and panes are the computer contoller, there needs to be another dashboard with its own panes that allows me to control the LucyTop like the configs, the data and setting and the LLMS and how they are all wired together"
 
 - **A second tmux window**, `main:Control`, beside `main:LucyTop`. F8 opens it and F2 returns. It's built like the existing dashboard: curses viewers in panes, titles in `@lucy_title`, SGR mouse, and the same keys conventions.

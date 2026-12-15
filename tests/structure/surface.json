@@ -2965,5 +2965,26 @@
   "rings",
   "setting",
   "too_big"
+ ],
+ "lucy_surprise.py": [
+  "FORECAST_MAX",
+  "HABIT_SPAN",
+  "MAX_STREAMS",
+  "OWN_SOURCES",
+  "OWN_TOPICS",
+  "PINS",
+  "Perception",
+  "RATE_GAP_BINS",
+  "RATE_SECONDS",
+  "RHYTHM_MIN",
+  "Surprise",
+  "WARMUP",
+  "WEEK_BUCKETS",
+  "Z90",
+  "band",
+  "hour_of_week",
+  "outside",
+  "setting",
+  "sigma"
  ]
 }

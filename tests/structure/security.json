@@ -1406,13 +1406,29 @@
     0.005,
     0.02
    ],
+   "mind.forecast_hours": [
+    0.5,
+    24
+   ],
    "mind.gain": [
     0.6,
     1.0
    ],
+   "mind.habituation_minutes": [
+    10,
+    240
+   ],
+   "mind.habituation_rate": [
+    0.2,
+    0.8
+   ],
    "mind.recall_gain": [
     0.3,
     0.7
+   ],
+   "mind.rhythm_rate": [
+    0.02,
+    0.3
    ],
    "mind.share_gain": [
     0.1,
@@ -1426,6 +1442,22 @@
     0.02,
     0.1
    ],
+   "mind.surprise_attend": [
+    1.0,
+    2.0
+   ],
+   "mind.surprise_floor": [
+    0.25,
+    2.0
+   ],
+   "mind.surprise_raise": [
+    2.0,
+    6.0
+   ],
+   "mind.surprise_rate": [
+    0.01,
+    0.2
+   ],
    "mind.tau_minutes": [
     10,
     120
@@ -1437,6 +1469,10 @@
    "mind.thresholds.fast.similar": [
     0.65,
     0.85
+   ],
+   "mind.trend_rate": [
+    0.05,
+    0.5
    ],
    "mind.window_seconds": [
     60,
@@ -1557,14 +1593,23 @@
    "mind.edge_half_life_days": "slow",
    "mind.eta": "fast",
    "mind.floor": "fast",
+   "mind.forecast_hours": "thresholds",
    "mind.gain": "fast",
+   "mind.habituation_minutes": "fast",
+   "mind.habituation_rate": "fast",
    "mind.recall_gain": "fast",
+   "mind.rhythm_rate": "fast",
    "mind.share_gain": "fast",
    "mind.spread_factor": "fast",
    "mind.spread_min": "fast",
+   "mind.surprise_attend": "thresholds",
+   "mind.surprise_floor": "thresholds",
+   "mind.surprise_raise": "thresholds",
+   "mind.surprise_rate": "fast",
    "mind.tau_minutes": "fast",
    "mind.thresholds.fast.jump_similar": "thresholds",
    "mind.thresholds.fast.similar": "thresholds",
+   "mind.trend_rate": "fast",
    "mind.window_seconds": "fast",
    "mind.working_set": "fast"
   },
@@ -1592,14 +1637,23 @@
    "mind.edge_half_life_days": "anticipation_hit",
    "mind.eta": "anticipation_hit",
    "mind.floor": "tick_p95_ms",
+   "mind.forecast_hours": "working_set_hit",
    "mind.gain": "working_set_hit",
+   "mind.habituation_minutes": "working_set_hit",
+   "mind.habituation_rate": "working_set_hit",
    "mind.recall_gain": "recall_usefulness",
+   "mind.rhythm_rate": "working_set_hit",
    "mind.share_gain": "working_set_hit",
    "mind.spread_factor": "anticipation_hit",
    "mind.spread_min": "anticipation_hit",
+   "mind.surprise_attend": "working_set_hit",
+   "mind.surprise_floor": "working_set_hit",
+   "mind.surprise_raise": "working_set_hit",
+   "mind.surprise_rate": "working_set_hit",
    "mind.tau_minutes": "working_set_hit",
    "mind.thresholds.fast.jump_similar": "anticipation_hit",
    "mind.thresholds.fast.similar": "anticipation_hit",
+   "mind.trend_rate": "working_set_hit",
    "mind.window_seconds": "anticipation_hit",
    "mind.working_set": "anticipation_hit"
   },
@@ -1621,14 +1675,23 @@
    "mind.edge_half_life_days": 7,
    "mind.eta": 0.2,
    "mind.floor": 0.01,
+   "mind.forecast_hours": 3,
    "mind.gain": 1.0,
+   "mind.habituation_minutes": 60,
+   "mind.habituation_rate": 0.5,
    "mind.recall_gain": 0.5,
+   "mind.rhythm_rate": 0.1,
    "mind.share_gain": 0.3,
    "mind.spread_factor": 0.5,
    "mind.spread_min": 0.05,
+   "mind.surprise_attend": 1.2816,
+   "mind.surprise_floor": 1.0,
+   "mind.surprise_raise": 3.0,
+   "mind.surprise_rate": 0.05,
    "mind.tau_minutes": 30,
    "mind.thresholds.fast.jump_similar": 0.7,
    "mind.thresholds.fast.similar": 0.75,
+   "mind.trend_rate": 0.2,
    "mind.window_seconds": 120,
    "mind.working_set": 40
   }

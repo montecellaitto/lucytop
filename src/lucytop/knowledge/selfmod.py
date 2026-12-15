@@ -53,10 +53,19 @@ TUNABLES = MappingProxyType({
     "mind.tau_minutes": (10, 120), "mind.working_set": (20, 60), "mind.edge_half_life_days": (3, 60),
     "mind.window_seconds": (60, 600), "memory.half_life_days": (14, 120),
     "memory.repeat_uses": (2, 5), "memory.established_successes": (2, 5),
+    # doc 51 mechanism 1 (ruling b): surprise and habituation (knowledge/surprise.py)
+    "mind.surprise_rate": (0.01, 0.2), "mind.surprise_floor": (0.25, 2.0), "mind.surprise_attend": (1.0, 2.0),
+    "mind.surprise_raise": (2.0, 6.0), "mind.habituation_rate": (0.2, 0.8), "mind.habituation_minutes": (10, 240),
+    # doc 51 mechanism 13: forecasts (the rhythm and trend of each stream's prediction)
+    "mind.rhythm_rate": (0.02, 0.3), "mind.trend_rate": (0.05, 0.5), "mind.forecast_hours": (0.5, 24),
     **KNOWLEDGE})
 # Pacing class of each tunable (45 §3, 45a §2.3): how long an effect needs before it can show. fast: gains, spread,
 # attention fade; thresholds: cosines, link_discount; slow: forgetting, stability, archive floor, maturity, gist.
 CLASS = MappingProxyType({**{n: "thresholds" for n in TUNABLES if ".thresholds." in n}, "memory.link_discount": "thresholds",
+                          **{n: "thresholds" for n in ("mind.surprise_floor", "mind.surprise_attend", "mind.surprise_raise",
+                                                       "mind.forecast_hours")},
+                          **{n: "fast" for n in ("mind.surprise_rate", "mind.habituation_rate", "mind.habituation_minutes",
+                                                 "mind.rhythm_rate", "mind.trend_rate")},
                           **{n: "fast" for n in ("mind.eta", "mind.gain", "mind.share_gain", "mind.recall_gain",
                                                  "mind.spread_factor", "mind.spread_min", "mind.floor", "mind.tau_minutes",
                                                  "mind.working_set", "mind.window_seconds")},
@@ -82,6 +91,9 @@ SIGNAL = MappingProxyType({
     "mind.gain": "working_set_hit", "mind.share_gain": "working_set_hit", "mind.recall_gain": "recall_usefulness",
     "mind.floor": "tick_p95_ms", "mind.tau_minutes": "working_set_hit", "memory.half_life_days": "resurrection",
     "memory.repeat_uses": "established_contradictions", "memory.established_successes": "established_contradictions",
+    **{n: "working_set_hit" for n in ("mind.surprise_rate", "mind.surprise_floor", "mind.surprise_attend",
+                                      "mind.surprise_raise", "mind.habituation_rate", "mind.habituation_minutes",
+                                      "mind.rhythm_rate", "mind.trend_rate", "mind.forecast_hours")},
     **{n: "recall_usefulness" for n in KNOWLEDGE}})
 # The research prior of each tunable (45a §2.1-2.2, column Prior; its "=" is the repo value): self-tuning moves a value
 # toward it until a trial toward it loses, then along its signal's gradient (meta_prompter.md "Self-tuning method",
@@ -95,7 +107,10 @@ PRIOR = MappingProxyType({
     "mind.spread_min": 0.05, "mind.floor": 0.01, "mind.tau_minutes": 30, "mind.working_set": 40,
     "mind.edge_half_life_days": 7, "mind.window_seconds": 120, "memory.half_life_days": 30, "memory.repeat_uses": 3,
     "memory.established_successes": 3, "knowledge.half_life_days.default": 30, "knowledge.half_life_days.memory": 60,
-    "knowledge.half_life_days.episode": 7})
+    "knowledge.half_life_days.episode": 7,
+    "mind.surprise_rate": 0.05, "mind.surprise_floor": 1.0, "mind.surprise_attend": 1.2816, "mind.surprise_raise": 3.0,
+    "mind.habituation_rate": 0.5, "mind.habituation_minutes": 60, "mind.rhythm_rate": 0.1, "mind.trend_rate": 0.2,
+    "mind.forecast_hours": 3})
 SCOPE = MappingProxyType({"prompts": PROMPTS, "tunables": TUNABLES})
 
 # Never in scope, whatever SCOPE says: the voices' own prompts, the Meta Prompter's and the self-modification proposer's.

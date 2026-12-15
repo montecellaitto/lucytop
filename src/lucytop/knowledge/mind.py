@@ -29,7 +29,9 @@ top `mind.jump_nodes` active nodes jump to unlinked nodes the engine finds alike
 `mind.thresholds.fast.jump_similar`); mark_used() turns a used jump into a `similar` edge through ingest (Hebbian).
 anticipate() predicts, from the current inputs and the last `mind.trajectory` working sets, what the next turn needs and
 keeps the engine's hits for it in `anticipated(voice, ref, score, at, used)`, at most `mind.anticipate` per voice;
-anticipation_rate() is the share of predictions used. Hubs (design 37 R5): a node takes no new soft link past
+anticipation_rate() is the share of predictions used. Doc 51: anticipation is mechanism 13's forecast for a turn (what
+the next turn needs), its hit rate the forecast hit rate of turns (signals anticipation_hit); the streams' forecasts
+(rhythm and trend) are knowledge/surprise.py's, on the same perception (signals forecast_hits). Hubs (design 37 R5): a node takes no new soft link past
 `mind.degree_cap`, one with more open edges passes on (degree_cap / fan-out) ** `mind.hub_damping` when spreading, and
 working-set lines read through kind and pair indexes with a LIMIT per branch; the loop ticks on events at most every
 `mind.tick_min_seconds` (R6). prune() keeps the file under `mind.max_mb`. Everything stored is masked; no
@@ -110,6 +112,11 @@ def threshold(name):
 
 def path():
     return lucy_config.data_dir()/FILE
+
+
+def _ago(seconds):
+    import lucytop.knowledge.monologue as lucy_monologue
+    return lucy_monologue.ago(seconds)
 
 
 def mask(text):
@@ -755,7 +762,8 @@ class Mind:
             if touched and not payload.get("baseline"):
                 with self.db:
                     self.cooccur(touched[:int(setting("cooccur_max"))], now=now)
-                self.inject("lucy", touched)
+                import lucytop.plane.tasks as lucy_tasks   # doc 51: the reading's surprise σ (the loop's perception) scales its gain
+                self.inject("lucy", touched, lucy_tasks.surprise_gain(setting("gain"), event.get("surprise")))
             return touched
         if topic.startswith("journal."):
             return self._journal(payload, now)
@@ -1520,11 +1528,13 @@ class Mind:
         return dropped
 
 
+METRIC_ROWS = 2000   # metrics rows one perception step reads at most (doc 51 mechanism 1)
+
+
 class Loop(threading.Thread):
     """The mind loop in the librarian: follows the bus, ingests, ticks on events and every mind.tick_seconds, polls the
     perceived metric jobs (workloads) at most once a tick, resyncs after a bus gap, prunes to the cap."""
-    PATTERNS = ("state.changed.*", "journal.*", "episode.ended", "action.*", "task.finished", "mind.share", "mind.working_set",
-                "dream.step", "dream.state", "memory.novel", "memory.auto")
+    PATTERNS = ("*",)   # doc 51 mechanism 1: every topic is a stream of what happens (knowledge/surprise.py); ingest picks its own
     STREAM_JOURNALS = ("journal.lucy-claude", "journal.librarian", "journal.user")   # their findings may be stream lines
     THOUGHTS = ("mind.share", "mind.working_set", "dream.step", "dream.state", "memory.novel", "memory.auto")   # rewrite views/thoughts.md
 
@@ -1542,6 +1552,10 @@ class Loop(threading.Thread):
         self.last_tick, self.waiting = 0.0, False
         self.ideas = None                  # knowledge/ideas.py: ideas on the fly from stream lines and surprises (plan 44 T4c)
         self.on_samples = None             # called (on this thread; it must not block) when T1 wrote new samples
+        import lucytop.knowledge.surprise as lucy_surprise
+        self.perception = lucy_surprise.Perception()   # doc 51 mechanism 1: each stream's prediction, surprise, habituation
+        self.metric_row, self.metric_minute = None, 0   # the metrics rows perceived so far (rowid, minute)
+        self.raised_at = None              # wall time of the last machine surprise raised (at most one per RAISE_SECONDS)
 
     def recalled(self, agent, hits):
         """Librarian.on_recall: queue what an agent recalled (the mind's connection belongs to this thread)."""
@@ -1684,6 +1698,7 @@ class Loop(threading.Thread):
             if self._step("used", self.mind.mark_used, voice, refs) == 0 and had and refs and self.ideas is not None:
                 import lucytop.knowledge.ideas as lucy_ideas   # a missed anticipation: a surprise (ToM 5)
                 self.ideas.surprise(lucy_ideas.words("missed", voice=voice, what=self.mind.label(refs[0])), voice)
+        self._step("perceive", self._perceive, events)
         for e in events:
             try:
                 self.mind.ingest(e)
@@ -1703,6 +1718,7 @@ class Loop(threading.Thread):
             self.waiting = False
             if now-self.last_tick >= float(setting("tick_seconds")):
                 self._step("resync", self.mind.resync, [j for j in perceived() if j in (lucy_config.get("collector.metric") or [])])
+            self._step("metrics", self._metrics)
             began = time.monotonic()
             self._step("tick", self.mind.tick)
             self._signals(began)
@@ -1722,8 +1738,8 @@ class Loop(threading.Thread):
             self._step("ideas", self.ideas.step, now)
 
     def _hear(self, events):
-        """What the loop hears in a batch (plan 44 T4c, T4d): the owner's line sets mind.now at once; for the ideas, a stream line of a voice or the owner (a You? line is data,
-        unheard), and a norm breach: one reading changing far more rows than the job's norm (a surprise)."""
+        """What the loop hears in a batch (plan 44 T4c, T4d): the owner's line sets mind.now at once; for the ideas, a stream line
+        of a voice or the owner (a You? line is data, unheard). Machine surprises come from _perceive (doc 51)."""
         import lucytop.knowledge.ideas as lucy_ideas
         for e in events:
             topic, p = str(e.get("topic") or ""), e.get("payload") if isinstance(e.get("payload"), dict) else {}
@@ -1737,16 +1753,134 @@ class Loop(threading.Thread):
                         to = [v for v in (refs.get("to") or VOICES) if v in VOICES] or list(VOICES)
                         for v in to:
                             self.mind.set_now(v, re.sub(r"^→ \w+: ", "", entry[2]), None, "owner")
-            elif self.ideas is not None and topic.startswith("state.changed.") and not p.get("baseline") and int(p.get("count") or 0) > 0:
-                job, count = topic[len("state.changed."):], int(p["count"])
-                row = self.mind.db.execute("SELECT meta FROM nodes WHERE id=?", (f"norm:{job}",)).fetchone()
+
+    # -- doc 51 mechanism 1: surprise-gated perception (knowledge/surprise.py) ----------------------------------------
+    RAISE_SECONDS = 60   # at most one machine surprise raised (idea + mind.surprise wake) per this many seconds: the loudest
+
+    def _perceive(self, events):
+        """Each event into its stream's prediction (collector changes, bus topic rates, stream-line rates); a state.changed
+        event carries its surprise σ into ingest (the attention gain's breakthrough); then what surprised is acted on."""
+        import lucytop.knowledge.surprise as lucy_surprise
+        got = []
+        for e in events:
+            topic, p = str(e.get("topic") or ""), e.get("payload") if isinstance(e.get("payload"), dict) else {}
+            at = float(e.get("at") or self.mind.clock())
+            got += self.perception.event(topic, e.get("source"), at)
+            if topic.startswith("state.changed.") and not p.get("baseline"):
+                job = topic[len("state.changed."):]
+                key = "changes:"+job
+                if not self.perception.known(key):
+                    usual = self._per_reading(job)
+                    if usual is not None:
+                        self.perception.prior(key, usual)
                 try:
-                    usual = float(json.loads(row[0]).get("per_reading") or 0) if row and row[0] else None
-                except (ValueError, TypeError, AttributeError):
-                    usual = None
-                if usual is not None and count > max(float(lucy_ideas.setting("breach_min_rows")),
-                                                     float(lucy_ideas.setting("breach_factor"))*usual):
-                    self.ideas.surprise(lucy_ideas.words("breach", job=job, count=count, usual=f"{usual:.3g}"))
+                    count = int(p.get("count") or 0)
+                except (TypeError, ValueError):
+                    continue
+                one = self.perception.observe(key, count, at)
+                if one is not None:
+                    e["surprise"] = lucy_surprise.sigma(one.felt)
+                    got.append(one)
+            elif topic in self.STREAM_JOURNALS and p.get("kind") == "finding" and p.get("id") is not None:
+                entry = self._entry(p["id"])
+                refs = entry[3] if entry else {}
+                if refs.get("monologue") == STREAM and refs.get("voice") in (*VOICES, "owner") and refs.get("from") != "owner?":
+                    got += self.perception.line(refs["voice"], at)
+        got += self.perception.roll(self.mind.clock())
+        self._surprised(got)
+        return got
+
+    def _forecasts(self):
+        """Doc 51 mechanism 13: each forecast made (bus mind.forecast {stream, lead, bound}) and each hit (bus
+        mind.forecast_hit {stream, made, lead}: the stream crossed the bound before the horizon), for
+        signals.forecast_hits."""
+        made, hits = self.perception.outcomes()
+        state = self.mind.state()
+        for stream, at, lead, bound in made:
+            lucy_store.publish(state, "mind.forecast", "librarian", {"stream": mask(stream), "at": at, "lead": lead,
+                                                                      "bound": round(bound, 4)})
+        for stream, at, hit in hits:
+            lucy_store.publish(state, "mind.forecast_hit", "librarian", {"stream": mask(stream), "made": at,
+                                                                          "lead": round(hit-at, 1)})
+
+    def _per_reading(self, job):
+        """The rows one reading of job usually changes (its norm node's per_reading, knowledge/norms.py), or None."""
+        row = self.mind.db.execute("SELECT meta FROM nodes WHERE id=?", (f"norm:{job}",)).fetchone()
+        try:
+            usual = json.loads(row[0]).get("per_reading") if row and row[0] else None
+            return None if usual is None else float(usual)
+        except (ValueError, TypeError, AttributeError):
+            return None
+
+    def _metrics(self):
+        """The collector's newest per-minute metric averages (rows after the last seen, bounded) into their streams,
+        seeded by their norms (mean, p10-p90: tasks._norms, read once a day off this thread)."""
+        import lucytop.knowledge.surprise as lucy_surprise
+        import lucytop.plane.tasks as lucy_tasks
+        state = self.mind.state()
+        if self.metric_row is None:   # start from now: history is the norms' job
+            self.metric_row = state.execute("SELECT COALESCE(MAX(rowid), 0) FROM metrics").fetchone()[0]
+            return []
+        rows = state.execute("SELECT rowid, job, label, minute, avg FROM metrics WHERE rowid>? AND host=? ORDER BY rowid LIMIT ?",
+                             (self.metric_row, lucy_store.local_host(), METRIC_ROWS)).fetchall()
+        norms, got = lucy_tasks._norms(self.mind.clock()) if rows else {}, []
+        for rowid, job, label, minute, avg in rows:
+            self.metric_row = rowid
+            if avg is None or int(minute) < self.metric_minute:   # a rollup row (hourly, daily) of the past: not a reading
+                continue
+            self.metric_minute = int(minute)
+            key = f"metric:{job}:{label}"
+            m = ((norms or {}).get(job) or {}).get(label)
+            if not self.perception.known(key) and isinstance(m, dict):
+                try:
+                    mid, sd = lucy_surprise.band(m["p10"], m["p90"])
+                    self.perception.prior(key, mid, sd)
+                except (KeyError, TypeError, ValueError):
+                    pass
+            one = self.perception.observe(key, avg, (int(minute)+1)*60.0)
+            if one is not None:
+                got.append(one)
+        self._surprised(got)
+        return got
+
+    def _surprised(self, got):
+        """What surprised (doc 51 principle 1): felt at least mind.surprise_attend reaches attention, the stream's job
+        node raised in every voice at the gain's breakthrough (tasks.surprise_gain); the loudest felt at least
+        mind.surprise_raise is raised, at most once per RAISE_SECONDS: an idea, and on a machine stream the bus
+        mind.surprise with wake true (Initiative's machine event, principle 8). Arithmetic only, never a model."""
+        import lucytop.knowledge.ideas as lucy_ideas
+        import lucytop.knowledge.surprise as lucy_surprise
+        import lucytop.plane.tasks as lucy_tasks
+        self._forecasts()
+        attended = [s for s in got if s.attended]
+        for s in attended:
+            parts = s.stream.split(":")
+            node = f"job:{parts[1]}" if parts[0] in ("changes", "metric") and len(parts) > 1 else None
+            if node and self.mind.db.execute("SELECT 1 FROM nodes WHERE id=?", (mask(node),)).fetchone():
+                gain = lucy_tasks.surprise_gain(setting("gain"), lucy_surprise.sigma(s.felt))
+                for voice in VOICES:
+                    self.mind.inject(voice, [node], gain, tag="surprise")
+        loud = [s for s in attended if s.felt >= lucy_surprise.setting("surprise_raise")]
+        if not loud:
+            return None
+        now = self.mind.clock()
+        if self.raised_at is not None and now-self.raised_at < self.RAISE_SECONDS:
+            return None
+        s = max(loud, key=lambda x: (x.raised, x.felt))
+        self.raised_at = now
+        name = s.stream.split(":", 1)[1] if ":" in s.stream else s.stream
+        if s.lead is None:
+            why = lucy_ideas.words("breach", stream=name, value=f"{s.value:.3g}", usual=f"{s.expected:.3g}")
+        else:   # mechanism 13: a forecast surprise, before the event
+            why = lucy_ideas.words("forecast", stream=name, value=f"{s.value:.3g}", bound=f"{s.bound:.3g}",
+                                   lead=_ago(s.lead))
+        detail = {"stream": s.stream, "value": s.value, "expected": round(s.expected, 4), "z": s.z, "felt": s.felt,
+                  "wake": s.raised, **({"lead": s.lead, "bound": round(s.bound, 4)} if s.lead is not None else {})}
+        if self.ideas is not None:
+            self.ideas.surprise(why, **detail)
+        else:
+            lucy_store.publish(self.mind.state(), "mind.surprise", "librarian", {"voice": None, "why": mask(why), **detail})
+        return s
 
     def _signals(self, began):
         """Plan 46 (knowledge/signals.py): the tick's duration (the tick_p95_ms guard), then the queued recalls and uses

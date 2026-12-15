@@ -4,6 +4,8 @@ Status: target architecture, from the approved design `08_Working_State_Design.m
 Companion: `11_Agent_Development_Framework.md` (rules for agents building it)
 
 > **Updated by `23_Direction_Decisions.md` (Dec 13); where they conflict, 23 wins.** Lines changed for 23 are marked **(23)**. The diagram in §1 predates: Lucy Control (F8) as the master control plane (one view with sections: Decisions, Running, Activity, AI, Models·GPU, Context, Knowledge, Settings, Plans; a live leaf pane), Home's tile grid, Lucy (acts) and Luke (advises) in the AI column, the F12 global pause, the Decisions list over one action lifecycle, and opencode as a provider.
+>
+> **Superseded in part by 51 / 23 (Dec 14):** the mind's design is doc 51 (purpose: cheap emergent intelligence that reacts in real time to machine events; the mind is the intelligence, language models its voices). Luke is "Luke · plans" and leads Lucy's work (was "advises"); two numbers, accessibility and confidence, replace memory strength and maturity; the owner's forget erases the item and everything derived from it (was archive); the Laws of LucyTop (48) come first.
 
 LucyTop is a **universal control plane** that lays over whatever computer it is installed on. It collects machine state, activity and experience **once**, into a single **collection plane**. Every interface reads from that plane: the dashboard, the CLI, Lazy, and any LLM of any provider. Most interaction is not through an LLM, so the plane works fully without one.
 
@@ -101,7 +103,7 @@ brief() ─▶ summary core + changes since its cursor + relevant memories
 | Lucy operator agent + `lucy_mcp` (stdio) | `lucy_panes.py --launch C` | tmux session; its conversation is resumed |
 | Task runner **(23)** | `lucytop.py --collector run --scope tasks` (same lifecycle machinery as the collector, its own lock and heartbeat) | While the collector runs |
 | Task sessions | The task runner | One task |
-| Luke **(23)** (advises) | `lucy_panes` launcher, its own saved conversation | tmux session |
+| Luke **(23)** (plans and leads Lucy's work; was "advises") | `lucy_panes` launcher, its own saved conversation | tmux session |
 | Native assistants (opt-in) | The user's own Claude Code / Codex / Gemini, with the read-only plane server registered by `--claude-access on` | The user's session |
 
 Modules added in stage 2: `lucy_summary.py` builds the state summary (spec, core and sections, rebuilt by the collector after state changes) and serves `--summary`; `lucy_access.py` implements `--claude-access on|off|status` (the read-only `lucy_mcp.py --profile native` server and a SessionStart hook for the user's Claude Code); `lucy_plane.py` gained the history readers behind `--changes`, `--history` and `--metrics`. The collector writes `history`, `changes` and `metrics`; Control (F8) manages the summary spec, the store and the access.
@@ -113,7 +115,7 @@ Modules added in stage 3, part 1 (plan 19; names per doc 21): `plane/journal.py`
 | Role | Conversation | Plane access | Default provider |
 |---|---|---|---|
 | Lucy (operator) | Persistent | Full allowed MCP profile; native shell/file tools ask per call **(23)** | claude (Claude Code) |
-| Luke (advisor/planner) **(23)** | Persistent | Read-only plane tools; no action tools; hands execution to Lucy over the bus (`plan.handoff`) | claude (Claude Code) |
+| Luke (planner; leads Lucy's work, Dec 14; was "advisor/planner") **(23)** | Persistent | Read-only plane tools; no action tools; hands execution to Lucy over the bus (`plan.handoff`) | claude (Claude Code) |
 | Stateless (Lazy) | None, with full context per call | Context package from the gateway | claude `-p` (haiku for classify) |
 | Task | For the task only | Read-only tools, inputs named by the task | config per task |
 | Native assistant | The assistant's own | Read-only: brief, summary, changes, recall (opt-in) | whatever the user runs |

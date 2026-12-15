@@ -11,13 +11,15 @@ GATE is the level -> allowed verbs table an initiative turn is held to (T8 enfor
 never allowed in one. CAPS are the hard budget caps: config can lower a budget, never raise it past them. QUIET_FLOOR
 is the least quiet time before a nudge, whatever config says.
 
-The Nudger is a bus subscriber, never a timer: on an event in `initiative.events` it types one fenced `[initiative]`
-line into the voice's idle pane through handoff's pane delivery. It never acts at level 0, while F12 pauses the source
+The Nudger is a bus subscriber, never a timer: on an event in TOPICS it types one fenced `[initiative]` line into the
+voice's idle pane through handoff's pane delivery. What wakes a voice (doc 51 principle 8): the owner (`stream.owner`,
+a line not said to this voice), the other voice (`idea.strong`, and the group chat's relays in plane/chat.py), or a
+machine surprise worth raising: `mind.surprise` with wake true, from the mind loop's surprise-gated perception
+(knowledge/surprise.py; it replaced the fixed topic list `initiative.events`). It never acts at level 0, while F12 pauses the source
 `initiative`, over the nudge budget, while the voice's turn is open, or within `initiative.quiet_seconds` of the end of its
 last turn (the owner's quiet time), or while the owner has text in its input (type_into refuses), or while an
 earlier nudge's turn mark is still open. begin_turn()/in_turn() are the mark T8 reads:
 the voice's next turn after a nudge is an initiative turn until it ends."""
-import fnmatch
 import json
 import re
 import secrets
@@ -51,6 +53,7 @@ GATE = {0: ((), ()),
         1: (("read",), _L1),
         2: (("read",), _L2),
         3: (("read", "light"), _L2)}
+TOPICS = ("stream.owner", "idea.strong", "mind.surprise")   # doc 51 principle 8: the owner, the other voice, a machine surprise
 LEVEL_KIND = "initiative-level:"   # versions kind prefix of the audit record
 _META_LEVEL, _META_USED, _META_TURN = "initiative.level.", "initiative.used.", "initiative.turn."
 
@@ -410,7 +413,7 @@ def nudge_line(voice, n, event, nonce="") -> str:
 
 
 class Nudger:
-    """One voice's event nudger: run(stop) subscribes to initiative.events on the bus (no timer); nudge(event) decides
+    """One voice's event nudger: run(stop) subscribes to TOPICS on the bus (no timer); nudge(event) decides
     and delivers one, returning what happened: ignored, quiet level, paused, over budget, busy, owner typing, not open,
     typed or maybe typed."""
 
@@ -426,8 +429,10 @@ class Nudger:
             payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
             if payload.get("from") != "owner" or self.voice in (payload.get("to") or ()):
                 return False
-        patterns = lucy_config.get("initiative.events", []) or []
-        return any(fnmatch.fnmatchcase(topic, str(p)) for p in patterns)
+        if topic == "mind.surprise":   # doc 51: only a machine surprise worth raising (wake), never a missed anticipation
+            payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+            return payload.get("wake") is True
+        return topic in TOPICS
 
     def nudge(self, event) -> str:
         import lucytop.ui.control as lucy_control
@@ -501,14 +506,11 @@ class Nudger:
                 lucy_monologue.narrate(said, by=SOURCE, db=db)   # visible in the Thoughts chat
 
     def run(self, stop=None):
-        """Nudge on each matching event until stop is set (the patterns are read once, at start)."""
+        """Nudge on each matching event until stop is set."""
         import lucytop.plane.bus as lucy_bus
         stop = stop or threading.Event()
         subscribe = self.subscribe or lucy_bus.subscribe
-        patterns = [str(p) for p in (lucy_config.get("initiative.events", []) or [])]
-        if not patterns:
-            return
-        for event in subscribe(patterns, stop=stop):
+        for event in subscribe(list(TOPICS), stop=stop):
             if stop.is_set():
                 break
             try:

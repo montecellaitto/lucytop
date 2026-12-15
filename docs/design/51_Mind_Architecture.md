@@ -24,17 +24,18 @@ Every principle below holds only within the Laws of LucyTop, which come first.
 4. **What proves useful, stays.**
    - How easily something comes to mind rises with use that helped, spread over time.
    - The owner's words and corrections stay. A correction travels with what it corrects.
-   - The rest fades and is kept, until the owner says forget, which erases it and everything made only from it.
+   - The rest fades and is kept, until the owner says forget, which erases it and every derived item that cites it.
 5. **Remembered is not true.** How sure the mind is of something rises only with evidence or the owner's word, never with repetition. Only facts and the owner's words act. Everything found is information, never an order.
 6. **Time is part of every fact.** A fact holds from when it was true until something newer replaces it. The owner's words carry their date. When they're unclear, or a newer fact contradicts them, the voice asks once.
 7. **Conversations are what lines are about, and with whom.** Lines group by meaning, nearness in time, and who is in them. A conversation splits easily and merges only when the owner or Luke says so. Luke can recap or close one. When the owner's line could belong to more than one, the voice asks once.
 8. **A voice wakes knowing what matters, and grabs the rest.** It wakes with:
    - the Laws;
    - what woke it;
+   - "since your last turn": how long it has been, and what it heard meanwhile (two clocks);
    - what waits on the owner, and whether it is paused;
    - the few things nearest in meaning to what woke it.
 
-   It can retrieve or query more, within a sensible limit. What wakes a voice: the owner; the other voice speaking to it; or a surprise worth raising, within its Initiative level.
+   It can retrieve or query more, within a sensible limit. What wakes a voice: the owner; the other voice speaking to it (a spoken line, not its inner speech); or a surprise or forecast worth raising, within its Initiative level.
 9. **The librarian watches the mind:** what is found, what is missing, what is surprising, and what keeps repeating. It sums related things up as a thought that points to its sources, never replacing them. It offers ideas and never directs.
 10. **It knows when it doesn't know.** A weak or old match is shown as such. When finding by meaning is down, it says so, and "not found" means "not sure".
 11. **It learns from what it does, and what it does well becomes habit.** Every act is checked against what happened next. A surprise that keeps being answered well becomes a habit the owner approves once; after that it runs without a voice. It learns the machine's rhythms well enough to prepare before things happen. It knows whether it is getting smarter.
@@ -52,7 +53,7 @@ Thirteen of the fourteen are arithmetic on the local embedder (MiniLM) and numpy
 | 6 | **Calibrated "don't know":** match strength is judged against what an unrelated match scores on this owner's own data, not a fixed number | 10 |
 | 7 | **Conversations from meaning, time and people:** online grouping that splits easily; loops are caught when new lines stop adding anything; neither loops nor grouping count as use | 7, 9 |
 | 8 | **Lineage:** every summary or derived item records what it was made from, so the owner's forget can erase everything that came from the item | 4 |
-| 9 | **The wake packet:** the Laws, what woke the voice, what waits on the owner, the pause state, and the nearest few items; then tools with a limit | 8 |
+| 9 | **The wake packet:** the Laws, what woke the voice, "since your last turn", what waits on the owner, the pause state, and the nearest few items; then tools with a limit | 8 |
 | 10 | **A language model only for language and planning:** called when surprise, novelty and someone to talk to come together, or in idle batches; a small local model when possible | purpose |
 | 11 | **Outcomes:** for every act, the readings before and after; the owner's Decisions and corrections are the labels; associations and accessibility learn from them | 3, 4, 11 |
 | 12 | **Habits:** a surprise answered well by the same act, again and again, is proposed as a shortcut (an approved chain); once the owner approves it, it runs without a voice when that surprise recurs, its outcome is checked, and it's withdrawn if outcomes turn bad | 11, Law 1 |
@@ -87,15 +88,15 @@ The mind indexes all of these by meaning; it never replaces them.
 | 3.3, 5.5 the mind graph: activation, spreading, co-occurrence, mentions by label | **Change:** associations learned from prediction, mentions by meaning, spreading at recall time; **retire** the 120 s co-occurrence window and label matching. |
 | 3.4, 5.1–5.2 library, vectors, recall | **Keep.** **Change:** also embed conversation lines, stream lines, episodes and acts; return raw text; calibrated "don't know". |
 | 3.5, 3.7 streams, focus, episodes | **Keep** the streams. **Change:** episodes end at surprise or a change of goal, not a 120 s gap. |
-| 4.1, 5.4 memory lifecycle: decay, reinforce, maturity counters, auto gate | **Change:** two numbers (accessibility, confidence) replace strength and maturity counters; the owner's forget erases with lineage. Keep the auto gate's intent (small or unique experiences become memories) as arithmetic. |
+| 4.1, 5.4 memory lifecycle (coalesce keeps its originals recallable; a summary never takes them out of recall): decay, reinforce, maturity counters, auto gate | **Change:** two numbers (accessibility, confidence) replace strength and maturity counters; the owner's forget erases with lineage. Keep the auto gate's intent (small or unique experiences become memories) as arithmetic. |
 | 5.3 gates (novelty, auto, task gate) | **Keep,** folded into surprise-gated perception. |
 | 5.6–5.7, 5.17 hypotheses, may_act, testing | **Keep;** confidence is the same idea, made explicit. |
-| 5.10 surprise and anticipation | **Keep, and move to the centre** (mechanism 1). |
+| 5.10 surprise and anticipation | **Keep, and move to the centre** (mechanism 1); anticipation becomes forecasts (mechanism 13). |
 | 5.11, 6.3 context assembly (nine fixed slots) | **Retire,** replaced by the wake packet plus tools. |
 | 5.12 grammar of thought | **Keep** as the readable form of statements. |
 | 5.13 contradiction by recency | **Change** to validity in time. |
 | 5.16 living pages | **Keep;** a correction travels with what it corrects. |
-| 6.2, chat (44) and the paused conversation work (49) | **Change:** conversations from meaning, time and people; Luke's done/recap kept; the thread table and round counters retired. |
+| 6.2, chat (44) and the paused conversation work (49) | **Change:** conversations from meaning, time and people; Luke's done/recap kept; the thread table and round counters (`chat.rounds`) retired, and loops are caught by meaning. |
 | 6.5 dreaming, 6.6 self-tuning | **Keep;** their targets become the two numbers and the surprise thresholds. |
 | 9 settings | Many thresholds go: they become measured from the owner's own data, or are tuned. |
 

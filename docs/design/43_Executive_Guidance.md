@@ -1,7 +1,7 @@
 # 43 · LucyTop: executive guidance, anchored on Beta 2
 
 **Status:** ADOPTED by the owner, Dec 14 ("yes to all three, keep stacks going as planned"). Re-anchored on the next release, Dec 14 (owner: "update the executive summary to be the anchor point for the next release and execute when plan has been complete and goals are set"). Doc 23 wins where they differ; this document wins over any plan on what Beta 2 is for and when it is done.
-**Reads from:** 23 (direction), 40 (beta feedback B1–B55, the Beta 2 release point), 41/42 (Stacks and Initiative), 44 (readable mind), 45/45a/46 (metacognition and self-tuning), the three new-user tests (Dec 14), and the look-and-feel study (Dec 14).
+**Reads from:** 23 (direction), 40 (beta feedback B1–B55, the Beta 2 release point), 41/42 (Stacks and Initiative), 44 (readable mind), 45/45a/46 (metacognition and self-tuning), 48 (the Laws), 51 (the mind's design, adopted Dec 14; it replaces drafts 49 and 50), the three new-user tests (Dec 14), and the look-and-feel study (Dec 14).
 
 ## 1. Where we are
 
@@ -26,7 +26,7 @@
 - **The owner is in charge:** nothing an AI writes applies itself, except the exceptions the owner chose. Those are self-modification within its scope, automatic memories, and, from Beta 2, parameter tuning within code ranges. Each exception is visible, explained and reversible. The voices propose; the owner decides.
 - **A person you talk with:** Lucy and Luke are its two-chamber mind and the librarian its metacognition, offering ideas as the conversation moves (owner, Dec 14).
 - **Cheap emergent intelligence:** the mind itself learns and reacts in real time to what actually happens on the machine, on cheap local arithmetic. Language models are its voices, not its brain, and it heads toward running all on the laptop (owner, Dec 14).
-- **A mind you can read and steer:** Lucy acts, Luke advises, and the librarian reflects. Their thinking reads like a conversation, and their focus, ideas and doubts are on screen in plain sentences. The owner can confirm an idea, correct it, or set it aside.
+- **A mind you can read and steer:** Luke plans and leads the work, Lucy acts, and the librarian reflects (was "Luke advises"). Their thinking reads like a conversation, and their focus, ideas and doubts are on screen in plain sentences. The owner can confirm an idea, correct it, or set it aside.
 - **Calm and cheap:** it never freezes, no read waits on a model, and background AI spends tokens only on something new or surprising.
 
 ## 4. Beta 2: the anchor release
@@ -45,7 +45,8 @@ Beta 2 is the build the owner tests and then soaks. It has to prove three things
 | New-user fixes | one key grammar, quit from Home, Lucy's input line, process keys in the footer, plain Settings labels, plain approval cards, one name per thing (B39–B46) | fw3b |
 | Stacks and Initiative | the library of pages, sets and fixed truths, git-versioned; living pages revised only when recalled and contradicted; the spaced gist rule; the seed book of LucyTop's own theory of mind; concept pages with analogies and examples; every page and memory in one fused recall, re-embedded on write; weak links as references, with the librarian's similarity links; Initiative at level 2 "suggest" for both voices; people/ readable by the voices to learn the owner's preferences (owner ruling, Dec 14; secrets masked) | 42 |
 | The readable mind | "Right now Lucy is focused on"; Ideas and Concepts; three streams (Lucy, Luke, Librarian) heard by all three; a selectable detail card with confirm / wrong / ignore / ask; "Tell Lucy ›"; the clickable graph; the wrapping rules, palette and Calm / Normal / Everything dial | 44 |
-| Self-tuning, first half | the self-assessment signals and the measurement of the owner's need curve; replay trials; the widened tunable list, including the recall-recency carve-out; slow self-apply, explained in the librarian's stream, the bus and `journals/librarian.md`; surprise in the novelty gate | 46 Phase A + T10a |
+| Self-tuning, first half | the self-assessment signals and the measurement of the owner's need curve; replay trials; the widened tunable list, including the recall-recency carve-out; continuous self-apply paced by evidence, with no count limits (owner, Dec 14; was "slow", with daily counts), explained in the librarian's stream, the bus and `journals/librarian.md`; surprise in the novelty gate | 46 Phase A + T10a |
+| The mind (doc 51) | surprise-gated perception and forecasts; outcomes and the getting-smarter score; habits; everything findable by meaning, with the wake packet and a calibrated "don't know"; two numbers, validity, lineage and forget-erase; learned associations; conversations from meaning, time and people (owner, Dec 14: "everything in this release") | 51 §6 build order |
 
 **Already on main** (and in the what's-new note): the soak tools (`--audit`, `--tokens`, the freeze log, the F12 contract), per-voice streams with the librarian's Bus summaries, and the test cleanup.
 
@@ -79,7 +80,7 @@ If Beta 2 passes every check in §4.3 and these effects don't show, **the plan i
 A **3-day soak on Beta 2** (nothing merged during it, except a blocker fix). Every check is read-only and run by the owner, or with the owner's yes.
 - **Daily `--audit`:**
   - every applied change has a decided action or is a listed exception;
-  - no people/ body went to a cloud model;
+  - nothing the owner keeps local reached a cloud voice (people/ is readable by the voices since Dec 14; was "no people/ body went to a cloud model");
   - no non-owner write landed in instructions/;
   - Initiative changed only through the owner's door;
   - the integrity check passes.

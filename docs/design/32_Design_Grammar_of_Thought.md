@@ -13,6 +13,8 @@
 > - **Fixed truths.** The owner's fixed parts of Stacks pages are owner statements: hard, `may_act`, and they don't decay. A trusted collector fact that contradicts one changes nothing by itself; it comes to the owner as a Decision (23 "Fixed parts of pages"). Other page text stays `from: doc:<path>` hypotheses (§12).
 > - **Consensus is not evidence.** When Lucy and Luke agree in the conversation with the owner, that settles what to do, never what is true (§6). The librarian's ideas, including those triggered by surprise, are hypotheses (23; 45b item 5).
 > - **Links are weak.** A link is a reference written in the text (`[[memory:<id>]]`, `[[stack:<page>]]`); connection is semantic and is realised in the state-of-mind graph, the streams and attention. There are no stored link records beyond the mind's edges (23 "Links are weak").
+>
+> **Superseded in part by 51 / 23 (Dec 14).** The grammar stays as the readable form of statements (51 §5). What changed around it: confidence (evidence or the owner only, never repetition) and accessibility replace decayed strength, so remembered is not true; contradiction by recency becomes validity in time (a fact holds until something newer replaces it, the owner's words carry their date); the wake packet replaces the fixed per-turn context; the owner's forget erases a statement's source and every derived item that cites it (tombstones without content), the one exception to "never deleted".
 
 ## 1. The idea in one paragraph
 
@@ -64,7 +66,7 @@ The collector, the indexers, the librarian, the chains and the two voices all re
 | **Memories** (plan 29 Task 8) | A memory keeps its text and gains zero or more statements (its formal face). `memory_links` are statements between memories. Forms map on cleanly: a `relation` memory is a statement, and a `hypothesis` is a statement with `status: hypothesis`. |
 | **Indexers** (plan 29 Tasks 4–5, already built) | A small follow-up adds certain statements from structured sources: an app `is_a` application with its category; a setting `part_of` an app; a file `part_of` a project; a manual `about` a command. They're hard, `conf` 1, and give `kind_of` its taxonomy. |
 | **Chains** (plan 20 Task 12) | New condition operators, answered from statements with no model call (§5), and a read tool `facts(pattern)`. |
-| **The voices** (plan 29 Tasks 11–12) | `note()` and `remember()` accept optional statements next to the text. Luke's handoff carries the plan's key statements. The per-turn context shows the working set as narrative lines, followed by compact statements for the items with a formal face. |
+| **The voices** (plan 29 Tasks 11–12) | `note()` and `remember()` accept optional statements next to the text. Luke's handoff carries the plan's key statements. The per-turn context (from Beta 2, the wake packet; doc 51) shows the working set as narrative lines, followed by compact statements for the items with a formal face. |
 
 ## 5. New chain operators
 
@@ -241,6 +243,6 @@ The state of mind is already a graph: its nodes are things, memories, ideas and 
   - `thought.hypotheses.max`: the total kept (default 2000);
   - `thought.hypotheses.max_per_voice`: per voice (default 1000);
   - `thought.hypotheses.min_conf`: below this confidence a hypothesis isn't kept at all (default 0.2).
-- **Over the cap,** the weakest go first: lowest confidence × decayed strength, oldest first. They are **retired** (kept in history, out of recall and the mind), never deleted.
+- **Over the cap,** the weakest go first: lowest confidence × decayed strength (from Beta 2, confidence × accessibility; doc 51), oldest first. They are **retired** (kept in history, out of recall and the mind), never deleted, unless the owner forgets their source (erase, 23 Dec 14).
 - **Exempt:** pinned items, and any hypothesis an open plan, chain or Decision refers to.
 - **Checked:** on write and during dreaming. The Knowledge rows show the count against the cap.

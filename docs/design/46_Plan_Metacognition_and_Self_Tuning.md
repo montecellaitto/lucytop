@@ -2,6 +2,8 @@
 
 > **For agentic workers:** use superpowers:subagent-driven-development. Steps use checkbox syntax.
 
+> **Superseded in part by 51 / 23 (Dec 14):** (1) **pacing is evidence, not counts or calendar:** `selfmod.tune.per_day`, `max_per_week`, `cooldown_days` and `min_days` are 0; a tunable moves again once its last change has enough new samples to judge (`selfmod.tune.min_samples`, per signal). One change at a time, trials, the margin, `max_step`, code ranges, rollback and the freeze stay. (2) Strength, stability and maturity counts give way to 51's **accessibility and confidence** (mechanism 4, Beta 2 build step 5), which absorbs T6; the tuning targets become those two numbers and the surprise thresholds. (3) The anticipation-hit signal becomes **forecast hit** (mechanism 13). (4) T8's PMI co-occurrence is replaced by 51's associations learned from prediction (mechanism 2, build step 6), and the co-occurrence window is retired.
+
 **Goal.** The librarian assesses how well the mind works and tunes it, slowly and with explanations. The mind model gains the research-backed changes.
 
 **Spec:** design 45, the research in 45a (priors, ranges and signals in §2, the method draft in §5), and the owner rulings in 23 (Dec 14: self-tuning, "slowly and explain", "the librarian is meta cognition").
@@ -24,8 +26,8 @@
 
   The import-time scope check stays.
 - **Pacing** (`selfmod.tune.*`, owner-only, outside SCOPE, floors in code):
-  - fast tunables at least 3 days apart, thresholds 7, forgetting and gist 28;
-  - at most `per_day` 1 change.
+  - one change at a time; a tunable moves again only when its last change has enough new samples to judge (`min_samples`, per signal);
+  - no count or calendar limit (was: fast 3 days apart, thresholds 7, forgetting and gist 28, at most `per_day` 1 change; removed Dec 14, 23).
 - **Owner doors:**
   - `selfmod.enabled` false freezes self-tuning;
   - revert, restore and unfreeze are the owner's doors (⚠).
@@ -37,8 +39,8 @@
 1. **Too little history:** a fresh install has under 7 days of signals, so the tuner proposes nothing, says why once, and never divides by zero.
 2. **A trial on an empty or flat replay window:** no win means no change, and the outcome is explained.
 3. **Freeze in the middle of a trial:** the trial is discarded and nothing applies.
-4. **A signal regresses after a promotion:** the rollback applies exactly and is explained; it is never retried within `min_days`.
-5. **Clock skew or a long sleep:** pacing uses stored timestamps, and a 28-day class never applies twice in a day.
+4. **A signal regresses after a promotion:** the rollback applies exactly and is explained; it is never retried until the rollback has enough new samples to judge (was: within `min_days`).
+5. **Clock skew or a long sleep:** pacing counts stored samples, not wall time, so a long sleep never makes a change look judged (was: a 28-day class never applies twice in a day).
 
 ## Tasks
 
@@ -47,7 +49,7 @@
 **T1 Signals and the need-curve log.**
 - **Files:** `knowledge/signals.py` (new); a need-curve table in `mind.sqlite3`; tests in `tests/knowledge/test_signals.py`.
 - **Signals:**
-  - the existing ones: anticipation hit, working-set hit, reuse, near-duplicate and singleton shares, owner corrections, recall and tick p95;
+  - the existing ones: anticipation hit (forecast hit after 51), working-set hit, reuse, near-duplicate and singleton shares, owner corrections, recall and tick p95;
   - the new ones from 45 §4: recall usefulness, resurrection, gist adoption, hypothesis calibration, established contradictions, false skips (a weekly sample of 20 for the owner) and focus flicker;
   - each with its 7-day baseline and target from config (`signals.*`).
 - **Need-curve log (#1):** one row per recalled top-3 item (age, uses, spacing, used?). The `recall.py` call site is one line, added after 42 T4a merges.
@@ -64,14 +66,14 @@
 - **TUNABLES:**
   - non-unit ranges (minutes, days, counts);
   - a `stacks` root;
-  - the new names from 45 §3 (`mind.tau_minutes`, `working_set`, `focus_core`, `focus_enter`/`focus_exit`, `edge_half_life_days`, `window_seconds`, `memory.half_life_days`, `min_gap`, maturity counts, `stacks.gist.*`);
+  - the new names from 45 §3 (`mind.tau_minutes`, `working_set`, `focus_core`, `focus_enter`/`focus_exit`, `edge_half_life_days`, `window_seconds`, `memory.half_life_days`, `min_gap`, maturity counts (replaced by accessibility and confidence, 51), `stacks.gist.*`);
   - existing ranges corrected per 45a §2.1.
 - **Self-apply:** a replay winner applies as a `selfmod:<name>` version with its evidence attached, paced by class. A drop past the rollback margin reverts and is explained.
 - **Security:** `security.json` is re-recorded add-only (SCOPE widening); listed in the Beta 3 security summary.
 - **Tests (5):**
   - out-of-range or over-step values are refused;
   - a non-TUNABLE name is refused, the never-in-scope roots included;
-  - pacing per class and per day;
+  - pacing by evidence (`min_samples`; was per class and per day);
   - freeze blocks it, and revert restores exactly (I21);
   - a rollback on regression.
 - **Per-task review.**
@@ -91,6 +93,7 @@
 **T6 Memory stability (#2).**
 - **Files:** `knowledge/memory.py`, `recall.py`.
 - **Change:** S grows with spaced use, and R drives recall recency. Re-prove I8–I10 in the existing invariant tests.
+- **Now (51, Dec 14):** absorbed by accessibility (use that helped, spread over time) in Beta 2 build step 5.
 - **Tests (2).**
 
 **T7 The focus core (#3).**

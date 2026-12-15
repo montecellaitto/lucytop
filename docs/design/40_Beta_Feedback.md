@@ -53,7 +53,7 @@ Four merges, in order. Each starts from fresh main, runs only on scratch sockets
 The open questions in 41 §4 were taken with the recommended defaults, all of which the owner can change in config:
 1. Stacks live in `<data folder>/stacks/` (`stacks.folder` may point anywhere).
 2. Every change is a commit in a local git repo inside Stacks.
-3. `people/` is read by the voices but **never sent to a cloud model** (`stacks.cloud_kinds` excludes it; a local model may read it).
+3. `people/` is read by the voices but **never sent to a cloud model** (`stacks.cloud_kinds` excludes it; a local model may read it). **Withdrawn Dec 14 (23):** people/ pages are for the voices, readable through `stack_read`, recall, the turn context and their own tools, secrets masked; what the owner keeps local stays local (Law 4).
 4. Initiative is level 2 (suggest) for both voices.
 5. Media are linked, each with a `.md` card, not copied.
 6. Plan 42 is written now and built after fw1b, in the beta.

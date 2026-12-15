@@ -800,3 +800,12 @@ This is an owner-approved exception to "experience becomes a memory only through
   - a getting-smarter score.
 
   The build order is surprise and learning first, then memory and the wake packet, then conversations.
+- (design lead, Dec 14, from 39 Q2 and Law 1) **A habit may run its own approved steps without a voice:** the exact argv the owner approved, args-hashed. Steps that can be undone run alone; a step that cannot be undone asks the owner every time. Every run is journaled; a bad outcome withdraws the habit; F12 stops it.
+- (design lead, Dec 14, settling the mind book's open points within the owner's rulings and 51)
+  - forget takes every derived item that cites the forgotten item;
+  - `chat.rounds` is retired, and loops are caught by meaning;
+  - inner speech never wakes a voice, but a spoken line from the other voice does, within Initiative;
+  - "since your last turn" is part of the wake packet;
+  - coalesce keeps its originals recallable;
+  - anticipation becomes forecasts.
+- (design lead, Dec 14) people/ revisions follow the normal Stacks rules: the local-model limit is withdrawn along with the local-only rule.

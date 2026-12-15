@@ -8,6 +8,8 @@
 
 No live service, tmux session, data folder or Claude call was touched. The method is in §8.
 
+> **Superseded in part by 51 / 23 (Dec 14):** the numbers here measure the beta as built. Doc 51 changes what they describe: the nine fixed context slots give way to the wake packet plus tools; anticipation becomes forecasts (51 mechanism 13); strength and maturity become accessibility and confidence; the self-tuning count limits (`max_per_week`, the per-day counts, `cooldown_days`) are 0, so self-tuning is continuous and paced by evidence. The measurements stay valid for the code they measured; re-measure as 51 lands (51 §6: it must cost no more model calls than before).
+
 **Sources.** Where sources conflict, the newer one wins: 23 over the others, and a plan's "Execution corrections" over its task bodies.
 - Config: `config/lucytop.yaml` and `config/data/*.yaml` on `main` (`37df6c3`) and on the beta branch `feature/p29-beta` (`04fc3c6`).
 - Code: `src/lucytop/` on the same branch.
@@ -241,7 +243,7 @@ Two voices, 50 injected nodes each, `hops` 2, `neighbours` 20, `spread_factor` 0
   | 1 per 5 s | 1.2% |
   | 2 per s (a bus storm) | 9–12% |
 
-- 4b adds `jumps` to the tick (top `mind.jump_nodes`, an engine kNN with `jump_k` ≤ 5, each ~0.1–3 ms at 10k–200k vectors) and `anticipate()`. Estimate: +5–20 ms per tick. `jump_nodes` is **not set**.
+- 4b adds `jumps` to the tick (top `mind.jump_nodes`, an engine kNN with `jump_k` ≤ 5, each ~0.1–3 ms at 10k–200k vectors) and `anticipate()` (forecasts in 51, mechanism 13). Estimate: +5–20 ms per tick. `jump_nodes` is **not set**.
 - **Rec.** Add `mind.min_tick_seconds` (e.g. 2), so that event batches coalesce. Keep a decay heap, or sweep only rows whose $a\,e^{-\Delta t/\tau}$ could have crossed the floor since the last sweep.
 
 ### 3.4 Narration throughput (M)
@@ -467,8 +469,8 @@ The librarian's terms:
 | Memory propose / coalesce / fragment | `tasks.yaml` (p29) | 30 / 10 / 10 a day | Proposals wait for the next day | OK. Each memory is also a Decision for the owner, and 30 a day is already a lot to review. |
 | `memory.asks_per_day` | `config/lucytop.yaml` | 3 | No more "remember this?" asks | OK |
 | Dreaming | `dream.calls_per_hour` | 20 | Waits | **Inconsistent.** 20 an hour against 10+10 a day per task: the hourly cap can never bind. **Rec.** 4 an hour. |
-| Reflection / labels / selfmod | plan 35: `mind.reflections_per_day` 20, `labels_per_day` 10, selfmod 2/day | not yet in config | Refused | OK. Add them to `config/lucytop.yaml` and the schema as plan 35 asks. |
-| Selfmod numbers | plan 35 Q1: `max_step`, `margin`, `rollback_margin`, `review_threshold`; also `trial_share`, `trial_min`, `watch_runs`, `max_per_week`, `probe_refresh_days` | **not set** (proposals: 10%, 4%, 2%, 10%) | — | They need values before T10. |
+| Reflection / labels / selfmod | plan 35: `mind.reflections_per_day` 20, `labels_per_day` 10, selfmod 2/day (the selfmod count limit is removed, 23 Dec 14) | not yet in config | Refused | OK. Add them to `config/lucytop.yaml` and the schema as plan 35 asks. |
+| Selfmod numbers | plan 35 Q1: `max_step`, `margin`, `rollback_margin`, `review_threshold`; also `trial_share`, `trial_min`, `watch_runs`, `max_per_week` (0 since Dec 14: no count limit), `probe_refresh_days` | **not set** (proposals: 10%, 4%, 2%, 10%) | — | They need values before T10. |
 | Profile byte caps | `llm.profiles.*.max_in_bytes` | lazy_answer 576 KiB; classify 256 KiB; log_summary 64 KiB; memory_text 128 KiB; optimize 4 MiB | Refused, never cut | OK as guards. `lazy_answer` at its cap is ~147k tokens per stage. |
 | Context recipes | `context_recipes.yaml *.budget_bytes` | lazy_answer 184000; others 8192–1 MiB | Each field cut at a line boundary | OK |
 | Per-turn mind context | `mind.context_bytes` | 6144 (1.5k tokens) | Sections share it | Accumulates in the transcript (2.3). **Rec.** Send only what changed, or 3072 for Lucy. |

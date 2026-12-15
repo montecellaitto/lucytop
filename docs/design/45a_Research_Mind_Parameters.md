@@ -2,15 +2,17 @@
 
 **How this relates to the other papers:** 45a is the parameter evidence (priors, ranges, signals). 31 is the overview paper, 32 the grammar of thought, 33 the mathematics (its §14 writes the adopted items below as formulas with their config keys), 45b the theory mapping, and 47 the complete account of how the mind works. Doc 23 wins over all of them.
 
+> **Superseded in part by 51 / 23 (Dec 14):** this research stands as evidence; the design it fed has moved. (1) Self-tuning is continuous: no count limits (`per_day`, `max_per_week`, `cooldown_days` 0) and no calendar waits (`min_days` 0); pacing is evidence (`selfmod.tune.min_samples`). (2) 51 replaces strength, stability and maturity with two numbers, **accessibility** and **confidence** (mechanism 4); the tuner's targets become those two numbers and the surprise thresholds. (3) Anticipation becomes **forecasts** (mechanism 13), so `anticipation_hit` below reads as forecast hit. (4) The 120 s co-occurrence window (`mind.window_seconds`) is retired for associations learned from prediction (mechanism 2). (5) The owner's forget **erases** the item and everything derived from it (23); "archive, never delete" holds for everything else. (6) Luke is "Luke · plans" and leads the work.
+
 > **Adopted (owner, Dec 14; recorded in 23 and 43).** Branch commits read: feature/p42 `85eb1f1`, feature/p46 `861e915`.
 > - **Self-tuning by the librarian, under the meta prompter (§5).** The librarian self-applies a trial winner within `TUNABLES` and its code ranges, slowly and with explanations (23: "those parameters are self tuning…", "the librarian can change the mind slowly and explain what it has done and why", "librarian can do self modification as stated"). Step 3 is ruled as written in §5: toward the prior until a trial loses, then along the signal. Whole-number tunables with a range of 10 or less move by exactly ±1, slow class only (23, plan 46 T3). **Beta 2**, plan 46 Phase A T1–T4 (built on feature/p46, not on `main`).
-> - **Pacing (§5, suggested settings):** `selfmod.tune.per_day` 1 and `selfmod.tune.min_days` {fast 3, thresholds 7, slow 28}, floors in code. **Beta 2**, plan 46 T3.
+> - **Pacing (§5, suggested settings):** evidence pacing, `selfmod.tune.min_samples` per signal, one change at a time, no count or calendar limit (owner, Dec 14; was `selfmod.tune.per_day` 1 and `min_days` {fast 3, thresholds 7, slow 28}). **Beta 2**, plan 46 T3.
 > - **The signals and targets (§2.3)** become `signals.*` in config. **Beta 2**, plan 46 T1.
 > - **45 §7 #1, recall recency self-tunes:** the narrow `knowledge.*` carve-out (ACT-R d within 0.3–0.7). The tuner won't move it until the need-curve fit (§3 #1) has enough data. **Beta 2**, plan 46 Phase A.
 > - **45 §7 #2, surprise in the novelty gate (§3 #4, the gate half):** input outside its `norm:<job>` p10–p90 or with a changed identity field passes; at most 10 consecutive skips; at least one real call a day. The gate's thresholds stay the owner's. **Beta 2**, plan 46 T10a. The injection-gain half (g = g_base·(0.3 + 0.7·σ)) stays **Beta 3** (T10).
 > - **45 §7 #3, the reconsolidation guard (§3 #5) and the spaced gist rule (§3 #7)** fold into Beta 2 as plan 42 amendments: revise a page only when it entered attention and is contradicted or overlapped (cos ≥ 0.8); gist after 3 uses on ≥ 3 distinct days within 30 d (`stacks.gist.min_episodes` 3, `window_days` 30, `min_days` 3). Feature/p42's config still reads 3 in 14 d with no `min_days`; the amendment's task (T9) has not landed there yet.
 > - **Measuring the need curve (§3 #1):** logging is **Beta 2** (46 T1); using the fit to set decay values follows through the tuner.
-> - **Beta 3** (plan 46 Phase B): §3 #2 stability that grows with spaced use, #3 the per-voice focus core with ignition and hysteresis, #6 homeostatic downscaling, #8 structure-mapping for analogies, and the Control Metacognition row.
+> - **Beta 3** (plan 46 Phase B): §3 #2 stability that grows with spaced use (now Beta 2 as 51's accessibility, Dec 14), #3 the per-voice focus core with ignition and hysteresis, #6 homeostatic downscaling, #8 structure-mapping for analogies, and the Control Metacognition row.
 > - **Related, from 45b (Beta 2):** one shared "now" slot with hysteresis, the confidence calibration, and the agreement rate. 45b holds them; 33 §14 writes their maths.
 > - ⚠ open: the margin a *tunable* must win by. §5 step 5 (and the method text on feature/p46) says `selfmod.margin` (0.04). The built replay on feature/p46 (`trial.replay`) wins on a mean paired gain of `trial.replay.min_margin` (0.01) over at least `min_pairs` (30) items, and `selfmod.margin` stays the prompt trials' margin. 23 does not say which.
 
@@ -31,7 +33,7 @@ No paper gives a cosine threshold or a number of graph nodes, so every number be
 - **Spreading activation with decay and thresholds** (Collins & Loftus 1975). Activation is bounded, two hops with strong attenuation, and hubs are damped. The fan effect (Anderson 1974) is the empirical basis for that damping. Mediated (two-step) priming is real but small, which supports `hops: 2` with `spread_factor: 0.5`.
 - **Saturating Hebbian strengthening** (Hebb 1949) is fine as a bounded learning rule.
 - **Complementary learning systems** (McClelland et al. 1995). The split into hard and soft stores plus an offline consolidation pass (dreaming) is the right architecture.
-- **Archive, never delete.** This matches the modern view of forgetting as loss of *access*, not of *storage*. Bjork's storage strength vs retrieval strength, and SuperMemo's stability vs retrievability, both express it.
+- **Archive, never delete** (except the owner's forget, which erases: 23, Dec 14). This matches the modern view of forgetting as loss of *access*, not of *storage*. Bjork's storage strength vs retrieval strength, and SuperMemo's stability vs retrievability, both express it.
 - **Reconstructive, rewritten memories with history kept** (Bartlett 1932; reconsolidation) supports living pages, and the versioning avoids the human failure mode (distortion with no record of it).
 - **A global workspace** (Baars; Dehaene & Changeux 2011) matches the owner's model: consciousness = attention + focus, and everything passes through the stream.
 
@@ -310,7 +312,7 @@ A small mismatch edits the page in place. A large one (most of the page) adds a 
 6. **Emotion and valence as salience.** Amygdala-style emotional tagging has no honest analogue here. Use measurable salience instead: surprise against norms, an owner mention, open Decisions, errors. Do not invent "feelings".
 7. **Sleep-only, night-only consolidation and SHY as settled biology.** SHY is contested (Durkin & Aton 2016 report sleep-dependent *strengthening*). Take only the engineering principle (proportional renormalization after learning), and keep dreaming as a preemptible idle-time scheduler.
 8. **Exact cosine numbers from "pattern separation".** The hippocampus gives the idea of separating similar inputs or completing them; it gives no thresholds. The 0.72–0.95 values are engineering settings to calibrate on labelled pairs.
-9. **The bicameral mind as theory.** Jaynes' historical and neurological claims are not accepted in mainstream scholarship (Cavanna et al. 2007 reappraisal). Use "Luke advises, Lucy acts" as a *role metaphor* only. Never let it suggest that handoffs are commands to be obeyed without evaluation; provenance and Decisions stay.
+9. **The bicameral mind as theory.** Jaynes' historical and neurological claims are not accepted in mainstream scholarship (Cavanna et al. 2007 reappraisal). Use "Luke plans and leads, Lucy acts" (was "Luke advises") as a *role metaphor* only. Never let it suggest that handoffs are commands to be obeyed without evaluation; provenance and Decisions stay.
 10. **"Free energy" or predictive coding as a master equation.** Use surprise as a concrete, computable gate (deviation from `norm:<job>`). Do not build a variational framework whose parameters cannot be checked.
 11. **Consciousness claims.** "Consciousness = attention + focus" is the owner's *visibility contract*: nothing enters or leaves unseen. It must not be presented to the owner or in the books as the voices being conscious.
 12. **Fixed, universal forgetting constants (d = 0.5, a 30 d half-life).** They are good *priors*. The owner's environment, a single machine with bursty projects, is not a lab word list, so fit them (§3 #1).
@@ -357,11 +359,11 @@ later: anticipation hit 0.24 against a target of 0.30, falling for 5 days. In a 
 Watch: the hit rate should hold at 0.28 or more for 3 days; if owner corrections rise, I go back to 30 (v12).
 ```
 
-**Suggested settings** (in the owner's `selfmod.*`, outside `SCOPE`, so never self-tuned; adopted, plan 46 T3, with floors in code: `selfmod.PER_DAY_MAX` 1 and `MIN_DAYS`):
+**Suggested settings** (superseded Dec 14: no count limits, `min_days` 0, evidence pacing by `selfmod.tune.min_samples`; kept here as drafted) (in the owner's `selfmod.*`, outside `SCOPE`, so never self-tuned; adopted, plan 46 T3, with floors in code: `selfmod.PER_DAY_MAX` 1 and `MIN_DAYS`):
 - `selfmod.tune.per_day` 1;
 - `selfmod.tune.min_days` {fast 3, thresholds 7, slow 28}.
 
-The existing `cooldown_days` 2 and `max_per_week` 2 still bind across all tunables. The class times come from §2.3: forgetting parameters can only show an effect after a retention interval.
+The existing `cooldown_days` 2 and `max_per_week` 2 bound all tunables at the time (both 0 since Dec 14). The class times come from §2.3: forgetting parameters can only show an effect after a retention interval.
 
 ---
 

@@ -488,6 +488,15 @@
 "lucytop.yaml:mind.spread_factor": {"type": "float", "min": 0, "max": 1, "desc": "Share of activation passed along an edge of weight 1", "apply": "live"}
 "lucytop.yaml:mind.spread_min": {"type": "float", "min": 0, "max": 1, "desc": "Spreading stops below this activation", "apply": "live"}
 "lucytop.yaml:mind.tau_minutes": {"type": "float", "min": 0.1, "max": 10080, "desc": "Activation decay time constant in minutes", "apply": "live"}
+"lucytop.yaml:mind.surprise_rate": {"type": "float", "min": 0.001, "max": 1, "desc": "How fast each stream's running prediction follows new readings (doc 51 mechanism 1)", "apply": "live"}
+"lucytop.yaml:mind.surprise_floor": {"type": "float", "min": 0, "max": 10, "desc": "Least spread a stream's prediction assumes: floor * sqrt(max(|mean|, 1))", "apply": "live"}
+"lucytop.yaml:mind.surprise_attend": {"type": "float", "min": 0.5, "max": 10, "desc": "Departure in the stream's own standard deviations that reaches attention (and the novelty gate's outside the norm)", "apply": "live"}
+"lucytop.yaml:mind.surprise_raise": {"type": "float", "min": 1, "max": 20, "desc": "Departure (after habituation) worth raising: an idea, and on a machine stream Initiative's wake", "apply": "live"}
+"lucytop.yaml:mind.habituation_rate": {"type": "float", "min": 0, "max": 1, "desc": "Share of the gap a repeated surprise of the same pattern raises its own expected level by", "apply": "live"}
+"lucytop.yaml:mind.habituation_minutes": {"type": "float", "min": 1, "max": 10080, "desc": "Half-life in minutes of a habituated surprise's expected level", "apply": "live"}
+"lucytop.yaml:mind.rhythm_rate": {"type": "float", "min": 0.001, "max": 1, "desc": "How fast each stream's hour-of-week offset (its rhythm) learns (doc 51 mechanism 13)", "apply": "live"}
+"lucytop.yaml:mind.trend_rate": {"type": "float", "min": 0.001, "max": 1, "desc": "How fast each stream's trend (slope) follows new readings", "apply": "live"}
+"lucytop.yaml:mind.forecast_hours": {"type": "float", "min": 0.1, "max": 168, "desc": "How far ahead a trend is forecast to cross the surprise bound", "apply": "live"}
 "lucytop.yaml:mind.floor": {"type": "float", "min": 0, "max": 1, "desc": "Activations decayed below this are dropped", "apply": "live"}
 "lucytop.yaml:mind.working_set": {"type": "int", "min": 1, "max": 500, "desc": "Nodes in a voice's working set", "apply": "live"}
 "lucytop.yaml:mind.inject_form": {"type": "choice", "choices": ["add", "saturating"], "desc": "How an input raises a node's activation: add (min(1, a + gain)) or saturating (a + gain x (1 - a))", "apply": "live"}
@@ -691,7 +700,6 @@
 "lucytop.yaml:stacks.control.pages": {"type": "int", "min": 10, "max": 20000, "desc": "Stacks page rows Lucy Control's Stacks section lists at most (/ finds among them)", "apply": "live"}
 "lucytop.yaml:initiative.levels.lucy": {"type": "int", "min": 0, "max": 3, "desc": "Lucy's initiative: 0 Quiet, 1 Notice, 2 Suggest, 3 Act light (owner only)", "apply": "live"}
 "lucytop.yaml:initiative.levels.luke": {"type": "int", "min": 0, "max": 3, "desc": "Luke's initiative: 0 Quiet, 1 Notice, 2 Suggest, 3 Act light (his light tools only; owner only)", "apply": "live"}
-"lucytop.yaml:initiative.events": {"type": "strlist", "max_length": 50, "desc": "Bus topics (fnmatch) that may nudge an idle voice", "apply": "live"}
 "lucytop.yaml:initiative.quiet_seconds": {"type": "int", "min": 30, "max": 86400, "desc": "A nudge goes only after the owner has not typed in that pane for this many seconds (floor 30 in code)", "apply": "live"}
 "lucytop.yaml:initiative.typing_seconds": {"type": "int", "min": 5, "max": 300, "desc": "How long a fresh initiative turn mark outlives a prompt without its nonce, so that turn stays gated (5..300 in code)", "apply": "live"}
 "lucytop.yaml:initiative.budget.nudges_per_hour": {"type": "int", "min": 0, "max": 30, "desc": "Nudged turns per voice per hour (capped in code)", "apply": "live"}
