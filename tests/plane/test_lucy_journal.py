@@ -279,7 +279,7 @@ def test_hook_prompt_then_stop_one_episode(tmp_path):
     lucy_store.open_db().close()
     talk = transcript(tmp_path/"t.jsonl", "first answer", "the final answer")
     got = hook("CC", {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "transcript_path": talk, "prompt": "is docker up"})
-    assert got.returncode == 0 and prompt_context(got.stdout) == lucy_monologue.NOTICE
+    assert got.returncode == 0 and lucy_monologue.DOWN in prompt_context(got.stdout)
     got = hook("CC", {"hook_event_name": "Stop", "session_id": "s1", "transcript_path": talk, "stop_hook_active": False})
     assert (got.returncode, got.stdout) == (0, b"")
     with lucy_store.connect() as db:

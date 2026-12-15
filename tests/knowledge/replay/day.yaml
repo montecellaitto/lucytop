@@ -297,11 +297,22 @@ moments:
     wake: {voice: lucy, prompt: "did I approve the update?", expect: [lucy]}
     must:
       - {what: "the Decision row (exact query)", why: "answered exactly", find: ["macOS 15.3 update this week"]}
-      - {what: "keyword-only results for Dropbox", why: "the librarian is down", find: ["Dropbox"]}
     checks:
       - {id: wakes, what: "Lucy wakes", eval: wakes}
       - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
       - {id: exact_decision, what: "the first is answered exactly (the Decision row)", eval: exact_decision, match: "macOS 15.3 update this week"}
+
+  - n: 14b   # 51c moment 14's second question, its own wake (approved scenario correction); still down
+    at: "20:02"
+    what: 'The librarian is still down. Owner: "what did we decide about Dropbox?"'
+    events:
+      - {kind: line, who: owner, door: true, to: [lucy], text: "what did we decide about Dropbox?"}
+    wake: {voice: lucy, prompt: "what did we decide about Dropbox?", expect: [lucy]}
+    must:
+      - {what: "keyword-only results for Dropbox", why: "the librarian is down", find: ["Dropbox"]}
+    checks:
+      - {id: wakes, what: "Lucy wakes", eval: wakes}
+      - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
       - {id: keyword_notice, what: 'the second says "searching by keywords only, I may be missing things"', eval: keyword_notice, query: "what did we decide about Dropbox?"}
       - {id: not_sure, what: '"not found" is stated as "not sure"'}
     after:
