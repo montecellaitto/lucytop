@@ -1590,6 +1590,7 @@ class Loop(threading.Thread):
         self.perception = lucy_surprise.Perception()   # doc 51 mechanism 1: each stream's prediction, surprise, habituation
         self.metric_row, self.metric_minute = None, 0   # the metrics rows perceived so far (rowid, minute)
         self.change_row = None             # gone:<job>: the changes rows seen
+        self.space_seen = {}               # {job: collected_at} of the storage-space readings perceived
         self.raised_at = None              # wall time of the last machine surprise raised (at most one per RAISE_SECONDS)
 
     def recalled(self, agent, hits):
@@ -1754,6 +1755,7 @@ class Loop(threading.Thread):
             if now-self.last_tick >= float(setting("tick_seconds")):
                 self._step("resync", self.mind.resync, [j for j in perceived() if j in (lucy_config.get("collector.metric") or [])])
             self._step("metrics", self._metrics)
+            self._step("space", self._space)
             began = time.monotonic()
             self._step("tick", self.mind.tick)
             self._signals(began)
@@ -1918,9 +1920,36 @@ class Loop(threading.Thread):
             one = self.perception.observe(key, avg, (int(minute)+1)*60.0)
             if band:
                 self.perception.norm(key, *band)   # the forecast's fixed bound (mechanism 13), renewed with each window
-            self.perception.limit(key, lucy_surprise.storage_limit(label, avg))   # a storage-space stream: full
             if one is not None:
                 got.append(one)
+        self._surprised(got)
+        return got
+
+    def _space(self):
+        """Storage-space readings (surprise.storage: a volume's free amount, else its used percent) from each job's
+        newest reading (latest: a volatile gauge writes no history), each new reading once, into its full forecast
+        (doc 51 mechanism 13 against the real limit). Free wins over percent within a job (the finer signal)."""
+        import lucytop.knowledge.surprise as lucy_surprise
+        state, got = self.mind.state(), []
+        for job, at, rows in state.execute("SELECT job, collected_at, rows FROM latest WHERE host=? AND error IS NULL AND "
+                                           "(rows LIKE '%free%' OR rows LIKE '%used%') LIMIT ?",
+                                           (lucy_store.local_host(), METRIC_ROWS)).fetchall():
+            if at is None or self.space_seen.get(job) == at:
+                continue
+            self.space_seen[job] = at
+            try:
+                rows = json.loads(rows)
+                found = [(label, lucy_surprise.storage(label, lucy_store.row_value(row)))
+                         for label, row in zip(lucy_store.row_keys(rows), rows)]
+            except (TypeError, ValueError):
+                continue
+            free, taken = any(f and f[1] == 0 for _, f in found), set()
+            for label, f in found:   # volumes sharing a container read the same free space: one stream
+                if f and (f[1] == 0 or not free) and f not in taken:
+                    taken.add(f)
+                    one = self.perception.level(f"space:{job}:{label}", f[0], float(at), f[1])
+                    if one is not None:
+                        got.append(one)
         self._surprised(got)
         return got
 
@@ -1958,7 +1987,7 @@ class Loop(threading.Thread):
         else:   # mechanism 13: a forecast surprise, before the event
             why = lucy_ideas.words("forecast", stream=name, value=f"{s.value:.3g}", bound=f"{s.bound:.3g}",
                                    lead=_ago(s.lead))
-        kind = lucy_surprise.kind(s.stream, s.value, s.expected, s.lead, s.full)   # a full forecast may trigger a habit too
+        kind = lucy_surprise.kind(s.stream, s.value, s.expected, s.lead, s.full, s.bound)   # a full forecast may trigger a habit too
         habit = self._habit(kind) if s.raised else None   # mechanism 12: an approved habit answers it, no voice woken
         detail = {"stream": s.stream, "value": s.value, "expected": round(s.expected, 4), "z": s.z, "felt": s.felt,
                   "wake": s.raised and habit is None, "kind": kind, **({"habit": habit} if habit else {}),
