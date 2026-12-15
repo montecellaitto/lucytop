@@ -798,7 +798,8 @@ def _memories(keys):
         for r in db.execute(f"SELECT id, form, text, created, last_used, hard, status, hints, sources, explicit FROM memories WHERE "
                             f"id IN ({','.join('?'*len(ids))})", ids):
             found[MEMORY+r["id"]] = {"id": MEMORY+r["id"], "kind": "memory", "ref": r["id"], "title": r["form"] or "",
-                                     "text": r["text"] or "", "at": r["last_used"] or r["created"] or 0, "hard": bool(r["hard"]),
+                                     "text": r["text"] or "", "at": r["created"] or 0,   # when said or made, never its last use (doc 51 mechanism 5)
+                                     "hard": bool(r["hard"]),
                                      "importance": 1.0 if r["explicit"] else 0.0, "archived": False, "cite": MEMORY+r["id"],
                                      **({"owner": True} if r["explicit"] else {}),   # the owner's own memory
                                      **({"status": ARCHIVED} if r["status"] != "active" else {}),

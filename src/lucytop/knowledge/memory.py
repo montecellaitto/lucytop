@@ -383,7 +383,7 @@ def expand(db, hits) -> list:
             seen.add(PREFIX+r["id"])
             out.append({"id": PREFIX+r["id"], "kind": KIND, "ref": r["id"], "title": r["form"], "text": r["text"],
                         "score": float(hit.get("score") or 0)*float(r["lw"] or 1)*lucy_config.number("memory.link_discount", LINK_DISCOUNT), "why": "link",
-                        "at": r["last_used"] or r["created"], "hard": bool(r["hard"])})
+                        "at": r["created"], "hard": bool(r["hard"])})
     return out
 
 

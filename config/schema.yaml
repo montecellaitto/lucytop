@@ -634,6 +634,7 @@
 "lucytop.yaml:mind.bridge_max": {"type": "int", "min": 0, "max": 50, "desc": "New idea nodes one bridges() call makes at most (no model)", "apply": "live"}
 "lucytop.yaml:mind.bridge_active": {"type": "float", "min": 0, "max": 1, "desc": "A working-set entrant this active with little history becomes an idea", "apply": "live"}
 "lucytop.yaml:mind.bridge_history": {"type": "int", "min": 0, "max": 1000, "desc": "Most edges a node may have to count as having little history", "apply": "live"}
+"lucytop.yaml:mind.reflect_listener_minutes": {"type": "int", "min": 1, "max": 1440, "desc": "A reflection outside idle waits for a listener: the owner or a voice spoke within this many minutes", "apply": "live"}
 "lucytop.yaml:mind.reflect_queue": {"type": "int", "min": 1, "max": 1000, "desc": "Open ideas not yet reflected on that make the mind want a reflection", "apply": "live"}
 "lucytop.yaml:mind.reflect_importance": {"type": "float", "min": 0, "max": 1000, "desc": "Summed activation of open unreflected ideas that makes the mind want a reflection", "apply": "live"}
 "lucytop.yaml:mind.reflect_nodes": {"type": "int", "min": 1, "max": 500, "desc": "Nodes of the working subgraph sent to mind_reflect at most", "apply": "live"}

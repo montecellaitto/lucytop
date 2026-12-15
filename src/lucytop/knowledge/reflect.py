@@ -6,8 +6,9 @@
   becomes an `idea` node (meta status open, by bridge) with `about` edges to what it cites: hypotheses created_by
   `mind`. At most `mind.bridge_max` new ideas per call.
 - want_reflection(mind): fires on a full queue of open ideas not yet reflected on (`mind.reflect_queue`), on their
-  importance (their activation summed over the voices, `mind.reflect_importance`), or when idle with something new
-  (an unreflected idea, or a working set unlike the one last reflected on).
+  importance (their activation summed over the voices, `mind.reflect_importance`) while someone listens (the owner or
+  a voice spoke within `mind.reflect_listener_minutes`, doc 51 mechanism 10), or when idle with something new (an
+  unreflected idea, or a working set unlike the one last reflected on).
 - queue_reflection(mind, db): one plan 20 task `mind_reflect` (profile memory_judge, budget in tasks.yaml) with the
   working subgraph (node ids, kinds, one-liners and the open edges among them, within `mind.reflect_bytes`); never while
   paused (F12), at most `mind.reflections_per_day` runs a day.
@@ -191,10 +192,17 @@ def _signature(mind, now):
     return _hash(*ids) if ids else None
 
 
+def listener(db, now) -> bool:
+    """Someone to talk to (doc 51 mechanism 10): the owner or a voice spoke within mind.reflect_listener_minutes."""
+    return bool(db.execute("SELECT 1 FROM journal WHERE at>=? AND at<=? AND source IN ('user', 'lucy-claude') LIMIT 1",
+                           (now-float(setting("reflect_listener_minutes"))*60, now)).fetchone())
+
+
 def want_reflection(mind, idle=False, now=None) -> bool:
     now = mind.clock() if now is None else now
     pending = _pending(mind, now)
-    if len(pending) >= int(setting("reflect_queue")) or (pending and sum(a for _, a in pending) >= float(setting("reflect_importance"))):
+    if (len(pending) >= int(setting("reflect_queue")) or (pending and sum(a for _, a in pending) >= float(setting("reflect_importance")))) \
+            and (idle or listener(mind.state(), now)):   # new ideas and a listener; an idle batch needs none
         return True
     if not idle:
         return False

@@ -726,6 +726,7 @@ context:                      # the turn hook's wake packet (doc 51 mechanism 9;
       ask: "(this may continue one of these: ${list}. If it clearly stands on its own, just answer; ask the owner once which only if you can't tell)"
       librarian_down: "the librarian was down at your last turn (${at}): that packet was by keywords only"
       heartbeat: "; its last heartbeat before that was at ${at}"
+      renamed: "${old} gone at ${gone}; ${new} new: the same ${form} renamed?"
       model_down: "the model was unreachable: ${n} calls failed, the first at ${first}, the last at ${last} (${why})"
 knowledge:                    # the knowledge library (design 26): limits on what its indexers read and run; the never-read list and the tool list are in code (knowledge/guard.py)
   max_file_kb: 1024           # files larger than this many KB are never read (listed only)
@@ -1016,6 +1017,7 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   bridge_max: 3              # new idea nodes one bridges() call makes at most (bridge ideas, no model; plan 35 T7)
   bridge_active: 0.8          # a working-set entrant this active with little history becomes an idea
   bridge_history: 1           # ...when it has at most this many edges (open or closed)
+  reflect_listener_minutes: 60   # doc 51 mechanism 10: a reflection (outside idle) only with a listener: the owner or a voice spoke within this many minutes
   reflect_queue: 5            # open ideas not yet reflected on that make the mind want a reflection (task mind_reflect)
   reflect_importance: 1.5     # ...or their activation summed over the voices reaching this
   reflect_nodes: 60           # nodes of the working subgraph sent to mind_reflect at most (open ideas first, then the working sets)

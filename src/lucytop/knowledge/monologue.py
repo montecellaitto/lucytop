@@ -750,6 +750,27 @@ def _notable(state, mind_db, since, now):
     return lines
 
 
+def _renamed(mind_db, since, now):
+    """Doc 51 mechanism 5: a thing that went away beside one of the same kind and form that appeared in the window,
+    said once as a possible rename (the mind's entities: same id scheme, same label head before " · ")."""
+    if mind_db is None:
+        return []
+    try:
+        rows = lambda where: [(i, l, at, i[:len(i)-len(l)], l.split(" · ")[0]) for i, l, at in mind_db.execute(
+            f"SELECT id, label, {where[0]} FROM nodes WHERE kind='entity' AND {where[1]} ORDER BY 3 DESC LIMIT 50",
+            (since, now)) if l and " · " in l and i.endswith(l)]
+        gone = rows(("json_extract(meta,'$.gone')", "json_extract(meta,'$.gone')>? AND json_extract(meta,'$.gone')<=?"))
+        new = rows(("created", "json_extract(meta,'$.gone') IS NULL AND created>? AND created<=?"))
+    except sqlite3.Error:
+        return []
+    out = []
+    for i, label, at, scheme, form in new:
+        old = next((g for g in gone if g[3] == scheme and g[4] == form), None)
+        if old:
+            out.append(_since_words("renamed", old=old[1], gone=_stamp(old[2]), new=label, form=form.casefold()))
+    return out
+
+
 def _conversation(state, prompt, now, vectors):
     """The last two lines before the waking line of the live conversation it belongs to (plane/chat.py grouping, by
     meaning when vectors(texts) gives the fast space, else by time and people), whatever their similarity; else []."""
@@ -785,6 +806,7 @@ def _woke(state, voice, prompt, since, now, marks, mind_db=None, fresh=False, do
     start = min(start, owner) if owner is not None else start
     out += _outages(state, start, down)
     out += _notable(state, mind_db, start, now)
+    out += _renamed(mind_db, start, now)
     out += _conversation(state, prompt, now, vectors)
     if marks and marks.get("focus"):
         out.append(lucy_attention.words("attention.context.focus", voice, item=marks["focus"]["item"]))

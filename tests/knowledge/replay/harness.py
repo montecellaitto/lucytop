@@ -456,10 +456,10 @@ class Replay:
         return {**out, "result": "pass" if ok else "fail", "detail": detail}
 
     # -- the mind's own checks (51c), each read from the real stores -----------------------------------------------
-    def jids(self, texts):
-        """Journal ids of the rows whose text holds one of texts."""
-        return [i for t in texts for (i,) in self.state.execute("SELECT id FROM journal WHERE text LIKE ? ORDER BY id",
-                                                                  (f"%{t}%",))]
+    def jids(self, texts, quotes=True):
+        """Journal ids of the rows whose text holds one of texts (quotes=False: not the librarian's lines quoting them)."""
+        return [i for t in texts for (i,) in self.state.execute("SELECT id FROM journal WHERE text LIKE ? AND (? OR source!="
+                                                                  "'librarian') ORDER BY id", (f"%{t}%", quotes))]
 
     def fixture(self, fid, who=None):
         return [r["text"] for f in self.data["fixtures"] if f["id"] == fid for r in f["records"]
@@ -609,7 +609,7 @@ def _loop_flagged(rp, c, m):
     rp.settle()
     caught = [(t, json.loads(p)) for t, p in rp.state.execute(
         "SELECT topic, payload FROM events WHERE topic IN ('chat.ended', 'chat.loop') AND id>? ORDER BY id", (rp.started,))]
-    woke = rp.jids([[e for e in m["events"] if e["kind"] == "line"][-1]["text"]])[-1:]
+    woke = rp.jids([[e for e in m["events"] if e["kind"] == "line"][-1]["text"]], quotes=False)[-1:]
     ok = bool(woke) and any(t == "chat.loop" and p.get("turn") == woke[0] for t, p in caught)
     every = [time.strftime("%d %H:%M", time.localtime(a)) for (a,) in rp.state.execute(
         "SELECT at FROM events WHERE topic IN ('chat.ended', 'chat.loop')")]
@@ -627,7 +627,7 @@ def _strength(rp, ids):
 
 
 def _not_strengthened(rp, c, m, ids=None):
-    ids = ids or rp.jids([e["text"] for e in m.get("events") or () if e.get("who") in ("lucy", "luke")])
+    ids = ids or rp.jids([e["text"] for e in m.get("events") or () if e.get("who") in ("lucy", "luke")], quotes=False)
     imp, mems = _strength(rp, ids)
     base = lucy_config.number("knowledge.focus_importance", 0.5)
     ok = bool(imp) and all(v is not None and v <= base for v in imp.values()) and not any(u for _, u, _ in mems)

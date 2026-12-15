@@ -12,6 +12,7 @@ import lucytop.knowledge.memory as lucy_memory
 import lucytop.knowledge.mind as lucy_mind
 import lucytop.knowledge.reflect as reflect
 import lucytop.llm.gateway as lucy_llm
+import lucytop.plane.journal as lucy_journal
 import lucytop.plane.pause as pause
 import lucytop.plane.store as store
 import lucytop.plane.tasks as tasks
@@ -249,7 +250,10 @@ def test_want_reflection_on_queue_and_importance(mind, state, settings):
     assert not reflect.want_reflection(mind, now=now)
     settings(**{"mind.bridge_active": 0.5, "mind.bridge_history": 0})
     assert len(reflect.bridges(mind, "lucy", now=now)) == 2
-    assert reflect.want_reflection(mind, now=now)   # a full queue of open ideas
+    assert not reflect.want_reflection(mind, now=now)   # a full queue of open ideas, and nobody to talk to
+    lucy_journal.record_now(state, "user", "finding", "the owner says something", at=now-60)
+    state.commit()
+    assert reflect.want_reflection(mind, now=now)   # a full queue of open ideas, and the owner spoke
     settings(**{"mind.reflect_queue": 10, "mind.reflect_importance": 0.5})
     assert reflect.want_reflection(mind, now=now)   # their activation sum
 

@@ -97,6 +97,9 @@ _PORT = re.compile(r"(?:\bport\s+|(?<=[\w\]*]):)(\d{1,5})\b", re.I)
 _PATH = re.compile(r"(?<![\w/~])(~?/[\w.@+-]+(?:/[\w.@+-]+)+)")
 _LABEL = re.compile(r"\b((?:com|org|io|net|homebrew|application)\.[\w-]+(?:\.[\w-]+)+)\b")
 _KEY = re.compile(r"\b([a-z][a-z0-9_]*(?:\.[a-z0-9_*]+){1,4})\b")
+# a metric reading's value naming a running program by its share: "<pct>% <name>" or "<name> <pct>%" (its first field)
+_PROGRAM = re.compile(r"(?:\d+(?:\.\d+)?%\s+(?P<a>[A-Za-z][\w.+-]{1,63})|(?P<b>[A-Za-z][\w.+-]{1,63})\s+\d+(?:\.\d+)?%)")
+NAMES = 500        # newest known entity names a line's words are matched against (mentions)
 
 
 def _elide(text, most):
@@ -658,6 +661,12 @@ class Mind:
                 if str(row[0]) in ("No visible entries",) or any(fnmatch.fnmatchcase(str(row[0]), p) for p in whole):
                     continue
                 thing(f"entity:{job}:{key}", key, type="row")
+        if job in (lucy_config.get("collector.metric") or ()):   # doc 51 mechanism 2: a program a reading names is a thing
+            for row in rows:
+                got = _PROGRAM.fullmatch(str(row[1] if len(row) > 1 else "").split(" · ")[0].strip())
+                if got:
+                    name = got["a"] or got["b"]
+                    thing(f"program:{name}", name, type="program", name=name)
         source = f"collector:{job}"
         appeared = []
         with self.db:
@@ -750,9 +759,11 @@ class Mind:
                 self.perceive(job, rows, at)
 
     # -- mentions ----------------------------------------------------------------------------------------------------
-    def mentions(self, text, now=None):
+    def mentions(self, text, now=None, names=False):
         """Node ids a text mentions by rule: known pids and ports, paths, launchd-style service labels already
-        perceived and LucyTop setting keys (doc 51 §5 row 3.3: never by matching labels). Unresolved terms stay words."""
+        perceived, LucyTop setting keys, and with names (an owner or voice stream line) the names of known things (an
+        entity's label, its part after the last " · ") as whole words, case-insensitive, over the NAMES newest.
+        Unresolved terms stay words."""
         text = mask(text)
         found = []
 
@@ -775,13 +786,20 @@ class Mind:
             except (KeyError, TypeError):
                 continue
             found.append(self.node(f"setting:{key}", "entity", key, key, now, type="setting"))
+        words = f" {' '.join(re.findall(r'[\w.+-]+', text.casefold()))} "
+        for id, label in () if not names else self.db.execute("SELECT id, label FROM nodes WHERE kind='entity' AND json_extract(meta,'$.gone') "
+                                         "IS NULL ORDER BY last_seen DESC LIMIT ?", (NAMES,)):
+            name = " ".join(re.findall(r"[\w.+-]+", str(label or "").split(" · ")[-1].casefold()))
+            if len(name) >= 3 and not name.replace(" ", "").isdigit() and f" {name} " in words:
+                found.append(id)
         return list(dict.fromkeys(found))
 
-    def associate(self, nodes, sigma, now=None, target=1.0):
+    def associate(self, nodes, sigma, now=None, target=1.0, kinds=None):
         """Doc 51 mechanism 2: what was active before nodes predicted them. Each A among every voice's top
         mind.neighbours active nodes (decayed, at least mind.spread_min; the nodes themselves left out) gets A -predicts->
         B for each B, moved toward target by mind.association_rate · sigma · a(A): error-driven (sigma 0, an expected B,
-        teaches nothing; target 0, a bad outcome, weakens and opens nothing). Returns the links opened or moved."""
+        teaches nothing; target 0, a bad outcome, weakens and opens nothing). kinds: only A of these node kinds. Returns
+        the links opened or moved."""
         now = self.clock() if now is None else now
         step = float(setting("association_rate"))*min(1.0, max(0.0, float(sigma or 0)))
         nodes = list(dict.fromkeys(mask(n) for n in nodes))[:int(setting("max_inputs"))]
@@ -790,7 +808,8 @@ class Mind:
         least, trace = float(setting("spread_min")), {}
         for voice in VOICES:
             for n, a in self._top(voice, int(setting("neighbours")), now):
-                if a >= least and a > 0 and n not in nodes:
+                if a >= least and a > 0 and n not in nodes and (kinds is None or self.db.execute(
+                        "SELECT 1 FROM nodes WHERE id=? AND kind IN ({})".format(",".join("?"*len(kinds))), (n, *kinds)).fetchone()):
                     trace[n] = max(a, trace.get(n, 0.0))
         moved = 0
         with self.db:
@@ -876,7 +895,7 @@ class Mind:
         speaker = refs["voice"] if refs.get("monologue") == STREAM and refs.get("voice") in (*STREAM_IDS, "owner") else None   # owner: the group chat's stream.owner (plan 44 T4b), heard by both voices
         with self.db:
             ep = self.node(f"episode:{episode}", "episode", _elide(f"{source} {kind}: {text}", 120), now=at, source=source) if episode else None
-            nodes = self.mentions(text or "", at)
+            nodes = self.mentions(text or "", at, names=speaker in ("owner", *VOICES))
             for n in nodes:
                 if ep:
                     self.edge(ep, n, "mentions", "journal", at, created_by="rules")
@@ -884,8 +903,11 @@ class Mind:
                 nodes.append(self._memory(str(remembered), at))   # coalescing, fragmenting) with refs {"memory": id}
             if source == "lucy-claude" and isinstance(refs.get("statements"), list):   # a voice's note (knowledge/monologue.py)
                 nodes += self._statements(refs["statements"], voice, payload.get("id"), at)
-            if ep and self.db.execute("SELECT created FROM nodes WHERE id=?", (ep,)).fetchone()[0] == at:
-                self._similar(ep, text or "", at)
+            new = ep and self.db.execute("SELECT created FROM nodes WHERE id=?", (ep,)).fetchone()[0] == at
+            best = self._similar(ep, text or "", at, own=(f"line:{payload.get('id')}", f"act:{payload.get('id')}")) if new else None
+        if new and speaker in ("owner", *VOICES) and refs.get("from") != "owner?":   # mechanism 2: what was active before a new line predicted
+            self.associate([ep]+nodes, 1.0-max(0.0, best or 0.0), at, kinds=("entity",))   # it and what it names, by how
+            # new the line is: from the things perceived (attended), never from other lines or ideas
         if speaker == "owner" and refs.get("from") == "owner?":
             pass   # a You? line (the hook couldn't tell it from a delivery): data, no owner gain for anyone
         elif speaker:   # a stream line: everyone listens (plan 44)
@@ -929,19 +951,23 @@ class Mind:
         self._similar(id, text, now)
         return id
 
-    def _similar(self, id, text, now):
-        """similar edges from the engine's top mind.similar_k at cosine >= mind.similar (memory and episode nodes)."""
+    def _similar(self, id, text, now, own=()):
+        """similar edges from the engine's top mind.similar_k at cosine >= mind.similar (memory and episode nodes).
+        Returns the best cosine to anything else, own (the line's own items) left out (None: not measured)."""
         if self.similar is None or not text.strip():
-            return
+            return None
         try:
             near = self.similar(text, int(setting("similar_k")))
         except Exception:
-            return
+            return None
+        best = None
         for other, score in near[:int(setting("similar_k"))]:
             other = mask(other)
+            best = max(best or 0.0, float(score)) if other != id and other not in own else best
             if other != id and score >= threshold("similar") and other.split(":", 1)[0] in ("memory", "episode", "stack") and \
                     self.db.execute("SELECT 1 FROM nodes WHERE id=?", (other,)).fetchone():
                 self.edge(id, other, "similar", "engine", now, weight=float(score), confidence=float(score), created_by="engine")
+        return best
 
     # -- activation --------------------------------------------------------------------------------------------------
     def inject(self, voice, nodes, gain=None, tag=None, now=None):
@@ -1459,7 +1485,10 @@ class Mind:
             ids = [h["id"] for h in hits if self.db.execute("SELECT 1 FROM nodes WHERE id=?", (h["id"],)).fetchone()]
             if ids:
                 self.inject(agent, ids, float(setting("recall_gain")))
-                self.recall_spread(agent, ids)
+            eps = [e for h in hits if h.get("episode") and self.db.execute(   # a recalled line spreads from its episode
+                "SELECT 1 FROM nodes WHERE id=?", (e := mask(f"episode:{h['episode']}"),)).fetchone()]
+            if ids or eps:
+                self.recall_spread(agent, list(dict.fromkeys(ids+eps)))
 
     def recall_spread(self, voice, ids, now=None):
         """Doc 51 mechanism 2, spreading at recall time: what each recalled node predicts (its strongest mind.neighbours
