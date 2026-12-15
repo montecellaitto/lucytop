@@ -21,8 +21,10 @@
   owner's line (bounded by knowledge.recall_wait; down, slow or an error: a new conversation) and it wakes the voices
   of its conversation (a new one: both; "@lucy": Lucy). A line that could belong to more than one carries them
   (refs ask), so the voice it reaches asks once which. Bus events of a conversation carry "thread": {id, topic}.
-  Loops (loops(), on the librarian's thread): when a conversation's newest lines add nothing (each as alike as
-  memory's novelty gate to an earlier line of it), Luke is asked once to close it. Grouping and loops are never use.
+  Loops (loops(), on the librarian's thread): when a conversation's last three exchanges look like circles (replies
+  alike, chat.loop.similar, and no new concrete detail), Luke gets them once and is asked whether it is getting
+  anywhere: a hint, never a verdict; nothing closes unless he says so.
+  Grouping and loops are never use.
 - **Conversation, not turn-taking.** A voice speaks only to add something: a delivered line never requires a reply,
   a silent turn relays nothing (and releases what it was held from). Luke's final line "done: <what was settled>" or
   "open: <what's left> — <who has it>" (by the hook's pane, CC only) closes the conversation of the line delivered to
@@ -33,7 +35,7 @@
   voice agrees with a final line "agree: <id> because: … but: …" (by the hook's pane, never the text's claim). A
   changed plan names its evidence ("because:" or "evidence:"), else the old one stands. Agreement says "✓ agreed:
   <plan>" and asks Luke to turn it into plan_save / plan_handoff (the existing channel). The owner settles at any time
-  with "go" ("go lucy", "go luke", "go <plan>"); a loop caught with plans on the table says both views.
+  with "go" ("go lucy", "go luke", "go <plan>"); a thread ended by chat.per_day with plans on the table says both views.
 - **Voice lines** go through spend(voice): chat.per_day in all (owner-only).
 
 Nothing here calls a model, and nothing here decides a Decision: "approve #N" is parsed only by the Mind window's line
@@ -71,7 +73,9 @@ RECAP = re.compile(r"^\s*recap:\s*\S", re.I)   # Luke's recap: a line like any o
 DONE = re.compile(r"^\s*(done|open):\s*(\S.*)$", re.I)   # Luke's final line closes the conversation: settled, or what's left
 MERGE = re.compile(r"^\s*merge:\s*#?([\w-]+)\s+(?:into\s+)?#?([\w-]+)\s*$", re.I)   # Luke's final line: the first joins the second
 ARROW = re.compile(r"^→ (\w+): ")   # an addressed owner line as the door writes it
-LOOP_LINES = 2   # a conversation's newest lines that must each add nothing for a loop
+LOOP_ASKS = 3    # a conversation's last exchanges the loop check compares (_circles)
+NUMBER_WORDS = {"two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "half"}   # concrete as digits are
+PRONOUNS = {"I", "I'm", "I'd", "I'll"}   # capitalised mid-sentence, never a name
 OWNER_HEAD = "[the owner]: "
 # How a delivered line starts: a prompt starting so with no fresh mark is unsure (You?), never the owner's own words
 DELIVERY_HEADS = ("[the owner]", "[handoff #", "[Lucy's proposal", "[Luke's proposal", "[LucyTop",
@@ -308,84 +312,91 @@ def file_line(body, to, now=None):
         return None
 
 
-def loops(db, vectors, now=None, after=0, found=None):
+def loops(db, vectors, now=None, after=0, read=None):
     """The librarian's loop check (on its own thread; vectors(texts) -> unit vectors or None, its fast embedder): when a
-    conversation's newest LOOP_LINES lines each add nothing (as alike as memory's novelty gate,
-    memory.thresholds.fast.novel_similarity, to an earlier line of it), Luke is asked once to close it (chat.ended, why
-    loop). found ({journal id: set of (item id, item time)}, what the wake packet of that line placed): when the wake
-    packets of a conversation's newest LOOP_LINES turns of one asker placed only conversation items an earlier one had
-    (or the owner asking again), and nothing new was filed in it (see _found_again) and nothing new came in meanwhile (no act, Decision or owner correction; a reading that changed is a new
-    item), Luke is asked once to close it too (chat.loop), and only asked: the conversation goes on. Only when a line
-    newer than after came. Never counted as use. Returns (newest line id, caught ids)."""
-    import lucytop.knowledge.memory as lucy_memory
+    conversation's last LOOP_ASKS exchanges look like circles (_circles) and nothing new was filed meanwhile (no
+    reading placed for it since the run's first ask, read: {journal id of a waking line: the newest reading its wake
+    packet placed}; no act or Decision), Luke gets those exchanges once and is asked whether it is getting anywhere
+    (a hint: a loop row, delivered like a relay, within his Initiative budget and held by F12; chat.loop). Nothing
+    closes unless he says so. Only when a line newer than after came. Never counted as use. Returns (newest line id,
+    hinted conversation ids)."""
     now = time.time() if now is None else now
     lines = _lines(db, now)
     newest = max((x["id"] for x in lines), default=after)
     if newest <= after:
         return after, []
-    vecs = vectors([x["text"] for x in lines]) if len(lines) > LOOP_LINES else None
+    vecs = vectors([x["text"] for x in lines]) if len(lines) >= 2*LOOP_ASKS-1 else None
     if not vecs:
         return newest, []
-    floor, caught = lucy_memory.threshold("novel_similarity"), []
-    convs, _ = _group(lines, vecs, _said(db))
+    convs, caught = _group(lines, vecs, _said(db))[0], []
     _table(db)
-    asked = lambda cid: db.execute("SELECT 1 FROM chat_out WHERE kind='close' AND thread=?", (cid,)).fetchone() is not None
     for c in convs.values():
-        idx = c["lines"]
-        if c["closed"] or len(idx) <= LOOP_LINES or max(lines[j]["id"] for j in idx) <= after:
+        conv = [lines[j] for j in c["lines"]]
+        if c["closed"] or len(conv) < 2*LOOP_ASKS-1 or conv[-1]["id"] <= after or db.execute(
+                "SELECT 1 FROM chat_out WHERE kind='loop' AND thread=?", (c["id"],)).fetchone():
+            continue   # at most once per conversation
+        got = _circles(conv, vectors)
+        if got is None:
             continue
-        if all(max(_dot(vecs[j], vecs[k]) for k in idx[:n]) >= floor for n, j in enumerate(idx) if n >= len(idx)-LOOP_LINES):
-            if not asked(c["id"]):
-                with db:
-                    _end(db, c["id"], tag(c["id"], c["topic"]))
-                caught.append(c["id"])
-        elif found and not asked(c["id"]) and (turn := _found_again(db, [lines[j] for j in idx], found)):
-            th = tag(c["id"], c["topic"])
-            with db:
-                _queue(db, lucy_handoff.LUKE_KEY, "close", words("close_ask", topic=th["topic"]), c["id"])
-                lucy_store.publish(db, "chat.loop", "librarian", {"thread": th, "why": "found again", "turn": turn},
-                                   commit=False)
-            caught.append(c["id"])
+        since, turn, run = got
+        if any((read or {}).get(x["id"], 0) > since for x in conv):
+            continue   # a reading made or read again for this conversation since the run's first ask
+        if db.execute("SELECT 1 FROM journal WHERE at>? AND (kind IN ('action', 'command', 'approval') OR (json_valid(refs) "
+                      "AND json_extract(refs, '$.act') IS NOT NULL)) LIMIT 1", (since,)).fetchone() or db.execute(
+                "SELECT 1 FROM actions WHERE created>? OR decided_at>? LIMIT 1", (since, since)).fetchone():
+            continue   # an act or a Decision meanwhile
+        th = tag(c["id"], c["topic"])
+        text = " / ".join(f"{NAME.get(x['who'], 'the owner')}: {x['text']}" for x in run).replace("[", "(").replace("]", ")")
+        with db:
+            _queue(db, lucy_handoff.LUKE_KEY, "loop", words("loop_ask", topic=th["topic"], exchanges=text), c["id"])
+            lucy_store.publish(db, "chat.loop", "librarian", {"thread": th, "why": "hint", "turn": turn}, commit=False)
+        caught.append(c["id"])
     return newest, caught
 
 
-def _found_again(db, conv, found):
-    """The newest turn's journal id when, over the conversation's newest LOOP_LINES turns of one asker (its lines with a
-    packet in found), the later packets placed again some item of the conversation that is not the owner's, and
-    nothing of the conversation no earlier packet of the run had placed (the owner asking again aside; items from
-    outside it are not compared), and nothing new was filed in it: no voice line, no reading made or read again after
-    the first turn among the placed items, and no act, Decision or owner correction meanwhile. A voice's reply to one
-    turn (its lines after one owner line) is one item: finding any line of it finds that reply. Else None."""
+def _concrete(text):
+    """The concrete details a line holds: numbers, paths and identifiers, proper names mid-sentence, number words."""
+    out = {x.rstrip(".:,") for x in re.findall(r"\d[\d.:,]*", text)}
+    out |= {x.lower() for x in re.findall(r"[~/][\w/.~-]+|\w+_\w+", text)}
+    for sentence in re.split(r"(?<=[.!?;:])\s+", text):
+        out |= {w.lower() for w in re.findall(r"[A-Za-z][\w'-]*", sentence)[1:] if w[0].isupper() and w not in PRONOUNS}
+    return out | {w.lower() for w in re.findall(r"\b\w+\b", text) if w.lower() in NUMBER_WORDS}
+
+
+def _circles(conv, vectors):
+    """(the first ask's time, the last reply's line id, the run's lines) when a conversation's (lines oldest first: who,
+    text, id, at) last LOOP_ASKS exchanges look like circles, else None: the asking side is the owner (else who spoke
+    first); an exchange is its turn and the other side's (a side's consecutive lines are one turn). The lines after the
+    first exchange add no concrete detail (_concrete) the run had not held (the owner's lines and lines ending in "?"
+    aside; between two voices both sides count), the replies after the first are each, by their best cosine
+    (vectors(texts) -> unit vectors, the fast space) to an earlier reply of the run, chat.loop.similar alike on average
+    (judged only once the latest exchange has its reply), and the owner corrected nothing in the run (outcomes.correction_words, correct_patterns)."""
     import lucytop.knowledge.memory as lucy_memory
-    turns = [x for x in conv if x["id"] in found]
-    turns = [x for x in turns if turns and x["who"] == turns[-1]["who"]][-LOOP_LINES:]   # one asker, asking again
-    if len(turns) < LOOP_LINES:
-        return None
-    since, mine, asked = turns[0]["at"], {}, None
-    for x in conv:   # the conversation's own items: an owner line itself, a voice's reply to one owner line
-        asked = x["id"] if x["who"] == OWNER else asked
-        key = ("owner", x["id"]) if x["who"] == OWNER else ("reply", x["who"], asked)
-        mine.update({f"line:{x['id']}": key, f"act:{x['id']}": key})
-    if any(x["who"] != OWNER and x["at"] > since for x in conv):
-        return None   # a voice said something since: new in the conversation
-    if any(p[0].startswith(("reading:", "change:")) and float(p[1] or 0) > since for t in turns for p in found[t["id"]]):
-        return None   # a reading made or read again since the first turn
-    seen, again = {mine[p[0]] for p in found[turns[0]["id"]] if p[0] in mine}, False
-    for t in turns[1:]:
-        got = {mine[p[0]] for p in found[t["id"]] if p[0] in mine}
-        if any(k not in seen and k[0] != "owner" for k in got):
-            return None   # an item of the conversation no earlier packet placed (the owner asking again aside)
-        again |= any(k in seen and k[0] != "owner" for k in got)
-        seen |= got
-    if not again:
-        return None   # the owner's lines alone never make a loop
+    asker, turns = OWNER if any(x["who"] == OWNER for x in conv) else conv[0]["who"], []
+    for x in conv:
+        if turns and turns[-1][0] == (x["who"] == asker):
+            turns[-1][1].append(x)
+        else:
+            turns.append((x["who"] == asker, [x]))
+    asks = [i for i, t in enumerate(turns) if t[0]]
+    run = turns[asks[-LOOP_ASKS]:] if len(asks) >= LOOP_ASKS else []
+    if not run or run[-1][0]:
+        return None   # never on an asking line alone: only after a reply
+    seen = _concrete(" ".join(x["text"] for t in run[:2] for x in t[1]))
+    for x in (x for t in run[2:] for x in t[1]):
+        if x["who"] != OWNER and not x["text"].rstrip().endswith("?") and _concrete(x["text"])-seen:
+            return None   # a new concrete detail
+        seen |= _concrete(x["text"])
     words_ = [str(w).casefold() for w in lucy_config.get("outcomes.correction_words") or ()]
-    corrected = any(x["who"] == OWNER and (lucy_memory._matches(x["text"], "correct_patterns") or any(
-        re.match(re.escape(w)+r"\b", x["text"].strip().casefold()) for w in words_)) for x in conv if x["at"] > since)
-    acted = db.execute("SELECT 1 FROM journal WHERE at>? AND (kind IN ('action', 'command', 'approval') OR (json_valid(refs) "
-                       "AND json_extract(refs, '$.act') IS NOT NULL)) LIMIT 1", (since,)).fetchone()
-    decided = db.execute("SELECT 1 FROM actions WHERE created>? OR decided_at>? LIMIT 1", (since, since)).fetchone()
-    return None if corrected or acted or decided else turns[-1]["id"]
+    if any(x["who"] == OWNER and (lucy_memory._matches(x["text"], "correct_patterns") or any(
+            re.match(re.escape(w)+r"\b", x["text"].strip().casefold()) for w in words_)) for t in run for x in t[1]):
+        return None   # the owner corrected something
+    replies = [" ".join(x["text"] for x in t[1]) for t in run if not t[0]]
+    v = vectors(replies)
+    if not v or sum(max(_dot(v[n], w) for w in v[:n]) for n in range(1, len(v)))/(len(v)-1) < float(setting("loop.similar")):
+        return None
+    lines = [x for t in run for x in t[1]]
+    return lines[0]["at"], run[-1][1][0]["id"], lines
 
 
 def _owner_line(db, text, to, door, unsure=False, thread=None, new=None, ask=None, at=None):
@@ -574,11 +585,11 @@ def deliver(key, tmux=None):
         spent = None
         db.execute("BEGIN IMMEDIATE")
         try:
-            if kind == "relay":
+            if kind in ("relay", "loop"):   # a loop hint is an unprompted turn of Luke's too
                 spent = _relay_spend(db, VOICE[key])
                 if spent is None:   # held: the owner's own lines (and notices) never wait behind it
                     other = db.execute("SELECT id, text, kind FROM chat_out WHERE key=? AND state='pending' AND "
-                                       "kind IS NOT 'relay' ORDER BY id LIMIT 1", (key,)).fetchone()
+                                       "kind NOT IN ('relay', 'loop') ORDER BY id LIMIT 1", (key,)).fetchone()
                     if other is None:
                         db.execute("COMMIT")
                         return "held"
@@ -734,8 +745,8 @@ def _drop(db, thread, kinds=("relay",)):
                f"('pending','blind') AND kind IN ({','.join('?'*len(kinds))})", (time.time(), thread, *kinds))
 
 
-def _end(db, cid, th, why="loop", t=None):
-    """A loop caught (or the day's lines spent) in conversation cid: its open thread ends (no more relays; both views
+def _end(db, cid, th, why="per_day", t=None):
+    """The day's lines spent in conversation cid: its open thread ends (no more relays; both views
     when plans were put forward) and Luke is asked to close it (done:/open:)."""
     t = t if t is not None else _thread(db)
     if t and t.get("id") == cid and t.get("state") == "open":
@@ -757,7 +768,7 @@ def _close(db, cid, how, what):
     if t and t.get("id") == cid:
         t.update(state="closed", closed={"how": how, "what": what})
         _save_thread(db, t)
-    _drop(db, cid, kinds=("relay", "close"))
+    _drop(db, cid, kinds=("relay", "close", "loop"))
     _narrate(db, words(how, what=what))
     lucy_store.publish(db, "chat.closed", "lucytop", {"thread": tag_of(db, cid) or tag(cid, ""), "how": how, "what": what},
                        commit=False)

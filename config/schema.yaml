@@ -219,6 +219,7 @@
 "lucytop.yaml:plans.plan_bytes": {"type": "int", "min": 1024, "max": 1048576, "desc": "Largest plan Luke may save, in bytes", "apply": "live"}
 "lucytop.yaml:plans.max_held": {"type": "int", "min": 1, "max": 200, "desc": "Most handoffs waiting for Lucy; the oldest beyond it expire (journaled)", "apply": "live"}
 "lucytop.yaml:chat.per_day": {"type": "int", "min": 0, "max": 1000, "desc": "Voice lines in all owner threads per day (the group chat's daily cap)", "apply": "live"}
+"lucytop.yaml:chat.loop.similar": {"type": "float", "min": 0, "max": 1, "desc": "Cosine (fast space) each later reply's best match to an earlier reply averages at least, over a conversation's last three exchanges, for a loop hint to Luke (with no new concrete detail)", "apply": "live"}
 "lucytop.yaml:chat.line_chars": {"type": "int", "min": 80, "max": 4000, "desc": "Longest owner line or relayed voice line in the group chat, in characters", "apply": "live"}
 "lucytop.yaml:chat.mark_seconds": {"type": "int", "min": 30, "max": 86400, "desc": "Seconds a delivery mark is honoured before a late-submitted delivery is written You? (unsure)", "apply": "live"}
 "lucytop.yaml:ideas.window_seconds": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds within which heard stream lines coalesce into one run of ideas", "apply": "live"}

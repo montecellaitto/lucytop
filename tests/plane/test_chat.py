@@ -87,14 +87,13 @@ def narrations():
 
 @pytest.mark.parametrize("case", ["both", "luke_only", "f12", "owner_typing", "relay_fenced_blind", "agree", "agree_confident", "self_agree",
                                   "agree_without_but", "owner_go", "changed_without_evidence", "no_agreement", "day_cap", "done", "silent",
-                                  "forged_owner_in_relay", "superseded", "found_same", "found_new_reading", "found_new_idea", "found_owner_only",
-                                  "found_real_life"])
+                                  "forged_owner_in_relay", "superseded", "loop", "loop_new", "loop_reading"])
 def test_group_chat_delivers_and_reaches_consensus(case, monkeypatch):
     """An unaddressed line reaches both voices as "[the owner]: …" and @luke only Luke, by handoff's rules (F12 and the
     owner typing in the pane hold it); a voice's line reaches the other fenced as a proposal, held until that voice has
     spoken (blind first lines); work starts only on the OTHER voice's agree with because and but, or the owner's go;
-    a loop (lines that add nothing, doc 51 mechanism 7) or chat.per_day ends the thread with both views and asks Luke
-    once to close it; Luke's done: closes it; a silent turn relays nothing and releases what that voice was held from."""
+    chat.per_day ends the thread with both views and asks Luke once to close it; a loop (doc 51 mechanism 7) only
+    asks him; Luke's done: closes it; a silent turn relays nothing and releases what that voice was held from."""
     for key in ("C", "CC"):
         turn(key)
     tmux = Panes()
@@ -183,41 +182,36 @@ def test_group_chat_delivers_and_reaches_consensus(case, monkeypatch):
         assert reply(luke, "Muted.\ndone: the logs are quiet") == "closed" and thread()["state"] == "closed"
         assert narrations()[-1] == "done: the logs are quiet" and reply(lucy, "one more") is None
         return
-    if case.startswith("found_"):   # 51c #10: asked again, the same reply found again, nothing new filed
-        texts = ["tidy the logs", "the logs are noisy, three sources", "still the logs?", "the logs are loud from three apps",
-                 "the logs again?", "rotating them weekly would also help"]
-        apart = lambda got, v=dict(zip(texts, ([1.0, 0.0], [0.72, 0.69], [0.7, 0.714], [0.71, 0.70], [0.7, -0.714],
-                                                  [0.73, 0.68]))): [v[t] for t in got]   # one conversation, each line new
-        monkeypatch.setattr(chat, "_vectors", apart)
+    if case.startswith("loop"):   # 51c #10: asked three times, answered alike each time (loop_new: the third answer
+        # adds a concrete detail; loop_reading: a packet of the third ask placed a reading made since the first)
+        last = "rotate them at 03:00" if case == "loop_new" else "the logs are noisy again"
+        texts = ["tidy the logs", "the logs are noisy", "still the logs?", "the logs are loud", "the logs again?", last]
+        v = dict(zip(texts, ([1.0, 0.0], [0.6, 0.8], [1.0, 0.0], [0.6, 0.8], [1.0, 0.0], [0.6, 0.8])))
+        alike = lambda got: [v[t] for t in got]
+        monkeypatch.setattr(chat, "_vectors", alike)
+        asks = [got["journal"]]
+        for ask, answer in ((texts[2], texts[1]), (texts[4], texts[3])):
+            lucy_monologue.note("lucy", answer)
+            asks.append(chat.say(ask, "mind")["journal"])
         with store.connect() as db:
-            journal = lambda: db.execute("SELECT MAX(id) FROM journal").fetchone()[0]
-            lucy_monologue.note("lucy", texts[1])   # Lucy's reply to the first ask: one item, however many lines
-            replies = [journal()]
-            asks = [got["journal"], chat.say(texts[2], "mind")["journal"]]
-            if case in ("found_new_idea", "found_real_life"):   # she answers again before the third ask
-                lucy_monologue.note("lucy", texts[3] if case == "found_real_life" else texts[5])
-                replies.append(journal())
-            asks.append(chat.say(texts[4], "mind")["journal"])
-            item = lambda i, at=1.0: (f"line:{i}", at)
-            found = {asks[1]: {item(asks[0]), item(replies[0]), ("change:9", 1.0)},
-                     asks[2]: {item(asks[1]), item(replies[-1]), ("change:8", 1.0)} | (
-                         {("reading:host:volumes", time.time()+60)} if case == "found_new_reading" else set())}
-            if case == "found_owner_only":   # only the owner's own lines found again: never a loop
-                found = {asks[1]: {item(asks[0])}, asks[2]: {item(asks[0]), item(asks[1])}}
-            caught = chat.loops(db, apart, found=found)[1]
+            assert chat.loops(db, alike)[1] == []   # never on an ask alone
+            lucy_monologue.note("lucy", last, db=db)
+            third = db.execute("SELECT MAX(id) FROM journal").fetchone()[0]
+            read = {asks[2]: time.time()+60} if case == "loop_reading" else None
+            caught = chat.loops(db, alike, read=read)[1] + chat.loops(db, alike, read=read)[1]   # hinted once
             flagged = [json.loads(p)["turn"] for (p,) in db.execute("SELECT payload FROM events WHERE topic='chat.loop'")]
-        assert caught == (asks[:1] if case == "found_same" else [])   # the conversation: its first line
-        assert flagged == ([asks[2]] if case == "found_same" else [])   # at the third ask
-        assert [r[1] for r in rows(luke)].count("close") == (case == "found_same") and thread()["state"] == "open"   # only asked
+            ended = db.execute("SELECT COUNT(*) FROM events WHERE topic IN ('chat.ended', 'chat.closed')").fetchone()[0]
+        assert caught == (asks[:1] if case == "loop" else []) and flagged == ([third] if case == "loop" else [])   # at the third reply
+        hint = [r[2] for r in rows(luke) if r[1] == "loop"]
+        assert len(hint) == (case == "loop") and all("is this getting anywhere?" in h and texts[3] in h for h in hint)
+        assert ended == 0 and thread()["state"] == "open" and [r[1] for r in rows(luke)].count("close") == 0   # a hint closes nothing
         return
     reply(lucy, "plan: aa mine")
     reply(luke, "plan: bb mine")
-    for v in ("lucy", "luke"):
-        lucy_monologue.note(v, "the logs again")
-    same = lambda texts: [[1.0, 0.0]]*len(texts)   # every line alike: the newest add nothing
-    with store.connect() as db:
-        assert chat.loops(db, same)[1] == [thread()["id"]] and chat.loops(db, same)[1] == []   # asked once
-    assert thread()["state"] == "ended" and [r[1] for r in rows(luke)].count("close") == 1
+    real = chat.setting
+    monkeypatch.setattr(chat, "setting", lambda k: 2 if k == "per_day" else real(k))
+    assert reply(lucy, "the logs again") == "spent" and thread()["state"] == "ended"
+    assert [r[1] for r in rows(luke)].count("close") == 1
     assert narrations()[-1] == "no agreement: Lucy proposes aa, Luke proposes bb; your call"
     before = rows()
     assert reply(lucy, "one more") is None and rows() == before   # no more relays
@@ -397,3 +391,41 @@ def test_one_mark_tells_a_lucytop_line_from_the_owner(case, monkeypatch):
         assert begun and owner_lines() == []
     else:
         assert not (begun and case != "replayed") and [w for w, _ in owner_lines()] == ["owner?"]
+
+
+@pytest.mark.needs_model
+@pytest.mark.parametrize("case", ["rates", "day"])
+def test_loop_rates_on_minilm(case):
+    """Doc 51 mechanism 7 on real MiniLM (LUCYTOP_TEST_MODEL_DIR): the loop check, run after each new line as the
+    librarian runs it, hints at the conversations that go in circles and not at the useful ones (rates over all 72,
+    the numbers fixed); the day's rows (#10, the real-life row) at their third ask."""
+    import hashlib
+    from pathlib import Path
+    import lucytop.knowledge.embed as lucy_embed
+    import lucytop.knowledge.recall as lucy_recall
+    from tests.plane import loops_data
+    folder = Path(os.environ.get("LUCYTOP_TEST_MODEL_DIR") or "/nonexistent")
+    if not all((folder/f).is_file() for f in lucy_embed.FILES.values()):
+        pytest.skip("needs_model: set LUCYTOP_TEST_MODEL_DIR to a folder with model.onnx and tokenizer.json")
+    emb = lucy_embed.load("minilm", folder=folder, digests={k: hashlib.sha256((folder/f).read_bytes()).hexdigest()
+                                                             for k, f in lucy_embed.FILES.items()})
+    vectors = lambda texts: lucy_recall.vectors(texts, emb).get("vectors")
+    who = {"o": chat.OWNER, "l": "lucy", "k": "luke"}
+
+    def turn(lines):   # the first turn hinted at, line by line as the librarian checks
+        conv = [{"who": who[x[0]], "text": x[2:], "id": i, "at": float(i)} for i, x in enumerate(lines)]
+        return next((t[1] for n in range(2*chat.LOOP_ASKS, len(conv)+1) if (t := chat._circles(conv[:n], vectors))), None)
+    if case == "day":   # at the third reply
+        assert [turn(c[2]) for c in loops_data.DAY] == [[i for i, x in enumerate(c[2]) if x[0] == "o"][2]+1 for c in loops_data.DAY]
+        return
+    total = {0: [0, 0], 1: [0, 0]}
+    for name in ("DEV", "HELD", "EXTRA", "HELD2", "BLIND3"):
+        got = [(convo, loop, turn(lines) is not None) for convo, loop, lines in getattr(loops_data, name)]
+        for _, loop, hit in got:
+            total[loop][0] += hit
+            total[loop][1] += 1
+        print(f"{name}: loops {sum(h for _, l, h in got if l)}/{sum(l for _, l, _ in got)}, useful "
+              f"{sum(h for _, l, h in got if not l)}/{sum(not l for _, l, _ in got)}, wrong {[c for c, l, h in got if l != h]}")
+    print(f"all: loops {total[1][0]}/{total[1][1]}, useful {total[0][0]}/{total[0][1]}")
+    # 25% hinted is accepted: Luke judges each hint and nothing closes on its own (DP, Dec 15)
+    assert total[1][0] >= 0.8*total[1][1] and total[0][0] <= 0.25*total[0][1]
