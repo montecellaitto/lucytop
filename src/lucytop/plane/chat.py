@@ -313,8 +313,8 @@ def loops(db, vectors, now=None, after=0, found=None):
     conversation's newest LOOP_LINES lines each add nothing (as alike as memory's novelty gate,
     memory.thresholds.fast.novel_similarity, to an earlier line of it), Luke is asked once to close it (chat.ended, why
     loop). found ({journal id: set of (item id, item time)}, what the wake packet of that line placed): when the wake
-    packets of a conversation's newest LOOP_LINES turns of one asker placed the same items (nothing the first had not:
-    a reading read again is a new item; lines said since it aside) and nothing new came in meanwhile (no act, Decision or owner correction; a reading that changed is a new
+    packets of a conversation's newest LOOP_LINES turns of one asker placed only conversation items an earlier one had
+    (or the owner asking again), and nothing new was filed in it (see _found_again) and nothing new came in meanwhile (no act, Decision or owner correction; a reading that changed is a new
     item), Luke is asked once to close it too (chat.loop), and only asked: the conversation goes on. Only when a line
     newer than after came. Never counted as use. Returns (newest line id, caught ids)."""
     import lucytop.knowledge.memory as lucy_memory
@@ -339,37 +339,53 @@ def loops(db, vectors, now=None, after=0, found=None):
                 with db:
                     _end(db, c["id"], tag(c["id"], c["topic"]))
                 caught.append(c["id"])
-        elif found and _found_again(db, [lines[j] for j in idx], found) and not asked(c["id"]):
+        elif found and not asked(c["id"]) and (turn := _found_again(db, [lines[j] for j in idx], found)):
             th = tag(c["id"], c["topic"])
             with db:
                 _queue(db, lucy_handoff.LUKE_KEY, "close", words("close_ask", topic=th["topic"]), c["id"])
-                lucy_store.publish(db, "chat.loop", "librarian", {"thread": th, "why": "found again"}, commit=False)
+                lucy_store.publish(db, "chat.loop", "librarian", {"thread": th, "why": "found again", "turn": turn},
+                                   commit=False)
             caught.append(c["id"])
     return newest, caught
 
 
 def _found_again(db, conv, found):
-    """True when the wake packets of the conversation's newest LOOP_LINES turns of one asker (its lines with a packet
-    in found) placed nothing the first of them had not (lines said since it aside), and no act, Decision or owner
-    correction came in meanwhile."""
+    """The newest turn's journal id when, over the conversation's newest LOOP_LINES turns of one asker (its lines with a
+    packet in found), the later packets placed again some item of the conversation that is not the owner's, and
+    nothing of the conversation no earlier packet of the run had placed (the owner asking again aside; items from
+    outside it are not compared), and nothing new was filed in it: no voice line, no reading made or read again after
+    the first turn among the placed items, and no act, Decision or owner correction meanwhile. A voice's reply to one
+    turn (its lines after one owner line) is one item: finding any line of it finds that reply. Else None."""
     import lucytop.knowledge.memory as lucy_memory
     turns = [x for x in conv if x["id"] in found]
     turns = [x for x in turns if turns and x["who"] == turns[-1]["who"]][-LOOP_LINES:]   # one asker, asking again
-    if len(turns) < LOOP_LINES or not found[turns[0]["id"]]:
-        return False
-    since = turns[0]["at"]
-    fresh = {f"line:{x['id']}" for x in conv if x["at"] >= since}
-    seen = set(found[turns[0]["id"]])
-    for t in turns[1:]:   # the same items again: nothing an earlier turn of the run had not placed
-        if {p for p in found[t["id"]] if p[0] not in fresh}-seen:
-            return False
+    if len(turns) < LOOP_LINES:
+        return None
+    since, mine, asked = turns[0]["at"], {}, None
+    for x in conv:   # the conversation's own items: an owner line itself, a voice's reply to one owner line
+        asked = x["id"] if x["who"] == OWNER else asked
+        key = ("owner", x["id"]) if x["who"] == OWNER else ("reply", x["who"], asked)
+        mine.update({f"line:{x['id']}": key, f"act:{x['id']}": key})
+    if any(x["who"] != OWNER and x["at"] > since for x in conv):
+        return None   # a voice said something since: new in the conversation
+    if any(p[0].startswith(("reading:", "change:")) and float(p[1] or 0) > since for t in turns for p in found[t["id"]]):
+        return None   # a reading made or read again since the first turn
+    seen, again = {mine[p[0]] for p in found[turns[0]["id"]] if p[0] in mine}, False
+    for t in turns[1:]:
+        got = {mine[p[0]] for p in found[t["id"]] if p[0] in mine}
+        if any(k not in seen and k[0] != "owner" for k in got):
+            return None   # an item of the conversation no earlier packet placed (the owner asking again aside)
+        again |= any(k in seen and k[0] != "owner" for k in got)
+        seen |= got
+    if not again:
+        return None   # the owner's lines alone never make a loop
     words_ = [str(w).casefold() for w in lucy_config.get("outcomes.correction_words") or ()]
     corrected = any(x["who"] == OWNER and (lucy_memory._matches(x["text"], "correct_patterns") or any(
         re.match(re.escape(w)+r"\b", x["text"].strip().casefold()) for w in words_)) for x in conv if x["at"] > since)
     acted = db.execute("SELECT 1 FROM journal WHERE at>? AND (kind IN ('action', 'command', 'approval') OR (json_valid(refs) "
                        "AND json_extract(refs, '$.act') IS NOT NULL)) LIMIT 1", (since,)).fetchone()
     decided = db.execute("SELECT 1 FROM actions WHERE created>? OR decided_at>? LIMIT 1", (since, since)).fetchone()
-    return not (corrected or acted or decided)
+    return None if corrected or acted or decided else turns[-1]["id"]
 
 
 def _owner_line(db, text, to, door, unsure=False, thread=None, new=None, ask=None, at=None):
