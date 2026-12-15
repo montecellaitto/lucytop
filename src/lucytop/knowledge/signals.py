@@ -408,9 +408,11 @@ def _agreement(state, now):
             p = json.loads(payload) if payload else {}
         except ValueError:
             continue
-        if not isinstance(p, dict) or p.get("thread") is None or p["thread"] in seen:
+        thread = p.get("thread") if isinstance(p, dict) else None
+        thread = thread.get("id") if isinstance(thread, dict) else thread   # a conversation's tag {id, topic}
+        if thread is None or thread in seen:
             continue
-        seen.add(p["thread"])
+        seen.add(thread)
         agreed += topic == "chat.agreed" and p.get("by") in _voices()
         if len(seen) >= want:
             break

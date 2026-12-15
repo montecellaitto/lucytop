@@ -501,13 +501,15 @@ def _hook_write(key, payload, deadline):
             try:   # the turn's reply joins that voice's stream, condensed (plan 44 T4d), inside the turn's episode
                 voice = lucy_monologue.PANES[key]
                 line, extra = lucy_monologue.inner(entry[1], lucy_monologue.surprised(db, voice))
+                import lucytop.plane.chat as lucy_chat
+                extra = {**(extra or {}), **lucy_chat.thread_refs(db, key)}   # the conversation it joins (doc 51 mechanism 7)
                 lucy_monologue.note(voice, line, db=db, extra=extra)
                 for said in lucy_monologue.proposals(entry[1]):   # a plan: or agree: line shows too (plan 44 T6)
                     if said not in line:
                         lucy_monologue.note(voice, said, db=db, extra={"condensed": False, "expanded": "proposal"})
             except Exception:
                 db.rollback()
-        if entry[1] != lazy_omit() and (entry[0] == "request" or entry[1] != "(no reply text)") and not begun:
+        if entry[1] != lazy_omit() and not begun:   # a silent turn ("(no reply text)") is heard as silence
             _chat(db, key, entry, payload)   # an initiative turn's own prompt (MARK and its nonce) is LucyTop's, never the owner's
         lucy_journal.record_now(db, "lucy-claude", entry[0], entry[1], key=key, end=entry[2], refs=refs)
         if time.monotonic() < deadline:
@@ -542,7 +544,7 @@ def _chat(db, key, entry, payload):
         if entry[0] == "request":
             lucy_chat.prompted(db, key, payload.get("prompt"), entry[1])
         else:
-            lucy_chat.heard(db, key, entry[1])
+            lucy_chat.heard(db, key, "" if entry[1] == "(no reply text)" else entry[1])
         db.execute("RELEASE chat")
     except Exception:
         db.execute("ROLLBACK TO chat")

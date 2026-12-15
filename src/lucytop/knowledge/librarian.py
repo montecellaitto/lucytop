@@ -978,9 +978,26 @@ class Librarian:
             pending = pending[most:]
         if (got["stored"] or got["removed"]) and self.engine is not None:
             self.sync(kdb)
+        if rows:
+            self.loops()
         if got["more"]:
             self.experience_due = self.monotonic()
         return got
+
+    def loops(self):
+        """Doc 51 mechanism 7: the loop check over the recent conversations (plane/chat.loops) after new lines, on this
+        thread, with the fast embedder (no model call; never counted as use). Fails quietly: nothing caught."""
+        emb = self.embedder if self.embedder not in (None, LOAD) and self.engine is not None else None
+        if emb is None:
+            return []
+        import lucytop.plane.chat as lucy_chat
+        try:
+            self.loop_seen, caught = lucy_chat.loops(self._state(), lambda texts: lucy_recall.vectors(texts, emb).get("vectors"),
+                                                     after=getattr(self, "loop_seen", 0))
+        except Exception as exc:
+            self.report("loops", exc)
+            return []
+        return caught
 
     def stacks_ready(self):
         """True once when the coalescing window has passed (not while F12 pauses: the pass waits for the resume)."""

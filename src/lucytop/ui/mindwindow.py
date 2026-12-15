@@ -757,6 +757,9 @@ def readable(e):
     e = mask_event(e)
     e["kind"], e["kind_name"], e["style"] = kind_of(e)
     e["said"] = sentence(e)
+    t = (e.get("payload") or {}).get("thread") if isinstance(e.get("payload"), dict) else None
+    if isinstance(t, dict) and t.get("id") is not None:   # a conversation's event: its name shows, and / #<name> finds it
+        e["said"] = f"#{' '.join(str(t.get('topic') or t.get('id')).split())[:48]} · {e['said']}"
     return e
 
 
@@ -2333,6 +2336,8 @@ class MindWindow(Feed):
             self.show_graph(ch)   # the Mind pane's own focus, or nothing selected on the card: focus its graph on a thing
         elif verb in STEERS:
             self.steer(verb)
+        elif verb == "refile":
+            self.refile()
         elif verb == "zoom":
             self.zoom = not self.zoom
         elif verb == "close":
@@ -2366,8 +2371,29 @@ class MindWindow(Feed):
             g = next((g for g in feed.groups() if g["id"] == feed.sel), None)
             line = (g or {}).get("t") or (g or {}).get("e") or {}
             said = line.get("said")
-            return {"section": self.focus, "item": {"text": _masked(said), "nodes": line_nodes(line)}} if said else None
+            return {"section": self.focus, "item": {"text": _masked(said), "nodes": line_nodes(line),
+                                                     **({"journal": line["journal"]} if line.get("journal") else {})}} if said else None
         return None
+
+    def refile(self):
+        """J, "move line": the owner's selected chat line leaves its conversation for one of its own (plane/chat.refile,
+        door mind; a voice never: VOICE_REFUSED), on the pool; only the tag changes, never the text."""
+        feed, got = self.pane_feed(self.focus), self.selection()
+        jid = ((got or {}).get("item") or {}).get("journal")
+        none = str((setting("steer") or {}).get("refile_none") or "")
+        if not jid:
+            feed.message = (none, True)
+            return
+
+        def job():
+            import lucytop.plane.chat as lucy_chat
+            try:
+                n = lucy_chat.refile(jid, "mind")
+                feed.message = (lucy_chat.words("refiled", n=n) if n else none, not n)
+            except Exception as exc:
+                feed.message = (f"{type(exc).__name__}: {exc}", True)
+            feed.bump()
+        self.pool.submit(job)
 
     def steer(self, verb):
         """f + - C W S: the owner's act on the selected line, written on the pool (knowledge/attention.steer, by the

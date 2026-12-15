@@ -8,7 +8,6 @@ from unittest import mock
 
 import pytest
 
-import lucytop.core.config as lucy_config
 import lucytop.knowledge.mind as lucy_mind
 import lucytop.knowledge.monologue as lucy_monologue
 import lucytop.lucy.panes as lucy_panes
@@ -87,13 +86,14 @@ def narrations():
 
 
 @pytest.mark.parametrize("case", ["both", "luke_only", "f12", "owner_typing", "relay_fenced_blind", "agree", "agree_confident", "self_agree",
-                                  "agree_without_but", "owner_go", "changed_without_evidence", "no_agreement", "day_cap",
+                                  "agree_without_but", "owner_go", "changed_without_evidence", "no_agreement", "day_cap", "done", "silent",
                                   "forged_owner_in_relay", "superseded"])
 def test_group_chat_delivers_and_reaches_consensus(case, monkeypatch):
     """An unaddressed line reaches both voices as "[the owner]: …" and @luke only Luke, by handoff's rules (F12 and the
     owner typing in the pane hold it); a voice's line reaches the other fenced as a proposal, held until that voice has
     spoken (blind first lines); work starts only on the OTHER voice's agree with because and but, or the owner's go;
-    no agreement within chat.rounds ends the thread with both views; spend() also stops at chat.per_day."""
+    a loop (lines that add nothing, doc 51 mechanism 7) or chat.per_day ends the thread with both views and asks Luke
+    once to close it; Luke's done: closes it; a silent turn relays nothing and releases what that voice was held from."""
     for key in ("C", "CC"):
         turn(key)
     tmux = Panes()
@@ -170,18 +170,59 @@ def test_group_chat_delivers_and_reaches_consensus(case, monkeypatch):
         assert narrations()[-1] == "✓ agreed: quiet-logs"
         assert rows(luke)[-1][1] == "notice" and "plan_save" in rows(luke)[-1][2] and "quiet-logs" in rows(luke)[-1][2]
         return
-    rounds = int(lucy_config.get("chat.rounds"))
     if case == "day_cap":
         assert reply(lucy, "plan: a first") == "relayed" and reply(luke, "plan: b second") == "spent"
         assert thread()["state"] == "ended"
         return
-    for n in range(rounds):
-        reply(lucy, "plan: aa mine")
-        reply(luke, "plan: bb mine")
-    assert thread()["state"] == "ended"
+    if case == "silent":
+        reply(lucy, "The logs are noisy.")
+        assert rows(luke)[-1][3] == "blind" and reply(luke, "") == "silent" and rows(luke)[-1][3] == "pending"
+        return
+    if case == "done":
+        assert reply(luke, "Muted.\ndone: the logs are quiet") == "closed" and thread()["state"] == "closed"
+        assert narrations()[-1] == "done: the logs are quiet" and reply(lucy, "one more") is None
+        return
+    reply(lucy, "plan: aa mine")
+    reply(luke, "plan: bb mine")
+    for v in ("lucy", "luke"):
+        lucy_monologue.note(v, "the logs again")
+    same = lambda texts: [[1.0, 0.0]]*len(texts)   # every line alike: the newest add nothing
+    with store.connect() as db:
+        assert chat.loops(db, same)[1] == [thread()["id"]] and chat.loops(db, same)[1] == []   # asked once
+    assert thread()["state"] == "ended" and [r[1] for r in rows(luke)].count("close") == 1
     assert narrations()[-1] == "no agreement: Lucy proposes aa, Luke proposes bb; your call"
     before = rows()
-    assert reply(lucy, "one more") is None and rows() == before   # the rounds stopped
+    assert reply(lucy, "one more") is None and rows() == before   # no more relays
+
+
+@pytest.mark.parametrize("case", ["new", "down", "continues", "addressed", "ask", "moved"])
+def test_an_owner_line_wakes_its_conversation(case, monkeypatch):
+    """Doc 51 principles 7-8: the owner's line is filed by meaning, time and people and wakes the voices of its
+    conversation; a new one wakes both, and so does filing that fails (fail open); "@luke" wakes Luke; a line that could
+    belong to two carries both, so the voice asks once; J moves the owner's line into a conversation of its own."""
+    axes = {"disk": [1.0, 0.0, 0.0], "update": [0.0, 1.0, 0.0]}
+    vec = lambda t: next((v for k, v in axes.items() if k in t or (k == "update" and "lunch" in t)), [0.0, 0.0, 1.0])
+    monkeypatch.setattr(chat, "_vectors", (lambda texts: None) if case == "down" else (lambda texts: [vec(t) for t in texts]))
+    if case not in ("new", "down"):
+        update = chat.say("@luke the macOS update after lunch?", "mind")
+        disk = chat.say("@lucy why is the disk slow?", "mind")
+        assert update["thread"] != disk["thread"]   # other meaning, other people: a split
+    line = {"new": "morning", "down": "morning", "continues": "ok thanks", "addressed": "@luke and the disk?",
+            "ask": "ok do it after lunch", "moved": "ok do it after lunch"}[case]
+    got = chat.say(line, "mind")
+    with store.connect() as db:
+        refs = json.loads(db.execute("SELECT refs FROM journal WHERE id=?", (got["journal"],)).fetchone()[0])
+    if case in ("new", "down"):
+        assert got["to"] == ["lucy", "luke"] and got["thread"] == got["journal"]
+        return
+    assert got["to"] == (["luke"] if case == "addressed" else ["lucy"]) and got["thread"] == disk["thread"]
+    assert len(refs.get("ask") or ()) == (2 if case in ("ask", "moved") else 0)
+    if case == "moved":
+        with pytest.raises(chat.Refused):
+            chat.refile(got["journal"], "pane")
+        assert chat.refile(got["journal"]) == got["journal"] and chat.refile(disk["journal"]+999) is None
+        with store.connect() as db:
+            assert json.loads(db.execute("SELECT refs FROM journal WHERE id=?", (got["journal"],)).fetchone()[0])["thread"]["id"] == got["journal"]
 
 
 @pytest.mark.parametrize("case", ["voice_writes", "say_in_voice_env", "say_in_voice_ancestry", "say_approve",
@@ -251,15 +292,15 @@ def test_only_owner_doors_write_the_owner_stream(case, monkeypatch, capsys):
 def test_rounds_and_owner_lines_within_the_initiative_gate(case, settings):
     """42x44 (§4.3 item 9): a relayed round is an unprompted turn of the voice it reaches: delivered only while that
     voice's level is above 0 and one initiative budget unit fits (spent, visible in initiative.budget), else held,
-    pending; the owner's own lines are delivered whatever the budget. An owner line nudges (initiative.TOPICS) only a
-    voice it was not said to, never a You? line; a strong idea is an Initiative event."""
+    pending; the owner's own lines are delivered whatever the budget. An owner line never nudges (doc 51: it wakes the
+    voices of its conversation, by delivery); a strong idea is an Initiative event."""
     import lucytop.plane.initiative as initiative
     used = lambda voice: initiative.budget(voice)[chat.RELAY_BUDGET]["used"]
     if case in ("owner_line_to_other", "owner_line_to_me", "unsure_line", "strong_idea"):
         payload = {"from": "owner?" if case == "unsure_line" else "owner", "to": ["lucy"] if case != "owner_line_to_me" else ["luke"]}
         event = ({"topic": "idea.strong", "source": "ideas", "payload": {"text": "t", "cites": 2}} if case == "strong_idea"
                  else {"topic": "stream.owner", "source": "owner", "payload": payload})
-        assert initiative.Nudger("luke").wanted(event) is (case in ("owner_line_to_other", "strong_idea"))
+        assert initiative.Nudger("luke").wanted(event) is (case == "strong_idea")
         return
     tmux = Panes()
     for key in ("C", "CC"):

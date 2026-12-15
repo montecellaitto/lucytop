@@ -178,8 +178,11 @@ def handoff(what, why, plan, step=None, *, sender):
             if not db.in_transaction:
                 db.execute("BEGIN IMMEDIATE")
             stamp = _stamp(db, NAMES[pane])
+            import lucytop.plane.chat as lucy_chat
+            thread = lucy_chat.turn_thread(db, pane)   # the conversation the handoff came from, when known
             i = lucy_store.publish(db, "plan.handoff", NAMES[pane], {"what": what, "why": why, "plan": name, "step": n,
-                                                                      "from": NAMES[pane], **stamp}, commit=False)
+                                                                      "from": NAMES[pane], **stamp,
+                                                                      **({"thread": thread} if thread else {})}, commit=False)
             lucy_journal.record_now(db, "lucy-claude", "request", f"handoff #{i} to Lucy: {what}", key=pane,
                                     refs={"pane": pane, "event": i, "plan": name})
             if n is not None:
@@ -563,8 +566,11 @@ def result(id, step, state, text, *, sender):
         if n is None:
             raise ValueError("step is required (a plan step number)")
         with db:
+            import lucytop.plane.chat as lucy_chat
+            thread = lucy_chat.turn_thread(db, pane)
             i = lucy_store.publish(db, "plan.result", NAMES[pane], {"handoff": int(id), "plan": name, "step": n,
-                                                                    "state": state, "text": text, "from": NAMES[pane]},
+                                                                    "state": state, "text": text, "from": NAMES[pane],
+                                                                    **({"thread": thread} if thread else {})},
                                    commit=False)
             lucy_journal.record_now(db, "lucy-claude", "reply", f"plan result #{id} step {n}: {state} {text}".rstrip(),
                                     key=pane, refs={"pane": pane, "event": i, "handoff": int(id), "plan": name})

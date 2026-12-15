@@ -11,14 +11,30 @@
   there: handoff.type_into), one delivery per prompt, never retyped after a timeout (state typed), held while F12
   pauses handoffs. Each typed line is marked first (table delivery_marks, by digest), so the hook never writes it to
   stream.owner. Each voice's MCP server runs watch() for its own pane; the Mind window and --say try once at once.
+- **Conversations** (doc 51 principle 7, mechanism 7): lines group online by meaning (the fast embedder, recall.sock
+  `similar`), nearness in time (a conversation with no line for mind.focus_idle_hours is over) and who is in them
+  (_group, _place). A line joins the conversations within mind.split_radius of one of their lines (the owner's lines
+  any; a voice's only one it is in), and the one it continues: the owner's (or that voice's) latest conversation, for
+  an owner line unaddressed or addressed to exactly its voices. Anything else starts one: a group splits easily, and
+  merges only when Luke says so ("merge: #a #b", the owner asks him); Luke's done:/open: closes one. A conversation's
+  id is its first line's journal id; the librarian names it by that line's content words (name()). say() files the
+  owner's line (bounded by knowledge.recall_wait; down, slow or an error: a new conversation) and it wakes the voices
+  of its conversation (a new one: both; "@lucy": Lucy). A line that could belong to more than one carries them
+  (refs ask), so the voice it reaches asks once which. Bus events of a conversation carry "thread": {id, topic}.
+  Loops (loops(), on the librarian's thread): when a conversation's newest lines add nothing (each as alike as
+  memory's novelty gate to an earlier line of it), Luke is asked once to close it. Grouping and loops are never use.
+- **Conversation, not turn-taking.** A voice speaks only to add something: a delivered line never requires a reply,
+  a silent turn relays nothing (and releases what it was held from). Luke's final line "done: <what was settled>" or
+  "open: <what's left> — <who has it>" (by the hook's pane, CC only) closes the conversation of the line delivered to
+  him; "recap: …" is a line like any other.
 - **Consensus.** In a thread (an owner line to both voices) each voice's reply (its Stop hook: heard()) reaches the
   other fenced as data, a proposal; its first line is written before it receives the other's (blind: a relay waits
-  until its recipient has spoken). A voice states a plan with a line "plan: <id>"; the OTHER voice agrees with a final
-  line "agree: <id> because: … but: …" (by the hook's pane, never the text's claim). A changed plan names its evidence
-  ("because:" or "evidence:"), else the old one stands. Agreement says "✓ agreed: <plan>" and asks Luke to turn it into
-  plan_save / plan_handoff (the existing channel). No agreement within chat.rounds ends the thread with "no agreement:
-  …; your call"; the owner settles at any time with "go" ("go lucy", "go luke", "go <plan>").
-- **Rounds** go through spend(voice): chat.rounds per voice per thread and chat.per_day in all (owner-only settings).
+  until its recipient has spoken or ended a turn silent). A voice states a plan with a line "plan: <id>"; the OTHER
+  voice agrees with a final line "agree: <id> because: … but: …" (by the hook's pane, never the text's claim). A
+  changed plan names its evidence ("because:" or "evidence:"), else the old one stands. Agreement says "✓ agreed:
+  <plan>" and asks Luke to turn it into plan_save / plan_handoff (the existing channel). The owner settles at any time
+  with "go" ("go lucy", "go luke", "go <plan>"); a loop caught with plans on the table says both views.
+- **Voice lines** go through spend(voice): chat.per_day in all (owner-only).
 
 Nothing here calls a model, and nothing here decides a Decision: "approve #N" is parsed only by the Mind window's line
 (ui/mindwindow.py, ⚠ card, actions.decide by owner-chat); --say and the voices' text never decide."""
@@ -50,12 +66,17 @@ GO = re.compile(r"^\s*go(?:[\s,:]+"+PLAN_ID+r")?\s*[.!]?\s*$", re.I)   # "go", "
 PLAN = re.compile(r"^\s*plan:\s*"+PLAN_ID+r"\b", re.I | re.M)
 AGREE = re.compile(r"^\s*agree:\s*"+PLAN_ID+r"\b(.*)$", re.I)
 EVIDENCE = re.compile(r"\b(because|evidence):", re.I)
+RECAP = re.compile(r"^\s*recap:\s*\S", re.I)   # Luke's recap: a line like any other, relayed, never a close
+DONE = re.compile(r"^\s*(done|open):\s*(\S.*)$", re.I)   # Luke's final line closes the conversation: settled, or what's left
+MERGE = re.compile(r"^\s*merge:\s*#?([\w-]+)\s+(?:into\s+)?#?([\w-]+)\s*$", re.I)   # Luke's final line: the first joins the second
+ARROW = re.compile(r"^→ (\w+): ")   # an addressed owner line as the door writes it
+LOOP_LINES = 2   # a conversation's newest lines that must each add nothing for a loop
 OWNER_HEAD = "[the owner]: "
 # How a delivered line starts: a prompt starting so with no fresh mark is unsure (You?), never the owner's own words
 DELIVERY_HEADS = ("[the owner]", "[handoff #", "[Lucy's proposal", "[Luke's proposal", "[LucyTop",
                   "[initiative]")   # 42x44: a nudge's or a stamped handoff's head too (initiative.MARK)
 RELAY_BUDGET = "nudges_per_hour"   # 42x44 (§4.3 item 9): a relayed round is an unprompted turn of the voice it reaches
-THREAD = "chat.thread"   # store meta: the current owner thread
+THREAD = "chat.thread"   # store meta: the consensus of the latest conversation an owner line reached both voices in
 
 
 class Refused(PermissionError):
@@ -177,11 +198,154 @@ def _save_thread(db, t):
     db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (THREAD, json.dumps(lucy_store.mask(t))))
 
 
-def _owner_line(db, text, to, door, unsure=False, thread=None):
-    """One line in the owner's stream (journal source user, refs voice owner, monologue stream) and its bus event."""
+# -- conversations (doc 51 mechanism 7) ----------------------------------------------------------------------------
+
+def name(text):
+    """The librarian's name for a conversation (monologue.conversation_name)."""
+    import lucytop.knowledge.monologue as lucy_monologue
+    return lucy_monologue.conversation_name(ARROW.sub("", _one_line(text)))
+
+
+def tag(cid, topic):
+    """A conversation's tag on bus payloads and stream lines: {id, topic}."""
+    return {"id": int(cid), "topic": str(topic or "")}
+
+
+def tag_of(db, cid):
+    """tag() of conversation cid (its first line's journal id), or None."""
+    if cid is None:
+        return None
+    row = db.execute("SELECT text, refs FROM journal WHERE id=?", (int(cid),)).fetchone()
+    if row is None:
+        return None
+    try:
+        t = (json.loads(row[1] or "{}") or {}).get("thread")
+    except ValueError:
+        t = None
+    return tag(cid, t["topic"] if isinstance(t, dict) and t.get("id") == int(cid) and t.get("topic") else name(row[0]))
+
+
+def _horizon():
+    return float(lucy_config.get("mind.focus_idle_hours"))*3600
+
+
+def _lines(db, now):
+    """The conversation lines within the horizon, oldest first (by time: a dated line takes its place), at most knowledge.similar_max-1: the owner's and the
+    voices' stream lines (never a You? line, a task's note or the librarian's): {id, at, who, to (addressed), text, tag}."""
+    most = max(1, int(lucy_config.number("knowledge.similar_max", 64))-1)
+    rows = db.execute("SELECT id, at, text, refs FROM journal WHERE at>=? AND kind='finding' AND json_valid(refs) AND "
+                      "json_extract(refs,'$.monologue')='stream' AND json_extract(refs,'$.voice') IN (?,?,?) "
+                      "ORDER BY at DESC, id DESC LIMIT ?", (now-_horizon(), OWNER, *VOICES, most)).fetchall()
+    out = []
+    for i, at, text, refs in reversed(rows):
+        refs = json.loads(refs)
+        if refs.get("from") not in (None, OWNER):
+            continue
+        arrow = ARROW.match(text or "")
+        to = [v for v, n in NAME.items() if arrow and n == arrow.group(1)]
+        t = refs.get("thread")
+        out.append({"id": i, "at": at, "who": refs["voice"], "to": to, "text": ARROW.sub("", text or ""),
+                    "tag": tag(t["id"], t.get("topic")) if isinstance(t, dict) and t.get("id") is not None else None})
+    return out
+
+
+def _said(db):
+    """({id: into} merges, {closed ids}): Luke's merge: and done:/open: (chat.merged, chat.closed) among the newest
+    context.since.event_window events."""
+    merged, closed = {}, set()
+    floor = db.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]-int(lucy_config.get("context.since.event_window"))
+    for topic, payload in db.execute("SELECT topic, payload FROM events WHERE id>? AND topic IN ('chat.merged','chat.closed') "
+                                     "ORDER BY id", (floor,)):
+        try:
+            p = json.loads(payload or "{}")
+            if topic == "chat.merged":
+                merged[int(p["from"]["id"])] = int(p["into"]["id"])
+            else:
+                closed.add(int(p["thread"]["id"]))
+        except (ValueError, KeyError, TypeError):
+            continue
+    return merged, closed
+
+
+def _dot(a, b):
+    return sum(x*y for x, y in zip(a, b))
+
+
+def _place(line, vec, convs, cur, vecs):
+    import lucytop.knowledge.monologue as lucy_monologue
+    return lucy_monologue.conversation_place(line, vec, convs, cur, vecs)
+
+
+def _group(lines, vecs, said):
+    import lucytop.knowledge.monologue as lucy_monologue
+    return lucy_monologue.conversations(lines, vecs, said)
+
+
+def _vectors(texts):
+    import lucytop.knowledge.recall as lucy_recall
+    got = lucy_recall.similar(texts, float(lucy_config.get("knowledge.recall_wait")))
+    return got["vectors"] if got else None
+
+
+def file_line(body, to, now=None):
+    """Where the owner's new line goes (say(), outside any write, bounded by knowledge.recall_wait): {conv, cands,
+    lines} (conv None: a new conversation). Down, slow, empty or an error: None, a new conversation (fail open)."""
+    now = time.time() if now is None else now
+    try:
+        with lucy_store.connect() as db:
+            lines, said = _lines(db, now), _said(db)
+        if not lines:
+            return None
+        vecs = _vectors([x["text"] for x in lines]+[body])
+        if not vecs:
+            return None
+        convs, cur = _group(lines, vecs[:-1], said)
+        line = {"id": None, "at": now, "who": OWNER, "to": list(to) if len(to) == 1 else [], "text": body}
+        cid, cands = _place(line, vecs[-1], convs, cur, vecs)
+        return {"conv": convs.get(cid), "cands": [convs[c] for c in cands], "lines": lines}
+    except Exception:
+        return None
+
+
+def loops(db, vectors, now=None, after=0):
+    """The librarian's loop check (on its own thread; vectors(texts) -> unit vectors or None, its fast embedder): when a
+    conversation's newest LOOP_LINES lines each add nothing (as alike as memory's novelty gate,
+    memory.thresholds.fast.novel_similarity, to an earlier line of it), Luke is asked once to close it (chat.ended, why
+    loop). Only when a line newer than after came. Never counted as use. Returns (newest line id, caught ids)."""
+    import lucytop.knowledge.memory as lucy_memory
+    now = time.time() if now is None else now
+    lines = _lines(db, now)
+    newest = max((x["id"] for x in lines), default=after)
+    if newest <= after:
+        return after, []
+    vecs = vectors([x["text"] for x in lines]) if len(lines) > LOOP_LINES else None
+    if not vecs:
+        return newest, []
+    floor, caught = lucy_memory.threshold("novel_similarity"), []
+    convs, _ = _group(lines, vecs, _said(db))
+    for c in convs.values():
+        idx = c["lines"]
+        if c["closed"] or len(idx) <= LOOP_LINES or max(lines[j]["id"] for j in idx) <= after:
+            continue
+        if all(max(_dot(vecs[j], vecs[k]) for k in idx[:n]) >= floor for n, j in enumerate(idx) if n >= len(idx)-LOOP_LINES):
+            _table(db)
+            if db.execute("SELECT 1 FROM chat_out WHERE kind='close' AND thread=?", (c["id"],)).fetchone() is None:
+                with db:
+                    _end(db, c["id"], tag(c["id"], c["topic"]))
+                caught.append(c["id"])
+    return newest, caught
+
+
+def _owner_line(db, text, to, door, unsure=False, thread=None, new=None, ask=None):
+    """One line in the owner's stream (journal source user, refs voice owner, monologue stream) and its bus event.
+    thread: the tag() of the conversation it joins; new: the name of the one it starts (its id is this line's journal
+    id); ask: the conversations it could belong to ({topic, last}), so the voice asks once."""
     refs = {"voice": OWNER, "monologue": "stream", "from": UNSURE if unsure else OWNER, "to": list(to), "door": door,
-            **({"thread": thread} if thread else {})}
+            **({"thread": thread} if thread else {}), **({"ask": ask} if ask else {})}
     entry = lucy_journal.record_now(db, "user", "finding", text, refs=refs)
+    if new is not None:   # the line starts its conversation: tagged with its own id
+        refs["thread"] = tag(entry, new)
+        db.execute("UPDATE journal SET refs=? WHERE id=?", (json.dumps(lucy_store.mask(refs)), entry))
     lucy_store.publish(db, TOPIC, OWNER, {**refs, "text": text, "journal": entry}, commit=False)
     return entry
 
@@ -196,9 +360,12 @@ def say(text, door, *, tmux=None):
     # door "mind" is trusted as the owner's because no voice can reach the Mind window's line: MCP dashboard_key and
     # dashboard_click refuse the window (and `>` is in VOICE_REFUSED); keep it that way
     """The owner says text into the stream from an owner door (DOORS but the pane's, which is the hook's: prompted()):
-    the "You" line, a new thread when it goes to both voices (or, "go …", the current thread settled), and one
-    delivery queued per addressed voice as "[the owner]: …". Never parses decision verbs. Refused (Refused) for an
-    unknown door, and for --say (cli) from inside a voice's pane. Returns {to, journal, thread, settled}."""
+    the "You" line, filed in its conversation (file_line(), before any write), and one delivery queued as "[the
+    owner]: …" per voice it wakes: "@lucy"/"@luke" that one; else the voices of its conversation, both for a new one
+    (doc 51 principle 8). A line reaching both opens that conversation's consensus thread unless it is open already
+    (the thread before it ends where it stood); "go …" settles the open thread. Never parses decision verbs. Refused
+    (Refused) for an unknown door, and for --say (cli) from inside a voice's pane. Returns {to, journal, thread,
+    settled}."""
     if door not in DOORS or door == "pane":
         raise Refused(f"not an owner door: {door!r}")
     if door == "cli" and in_voice_pane(tmux):
@@ -208,31 +375,69 @@ def say(text, door, *, tmux=None):
     if not body:
         raise ValueError("nothing to say")
     shown = body if len(to) > 1 else f"→ {NAME[to[0]]}: {body}"
-    settled = None
+    go = GO.match(body) if len(to) > 1 else None
+    filed = file_line(body, to) or {}   # bounded, outside any write; None: a new conversation
+    conv = filed.get("conv")
+    wake = list(to) if len(to) == 1 else [v for v in VOICES if v in conv["people"]] or list(VOICES) if conv else list(VOICES)
+    ask = [{"topic": c["topic"], "last": _clean(filed["lines"][c["lines"][-1]]["text"], 300)}
+           for c in filed.get("cands") or ()] if len(filed.get("cands") or ()) > 1 else None
     with lucy_store.connect() as db:
         _table(db)
         with db:
             t = _thread(db)
-            go = GO.match(body) if len(to) > 1 else None
             if go and t and t.get("state") == "open":   # the owner settles the thread: the line first, then the note
                 thread = t["id"]
-                entry = _owner_line(db, shown, to, door, thread=thread)
+                entry = _owner_line(db, shown, to, door, thread=tag_of(db, thread))
                 for v in to:
                     _queue(db, KEY[v], "owner", OWNER_HEAD+body, thread)
                 settled = _settle(db, t, (go.group(1) or "").lower())
                 return {"to": list(to), "journal": entry, "thread": thread, "settled": settled}
-            else:
-                entry = _owner_line(db, shown, to, door)
-                thread = None
-                if len(to) > 1:   # an owner line to both: a new thread (the one before it ends where it stood)
-                    if t:
-                        _drop(db, t["id"])
-                    thread = entry
-                    _save_thread(db, {"id": entry, "at": time.time(), "to": list(to), "state": "open", "lines": {},
-                                      "plans": {}, "authors": {}, "last": {}})
-            for v in to:
+            entry = _owner_line(db, shown, wake, door, thread=tag(conv["id"], conv["topic"]) if conv else None,
+                                new=None if conv else name(body), ask=ask)
+            thread = conv["id"] if conv else entry
+            if len(wake) > 1 and not (t and t.get("id") == thread and t.get("state") == "open"):
+                if t:
+                    _drop(db, t["id"])
+                _save_thread(db, {"id": thread, "at": time.time(), "to": wake, "state": "open", "spoke": [],
+                                  "plans": {}, "authors": {}, "last": {}})
+            for v in wake:
                 _queue(db, KEY[v], "owner", OWNER_HEAD+body, thread)
-    return {"to": list(to), "journal": entry, "thread": thread, "settled": settled}
+    return {"to": wake, "journal": entry, "thread": thread, "settled": None}
+
+
+def refile(journal_id, door="mind"):
+    """J, the owner's "move line" (VOICE_REFUSED refile): the owner's own chat line leaves the conversation it was filed
+    in and starts its own (named by the librarian from it). Only the tag changes, never the text. Returns the new
+    conversation id, or None when it is not the owner's line."""
+    if door not in DOORS or door == "pane":
+        raise Refused(f"not an owner door: {door!r}")
+    with lucy_store.connect() as db:
+        with db:
+            row = db.execute("SELECT text, refs FROM journal WHERE id=? AND source='user'", (int(journal_id),)).fetchone()
+            refs = json.loads(row[1]) if row and row[1] else {}
+            if not isinstance(refs, dict) or refs.get("voice") != OWNER or refs.get("from") != OWNER:
+                return None
+            refs["thread"] = tag(journal_id, name(row[0]))
+            refs.pop("ask", None)
+            db.execute("UPDATE journal SET refs=? WHERE id=?", (json.dumps(refs), int(journal_id)))
+            lucy_store.publish(db, "chat.filed", OWNER, {"journal": int(journal_id), "by": door, "thread": refs["thread"]},
+                               commit=False)
+    return int(journal_id)
+
+
+def turn_thread(db, key):
+    """tag() of the conversation a voice's pane works on now: that of the line delivered to it since its last turn
+    ended, else None. Its reply and the acts it publishes meanwhile (handoffs, results, Stacks and initiative acts)
+    carry it."""
+    try:
+        _table(db)
+        row = db.execute("SELECT thread, done_at FROM chat_out WHERE key=? AND thread IS NOT NULL AND state IN "
+                         "('delivered','typed','delivering') ORDER BY done_at DESC, id DESC LIMIT 1", (key,)).fetchone()
+        if row is None or (row[1] or 0) < lucy_handoff._last_end(db, key):
+            return None
+        return tag_of(db, row[0])
+    except Exception:
+        return None
 
 
 def prompted(db, key, prompt, text):
@@ -258,7 +463,8 @@ def _queue(db, key, kind, text, thread, state="pending"):
     i = db.execute("INSERT INTO chat_out(at, thread, key, kind, text, state) VALUES(?,?,?,?,?,?)",
                    (time.time(), thread, key, kind, _one_line(lucy_store.mask_text(text)[0]), state)).lastrowid
     if state == "pending":
-        lucy_store.publish(db, "chat.queued", "lucytop", {"key": key, "kind": kind, "id": i, "thread": thread}, commit=False)
+        lucy_store.publish(db, "chat.queued", "lucytop", {"key": key, "kind": kind, "id": i, "thread": tag_of(db, thread)},
+                           commit=False)
     return i
 
 
@@ -414,19 +620,17 @@ def _day():
     return time.strftime("%Y-%m-%d")
 
 
-def spend(voice, db=None, thread=None):
-    """The one door for a round (plan 44 T4b; wired to the Initiative budgets at the 42×44 merge): True, and the round
-    counted, while the voice has spoken fewer than chat.rounds lines in the thread and the day's lines are fewer than
-    chat.per_day; else False. Inside the caller's transaction (db); thread is changed in place."""
+def spend(voice, db=None):
+    """The one door for a voice's line in a thread (plan 44 T4b; wired to the Initiative budgets at the 42×44 merge):
+    True, and the line counted, while the day's lines are fewer than chat.per_day; else False. Inside the caller's
+    transaction (db). Loops are caught by meaning (loops()), never by a count."""
     own = db is None
     d = lucy_store.open_db() if own else db
     try:
         key = f"chat.spent.{_day()}"
         spent = int(lucy_store._get_meta(d, key) or 0)
-        lines = (thread or {}).setdefault("lines", {})
-        if lines.get(voice, 0) >= int(setting("rounds")) or spent >= int(setting("per_day")):
+        if spent >= int(setting("per_day")):
             return False
-        lines[voice] = lines.get(voice, 0)+1
         d.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (key, json.dumps(spent+1)))
         if own:
             d.commit()
@@ -445,7 +649,8 @@ def _agreed(db, t, plan, by, author):
     t.update(state="agreed", agreed={"plan": plan, "by": by, "author": author})
     _drop(db, t["id"])
     _narrate(db, words("agreed", plan=plan))
-    lucy_store.publish(db, "chat.agreed", "lucytop", {"thread": t["id"], "plan": plan, "by": by, "author": author}, commit=False)
+    lucy_store.publish(db, "chat.agreed", "lucytop", {"thread": tag_of(db, t["id"]), "plan": plan, "by": by, "author": author},
+                       commit=False)
     who = "the owner" if by == OWNER else NAME.get(by, by)
     _queue(db, lucy_handoff.LUKE_KEY, "notice", words("to_luke", plan=plan, who=who), t["id"])
 
@@ -476,40 +681,106 @@ def _drop(db, thread, kinds=("relay",)):
                f"('pending','blind') AND kind IN ({','.join('?'*len(kinds))})", (time.time(), thread, *kinds))
 
 
-def _end(db, t):
-    t["state"] = "ended"
-    _drop(db, t["id"])
-    say = lambda v: (t.get("plans") or {}).get(v) or (t.get("last") or {}).get(v) or words("nothing")
-    text = words("no_agreement", lucy=say("lucy"), luke=say("luke"))
-    _narrate(db, text)
-    lucy_store.publish(db, "chat.ended", "lucytop", {"thread": t["id"], "plans": t.get("plans") or {}}, commit=False)
+def _end(db, cid, th, why="loop", t=None):
+    """A loop caught (or the day's lines spent) in conversation cid: its open thread ends (no more relays; both views
+    when plans were put forward) and Luke is asked to close it (done:/open:)."""
+    t = t if t is not None else _thread(db)
+    if t and t.get("id") == cid and t.get("state") == "open":
+        t["state"] = "ended"
+        _drop(db, cid)
+        if any((t.get("plans") or {}).values()):
+            say = lambda v: (t.get("plans") or {}).get(v) or (t.get("last") or {}).get(v) or words("nothing")
+            _narrate(db, words("no_agreement", lucy=say("lucy"), luke=say("luke")))
+        _save_thread(db, t)
+    _queue(db, lucy_handoff.LUKE_KEY, "close", words("close_ask", topic=th["topic"]), cid)
+    lucy_store.publish(db, "chat.ended", "lucytop", {"thread": th, "why": why, "plans": (t or {}).get("plans") or {}},
+                       commit=False)
 
 
-def _relay(voice, head, extra):
+def _close(db, cid, how, what):
+    """Luke's final done:/open: line closes conversation cid: nothing more relays on it, no line joins it."""
+    what = _clean(what, 200)
+    t = _thread(db)
+    if t and t.get("id") == cid:
+        t.update(state="closed", closed={"how": how, "what": what})
+        _save_thread(db, t)
+    _drop(db, cid, kinds=("relay", "close"))
+    _narrate(db, words(how, what=what))
+    lucy_store.publish(db, "chat.closed", "lucytop", {"thread": tag_of(db, cid) or tag(cid, ""), "how": how, "what": what},
+                       commit=False)
+    return "closed"
+
+
+def _merge(db, a, b):
+    """Luke's "merge: #a #b": conversation a joins b from now on (an id or a name; the newest of that name)."""
+    lines = _lines(db, time.time())
+    convs = _group(lines, None, _said(db))[0]
+    pick = lambda ref: int(ref) if ref.isdigit() else next((c["id"] for c in sorted(convs.values(), key=lambda c: -c["last"])
+                                                            if c["topic"] == ref.lower()), None)
+    src, into = pick(a), pick(b)
+    if src is None or into is None or src == into:
+        return None
+    lucy_store.publish(db, "chat.merged", "librarian", {"from": tag_of(db, src) or tag(src, a), "into": tag_of(db, into) or tag(into, b),
+                                                        "by": "luke"}, commit=False)
+    return "merged"
+
+
+def _relay(voice, head, extra, th):
     text = _clean(" ".join([head, *extra])).replace("[", "(").replace("]", ")")   # never a fence or an "[the owner]:" inside
     other = next(v for v in VOICES if v != voice)
-    return words("relay", name=NAME[voice], other=NAME[other], text=text)
+    return words("relay", name=NAME[voice], other=NAME[other], text=text,
+                 thread=f"#{th['topic']}".replace("[", "(").replace("]", ")") if th else "")
+
+
+def _release(db, key, t):
+    """This voice has spoken (or ended a turn silent): what it was held from (blind) comes."""
+    voice = VOICE[key]
+    if voice not in t.setdefault("spoke", []):
+        t["spoke"].append(voice)
+    for (i,) in db.execute("SELECT id FROM chat_out WHERE key=? AND thread=? AND state='blind'", (key, t["id"])).fetchall():
+        db.execute("UPDATE chat_out SET state='pending' WHERE id=?", (i,))
+        lucy_store.publish(db, "chat.queued", "lucytop", {"key": key, "kind": "relay", "id": i, "thread": tag_of(db, t["id"])},
+                           commit=False)
+
+
+def thread_refs(db, key):
+    """{thread: tag} of the conversation a voice's reply joins (turn_thread()), for the Stop hook's stream line, or {}."""
+    th = turn_thread(db, key)
+    return {"thread": th} if th else {}
 
 
 def heard(db, key, reply):
-    """The Stop hook's part, inside its transaction: the voice's reply in the open owner thread spends a round
-    (spend()), states or changes its plan, agrees with the OTHER voice's plan (the writer is the hook's pane, never the
-    text), or is relayed to the other voice fenced as a proposal (held, blind, until that voice has spoken its own first
-    line). Rounds out with no agreement: the thread ends with both views. Returns what happened, or None."""
+    """The Stop hook's part, inside its transaction. Luke's final done:/open: line (pane CC only) closes the
+    conversation of the line delivered to him ("closed"); his "merge: #a #b" merges two ("merged"). In the open owner
+    thread a silent turn relays nothing and releases what the voice was held from ("silent"); a reply spends a line
+    (spend(), the day's cap: spent out, the thread ends), states or changes its plan, agrees with the OTHER voice's plan
+    (the writer is the hook's pane, never the text), or is relayed to the other voice fenced as a proposal (held, blind,
+    until that voice has spoken or ended a turn silent). Returns what happened, or None."""
     import lucytop.knowledge.monologue as lucy_monologue
     voice = VOICE.get(key)
-    _table(db)
-    t = _thread(db)
-    if voice is None or not t or t.get("state") != "open" or voice not in (t.get("to") or ()) or not str(reply or "").strip():
+    if voice is None:
         return None
-    other = next(v for v in VOICES if v != voice)
-    if not spend(voice, db, t):
-        if all((t.get("lines") or {}).get(v, 0) >= int(setting("rounds")) for v in VOICES) or \
-                int(lucy_store._get_meta(db, f"chat.spent.{_day()}") or 0) >= int(setting("per_day")):
-            _end(db, t)
+    _table(db)
+    reply = str(reply or "")
+    final = next((line for line in reversed(lucy_monologue.confidence(reply)[2].splitlines()) if line.strip()), "") \
+        if reply.strip() else ""   # a trailing confidence line (T4d) never hides agree:, done: or merge:
+    t = _thread(db)
+    if voice == "luke" and (DONE.match(final) or MERGE.match(final)):   # the referee is Luke, by the hook's pane
+        close, merge = DONE.match(final), MERGE.match(final)
+        if merge:
+            return _merge(db, merge.group(1), merge.group(2))
+        cid = (turn_thread(db, key) or {}).get("id") or (t or {}).get("id")
+        return _close(db, cid, close.group(1).lower(), close.group(2)) if cid is not None else None
+    if not t or t.get("state") != "open" or voice not in (t.get("to") or ()):
+        return None
+    if not reply.strip():   # silence is fine
+        _release(db, key, t)
         _save_thread(db, t)
+        return "silent"
+    other = next(v for v in VOICES if v != voice)
+    if not spend(voice, db):
+        _end(db, t["id"], tag_of(db, t["id"]) or tag(t["id"], ""), why="per_day", t=t)
         return "spent"
-    reply = str(reply)
     head = _clean(lucy_monologue.head(reply))
     t.setdefault("last", {})[voice] = _clean(head, 120)
     said = PLAN.findall(reply)
@@ -519,7 +790,6 @@ def heard(db, key, reply):
         if plans.get(voice) in (None, plan) or EVIDENCE.search(reply):   # a changed position names its evidence
             plans[voice] = plan
             authors.setdefault(plan, voice)
-    final = next((line for line in reversed(lucy_monologue.confidence(reply)[2].splitlines()) if line.strip()), "")   # a trailing confidence line (T4d) never hides agree:
     agree = AGREE.match(final)
     if agree and re.search(r"\bbecause:\s*\S", agree.group(2), re.I) and re.search(r"\bbut:\s*\S", agree.group(2), re.I):
         plan = agree.group(1).lower()
@@ -528,14 +798,12 @@ def heard(db, key, reply):
             _agreed(db, t, plan, voice, author)
             _save_thread(db, t)
             return "agreed"
-    extra = [line.strip() for line in reply.splitlines() if (PLAN.match(line) or AGREE.match(line)) and line.strip() not in head]
-    _queue(db, KEY[other], "relay", _relay(voice, head, extra), t["id"],
-           state="pending" if (t.get("lines") or {}).get(other, 0) else "blind")
-    for (i,) in db.execute("SELECT id FROM chat_out WHERE key=? AND thread=? AND state='blind'", (key, t["id"])).fetchall():
-        db.execute("UPDATE chat_out SET state='pending' WHERE id=?", (i,))   # this voice has spoken: what it was held from comes
-        lucy_store.publish(db, "chat.queued", "lucytop", {"key": key, "kind": "relay", "id": i, "thread": t["id"]}, commit=False)
-    if all((t.get("lines") or {}).get(v, 0) >= int(setting("rounds")) for v in VOICES):
-        _end(db, t)
+    if other in (t.get("to") or ()):
+        extra = [line.strip() for line in reply.splitlines() if (PLAN.match(line) or AGREE.match(line) or RECAP.match(line))
+                 and line.strip() not in head]
+        _queue(db, KEY[other], "relay", _relay(voice, head, extra, tag_of(db, t["id"])), t["id"],
+               state="pending" if other in (t.get("spoke") or ()) else "blind")
+    _release(db, key, t)
     _save_thread(db, t)
     return "relayed"
 

@@ -564,9 +564,18 @@ sources:
   bus.chat.agreed:          # plan 44 T4b: the group chat reached agreement {plan, by, author}
     prose: true
     say: ["agreed on ${plan}", "agreed on a plan"]
-  bus.chat.ended:            # plan 44 T4b: no agreement within chat.rounds; the owner's call
+  bus.chat.ended:            # doc 51 mechanism 7: a loop caught (its newest lines add nothing) or the day's lines spent; Luke is asked to close it
     prose: true
-    say: ["no agreement: your call"]
+    say: ["a conversation goes in circles: Luke closes it"]
+  bus.chat.closed:           # Luke closed a conversation: done: (settled) or open: (what's left, who has it)
+    prose: true
+    say: ["${how}: ${what}", "a conversation closed"]
+  bus.chat.merged:           # Luke merged two conversations (doc 51 principle 7: only the owner or Luke merges)
+    prose: true
+    say: ["#${from.topic} joined #${into.topic}", "two conversations merged"]
+  bus.chat.filed:            # the owner moved a line of theirs into a conversation of its own (J)
+    prose: true
+    say: ["you moved a line into #${thread.topic}", "a line was moved"]
   bus.mind.steer:
     prose: true
     say: ["${text}", "steered attention"]

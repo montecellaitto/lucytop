@@ -487,6 +487,83 @@ def _since_words(key, **values):
     return string.Template(str((since_setting("words") or {}).get(key) or "")).safe_substitute(values)
 
 
+# -- conversations (doc 51 mechanism 7): the arithmetic plane/chat.py files, wakes and catches loops by -------------
+
+OWNER_VOICE = "owner"   # the owner's lines in a conversation (plane/chat.py OWNER)
+
+
+def conversation_name(text):
+    """The librarian's name for a conversation: its first line's first content words (recall.terms), joined by "-"."""
+    import lucytop.knowledge.recall as lucy_recall
+    return "-".join(lucy_recall.terms(text, 3)) or "chat"
+
+
+def _dot(a, b):
+    return sum(x*y for x, y in zip(a, b))
+
+
+def conversation_place(line, vec, convs, cur, vecs):
+    """(conversation id or None, candidate ids) for line ({at, who owner|lucy|luke, to: addressed voices}; vec its unit
+    vector or None): the live conversations (no line for mind.focus_idle_hours: over; closed: over) within
+    mind.split_radius (cosine distance) of one of their lines (an owner line any, a voice's only one it is in), most
+    alike first, and the one it continues: the speaker's latest conversation (for an owner line only unaddressed or
+    addressed to exactly its voices). None: a new conversation (a group splits easily)."""
+    radius, horizon = float(setting("split_radius")), float(setting("focus_idle_hours"))*3600
+    live = {c["id"]: c for c in convs.values() if not c["closed"] and line["at"]-c["last"] <= horizon}
+    near = sorted(((max(_dot(vec, vecs[j]) for j in c["lines"]), c["id"]) for c in live.values()
+                   if vec is not None and (line["who"] == OWNER_VOICE or line["who"] in c["people"])), reverse=True)
+    near = [cid for s, cid in near if s >= 1-radius]
+    c = live.get(cur.get(line["who"]))
+    cont = c["id"] if c is not None and (line["who"] != OWNER_VOICE or not line["to"] or set(line["to"]) == c["people"]) else None
+    cands = near+([cont] if cont is not None and cont not in near else [])
+    return (cont if cont is not None else near[0] if near else None), cands
+
+
+def _join(line, cid, convs, cur, i):
+    c = convs[cid]
+    c["lines"].append(i)
+    c["last"] = max(c["last"], line["at"])
+    c["people"] |= ({line["who"]} if line["who"] != OWNER_VOICE else
+                    set(line["to"]) or (set(PANES.values()) if len(c["lines"]) == 1 else set()))
+    cur[line["who"]] = cid
+    for v in (c["people"] if line["who"] == OWNER_VOICE else ()):
+        cur[v] = cid
+
+
+def conversations(lines, vecs, said):
+    """The online grouping of lines (oldest first, each {id, at, who, to, text, tag}; vecs their unit vectors, None: by
+    time and people only; said: ({id: into} merges, {closed ids})): ({id: conversation {id, topic, people, lines
+    (indexes), last, closed}}, each speaker's latest conversation). A tagged line stays where it was filed; a merge is
+    Luke's word only, never similarity. A conversation's id is its first line's id."""
+    merged, closed = said
+    alias = lambda cid: merged.get(cid, cid)
+    convs, cur = {}, {}
+    for i, line in enumerate(lines):
+        cid = alias(line["tag"]["id"]) if line["tag"] else None
+        if cid is None:
+            cid, _ = conversation_place(line, vecs[i] if vecs else None, convs, cur, vecs)
+        cid = cid if cid is not None else alias(line["id"])
+        if cid not in convs:
+            topic = line["tag"]["topic"] if line["tag"] and line["tag"]["id"] == cid else conversation_name(line["text"])
+            convs[cid] = {"id": cid, "topic": topic, "people": set(), "lines": [], "last": line["at"], "closed": cid in closed}
+        _join(line, cid, convs, cur, i)
+    return convs, cur
+
+
+def thread_tag(refs):
+    """ "#<name> · " for a line of a conversation (refs or payload "thread": {id, topic}, plane/chat.py), else ""."""
+    t = refs.get("thread") if isinstance(refs, dict) else None
+    return f"#{clean(str(t.get('topic') or t.get('id')), 48, False)} · " if isinstance(t, dict) and t.get("id") is not None else ""
+
+
+def _ask(e):
+    """The owner's line could belong to several conversations (refs ask, plane/chat.say): each with its latest line,
+    so the voice asks once which; else ""."""
+    ask = e.get("ask") if isinstance(e.get("ask"), list) else []
+    return " "+_since_words("ask", list=" · ".join(f"#{clean(str(a.get('topic')), 48, False)}: «{clean(str(a.get('last')), 300, False)}»"
+                                                    for a in ask if isinstance(a, dict))) if ask else ""
+
+
 def _since(db, voice, since, now, mind_db=None, own=False):
     """(title, lines) of "Since your last turn" (plan 44 T4c, two clocks; ToM 7): what the voice heard in the streams
     after since (the owner, the other voice, the librarian's 💡 ideas; its own lines and its own pane's prompts left
@@ -501,7 +578,7 @@ def _since(db, voice, since, now, mind_db=None, own=False):
              if own or _said_by(e) != voice and not (e.get("door") == "pane" and voice in (e.get("to") or ()))]
     lines, room = [], int(since_setting("bytes"))
     for e in heard[:int(since_setting("lines"))]:   # newest first, whole lines
-        line = f"{_stamp(e['at'])} {speaker(_said_by(e))[0]}: {clean(e['text'].split(chr(10))[0], int(setting('line_chars')), False)}"
+        line = f"{_stamp(e['at'])} {speaker(_said_by(e))[0]}: {thread_tag(e)}{clean(e['text'].split(chr(10))[0], int(setting('line_chars')), False)}{_ask(e)}"
         if len(line.encode())+1 > room:
             break
         lines.append(line)
@@ -1048,11 +1125,15 @@ def _gather_items(state, mind_db, since, voice, cursors, limit):
         if not lucy_stacks.cloud_ok({k: refs.get(k) for k in ("source", "page", "sources", "local_only", "hints")}):
             text = str(lucy_config.get("mind.now.kept_local"))+(f": {clean(refs['title'], 120, False)}" if refs.get("title") else "")   # plan 42 x 44:
             refs = {**refs, "statements": ()}   # a line from a kept-local page: its title only
+        tag = thread_tag(refs)   # a conversation's line: its name shows (doc 51 mechanism 7)
         if refs.get("from"):   # a task's note (or the owner's steering): its own line, never the voice's words
-            out.append((at, _thought(at, refs["from"], text, f"{stream}, from {refs['from']}")))
+            th = _thought(at, refs["from"], text, f"{stream}, from {refs['from']}", said=tag+text if tag else None)
+            if refs.get("voice") == "owner" and refs.get("from") == "owner":
+                th["journal"] = id   # the owner's line: the Mind window can move it (J, chat.refile)
+            out.append((at, th))
             continue
         where = f"focus: {refs['task']}"+(", done" if refs.get("done") else "") if refs.get("task") else stream
-        said = _diary("done" if refs.get("done") else "focus", None, task=refs["task"], text=text) if refs.get("task") else None
+        said = _diary("done" if refs.get("done") else "focus", None, task=refs["task"], text=text) if refs.get("task") else (tag+text if tag else None)
         out.append((at, _thought(at, who, text, where, said=said)))
         out += [(at, _thought(at, who, s, "note statement")) for s in refs.get("statements") or ()]
     marks = ",".join("?"*len(THOUGHT_TOPICS))

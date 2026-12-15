@@ -1270,6 +1270,7 @@
    "let_go",
    "make_set",
    "quit",
+   "refile",
    "restart_service",
    "restore",
    "revert",
@@ -1433,6 +1434,10 @@
    "mind.share_gain": [
     0.1,
     0.5
+   ],
+   "mind.split_radius": [
+    0.4,
+    0.8
    ],
    "mind.spread_factor": [
     0.3,
@@ -1600,6 +1605,7 @@
    "mind.recall_gain": "fast",
    "mind.rhythm_rate": "fast",
    "mind.share_gain": "fast",
+   "mind.split_radius": "thresholds",
    "mind.spread_factor": "fast",
    "mind.spread_min": "fast",
    "mind.surprise_attend": "thresholds",
@@ -1644,6 +1650,7 @@
    "mind.recall_gain": "recall_usefulness",
    "mind.rhythm_rate": "working_set_hit",
    "mind.share_gain": "working_set_hit",
+   "mind.split_radius": "working_set_hit",
    "mind.spread_factor": "anticipation_hit",
    "mind.spread_min": "anticipation_hit",
    "mind.surprise_attend": "working_set_hit",
@@ -1682,6 +1689,7 @@
    "mind.recall_gain": 0.5,
    "mind.rhythm_rate": 0.1,
    "mind.share_gain": 0.3,
+   "mind.split_radius": 0.6,
    "mind.spread_factor": 0.5,
    "mind.spread_min": 0.05,
    "mind.surprise_attend": 1.2816,
