@@ -29,7 +29,18 @@ every_minutes: 60
 streams:
   - {job: cpu, kind: metric, label: "CPU · total %", base: 12, jitter: 3, rhythm: {weekdays: [0, 1, 2, 3, 4], hours: [9, 10, 11], peak: 38}}
   - {job: memory, kind: metric, label: "Memory · used %", base: 61, jitter: 2}
-  - {job: disk, kind: metric, label: "Data · used %", base: 83.0, jitter: 0.05, trend: {per_day: 2.04, threshold: 92}}
+  - job: storage   # as jobs/metrics.py storage writes it (a state job; Disk used df's whole-number %, each volume's GiB)
+    kind: state
+    label: Data
+    base: 83.0
+    jitter: 0.05
+    trend: {per_day: 2.04, threshold: 92}
+    size_gib: 460.4
+    system_gib: 11.2
+    rows:
+      - ["Disk used", "{percent}"]
+      - ["/", "{system:.1f} used · {free:.1f} free · {size:.1f} GiB total"]
+      - ["Data", "{used:.1f} used · {free:.1f} free · {size:.1f} GiB total"]
   - job: processes
     kind: state
     rows:
@@ -101,8 +112,8 @@ episodes:
   - {id: N3, class: noise, expect: none, what: "the weekday morning CPU peak (the rhythm), Monday", at: "0 09:00", until: "0 11:59", job: cpu}
   - {id: N4, class: noise, expect: none, what: "the access point interface comes up briefly", at: "0 13:10", until: "0 13:20",
      job: network, add: [["Interface · ap2", "up · access point"]]}
-  # the trend: the data volume fills steadily and crosses its threshold on Monday morning (computed, see streams.disk)
-  - {id: T1, class: real, expect: forecast, what: "the data volume crosses 92% used", job: disk, trend: true}
+  # the trend: the data volume fills steadily and crosses its threshold on Monday morning (computed, see streams.storage)
+  - {id: T1, class: real, expect: forecast, what: "the data volume crosses 92% used", job: storage, trend: true}
 
 owner:
   - {at: "-2 12:00", kind: shortcut, verb: approve}   # whatever shortcut (a proposed habit) waits then, the owner approves it

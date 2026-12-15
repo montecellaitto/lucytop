@@ -41,7 +41,7 @@ import math
 import re
 import time
 from array import array
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from typing import NamedTuple
 
 import lucytop.core.config as lucy_config
@@ -55,6 +55,9 @@ HABIT_SPAN = 2.0           # a departure up to this many times the habituated on
 WEEK_BUCKETS = 168         # hours of a week: one rhythm offset each
 RHYTHM_MIN = 2             # readings an hour-of-week bucket needs before its offset counts
 Z_MAX = 100.0              # a rare-event stream that never moved, moving: as surprising as this (never infinite)
+FULL_WINDOW = 24           # hourly means a full forecast's trend is fitted over: a day, so the daily cycle of use averages out
+FULL_POINTS = 6            # the fewest hourly means it is fitted from: df's whole-number percent steps one point in hours,
+                           # so fewer give a slope of 0 or a step's (a guess); six hours of a filling volume show steps
 FORECAST_MAX = 4.0         # a forecast is felt at most this many times surprise_raise (a crossing very soon)
 PINS = ("surprise_rate", "surprise_floor", "surprise_attend", "surprise_raise", "habituation_rate", "habituation_minutes",
         "rhythm_rate", "trend_rate", "forecast_hours")
@@ -88,13 +91,20 @@ def hour_of_week(at):
     return t.tm_wday*24+t.tm_hour
 
 
-def storage_limit(label, x):
-    """The real limit of a storage-space stream, found by its label: a volume's free space is full at 0; its used
-    space, read as a percent (0-100), at 100. None for any other stream (or a used reading that is no percent)."""
-    words = set(re.findall(r"[a-z]+", str(label).lower()))
-    if "free" in words:
-        return 0.0
-    return 100.0 if "used" in words and 0 <= x <= 100 else None
+def storage(label, value):
+    """A storage-space reading and its real limit, found in a row: (free amount, 0) when a " · " field of its value
+    reads "<number> free" (a volume's free space, the finer signal), else (percent, 100) when its label says used and
+    its value is a percent (0-100); None for any other row."""
+    text = str(value)
+    for field in text.split(" · "):
+        got = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*free\b.*", field)
+        if got:
+            return float(got[1]), 0.0
+    try:
+        x = float(text)
+    except ValueError:
+        return None
+    return (x, 100.0) if "used" in re.findall(r"[a-z]+", str(label).lower()) and 0 <= x <= 100 else None
 
 
 def sigma(felt):
@@ -124,7 +134,7 @@ class Surprise(NamedTuple):
 
 class _Stream:
     __slots__ = ("mean", "var", "n", "habit", "wakes", "off", "offn", "offv", "stage", "last", "slope", "svar", "sn",
-                 "fhabit", "pending", "norm", "rare", "rhythmic", "limit", "fpend")
+                 "fhabit", "pending", "norm", "rare", "rhythmic", "limit", "fpend", "hours")
 
     def __init__(self, mean=0.0, var=0.0, n=0, wakes=True):
         self.mean, self.var, self.n, self.habit, self.wakes = float(mean), max(0.0, float(var)), int(n), None, wakes
@@ -133,6 +143,7 @@ class _Stream:
         self.norm, self.rare = None, False   # the norm's band (centre, sd) when known; a rare-event count (gone:<job>)
         self.rhythmic = True   # a level with a daily and weekly rhythm (a metric); a count of events has none
         self.limit, self.fpend = None, None   # a storage-space stream's real limit; its pending full forecast (sign, made, deadline)
+        self.hours = None   # its hourly means [[hour, sum, count]], the last FULL_WINDOW (made on first use)
         self.stage = None   # this hour's departures (absolute hour, bucket, sum, count), folded in when the hour ends
         self.last, self.slope, self.svar, self.sn = None, 0.0, 0.0, 0   # the trend: last (x, at), slope/s, its spread
         self.fhabit, self.pending = None, None   # a forecast's habituation; the pending forecast (bound, sign, made, deadline)
@@ -176,11 +187,37 @@ class Perception:
         if s is not None:
             s.norm = (float(mid), float(sd))
 
-    def limit(self, key, value):
-        """The stream's real limit (storage_limit), or None: a trend toward it is forecast as full (mind.full_days)."""
+    def level(self, key, x, at, limit):
+        """One reading of a storage-space stream (storage()) toward its real limit: only its full forecast (_full),
+        a Surprise that wakes, or None."""
         s = self.streams.get(key)
-        if s is not None:
-            s.limit = None if value is None else float(value)
+        if s is None:
+            s = self._put(key, _Stream(x, 0.0, 0, True))
+        else:
+            self.streams.move_to_end(key)
+        s.limit, hour = float(limit), int(float(at)//3600)
+        if s.hours is None:
+            s.hours = deque(maxlen=FULL_WINDOW)
+        if s.hours and s.hours[-1][0] == hour:
+            s.hours[-1][1] += x
+            s.hours[-1][2] += 1
+        else:
+            s.hours.append([hour, float(x), 1])
+        return self._full(key, s, float(x), float(at))
+
+    @staticmethod
+    def _fit(s):
+        """The least-squares line over the stream's hourly means: (slope per second, its standard error, the fitted
+        value now), or None under FULL_POINTS."""
+        n = len(s.hours or ())
+        if n < FULL_POINTS:
+            return None
+        ts, ys = [h[0]*3600.0 for h in s.hours], [h[1]/h[2] for h in s.hours]
+        mt, my = sum(ts)/n, sum(ys)/n
+        sxx = sum((t-mt)**2 for t in ts)
+        b = sum((t-mt)*(y-my) for t, y in zip(ts, ys))/sxx
+        resid = sum((y-my-b*(t-mt))**2 for t, y in zip(ts, ys))
+        return b, math.sqrt(resid/(n-2)/sxx), my+b*(ts[-1]-mt)
 
     def prior(self, key, mean, sd=0.0, wakes=True, rare=False, rhythmic=True):
         """Seed a new stream from a norm: trusted at once (WARMUP readings' worth). A known stream keeps its own."""
@@ -238,36 +275,37 @@ class Perception:
         self._learn(s, x, at, bucket, x-s.mean)   # the rhythm learns the real departure (one hour's mean, folded later)
         if z < attend:   # nothing surprising now: is the trend heading for it?
             out = self._forecast(key, s, x, at, pred, sd) or out
-        full = self._full(key, s, x, at) if not out.raised else None
-        return full or out
+        return out
 
     def _full(self, key, s, x, at):
-        """A storage-space stream's forecast against its real limit: a consistent trend reaching it within
-        mind.full_days is a waking Surprise ("full in about N days"), once while it is pending; the pending forecast
-        ends hit (the limit reached), missed (past its deadline) or with its trend (no longer heading there), and only
-        then may the next one wake."""
-        if s.limit is None:
-            s.fpend = None
-            return None
+        """A storage-space stream's forecast against its real limit, from the least-squares line over its hourly means
+        (_fit: whole-number steps still give a slope): a consistent trend (its slope past Z90 standard errors)
+        reaching the limit within mind.full_days is a waking Surprise ("full in about N days"), once while it is
+        pending; the pending forecast ends hit (the limit reached), missed (past its deadline) or with its trend (the
+        fitted slope no longer heading there), and only then may the next one wake."""
+        fit = self._fit(s)
         if s.fpend is not None:
             sign, made, deadline = s.fpend
             if sign*(x-s.limit) >= 0:
                 s.fpend = None
                 self.hits.append((key, made, at))
-            elif at > deadline or s.slope*sign <= 0:
+            elif at > deadline or (fit is not None and fit[0]*sign <= 0):
                 s.fpend = None
             return None
-        sign = 1 if s.limit > x else -1
-        if s.sn < WARMUP or s.slope*sign <= 0 or abs(s.slope) < math.sqrt(s.svar):
+        if fit is None:
+            return None
+        slope, se, now = fit
+        sign = 1 if s.limit > now else -1
+        if slope*sign <= 0 or abs(slope) <= Z90*se:
             return None
         horizon = setting("full_days")*86400
-        lead = (s.limit-x)/s.slope
+        lead = (s.limit-now)/slope
         if not 0 < lead <= horizon:
             return None
         s.fpend = (sign, at, at+horizon)
         self.made.append((key, at, round(lead, 1), s.limit, True))
         z = setting("surprise_raise")*min(FORECAST_MAX, horizon/lead)
-        return Surprise(key, x, s.mean, round(z, 4), round(z, 4), s.wakes, round(lead, 1), s.limit, True)
+        return Surprise(key, x, now, round(z, 4), round(z, 4), s.wakes, round(lead, 1), s.limit, True)
 
     @staticmethod
     def _learn(s, x, at, bucket, departure):
