@@ -700,12 +700,43 @@ def woken_by(prompt):
     return next((said for mark, said in WOKE_BY if head.startswith(mark)), "the owner, typed into your pane")
 
 
-def correction(text):
-    """True when a line corrects something (memory.correct_patterns, or it starts with outcomes.correction_words)."""
+NOT_NOW = {"now", "today", "tonight", "tomorrow", "yet", "later", "again", "sure", "really", "quite", "that", "this", "it",
+           "so", "much", "many", "too", "very", "right", "ready", "here", "there", "one", "all", "enough", "only", "just",
+           "always", "ever", "even", "bad", "good", "great", "urgent", "important", "needed", "necessary", "worth"}
+# "not X" with X one of these never corrects anything ("not now", "not today", "not sure"): when, how much, a judgement
+
+
+def correction(text, state=None, to=None, before=None):
+    """True when a line corrects something: memory.correct_patterns, it starts with outcomes.correction_words, or (with
+    state) it says something is not X where X is in a recent line of a voice it was said to (denied)."""
     import lucytop.knowledge.memory as lucy_memory
     text = str(text or "")
     return lucy_memory._matches(text, "correct_patterns") or any(
-        re.match(re.escape(str(w).casefold())+r"\b", text.strip().casefold()) for w in lucy_config.get("outcomes.correction_words") or ())
+        re.match(re.escape(str(w).casefold())+r"\b", text.strip().casefold()) for w in lucy_config.get("outcomes.correction_words") or ()) \
+        or (state is not None and bool(denied(text, state, to, before)))
+
+
+def denied(text, state, to=None, before=None):
+    """What an owner's line says is not so: each X of "not X" (a whole token, numbers too; never NOT_NOW) that one of
+    the voices it was said to (to; else either) said in its own recent lines (its newest context.since.lines before
+    journal id before). No cue phrase needed. [X, ...]"""
+    import lucytop.knowledge.librarian as lucy_librarian
+    import lucytop.plane.chat as lucy_chat
+    xs = [x.rstrip(".-") for x in lucy_librarian.NEGATED.findall(str(text or ""))]
+    xs = [x for x in dict.fromkeys(xs) if x and x.casefold() not in NOT_NOW]
+    voices = [v for v in to or () if v in lucy_chat.VOICES] or list(lucy_chat.VOICES)
+    if not xs:
+        return []
+    said = []
+    try:
+        for v in voices:
+            said += [t for (t,) in state.execute(
+                "SELECT text FROM journal WHERE id<? AND kind='finding' AND json_valid(refs) AND json_extract(refs, "
+                "'$.monologue')=? AND json_extract(refs, '$.voice')=? ORDER BY id DESC LIMIT ?",
+                (before if before is not None else 2**62, STREAM, v, int(since_setting("lines"))))]
+    except sqlite3.Error:
+        return []
+    return [x for x in xs if any(re.search(r"(?<![\w.])"+re.escape(x)+r"(?!\w)", str(t), re.IGNORECASE) for t in said)]
 
 
 def _owner_before(state, prompt, now):
@@ -721,12 +752,14 @@ def _owner_before(state, prompt, now):
     return float(rows[1][0]) if len(rows) > 1 else None
 
 
-def _notable(state, mind_db, since, now):
+def _notable(state, mind_db, since, now, back=False):
     """The few notable changes since (context.since.notable at most), most surprising first, in words: the machine's
     surprises (bus mind.surprise, by how much it felt), then readings that changed more rows than their job's norm says
-    one usually does (the mind's norm:<job> per_reading), by how many times more."""
+    one usually does (the mind's norm:<job> per_reading), by how many times more. back (the owner back after hours):
+    the slots left go to the newest changes of jobs with no norm yet, "also changed" (never called unusual)."""
     import lucytop.knowledge.mind as lucy_mind
-    most, out = int(since_setting("notable")), []
+    import lucytop.plane.readers as lucy_readers
+    most, out, also = int(since_setting("notable")), [], []
     try:
         for at, payload in state.execute("SELECT at, payload FROM events WHERE topic='mind.surprise' AND at>? AND at<=? "
                                          "AND json_valid(payload) ORDER BY id DESC LIMIT 200", (since, now)):
@@ -740,14 +773,33 @@ def _notable(state, mind_db, since, now):
             usual = (json.loads(row[0]) or {}).get("per_reading") if row and row[0] else None
             if usual is not None and n > max(float(usual), 0.0)*2:   # unusual against its norm
                 out.append((n/max(float(usual), 1e-3), at, lucy_mind.breach_words(state, f"changes:{job}", n, float(usual), at)))
+            elif usual is None and back:
+                also += [(at, f"{job}: {kind} {label}: {lucy_readers.change_detail({'kind': kind, 'before': b, 'after': a})}")
+                         for kind, label, b, a in state.execute("SELECT kind, label, before, after FROM changes WHERE host=? AND "
+                                                                "job=? AND at=? ORDER BY rowid LIMIT ?", (lucy_store.local_host(), job, at, most))]
     except (sqlite3.Error, ValueError, TypeError):
         pass
     said, lines = set(), []
-    for _, at, text in sorted(out, key=lambda x: -x[0]):
+    for word, at, text in [("notable", at, t) for _, at, t in sorted(out, key=lambda x: -x[0])]+[("also changed", *x) for x in also]:
         if text not in said and len(lines) < most:
             said.add(text)
-            lines.append(f"{_stamp(at)} notable: {clean(text, int(setting('line_chars')), False)}")
+            lines.append(f"{_stamp(at)} {word}: {clean(text, int(setting('line_chars')), False)}")
     return lines
+
+
+def _last_lines(state, prompt, since, now, vectors):
+    """The owner back after hours: the last line of each conversation since (plane/chat.py grouping), whole, the
+    voices' own lines too; the waking line left out."""
+    import lucytop.plane.chat as lucy_chat
+    woke = _woke_row(state, prompt, now)
+    try:
+        lines = [x for x in lucy_chat._lines(state, now, since) if x["id"] != woke]
+        vecs = vectors([x["text"] for x in lines]) if vectors and lines else None
+        convs, _ = lucy_chat._group(lines, vecs or None, lucy_chat._said(state))
+    except Exception:
+        return []
+    last = sorted((lines[c["lines"][-1]] for c in convs.values() if c["lines"]), key=lambda x: (x["at"], x["id"]))
+    return [f"last in its conversation: {_stamp(x['at'])} {speaker(x['who'])[0]}: {clean(x['text'], int(since_setting('bytes')), False)}" for x in last]
 
 
 def _renamed(mind_db, since, now):
@@ -804,10 +856,12 @@ def _woke(state, voice, prompt, since, now, marks, mind_db=None, fresh=False, do
     start = since or now-float(since_setting("window_hours"))*3600
     owner = _owner_before(state, prompt, now)   # an owner line: since the earlier of their previous line and the last turn
     start = min(start, owner) if owner is not None else start
+    import lucytop.plane.chat as lucy_chat
+    back = owner is not None and now-owner >= lucy_chat._horizon()   # the owner back after hours
     out += _outages(state, start, down)
-    out += _notable(state, mind_db, start, now)
+    out += _notable(state, mind_db, start, now, back)
     out += _renamed(mind_db, start, now)
-    out += _conversation(state, prompt, now, vectors)
+    out += _last_lines(state, prompt, start, now, vectors) if back else _conversation(state, prompt, now, vectors)
     if marks and marks.get("focus"):
         out.append(lucy_attention.words("attention.context.focus", voice, item=marks["focus"]["item"]))
     keep = [clean(a.get("item"), 120, False) for a in (marks or {}).get("keep") or () if a.get("item")]
@@ -937,11 +991,30 @@ OWNER_SELF = re.compile(r"\b(?:me|my|mine|myself)\b", re.IGNORECASE)   # the own
 RULES_SHARE = 4   # the owner's standing rules take at most this fraction (1/4) of the packet's room left for them
 
 
+RECURRING = re.compile(r"\b(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days|weekdays|weekends|weeknights|daily|nightly|weekly|"
+                       r"monthly|every\s+\w+|each\s+(?:day|night|morning|evening|afternoon|week|month|time)|whenever)\b", re.IGNORECASE)
+STANDING = re.compile(r"^(?:please\s+)?(?:keep|always|never|don'?t\s+ever|no\s+(?!thanks?\b|need\b|problem\b|worries\b|rush\b|idea\b|"
+                      r"way\b|more\b|longer\b|one\b)[a-z]{3,})\b", re.IGNORECASE)   # a standing keep/never/always/no instruction
+INSTRUCTION = re.compile(r"^(?:please\s+)?(?:keep|leave|make\s+sure|avoid|stop|pause|hold|turn|run|back\s+up|check|send|use|put|"
+                         r"close|mute|limit|skip|wait|let|do|don'?t|do\s+not|no|never|always)\b", re.IGNORECASE)
+ONCE = re.compile(r"\b(?:for\s+now|right\s+now|today|tonight|this\s+(?:time|once|morning|afternoon|evening|week)|just\s+this)\b", re.IGNORECASE)
+
+
 def rule(who, text):
     """An owner's standing rule (principle 4): the owner's own words in the form of a preference or rule
-    (memory.ask_patterns), never a correction; a voice's line or an inferred item never is, whatever its wording."""
+    (memory.ask_patterns), or by its form: a recurring time with an instruction ("Tuesdays from 4 to 5 … keep …"), or a
+    standing keep/never/always/no instruction (RECURRING, INSTRUCTION, STANDING per clause); never a question, a one-off
+    (ONCE) or a correction; a voice's line or an inferred item never is, whatever its wording."""
     import lucytop.knowledge.memory as lucy_memory
-    return who == "owner" and lucy_memory._matches(str(text), "ask_patterns") and not lucy_memory._matches(str(text), "correct_patterns")
+    text = re.sub(r"^→ \w+: ", "", str(text or ""))
+    if who != "owner" or lucy_memory._matches(text, "correct_patterns"):
+        return False
+    if lucy_memory._matches(text, "ask_patterns"):
+        return True
+    clauses = [c.strip() for c in re.split(r"[.;:!?\n]+|,\s*(?:and\s+|but\s+|then\s+)?|\s+and\s+", text) if c.strip()]
+    if text.rstrip().endswith("?") or ONCE.search(text):
+        return False
+    return any(STANDING.match(c) for c in clauses) or (bool(RECURRING.search(text)) and any(INSTRUCTION.match(c) for c in clauses))
 
 
 def _rules(state, near=()):
@@ -1022,7 +1095,8 @@ def _nearest(voice, prompt, search, now, state, marks):
     if about_owner:   # principle 4: asked about themselves, the owner's own words and memories come first
         hits.sort(key=lambda h: {"stays": 0, True: 1}.get(h.get("owner"), 2))
     mine = [i for i, h in enumerate(hits) if h.get("kind") == "line" and h.get("who") == "owner"]
-    for i, h in zip(mine, sorted((hits[i] for i in mine), key=lambda h: not correction(h.get("text")))):
+    corrects = lambda h: correction(h.get("text")) or (h.get("owner") == "stays" and not rule("owner", h.get("text")))
+    for i, h in zip(mine, sorted((hits[i] for i in mine), key=lambda h: not corrects(h))):   # stays, not a rule: a correction
         hits[i] = h   # the owner's corrections first among the owner's lines, in the same places
     down = bool(got.get("down"))
     summaries = {}   # source id -> the summaries citing it (doc 51 principle 9: a summary points to its sources)

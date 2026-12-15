@@ -174,7 +174,7 @@ def _xp_kind(source, kind, text, refs):
     return ("act" if refs.get("act") else "line") if any(fnmatch.fnmatchcase(f"{source}:{kind}", p) for p in LINES) else None
 
 
-def _xp_journal(row):
+def _xp_journal(row, state=None):
     id, at, source, kind, episode, text, refs = row
     refs = lucy_recall._loads(refs, {})
     item = _xp_kind(source, kind, text, refs)
@@ -186,15 +186,19 @@ def _xp_journal(row):
     import lucytop.knowledge.outcomes as lucy_outcomes
     corrects = who == "owner" and (lucy_memory._matches(str(text), "correct_patterns")
                                    or (lucy_outcomes._label_of(row[:4]+row[5:7]) or ("",))[0] == "corrected")
-    stays = corrects or (who == "owner" and lucy_memory._matches(str(text), "ask_patterns"))
-    wrong = sorted({w.casefold() for w in NEGATED.findall(str(text))}) if corrects else []   # "it's not X": X is wrong
+    import lucytop.knowledge.monologue as lucy_monologue
+    denied = lucy_monologue.denied(text, state, refs.get("to"), id) if who == "owner" and not corrects and state is not None else []
+    corrects = corrects or bool(denied)
+    stays = corrects or lucy_monologue.rule(who, text)
+    wrong = sorted({w.casefold().rstrip(".-") for w in denied or NEGATED.findall(str(text))} - lucy_monologue.NOT_NOW - {""}) \
+        if corrects else []   # "it's not X": X is wrong
     return _xp_item(item, f"{item}:{id}", f"journal {id}", who, at, conf, text, _xp_local(text, refs), journal=id,
                     importance=1.0 if stays else None,   # principle 4: the owner's rules and corrections stay
                     **({"episode": episode} if episode else {}),
                     **({"wrong": wrong, "to": [v for v in refs.get("to") or () if v in VOICE_WHO]} if wrong else {}))
 
 
-NEGATED = re.compile(r"\bnot\s+(?:the\s+|a\s+|an\s+)?([^\W\d_][\w.-]{2,})", re.IGNORECASE)   # what a correction says is wrong
+NEGATED = re.compile(r"\bnot\s+(?:the\s+|a\s+|an\s+)?([^\W_][\w.-]*)", re.IGNORECASE)   # what a correction says is wrong (numbers too)
 VOICE_WHO = ("lucy", "luke")
 
 
@@ -994,7 +998,7 @@ class Librarian:
         pending, cursors = [], {}
         rows = state.execute("SELECT id, at, source, kind, episode, text, refs FROM journal WHERE id>? ORDER BY id LIMIT ?",
                              (cur("journal"), most)).fetchall()
-        items = [_xp_journal(r) for r in rows]
+        items = [_xp_journal(r, state) for r in rows]
         cursors["journal"] = rows[-1][0] if rows else None
         events = state.execute(f"SELECT id, at, topic, source, payload FROM events WHERE id>? AND topic IN "
                                f"({','.join('?'*len(EVENT_ITEMS))}) ORDER BY id LIMIT ?", (cur("event"), *EVENT_ITEMS, most)).fetchall()

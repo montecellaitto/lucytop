@@ -217,12 +217,13 @@ def test_group_chat_delivers_and_reaches_consensus(case, monkeypatch):
     assert reply(lucy, "one more") is None and rows() == before   # no more relays
 
 
-@pytest.mark.parametrize("case", ["new", "down", "continues", "addressed", "near", "stale", "moved"])
+@pytest.mark.parametrize("case", ["new", "down", "continues", "addressed", "near", "stale", "moved", "waiting"])
 def test_an_owner_line_wakes_its_conversation(case, monkeypatch, settings):
     """Doc 51 principles 7-8: the owner's line is filed by meaning first, then the latest conversation while it is
     fresh (journal.episode_gap_seconds), else a new one; it wakes the voices of its conversation; a new one wakes both,
     and so does filing that fails (fail open); "@luke" wakes Luke. A new line that could belong to several live ones
-    carries them all, and the voices of the owner's latest one ask once; J moves the owner's line into its own."""
+    carries them all, and the voices of the owner's latest one ask once, or those of each one waiting on the owner's
+    answer (a voice's question last); J moves the owner's line into its own."""
     axes = {"disk": [1.0, 0.0, 0.0], "update": [0.0, 1.0, 0.0]}
     vec = lambda t: next((v for k, v in axes.items() if k in t or (k == "update" and "lunch" in t)), [0.0, 0.0, 1.0])
     monkeypatch.setattr(chat, "_vectors", (lambda texts: None) if case == "down" else (lambda texts: [vec(t) for t in texts]))
@@ -230,10 +231,14 @@ def test_an_owner_line_wakes_its_conversation(case, monkeypatch, settings):
         update = chat.say("@luke the macOS update after lunch?", "mind")
         disk = chat.say("@lucy why is the disk slow?", "mind")
         assert update["thread"] != disk["thread"]   # other meaning, other people: a split
-    if case == "stale":
+    if case in ("stale", "waiting"):
         settings(**{"journal.episode_gap_seconds": 0})   # the owner's latest conversation is no longer fresh
+    if case == "waiting":
+        with store.connect() as db:
+            lucy_monologue.note("lucy", "the disk is fine: check it again now or tonight?", db=db)
+            lucy_monologue.note("luke", "the update: install it now or tonight?", db=db)
     line = {"new": "morning", "down": "morning", "continues": "ok thanks", "addressed": "@luke and the disk?",
-            "near": "ok do it after lunch", "stale": "ok thanks", "moved": "ok do it after lunch"}[case]
+            "near": "ok do it after lunch", "stale": "ok thanks", "moved": "ok do it after lunch", "waiting": "ok thanks"}[case]
     got = chat.say(line, "mind")
     with store.connect() as db:
         refs = json.loads(db.execute("SELECT refs FROM journal WHERE id=?", (got["journal"],)).fetchone()[0])
@@ -241,9 +246,9 @@ def test_an_owner_line_wakes_its_conversation(case, monkeypatch, settings):
         assert got["to"] == ["lucy", "luke"] and got["thread"] == got["journal"]
         return
     want = {"continues": (["lucy"], disk), "addressed": (["luke"], disk), "near": (["luke"], update),
-            "moved": (["luke"], update), "stale": (["lucy"], got)}[case]   # near in meaning beats the latest one
-    assert got["to"] == want[0] and got["thread"] == want[1]["thread"]
-    assert len(refs.get("ask") or ()) == (2 if case == "stale" else 0)
+            "moved": (["luke"], update), "stale": (["lucy"], got), "waiting": (["lucy", "luke"], got)}[case]
+    assert got["to"] == want[0] and got["thread"] == want[1]["thread"]   # near in meaning beats the latest one
+    assert len(refs.get("ask") or ()) == (2 if case in ("stale", "waiting") else 0)
     if case == "moved":
         with pytest.raises(chat.Refused):
             chat.refile(got["journal"], "pane")

@@ -234,13 +234,13 @@ def _horizon():
     return float(lucy_config.get("mind.focus_idle_hours"))*3600
 
 
-def _lines(db, now):
+def _lines(db, now, since=None):
     """The conversation lines within the horizon, oldest first (by time: a dated line takes its place), at most knowledge.similar_max-1: the owner's and the
     voices' stream lines (never a You? line, a task's note or the librarian's): {id, at, who, to (addressed), text, tag}."""
     most = max(1, int(lucy_config.number("knowledge.similar_max", 64))-1)
     rows = db.execute("SELECT id, at, text, refs FROM journal WHERE at>=? AND kind='finding' AND json_valid(refs) AND "
                       "json_extract(refs,'$.monologue')='stream' AND json_extract(refs,'$.voice') IN (?,?,?) "
-                      "ORDER BY at DESC, id DESC LIMIT ?", (now-_horizon(), OWNER, *VOICES, most)).fetchall()
+                      "ORDER BY at DESC, id DESC LIMIT ?", (now-_horizon() if since is None else since, OWNER, *VOICES, most)).fetchall()
     out = []
     for i, at, text, refs in reversed(rows):
         refs = json.loads(refs)
@@ -414,6 +414,11 @@ def _owner_line(db, text, to, door, unsure=False, thread=None, new=None, ask=Non
     return entry
 
 
+def _asked(line):
+    """A conversation's last line waits on the owner: a voice's question."""
+    return line.get("who") in VOICES and str(line.get("text") or "").rstrip().endswith("?")
+
+
 def address(text):
     """(voices, text without the address): "@lucy …" or "@luke …" to one voice, anything else to both."""
     m = ADDRESS.match(text or "")
@@ -443,9 +448,13 @@ def say(text, door, *, tmux=None):
     at = time.time()   # when the owner said it: filing takes a moment, the line keeps its time
     filed = file_line(body, to, at) or {}   # bounded, outside any write; None: a new conversation
     conv = filed.get("conv")
-    asks = [c for c in filed.get("cands") or () if c["id"] == filed.get("own")] if conv is None and len(filed.get("cands") or ()) > 1 else []
-    wake = list(to) if len(to) == 1 else [v for v in VOICES if v in (conv or (asks or [{}])[0]).get("people", ())] or list(VOICES)
-    # a new line that could belong to several live ones: the voices of the owner's latest one ask once (else both)
+    several = conv is None and len(filed.get("cands") or ()) > 1
+    asks = [c for c in filed["cands"] if c["id"] == filed.get("own")] if several else []
+    waiting = [c for c in filed["cands"] if _asked(filed["lines"][c["lines"][-1]])] if several else []
+    wake = list(to) if len(to) == 1 else [v for v in VOICES if any(v in c.get("people", ()) for c in waiting)] or \
+        [v for v in VOICES if v in (conv or (asks or [{}])[0]).get("people", ())] or list(VOICES)
+    # a new line that could belong to several live ones: the voices of each one waiting on the owner's answer (its last
+    # line a voice's question), else those of the owner's latest one, ask once (else both)
     ask = [{"topic": c["topic"], "last": _clean(filed["lines"][c["lines"][-1]]["text"], 300)}
            for c in filed.get("cands") or ()] if len(filed.get("cands") or ()) > 1 else None
     with lucy_store.connect() as db:

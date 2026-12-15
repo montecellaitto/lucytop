@@ -576,6 +576,34 @@ def test_since_your_last_turn(state):
     assert "the backup disk is nearly full" not in third
 
 
+@pytest.mark.parametrize("line, to, rule, corrects", [
+    ("hold on, it's not 212. that number had the iPhone backups in it. the library on its own is 148 GB", ["lucy"], False, True),
+    ("not now, I'm in a meeting about the 212 figure", ["lucy"], False, False),
+    ("it's not 999, it's less", ["lucy"], False, False),
+    ("heads up for both of you: Tuesdays from 4 to 5 Maya has her piano lesson over FaceTime in the den. keep the wifi "
+     "clear for her then, no heavy transfers.", [], True, False),
+    ("no, leave it", [], False, True),
+    ("ok, now send the originals up to iCloud so I have a second copy.", ["lucy"], False, False)])
+def test_rules_and_corrections_by_form(state, line, to, rule, corrects):
+    """Doc 51 principle 4 without cue phrases: an owner's "not X" corrects when a voice it was said to said X (numbers
+    too; never "not now"); a recurring time with an instruction, or a standing keep/never/always/no, is a rule."""
+    lucy_monologue.note("lucy", "Your Photos library is about 212 GB, so a 2 TB T7 is plenty.", db=state)
+    assert lucy_monologue.rule("owner", line) == rule and lucy_monologue.rule("lucy", line) is False
+    assert lucy_monologue.correction(line, state, to) == corrects
+
+
+def test_back_after_hours_gets_last_lines_whole_and_also_changed(state):
+    """Doc 51: the owner back after hours: the last line of each conversation, whole (the voice's own too), and the
+    free notable slots name changes of jobs with no norm yet as "also changed"."""
+    now, long = time.time(), "Options: "+"upgrade the plan or upload part of it; "*7+"zqend"
+    lucy_monologue.note("lucy", long, db=state, now=now-60)
+    state.execute("INSERT INTO changes (host, job, at, kind, label, before, after) VALUES (?, 'zqjob', ?, 'changed', 'zqlabel', '1', '2')",
+                  (store.local_host(), now-30))
+    assert any(long in x and "Lucy" in x for x in lucy_monologue._last_lines(state, "hi", now-120, now, None))
+    assert any("also changed" in x and "zqlabel" in x for x in lucy_monologue._notable(state, None, now-120, now, back=True))
+    assert not any("zqlabel" in x for x in lucy_monologue._notable(state, None, now-120, now))
+
+
 def test_since_names_notable_changes_most_surprising_first(state):
     """DP pack4 rule 1: what woke the voice names the few notable changes since the window starts, in words, the most
     surprising first (context.since.notable at most)."""
