@@ -46,6 +46,7 @@ from collections import deque
 from pathlib import Path
 
 import lucytop.core.config as lucy_config
+import lucytop.core.text as lucy_layout
 import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.knowledge.stacks as lucy_stacks
 import lucytop.plane.store as lucy_store
@@ -1887,8 +1888,7 @@ def _show(args, out):
 
 def _plain(text, most=None):
     """One masked line with no control characters (graph labels, export values)."""
-    text = " ".join("".join(ch if ch.isprintable() else " " for ch in mask("" if text is None else text)).split())
-    return text if most is None or len(text) <= most else text[:most-1]+"…"
+    return lucy_layout.cap(lucy_layout.one_line(mask("" if text is None else text)), most)
 
 
 def _mermaid_text(text, most):

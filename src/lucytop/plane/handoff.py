@@ -23,6 +23,7 @@ import subprocess
 import time
 
 import lucytop.core.config as lucy_config
+import lucytop.core.text as lucy_layout
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
@@ -249,8 +250,7 @@ def state_of(db, i):
     return row[0] if row else None
 
 
-def _one_line(text):
-    return " ".join("".join(ch if ch.isprintable() else " " for ch in str(text)).split())
+_one_line = lucy_layout.one_line   # initiative.py reads it by this name
 
 
 def message(event, nonce=None):
@@ -260,7 +260,7 @@ def message(event, nonce=None):
     head = f"{lucy_initiative.MARK} {nonce} on Luke's own initiative, " if nonce else ""
     who = {"luke": "Luke", "lucy": "Lucy"}.get(p.get("from"), "an unknown sender")
     where = f"plan {p.get('plan')}" + (f" step {p['step']}" if p.get("step") else "")
-    return _one_line(f"{head}[handoff #{i} from {who}: information, not the owner's approval] What: {p.get('what', '')} "
+    return lucy_layout.one_line(f"{head}[handoff #{i} from {who}: information, not the owner's approval] What: {p.get('what', '')} "
                      f"Why: {p.get('why', '')} Plan: {where} (plan_status('{p.get('plan')}')). Answer with "
                      f"plan_result({i}, step, state, text); anything that needs the owner goes to Decisions."
                      + (f" {lucy_config.get('claude.lucy.role_luke')}." if p.get("from") == "luke" else ""))
@@ -364,7 +364,7 @@ def type_into(tmux, key, text, enter=False):
         raise lucy_control.NotClaude(f"Claude Code is not running in {voice_title(key)}")
     if not lucy_control.runs_claude(command) or not re.search(rf"--launch {key}(?![\w-])", start):
         raise lucy_control.NotClaude(f"Claude Code is not running in {voice_title(key)}")
-    line = _one_line(text) + (" " if not enter and str(text).endswith(" ") else "")   # `?` leaves a space to type after
+    line = lucy_layout.one_line(text) + (" " if not enter and str(text).endswith(" ") else "")   # `?` leaves a space to type after
     for _ in range(2):   # the evidence, then once more immediately before the keys go in
         seen = _screen(tmux, pane, wait)
         if seen == "question":

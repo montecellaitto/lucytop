@@ -13,6 +13,16 @@ def fit(text, width):
     return text if len(text)<=width else text[:width-1]+"…"
 
 
+def cap(text, most):
+    """Cut text to most characters, marking a cut with "…" (None: no cap)."""
+    return text if most is None or len(text)<=most else text[:most-1]+"…"
+
+
+def one_line(text):
+    """One line: non-printable characters become spaces, runs of white space one space."""
+    return " ".join("".join(ch if ch.isprintable() else " " for ch in str(text)).split())
+
+
 def wrap(value, width, full=False):
     """Wrap at word boundaries. A single word wider than the line is cut with "…",
     unless full=True (drill-down views), where it is split so nothing is lost."""
