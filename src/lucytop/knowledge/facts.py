@@ -436,3 +436,22 @@ def held(mind) -> set:
         if any((head and head in t) or any(a in t and b in t for a, b in keys) for t in texts):
             out.add((src, kind, dst))
     return out
+
+
+# Outcomes (doc 51 mechanism 11) ---------------------------------------------------------------------------------------
+
+def outcomes(act=None, kind=None, since=None, limit=None) -> list:
+    """The outcomes of an act (its name: a tool, chain:<name>, service:<verb>, an action kind, a Lazy command's head) or
+    of a kind of act (knowledge/outcomes.py KINDS) since a time, newest first: each with its readings before and after
+    (pointers to the collector's history, changes and metrics rows) and the owner's label. Read-only (state.sqlite3
+    opened read-only, never created); what habits and learned associations read."""
+    import lucytop.knowledge.outcomes as lucy_outcomes
+    db = _open(_paths()["state"])
+    if db is None:
+        return []
+    try:
+        return lucy_outcomes.read(db, act=act, kind=kind, since=since, limit=limit)
+    except sqlite3.Error:
+        return []
+    finally:
+        db.close()

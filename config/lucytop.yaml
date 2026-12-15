@@ -1180,6 +1180,11 @@ soak:                         # the beta-exit soak (design 43 Phase 2): lucytop.
   audit_hours: 24             # hours back --audit looks for applied changes (--since overrides)
   match_seconds: 120          # seconds between an applied change and the decided action (or the owner's own journaled act) that explains it
   tokens_days: 7              # days --tokens shows when --days is not given
+outcomes:                     # doc 51 mechanism 11 (knowledge/outcomes.py): every act checked against what happened next; the librarian's loop, no model; outcomes point at history/changes/metrics rows, never copy them
+  window_seconds: 900         # an act's readings before and after it over this long (it closes once passed); an owner's C/W or correcting line labels the newest act of that voice within it
+  max_jobs: 4                 # jobs one act reads at most: those that changed just before it first (named by its text, or with a norm), then those its text names
+  correction_words: ["no", "not that", "wrong", "undo", "don't", "that's not"]   # an owner line starting with one of these corrects the last act (label corrected)
+  keep_days: 60               # days of outcomes kept
 
 install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)
   bin_dir: "~/.local/bin"     # where the command links go
