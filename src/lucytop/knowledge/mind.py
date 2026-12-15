@@ -265,6 +265,7 @@ class Mind:
         self.publish = publish            # (topic, payload) -> id; default lucy_store.publish on the state store
         self.inputs = {v: {} for v in VOICES}   # voice -> {node: gain} injected since the last tick
         self.seen = {}                    # job -> collected_at of the last reading perceived
+        self.read = {}                    # job -> (its rules, {row: what it declared}) of the last reading (_perceive)
         self.trajectory = {v: deque(maxlen=max(1, int(setting("trajectory")))) for v in VOICES}   # recent working sets
         self.jumps = {v: {} for v in VOICES}   # voice -> {dst: (src, cosine)}: jumps made, until used or mind.jumps_kept
         # () -> {(src, kind, dst)} an open plan, chain or Decision refers to (exempt from the cap): knowledge/facts.held
@@ -674,23 +675,41 @@ class Mind:
         if src is None:
             return bool(by_rows or by_records)   # rules for its records only, and a reading without any: nothing seen
         named = []
-        for item in items:
-            for rule in src["perceive"]:
-                for st in lucy_grammar.narrate_rows([item], {**rule, "columns": src.get("columns")}):
-                    if not st.formal() or not st.obj:
-                        continue
-                    if st.rel == "is_a":
-                        roles = dict(st.extra)
-                        label, ref = roles.pop("label", None) or st.subj, roles.pop("ref", None)
-                        weak = str(roles.pop("weak", "")).casefold() in ("true", "yes")
-                        meta = {k: int(v) if re.fullmatch(r"\d{1,15}", v) else v for k, v in roles.items()}
-                        thing(st.subj, label, ref, weak, **{**meta, "type": st.obj})
-                    else:
-                        edges.add((st.subj, st.obj, st.rel))
-                        named += [st.subj, st.obj]
+        last_src, last = self.read.get(job) or (None, {})
+        last = last if last_src is src else {}   # rules reloaded: every row read again
+        now = {}
+        for item in items:   # a row the last reading showed unchanged declares what it declared then (rules are per row)
+            key = repr(item)
+            said = now[key] = last.get(key) or now.get(key) or self._declared(item, src)
+            for kind, args in said:
+                if kind == "thing":
+                    thing(*args[:4], **args[4])
+                else:
+                    edges.add(args)
+                    named += [args[0], args[1]]
+        self.read[job] = (src, now)
         for id in named:   # an edge's end no rule declared: known by its id
             thing(id, id, weak=True)
         return True
+
+    @staticmethod
+    def _declared(item, src):
+        """What one row (or record) declares through each perceive rule: [("thing", (id, label, ref, weak, meta)) or
+        ("edge", (src, dst, relation))], in order."""
+        out = []
+        for rule in src["perceive"]:
+            for st in lucy_grammar.narrate_rows([item], {**rule, "columns": src.get("columns")}):
+                if not st.formal() or not st.obj:
+                    continue
+                if st.rel == "is_a":
+                    roles = dict(st.extra)
+                    label, ref = roles.pop("label", None) or st.subj, roles.pop("ref", None)
+                    weak = str(roles.pop("weak", "")).casefold() in ("true", "yes")
+                    meta = {k: int(v) if re.fullmatch(r"\d{1,15}", v) else v for k, v in roles.items()}
+                    out.append(("thing", (st.subj, label, ref, weak, {**meta, "type": st.obj})))
+                else:
+                    out.append(("edge", (st.subj, st.obj, st.rel)))
+        return out
 
     def resync(self, jobs=None):
         """Perceive the latest reading of each job (after a bus gap or at start); nothing is injected."""

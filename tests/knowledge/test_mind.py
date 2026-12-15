@@ -91,6 +91,22 @@ def test_entity_gone_sets_valid_to(mind, state):
     assert not json.loads(mind.db.execute("SELECT meta FROM nodes WHERE id='port:tcp:5432'").fetchone()[0]).get("gone")
 
 
+@pytest.mark.parametrize("tcp", [True, False])
+def test_unchanged_rows_read_as_before(mind, state, tcp):
+    """Cost at ~1100 processes: a reading re-declares only its changed rows; what it shows is what reading every row
+    again shows."""
+    machine(state)
+    mind.resync(["workloads"])
+    machine(state, tcp=tcp)
+    mind.resync(["workloads"])
+    shown = lambda: (open_edges(mind), dict(mind.db.execute(
+        "SELECT id, label FROM nodes WHERE json_extract(meta,'$.gone') IS NULL")))
+    got = shown()
+    mind.read.clear()
+    _, rows = mind._rows("workloads")
+    assert mind.perceive("workloads", rows, time.time()+1) == ([], []) and shown() == got
+
+
 def test_mentions_rules(mind, state):
     machine(state)
     mind.resync(["workloads", "system_jobs"])

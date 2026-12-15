@@ -13,6 +13,7 @@ from tests.knowledge.replay import machine
 pytestmark = [pytest.mark.real_tools("git"), pytest.mark.replay]
 
 
+@pytest.mark.slow   # the five-day run (minutes): the full gate only (LUCYTOP_FULL_TESTS=1)
 def test_machine_day_scores(tmp_path, settings, monkeypatch, capsys):
     settings(**{"stacks.folder": str(tmp_path/"stacks")})
     data = machine.load()

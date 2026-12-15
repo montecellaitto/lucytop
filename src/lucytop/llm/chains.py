@@ -1186,6 +1186,10 @@ def shortcuts(db) -> list:
     return [(load(r["text"]), r["at"]) for r in db.execute("SELECT text, at FROM documents WHERE kind='chain' ORDER BY ref")]
 
 
+HABIT_TTL = 14*86400   # a habit's Decision waits this long for the owner (not actions.ttl_seconds' hour: a habit is
+                       # proposed by the librarian, not asked for, and the owner decides it at leisure)
+
+
 def propose(db, text, why, source="lucy", habit=None) -> int:
     """Validate a chain and create its Decision (kind shortcut, risk from its highest-grade step); never runs it.
     habit: {kind, irreversible} for a habit (mechanism 12; the librarian's): its card names the irreversible steps."""
@@ -1201,7 +1205,8 @@ def propose(db, text, why, source="lucy", habit=None) -> int:
         head = f"habit {chain.name}: {chain.purpose}" + (f" ⚠ asks you every time: {asks}" if asks else "")
     return lucy_actions.propose(db, "shortcut", head[:120], risk(chain), source,
                                 {"name": chain.name, "chain": as_dict(chain), "why": why, "base": b,
-                                 **({"habit": dict(habit)} if habit else {})}, target_base=b)
+                                 **({"habit": dict(habit)} if habit else {})}, target_base=b,
+                                ttl=HABIT_TTL if habit else None)
 
 
 CHANGED = "Changed since this draft — ask Lucy again"
