@@ -1757,8 +1757,11 @@ def stacks_cli(words,door="cli",out=None,ask=None):
         elif cmd=="erase" and len(rest) in (1,2):
             import lucytop.knowledge.erase as lucy_erase
             items,passages=["stack:"+lucy_stacks.ref(rest[0])],rest[1:]
-            said=lucy_erase.describe(lucy_erase.plan(items,passages=passages))
-            answer=(ask or input)(f"⚠ Forget {items[0][6:]}{' (one passage)' if passages else ''} everywhere? This {said}. y/n? ")
+            rel=items[0][6:]+("" if items[0].endswith(".md") else ".md")
+            lines=lucy_erase.card({"items":[] if passages else items,"said":[],"passages":{rel:list(passages)} if passages else {},
+                                   "left_out":[]})   # the same item list as the Mind line's card
+            said="\n".join("  "+x for x in ([] if passages else [f"page: {rel} and every version of it"])+lines)
+            answer=(ask or input)(f"⚠ Forget {items[0][6:]}{' (one passage)' if passages else ''} everywhere? It erases:\n{said}\ny/n? ")
             if str(answer).strip().lower() not in ("y","yes"):
                 print("nothing erased",file=out,flush=True)
                 return 0
