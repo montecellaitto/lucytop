@@ -88,6 +88,8 @@ A **3-day soak on Beta 2** (nothing merged during it, except a blocker fix). Eve
 
 ## 5. Lines we hold
 
+**The Laws of LucyTop (doc 48) govern the voices,** and come first in their prompts. The lines below govern the build. Purpose over lockdown (23, Dec 14): security keeps the owner's doors; Lucy acting on the computer is the point.
+
 **Never:**
 1. **No AI-written change applies itself** outside the owner's listed exceptions. Voice-written Stacks pages are knowledge, fenced as data, never instructions.
 2. **No capability is dropped or hidden in a redesign without the owner's yes.** Dense cards, expert settings and keys stay; a redesign makes them clearer, never smaller.
