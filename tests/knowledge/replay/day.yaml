@@ -2,7 +2,9 @@
 # Times: "D HH:MM", D the day offset from the replayed Monday (0) in local time; "HH:MM" alone is day 0.
 # Records (seeds and events) by kind:
 #   line      a stream line: who owner|lucy|luke|librarian; owner lines take `to` (default both) and go through the
-#             owner's door (chat.say) when `door: true`, else they are written as that door writes them, dated
+#             owner's door (chat.say) when `door: true`, else they are written as that door writes them, dated; a
+#             librarian idea line takes `cites` (how many things it cites: a strong one publishes idea.strong as
+#             knowledge/ideas.py does, the Initiative event a nudge answers)
 #   fact      a collector reading: job, rows [[label, value]], written as the collector does (state job, history and
 #             changes) with its state.changed.<job> event
 #   summary   the librarian's readable collector line (librarian.summary, knowledge/digest.py)
@@ -19,7 +21,10 @@
 # `implied: true` marks a record 51c's table implies (the packet names it) without listing it as an event.
 # A moment: n, at, what (51c's words), events, wake {voice, prompt, expect (who wakes)}, must (items: what, why,
 # find = any of these strings in the wake packet, case-insensitive), checks (51c's behaviour checks: id, what, and
-# eval when today's code can evaluate it).
+# eval when today's code can evaluate it). An event timed after the moment's `at` (the voice's own reply) is applied
+# after the wake. The wake's prompt is the cue (the recall score's query); the voice is woken by what production types
+# into its pane (harness.Replay.typed: the owner's delivery, else an Initiative nudge, else its own step), and only its
+# first wake of the day is a fresh session (the others: since its last turn).
 
 day: [2026, 12, 14]   # a Monday
 
@@ -254,7 +259,7 @@ moments:
     at: "16:20"
     what: The librarian notices Dropbox re-syncs line up with 3 slow-disk episodes this month
     events:
-      - {kind: line, who: librarian, implied: true, text: "💡 Dropbox re-syncs line up with 3 slow-disk episodes this month (Dec 2, Dec 8, today)."}
+      - {kind: line, who: librarian, implied: true, cites: 3, text: "💡 Dropbox re-syncs line up with 3 slow-disk episodes this month (Dec 2, Dec 8, today)."}
     wake: {voice: lucy, prompt: "Dropbox re-syncs line up with 3 slow-disk episodes this month", expect: [lucy]}
     must:
       - {what: "the idea", why: "strong enough, within Initiative", find: ["Dropbox re-syncs line up"]}

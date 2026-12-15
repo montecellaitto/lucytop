@@ -9,6 +9,7 @@ folder. Score: hits over must-have items, per moment and in total; a missed item
 library holds it, whether recall finds it for the cue). Behaviour checks today's code can evaluate are pass/fail, the
 rest "n/a" with 51c's words."""
 import fnmatch
+import hashlib
 import json
 import sqlite3
 import time
@@ -27,6 +28,7 @@ import lucytop.knowledge.recall as lucy_recall
 import lucytop.knowledge.stacks as lucy_stacks
 import lucytop.plane.actions as lucy_actions
 import lucytop.plane.chat as lucy_chat
+import lucytop.plane.initiative as lucy_initiative
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as lucy_store
 
@@ -81,6 +83,7 @@ class Replay:
         self.server = None
         self.up()
         self.results = []
+        self.awake = set()   # the voices that had a turn: only a voice's first wake is a fresh session
 
     # -- the librarian ------------------------------------------------------------------------------------------------
     def up(self):
@@ -154,12 +157,17 @@ class Replay:
                     with db:
                         entry = lucy_journal.record_now(db, "user", "finding", shown, refs=refs, at=at)
                         lucy_store.publish(db, lucy_chat.TOPIC, "owner", {**refs, "text": shown, "journal": entry}, commit=False)
-                    if at >= self.day0 and self.server is not None:   # delivered today: each voice's hook asks its packet
-                        self.settle()
+                    if at >= self.day0 and self.server is not None:   # delivered today: a turn of each voice, its hook
+                        self.settle()                                    # asking its packet for the delivered line
                         for v in to:
-                            lucy_recall.ask({"context": v, "prompt": lucy_monologue.clean(text), "full": True}, 10)
+                            self.wake(v, lucy_chat.OWNER_HEAD+text)
             elif who == "librarian":
                 lucy_monologue.note("librarian", text, db=db, now=at, writer="librarian")
+                if rec.get("cites") is not None:   # an idea line (ideas.Ideas._write): a strong one is an Initiative event
+                    import lucytop.knowledge.ideas as lucy_ideas
+                    if int(rec["cites"]) >= int(lucy_ideas.setting("strong_cites")):
+                        lucy_store.publish(db, "idea.strong", lucy_ideas.BY, {"id": lucy_ideas._id(text, at), "text": text,
+                                                                               "cites": int(rec["cites"])})
             else:
                 lucy_monologue.note(who, text, db=db, now=at)
         elif kind == "fact":
@@ -244,15 +252,20 @@ class Replay:
         at = stamp(self.day0, m["at"])
         queued = self._queued()
         self.started = self.state.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]   # the moment's events
-        for rec in m.get("events") or ():
-            self.apply(rec, at)
-            self.settle()
+        events = list(m.get("events") or ())
+        later = [r for r in events if r.get("at") is not None and stamp(self.day0, r["at"]) > at]   # what follows the wake
+        for rec in events:
+            if not any(rec is r for r in later):
+                self.apply(rec, at)
+                self.settle()
         self.clock.set(at)
         wake, out = m.get("wake"), {"n": m["n"], "at": m["at"], "what": m["what"], "items": [], "checks": []}
         packet, calls = "", None
         if wake:
+            line, how = self.typed(m, queued)
+            out.update(typed=line, woken=how)
             before = self._llm_calls()
-            packet = self.wake(wake["voice"], wake["prompt"])
+            packet = self.wake(wake["voice"], line)
             calls = self._llm_calls()-before
             out.update(voice=wake["voice"], packet_bytes=len(packet.encode()), packet=packet)
             low, found = packet.casefold(), self.recalled(wake["prompt"])
@@ -261,6 +274,9 @@ class Replay:
                 out["items"].append({"what": item["what"], "why": item["why"], "hit": hit,
                                      "recalled": any(f.casefold() in found for f in item["find"]),
                                      **({} if hit else {"missed": self.why_missed(item, wake["prompt"], packet)})})
+        for rec in later:   # a line after the wake (the voice's own reply) is never in its packet or the cue's recall
+            self.apply(rec, at)
+            self.settle()
         voices = self.woken(queued)
         checks = m.get("checks") or ()
         for c in checks:   # at the wake; a check about what follows it (after: true) once the moment's after records ran
@@ -278,14 +294,38 @@ class Replay:
         self.results.append(out)
         return out
 
+    def typed(self, m, queued):
+        """(line, how): what production types into the woken voice's pane at this moment, whose head monologue.woken_by
+        reads: the oldest delivery queued for it this moment ("[the owner]: …", chat.say then chat.deliver), else the
+        nudge its Nudger would type for the moment's first event it wants (a later one finds the voice busy;
+        initiative.nudge_line at the voice's level, a nonce fixed per moment), else the moment's own words as the
+        voice's own step (how "own step": no line from outside would wake it; the cue stands for its next step)."""
+        voice = m["wake"]["voice"]
+        row = self.state.execute("SELECT text FROM chat_out WHERE id>? AND key=? ORDER BY id LIMIT 1",
+                                 (queued, lucy_chat.KEY[voice])).fetchone()
+        if row:
+            return row[0], "delivery"
+        nudger, n = lucy_initiative.Nudger(voice), lucy_initiative.level(voice, self.state)
+        rows = self.state.execute("SELECT id, at, topic, source, payload FROM events WHERE id>? ORDER BY id",
+                                  (self.started,)).fetchall()
+        for i, at, topic, source, payload in rows if n else ():
+            event = {"id": i, "at": at, "topic": topic, "source": source, "payload": json.loads(payload or "null")}
+            if nudger.wanted(event):
+                nonce = hashlib.sha256(f"replay {voice} {m['n']}".encode()).hexdigest()[:12]
+                return lucy_initiative.nudge_line(voice, n, event, nonce), "nudge"
+        return m["wake"]["prompt"], "own step"
+
     def wake(self, voice, prompt):
-        """The packet as the pane's hook gets it, every section whole, and the token sent back as the hook confirms
-        it (monologue.write_token), so the voice's "since your last turn" cursor moves as in real use."""
-        reply = lucy_recall.ask({"context": voice, "prompt": lucy_monologue.clean(prompt), "full": True,
-                                 "since": lucy_monologue.read_token(voice)}, 10)
+        """The packet as the pane's hook gets it for this prompt (UserPromptSubmit): the voice's first wake is a fresh
+        session (every section whole, as SessionStart gives it), each later one the since-last-turn form against the
+        token its previous context was confirmed with (monologue.write_token, as the hook confirms it)."""
+        full = voice not in self.awake
+        self.awake.add(voice)
+        reply = lucy_recall.ask({"context": voice, "prompt": lucy_monologue.clean(prompt), "full": full,
+                                 "since": "" if full else lucy_monologue.read_token(voice)}, 10)
         got = reply.get("context") if isinstance(reply, dict) else None
         if not isinstance(got, str) or not got.strip():   # no librarian: the hook's own degraded packet (principle 10)
-            return lucy_monologue._context(voice, prompt, 1, True)[0]
+            return lucy_monologue._context(voice, prompt, 1, full)[0]
         if isinstance(reply.get("token"), str):
             lucy_monologue.write_token(voice, reply["token"])
         return got
