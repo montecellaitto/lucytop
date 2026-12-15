@@ -38,18 +38,30 @@ import lucytop.knowledge.engine as lucy_engine
 import lucytop.knowledge.library as lucy_library
 import lucytop.knowledge.recall as lucy_recall
 import lucytop.knowledge.spaces as lucy_spaces
+import lucytop.knowledge.stacks as lucy_stacks
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
 
-ORDER = ("manuals", "apps", "settings", "lucytop", "filemap", "usage", "summaries")
+ORDER = ("manuals", "apps", "settings", "lucytop", "stacks", "memories", "filemap", "usage", "summaries")
+FRESH = ("stacks", "memories")  # queued at every start (versioned: cheap when nothing changed), before any sweep
+STACK_TOPICS = ("stack.write", "stack.archive", "stack.revert", "stack.adopt")   # a page changed: re-index, coalesced
+# by stacks.index_coalesce_ms (plan 42 T4a); the mtime sweep stays the backstop for the owner's own edits
+# An active memory's vector is the engine's memory:<id> row (knowledge/memory.py index); its library chunk only feeds FTS.
+# An archived memory's chunk vector joins the fast engine under its own kind, so memory.py never mistakes it for one.
+_NOT_ACTIVE_MEMORY = "NOT (c.kind='memory' AND COALESCE(json_extract(d.meta,'$.status'),'active')='active')"
 SNAPSHOT = "knowledge-vectors.npz"
-TOPICS = ("knowledge.reindex", "task.finished", "init.run")   # init.run: an initialization recipe (knowledge/init.py)
+TOPICS = ("knowledge.reindex", "task.finished", "init.run", *STACK_TOPICS)   # init.run: an initialization recipe (knowledge/init.py)
 SUMMARY_TASK = "file_summary"   # its answers are stored here (knowledge/summaries.py apply), never by the task runner
 CANDIDATES = 50                 # soft items handed to memory.candidate() per call at most
 MEMORY_SECONDS = 5.0            # between memory upkeeps (embed new memories, candidates) while idle
 FOCUS_CHUNK, FOCUS_CHUNKS = 1500, 8   # characters per chunk of a closed focus, and chunks kept
 DREAM_SECONDS = 30.0            # between dream() calls while idle (dreaming itself checks the owner and the machine)
+CHECK_SECONDS, CHECK_FLOOR = 120, 30   # stacks.index.check_seconds default; never more often than the floor (in code)
+CHECK_BUDGET = 5.0              # seconds one stat-only check may walk the Stacks tree (then it stops: no pass asked)
+VOICE_SET_MAX = 50              # part_of hypotheses one set not the owner's resolves into, at most (one big voice set
+# can't crowd the mind); the owner's sets are bounded by the indexer's REFS_MAX only
+LINKS = "stacks.links"          # library meta: {doc id: fingerprint} of the docs whose references are in the mind
 ACCESS_PATH = "System Settings › Privacy & Security › Files and Folders"   # where the owner grants a refused folder
 LOAD = object()   # Librarian(embedder=LOAD): load the configured model at start
 
@@ -127,6 +139,8 @@ class Librarian:
         self.built = {}                   # (voice, token) -> when that context was built (plan 44 T4c: the since cursor)
         self.dirty, self.monotonic = set(), time.monotonic   # spaces whose engine changed since its snapshot was saved
         self._saved = self.monotonic()                        # when the snapshots were last saved (design 37 R3)
+        self.stacks_due = None            # when the coalesced Stacks pass is due after a stack.* event (plan 42 T4a)
+        self.stacks_checked = None        # when the idle stat-only check of the Stacks tree last ran (plan 42 T4b)
 
     # -- state store (main thread) -----------------------------------------------------------------------------------
     def _state(self):
@@ -229,11 +243,12 @@ class Librarian:
     def _sync(self, kdb, space, engine, model, save):
         longs = sorted(self.served)
         if space == "fast":
-            sql, args = ("" if not longs else f" WHERE c.kind NOT IN ({','.join('?'*len(longs))})"), longs
+            sql, args = ("" if not longs else f" AND c.kind NOT IN ({','.join('?'*len(longs))})"), longs
         else:
-            sql, args = f" WHERE c.kind IN ({','.join('?'*len(longs)) or 'NULL'})", longs
+            sql, args = f" AND c.kind IN ({','.join('?'*len(longs)) or 'NULL'})", longs
         want = {lucy_recall.engine_id(c, h): c for c, h in
-                kdb.execute("SELECT c.id, c.hash FROM chunks c JOIN vecs v ON v.hash=c.hash AND v.model=?"+sql, (model, *args))}
+                kdb.execute("SELECT c.id, c.hash FROM chunks c JOIN vecs v ON v.hash=c.hash AND v.model=? LEFT JOIN docs d ON "
+                            f"d.id=c.doc WHERE {_NOT_ACTIVE_MEMORY}"+sql, (model, *args))}
         with self.lock:   # memories' vectors (memory:<id>) are kept by knowledge/memory.py index(), not here
             have = {i for i in engine.ids() if not i.startswith(lucy_recall.MEMORY)}
         gone, new = have-set(want), sorted(set(want)-have)
@@ -248,7 +263,8 @@ class Librarian:
                 vecs = np.array([np.frombuffer(r[6], dtype=np.float32) for r in rows])
                 with self.lock:
                     engine.add([lucy_recall.engine_id(r[0], r[1]) for r in rows], vecs,
-                               [{"kind": r[2], "at": r[3], "archived": r[4], "hard": r[5]} for r in rows])
+                               [{"kind": lucy_recall.ARCHIVED_MEMORY if r[2] == "memory" else r[2], "at": r[3],
+                                 "archived": r[4], "hard": r[5]} for r in rows])
         if save and (gone or new):
             self._save(space)
         return len(new), len(gone)
@@ -398,6 +414,18 @@ class Librarian:
         return sorted(docs.items(), key=lambda d: -d[1])[:k]
 
     # -- recall ------------------------------------------------------------------------------------------------------
+    def page_search(self, query, k):
+        """Stacks pages for a turn's Relevant pages (knowledge/monologue.py build): this process's fused search within
+        knowledge.recall_deadline, local view (build splits it with stacks.cloud_ok: a refused page is its title only)."""
+        if not lucy_library.path().is_file():
+            return []   # no library yet: no pages, not a failure
+        got = lucy_recall.answer({"query": query, "kinds": [lucy_stacks.HIT_KIND], "k": k, "local": True},
+                                 lucy_library.path(), self.embedder, self.engine, self.lock,
+                                 spaces=self.recall_spaces([lucy_stacks.HIT_KIND]))
+        if "error" in got:
+            raise ValueError(got["error"])
+        return got.get("hits") or []
+
     def answer(self, message):
         if message.get("status") is True:
             return {"pid": os.getpid(), "model": getattr(self.embedder, "model", None), "keyword_only": self.engine is None,
@@ -417,8 +445,13 @@ class Librarian:
                 got_at = self.built.get((voice, since)) if isinstance(since, str) else None
             now = self.clock()
             last = self.since_cursor(voice, got_at)
+            placed = []   # plan 42 T6: the Relevant pages by this process's own search, no second round trip
             got = lucy_monologue.build(voice, prompt if isinstance(prompt, str) else None, refs=refs, previous=previous,
-                                       now=now, since=last)
+                                       now=now, since=last, search=self.page_search, placed=placed)
+            if placed and self.on_recall is not None:   # the recalled pages that went in wake their page nodes
+                self.on_recall(voice, placed)
+            if placed:   # plan 42 T9: they entered attention (stacks_gist counts episodes); on the journal's writer
+                self._attended(voice, placed)
             token = None
             if voice in lucy_monologue.PANE_OF:   # the hook sends this token back only once it got this context
                 token = os.urandom(8).hex()
@@ -441,6 +474,13 @@ class Librarian:
         with self.touch_lock:
             self.touched |= touched
         return got
+
+    def _attended(self, voice, placed):
+        """Record, off this thread (the journal's background writer), that these pages entered voice's turn context."""
+        import lucytop.knowledge.stacktidy as lucy_stacktidy
+        import lucytop.plane.journal as lucy_journal
+        refs, now = [{"ref": p.get("ref")} for p in placed if isinstance(p, dict)], self.clock()
+        lucy_journal.later(lambda db: lucy_stacktidy.note_attention(db, voice, refs, now))
 
     def since_cursor(self, voice, got_at=None):
         """The voice's "since your last turn" cursor (plan 44 T4c; like brief(client)'s, in the store's cursors, client
@@ -500,7 +540,129 @@ class Librarian:
             lucy_library.set_meta(kdb, f"pass.{name}", json.dumps({"at": self.clock(), **counts}))
         self.progress(name, counts, final=True)
         self.sync(kdb)
+        if name == "stacks":
+            try:
+                self.fixed_truths(kdb)
+            except Exception as exc:
+                self.report("fixed truths", exc)
+        if name in ("stacks", "memories"):
+            try:
+                self.links(kdb, halt)
+            except Exception as exc:
+                self.report("references", exc)
         return True
+
+    def links(self, kdb, halt=lambda: False):
+        """References and sets into the mind (plan 42 T4b): each stacks/memories doc's `refs` ([[memory:<id>]],
+        [[stack:<page id>]]) and a set's `members`, resolved by page id over the library, become the mind's soft mention
+        edges and `part_of` statements (Mind.references; no link table). Only docs whose resolution changed are written
+        (fingerprint: version, resolved ends, the owner flag), so a reference fades unless its doc changes again. Every
+        end goes through stacks.cloud_ok (a kept-local page or a local-only memory is never an end, nor a doc whose own
+        text is local-only), and a hidden memory is none either. A set on a cycle or nested past stacks.sets.max_depth
+        (hand-edited: write() refuses those) resolves to no part_of statements (fail closed). Returns the docs written."""
+        import lucytop.knowledge.stacks as lucy_stacks
+        docs, pages = {}, {}
+        for id, kind, ref, title, version, meta in kdb.execute(
+                "SELECT id, kind, ref, title, version, meta FROM docs WHERE source IN ('stacks', 'memories') ORDER BY id"):
+            meta = lucy_recall._meta(meta)
+            hit = {"id": id, "kind": kind, "ref": ref, "meta": meta,
+                   **{k: meta[k] for k in ("stack_kind", "cloud") if isinstance(meta.get(k), str)}}
+            ok = not meta.get("hidden") and lucy_stacks.cloud_ok(hit)
+            docs[id] = (kind, title, ref, version, meta, ok)
+            pid = meta.get("page_id")
+            if isinstance(pid, str) and (pid not in pages or docs[pages[pid]][4].get("status") == "archived"):
+                pages[pid] = id
+        graph = {meta["page_id"]: [m[4:] for m in meta["members"] if m.startswith("set:")]
+                 for kind, title, ref, version, meta, ok in docs.values()
+                 if isinstance(meta.get("page_id"), str) and isinstance(meta.get("members"), list)}
+        cyclic = set()
+        for pid in graph:
+            try:
+                lucy_stacks.set_cycle(graph, pid)
+            except lucy_stacks.Refused:
+                cyclic.add(pid)
+
+        def resolve(name):
+            target = pages.get(name.split(":", 1)[1]) if not name.startswith("memory:") else name
+            return target if target in docs and docs[target][5] else None
+        try:
+            seen = json.loads(lucy_library.meta(kdb, LINKS) or "{}")
+        except ValueError:
+            seen = {}
+        seen = seen if isinstance(seen, dict) else {}
+        out, nodes, mark = [], {}, {}
+        for id, (kind, title, ref, version, meta, ok) in docs.items():
+            if halt():
+                return 0   # the next pass resumes (nothing recorded)
+            if not ok:
+                continue
+            refs = [t for t in dict.fromkeys(resolve(r) for r in meta.get("refs") or [] if isinstance(r, str)) if t]
+            members = [] if meta.get("page_id") in cyclic else \
+                [t for t in dict.fromkeys(resolve(m) for m in meta.get("members") or [] if isinstance(m, str)) if t]
+            owner = bool(meta.get("owner_set")) and meta.get("status") != "archived"
+            members = members if owner else members[:VOICE_SET_MAX]
+            sets = [docs[t][3] for t in refs if isinstance(docs[t][4].get("members"), list)]   # a referenced set changed:
+            mark[id] = json.dumps([version, refs, members, owner, sets])   # re-assert this doc's mention of it too
+            if seen.get(id) == mark[id]:
+                continue
+            out.append({"id": id, "refs": refs, "members": members, "owner": owner,
+                        "conf": meta.get("confidence") if isinstance(meta.get("confidence"), (int, float)) else None})
+            for end in [id, *refs, *members]:
+                k, t, r = docs[end][:3]
+                nodes[end] = ("memory" if k == "memory" else "page", t if k != "memory" else None, r)
+        out.sort(key=lambda d: not d["members"])   # sets first: a member's own mention of its set is written after
+        gone = [d for d in seen if d not in mark]
+        if out or gone:
+            for end, (k, t, r) in list(nodes.items()):
+                if k == "memory":   # a memory node is labelled with its text (as Mind._memory)
+                    row = self._state().execute("SELECT text FROM memories WHERE id=?", (r,)).fetchone()
+                    nodes[end] = (k, (row[0] if row else None) or end, r)
+            self._with_mind(lambda m: m.references(out, nodes, gone))
+            with lucy_library.write(kdb):
+                lucy_library.set_meta(kdb, LINKS, json.dumps(mark))
+        return len(out)
+
+    def stacks_check(self, kdb, halt=lambda: False):
+        """The idle, stat-only check of the Stacks tree (plan 42 T4b; owner: "the stack and its vectors need to be
+        indexed for RAG"): at most every stacks.index.check_seconds (never under CHECK_FLOOR), each page's mtime and size
+        (the stacks indexer's walk, bounded by stacks.index.max_pages and max_depth, and by CHECK_BUDGET seconds) against
+        the versions in the library. True when a page changed, appeared or went away: the caller queues the `stacks`
+        pass, which re-reads and re-embeds only what changed. Polling: FSEvents needs a framework binding LucyTop doesn't
+        ship. Runs on the librarian's thread; the first call only starts the clock (every start queues a pass anyway)."""
+        from lucytop.knowledge.indexers.base import stopper
+        from lucytop.knowledge.indexers.stacks import Stacks
+        now = self.monotonic()
+        every = max(float(CHECK_FLOOR), float(lucy_config.number("stacks.index.check_seconds", CHECK_SECONDS)))
+        if self.stacks_checked is not None and now-self.stacks_checked < every:
+            return False
+        first, self.stacks_checked = self.stacks_checked is None, now
+        if first:
+            return False
+        known = dict(kdb.execute("SELECT id, version FROM docs WHERE source='stacks'").fetchall())
+        until, stopped, cut = time.monotonic()+CHECK_BUDGET, stopper(halt), []
+        found = set()
+        try:
+            for src in Stacks().discover(stop=lambda: stopped() or time.monotonic() > until, report=cut.append):
+                found.add(src["id"])
+                if known.get(src["id"]) != lucy_store.mask_text(str(src["version"]))[0]:
+                    return True
+        except Exception:   # the folder can't be told now (Refused, OSError): no pass asked; the sweep is the backstop
+            return False
+        if cut or stopped() or time.monotonic() > until:
+            return False   # incomplete: a missing page may lie past the walk's bound
+        return bool(set(known)-found)
+
+    def fixed_truths(self, kdb):
+        """The owner facts of the Stacks pages' fixed text (library meta owner_facts) into the state of mind, hard and
+        pinned (Mind.fixed); a page whose fixed text went away has its facts closed, kept. Returns the facts held."""
+        pages = {}
+        for doc, meta in kdb.execute("SELECT id, meta FROM docs WHERE source='stacks'"):
+            try:
+                facts = (json.loads(meta or "{}") or {}).get("owner_facts") or []
+            except ValueError:
+                facts = []
+            pages[doc] = [f for f in facts if isinstance(f, str)]
+        return self._with_mind(lambda m: m.fixed(pages))
 
     # -- file summaries, memories and dreaming (Tasks 6, 8, 9) ---------------------------------------------------------
     def _summaries(self, kdb):
@@ -587,6 +749,27 @@ class Librarian:
         if stored and self.engine is not None:
             self.sync(kdb)
         return stored
+
+    def stack_event(self, topic):
+        """A bus event: a Stacks change (STACK_TOPICS) starts the coalescing window (stacks.index_coalesce_ms) unless one
+        is open, so a burst of writes is one pass."""
+        if topic in STACK_TOPICS and self.stacks_due is None:
+            self.stacks_due = self.monotonic()+max(0.0, float(lucy_config.number("stacks.index_coalesce_ms", 2000)))/1000
+
+    def stacks_ready(self):
+        """True once when the coalescing window has passed (not while F12 pauses: the pass waits for the resume)."""
+        if self.stacks_due is None or self.monotonic() < self.stacks_due or self.paused():
+            return False
+        self.stacks_due = None
+        return True
+
+    def memory_mark(self):
+        """The memories table's fingerprint (knowledge/indexers/stacks.py memory_signature), or None."""
+        from lucytop.knowledge.indexers.stacks import memory_signature
+        try:
+            return memory_signature(self._state())
+        except Exception:
+            return None
 
     def idle(self):
         """The dreaming gate (dream.idle: the owner and the machine idle, on AC unless dream.on_battery); a failing
@@ -760,6 +943,11 @@ class Librarian:
                 self.reason = lucy_embed.reason()
             with lucy_library.write(kdb):
                 lucy_library.set_meta(kdb, "librarian.model", getattr(self.embedder, "model", None) or f"none: {self.reason}")
+                try:   # recall resolves [[stack:<page id>]] by page id (plan 42 T4b): an index, not a table
+                    kdb.execute("CREATE INDEX IF NOT EXISTS docs_page_id ON docs(json_extract(meta,'$.page_id')) "
+                                "WHERE source='stacks'")
+                except sqlite3.Error as exc:
+                    self.report("page id index", exc)
             self._load_engine(kdb)
             server = lucy_recall.Server(self.answer)
             if not server.start():
@@ -797,6 +985,8 @@ class Librarian:
                 self.report("init", exc)
                 initial = False
             queue = self.queue = [] if first or initial else list(ORDER)
+            queue += [n for n in FRESH if n not in queue]
+            memory_mark = None
             last_sweep = float(lucy_library.meta(kdb, "sweep.at") or first or 0)
             last_flush = last_memory = last_dream = time.monotonic()
 
@@ -815,9 +1005,18 @@ class Librarian:
                             self.init.start(payload.get("name"), payload.get("by") or "?")
                         except Exception as exc:
                             self.report("init", exc)
+                    self.stack_event(e.get("topic"))
                     if e.get("topic") == "knowledge.reindex":
                         name = (e.get("payload") or {}).get("name") if isinstance(e.get("payload"), dict) else None
                         queue += [n for n in ([name] if name in ORDER else ORDER) if n not in queue]
+                if self.stacks_ready() and "stacks" not in queue:
+                    queue.append("stacks")
+                if not queue and not self.paused():
+                    try:
+                        if self.stacks_check(kdb, halt):
+                            queue.append("stacks")
+                    except Exception as exc:
+                        self.report("stacks check", exc)
                 if queue and not self.paused():
                     full = len(queue) == len(ORDER) or not self.first_done.is_set()
                     try:
@@ -874,6 +1073,11 @@ class Librarian:
                         self.memories(kdb)
                     except Exception as exc:
                         self.report("memories", exc)
+                    mark = self.memory_mark()   # a memory written, pinned or forgotten: into chunks and FTS too
+                    if mark is not None and mark != memory_mark:
+                        if memory_mark is not None and "memories" not in queue:
+                            queue.append("memories")
+                        memory_mark = mark
                     try:
                         self.spaces_step(kdb, halt)
                     except Exception as exc:

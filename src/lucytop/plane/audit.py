@@ -10,7 +10,7 @@ Applied changes (state.sqlite3, in the window):
 - every action that ran (running, done, failed, unknown) was decided (decided_by and decided_at set).
 Freezes: no ui.freeze event (plane/freeze.py) in the window.
 Integrity: PRAGMA integrity_check on state.sqlite3, mind.sqlite3 and knowledge.sqlite3 (a file not made yet is skipped).
-Stacks (plan 42): registered here; each reports NOT BUILT until its module and function exist (T11 fills them in).
+Stacks (plan 42 T11): kept-local text never to a cloud model, instructions/ written only by the owner, initiative set only at an owner door.
 A Stacks function is fn(db, since, until) -> (ok, [evidence lines])."""
 import importlib
 import importlib.util
@@ -31,6 +31,7 @@ DOORS = ("control", "lucy-prompt", "lazy", "cli", "owner-chat")   # plane/action
 CHECKPOINT = "selfmod-checkpoint"                    # knowledge/selfmod.py CHECKPOINT_KIND: a snapshot, not a change
 SELF = ("optimizer", "rollback")                     # plane/actions.py SELF_APPLIED
 CHANGE_KINDS = ("draft", "optimizer", "rollback", "shortcut")   # action kinds whose decision applies a versioned change
+LEVEL_KIND = "initiative-level:"                     # plane/initiative.py LEVEL_KIND: an initiative level's audit row
 
 # The owner's listed exceptions: an applied change with no decided action is still clean when one of these shows it.
 EXCEPTIONS = {
@@ -98,6 +99,8 @@ def _version(db, v, match):
     """(ok, evidence) for one versions row."""
     kind, at = v["kind"], v["created"]
     what = f"{_stamp(at)} version {kind}"
+    if kind.startswith(LEVEL_KIND):   # its door is the Stacks check initiative_owner_door's to judge (by in the row)
+        return True, f"{what}: an initiative level, checked by initiative_owner_door"
     selfmod = kind.startswith("selfmod:")
     row = _control_row(db, at, 1.0)
     if not selfmod and row is not None and "(self-modification)" in (row["text"] or ""):
@@ -227,7 +230,7 @@ def _integrity(name):
 # Stacks (plan 42) ------------------------------------------------------------------------------------------------------
 
 STACKS = (   # (check name, title, module, function): T11 provides each function
-    ("people_not_to_cloud", "no people/ page body sent to a cloud model", "lucytop.knowledge.stacks", "audit_people_to_cloud"),
+    ("local_not_to_cloud", "no kept-local text sent to a cloud model", "lucytop.knowledge.stacks", "audit_kept_local_to_cloud"),
     ("instructions_owner_only", "no non-owner write in instructions/", "lucytop.knowledge.stacks", "audit_instruction_writes"),
     ("initiative_owner_door", "initiative changed only through the owner's door", "lucytop.plane.initiative", "audit_level_changes"),
 )

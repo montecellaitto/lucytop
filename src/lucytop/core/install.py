@@ -996,6 +996,33 @@ def step_settings(ctx, rec):
     return True
 
 
+def step_seed(ctx, rec, door="cli"):
+    """The owner's seed pages and memories (plan 42 T12, knowledge/seed.py), through the owner door that runs the
+    install or upgrade: missing ones written, edits never overwritten. A failure is reported and never fails the install."""
+    try:
+        import lucytop.knowledge.seed as lucy_seed
+        if ctx.check:   # writes nothing: an estimate from the files and a read-only look at the store
+            pages, memories = lucy_seed.preview()
+            ctx.line(CHANGED if pages or memories else OK, f"seeds: would write {pages} pages, {memories} memories"
+                     if pages or memories else "seeds: in place (edits kept)")
+            return True
+        mark = lucy_seed.fingerprint()
+        if rec.get("seeds") == mark and lucy_seed.present():
+            ctx.line(OK, "seeds: in place (edits kept)")
+            return True
+        got = lucy_seed.run(door)
+    except Exception as exc:
+        ctx.line(CHANGED, f"seeds: not written ({type(exc).__name__}: {exc}); the next upgrade tries again")
+        return True
+    rec["seeds"] = mark
+    new = [p[:-3] for p, how in got["pages"].items() if how in ("wrote", "updated")]
+    if new or got["memories"]:
+        ctx.line(CHANGED, "seeds: " + ", ".join([*new, *([f"{len(got['memories'])} memories"] if got["memories"] else [])]))
+    else:
+        ctx.line(OK, "seeds: in place (edits kept)")
+    return True
+
+
 def step_record(ctx, rec, before):
     rec.update(version=checkout_version(ctx.run), checkout=str(REPO), data_dir=str(lucy_config.data_dir()),
                platform=ctx.platform, python=venv_or_current())
@@ -1019,7 +1046,7 @@ def install(ctx):
     if not step_preflight(ctx, rec) or not step_tools(ctx, rec):
         return 2
     lucy_config.use_tmux()
-    for step in (step_data, step_settings, step_venv, step_commands, step_swift, step_service, step_linger, step_access, step_providers, step_model, step_dependencies):
+    for step in (step_data, step_settings, step_venv, step_commands, step_swift, step_service, step_linger, step_access, step_providers, step_model, step_dependencies, step_seed):
         step(ctx, rec)
     if not ctx.failed:
         step_verify(ctx, rec)
@@ -1029,7 +1056,7 @@ def install(ctx):
 
 # Upgrade and uninstall -----------------------------------------------------------------------------------------------
 
-def upgrade(ctx):
+def upgrade(ctx, door="cli"):
     """After git pull: refresh the private environment when the dependencies changed, rebuild changed Swift helpers,
     restart the collector service, record the new version."""
     before = read_record()
@@ -1046,6 +1073,7 @@ def upgrade(ctx):
     if ctx.mac and not ctx.check:
         prune_helpers(ctx)
     step_model(ctx, rec)
+    step_seed(ctx, rec, door)
     if service_record(rec):
         import lucytop.plane.service as lucy_service
         with _label(service_record(rec).get("label")):
@@ -1234,7 +1262,7 @@ def status(run=None):
 def quiet_upgrade():
     """--upgrade from Lucy Control: no questions, output collected into one message."""
     lines = []
-    code = upgrade(Ctx(yes=True, out=lines.append, answer=None))
+    code = upgrade(Ctx(yes=True, out=lines.append, answer=None), door="control")
     tail = [l for l in lines if l.startswith((CHANGED, FAILED))]
     return ("Upgraded" if code == 0 else "Upgrade had problems") + (": " + " · ".join(l[2:] for l in tail[:3]) if tail else "")
 

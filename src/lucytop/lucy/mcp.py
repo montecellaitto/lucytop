@@ -8,6 +8,7 @@ if __name__ == "__main__" and not __package__:
     _here = _os.path.dirname(_os.path.realpath(__file__))
     _sys.path[:] = [_p for _p in _sys.path if _os.path.realpath(_p or ".") != _here]
     _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_here)))
+import contextvars
 import functools
 import json
 import os
@@ -419,7 +420,13 @@ def read_pane(key: str, lines: int = 0):
             if tile:
                 done, got = _bounded(lambda: render_tile(name), READ_WAIT*2)
                 return "\n".join(got[:n]) if done else "Error: store read timed out"
-        return tmux("capture-pane", "-p", "-J", "-t", _any_pane(key), "-S", f"-{n}")
+        pane = _any_pane(key)
+        if key == "leaf" and tmux("show-options", "-pqv", "-t", pane, "@lucy_leaf_local").strip():   # fails closed: a read error is an Error
+            return "Error: the leaf shows a Stacks page kept local (not in stacks.cloud_kinds): it never goes to a cloud model"
+        text = tmux("capture-pane", "-p", "-J", "-t", pane, "-S", f"-{n}")
+        if _stacks().fenced(text):   # a Stacks page kept local, open in the leaf (Control 9): never to a cloud voice
+            return "Error: this pane shows a Stacks page kept local (not in stacks.cloud_kinds): it never goes to a cloud model"
+        return text
     except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
         return f"Error: {exc}"
     except Exception as exc:
@@ -668,8 +675,8 @@ def dashboard_key(key: str, keys: list[str] | str):
                 except Unreadable as exc:
                     return f"Error: whether the selected row is the owner's could not be read ({exc}); {k} refused"
                 if owner:
-                    return ("Error: the selected row is the commander's (self-modification): a voice never freezes it or turns "
-                            "it back on. Tell the commander the exact key or the --selfmod command")
+                    return ("Error: the selected row is the commander's (self-modification, or a decision only the commander "
+                            "approves): a voice never presses that key there. Tell the commander the exact key or command")
             if not named and not text:   # each character is a key here
                 bad = next((ch for ch in k if ch in refused), None)
                 if bad is not None and lucy_keys.lookup("home", bad) == "quit":   # refused on every view (owner ruling)
@@ -804,7 +811,8 @@ def dashboard_confirm(key: str, expect: str):
         if owner or any(OWNER_ONLY in q.casefold() for q in [marked, *shown]):
             # the owner's going-back and on/off questions: answered at the console only (a clipped footer or an
             # earlier ⚠ row on screen never hides the marked question)
-            return _confirmed(key, question, "Error: a self-modification question is the commander's to answer at the console")
+            return _confirmed(key, question, "Error: this question (self-modification, or a decision only the commander "
+                                             "approves) is the commander's to answer at the console")
         if not _same(expect, question):   # hotfix: the owner's prompt names what is confirmed (the marked one, else on screen)
             return _confirmed(key, question, f"Error: expect must be the exact question shown ({question}); nothing confirmed")
         tmux("send-keys", "-t", pane, "-l", "y")
@@ -1008,7 +1016,8 @@ def propose(kind: str, target: str, text: str, why: str):
     (target "<file>:<dotted.path>" as setting() takes, text the value) or "file" (target a config file such as
     "lucytop.yaml", "data/services.yaml" or "data/narratives.yaml" (the narrators, saved whole), text the whole
     effective YAML) or "spec" (target "summary", text the whole summary spec YAML, validated as lucytop.py --summary
-    validate does). why: one line on what it is for.
+    validate does) or "stack" (target a Stacks page kind/slug, text its whole new body: instructions/, fixed text and
+    the owner's pages change only this way; the owner's approval writes it as the owner). why: one line on what it is for.
     Checked now as an apply would be (schema, locked keys, placeholders, YAML). Returns the draft id or the reason."""
     import lucytop.lucy.drafts as lucy_drafts
     try:
@@ -1042,6 +1051,8 @@ def current(kind: str, target: str):
         return f"Error: kind must be one of {', '.join(lucy_drafts.KINDS)}"
     if not isinstance(target, str) or not target:
         return "Error: target is required"
+    if kind == "stack":
+        return stack_read(target)   # a page, through the cloud boundary (a page kept local shows no body)
     try:
         done, text = _bounded(lambda: lucy_settings.target_text(kind, target), READ_WAIT)
     except ValueError as exc:
@@ -1211,6 +1222,13 @@ def tasks() -> str:
     return _store_bounded(run)
 
 
+def _act_origin():
+    """The origin a run queued now carries: {initiative: voice, level, ...the turn's origin} inside an initiative act
+    (the gate spent one act on this call: one queued run), else None."""
+    act = _ACT.get()
+    return {"initiative": act["voice"], "level": act["level"], **act["origin"]} if act else None
+
+
 def task_run(name: str) -> str:
     """Queue one run of a task by name now (trigger demand; within its daily budget; while F12 pauses it waits for
     resume). A task that already has a queued run is not queued twice; an event task (log_summary) is refused: it runs on
@@ -1218,10 +1236,11 @@ def task_run(name: str) -> str:
     import lucytop.plane.store as lucy_store
     import lucytop.plane.tasks as lucy_tasks
     task = str(name or "").strip()
+    origin = _act_origin()
 
     def run():
         with lucy_store.connect() as db:
-            got = lucy_tasks.queue_demand(db, task)
+            got = lucy_tasks.queue_demand(db, task, origin=origin)
         return f"OK: queued {task} run {got}" if got else f"OK: {task} already has a queued run"
     return _store_bounded(run, "queueing")
 
@@ -1329,6 +1348,7 @@ def chain_run(name: str, inputs: dict | None = None) -> str:
     import lucytop.plane.store as lucy_store
     import lucytop.plane.tasks as lucy_tasks
     shortcut, by = str(name or "").strip(), _voice() or "lucy"   # the launch identity (LUCY_PANE), never an argument
+    origin = _act_origin()
     given = {} if inputs is None else inputs
     if not isinstance(given, dict):
         return "Error: inputs must be an object"
@@ -1354,7 +1374,7 @@ def chain_run(name: str, inputs: dict | None = None) -> str:
             unknown = sorted(set(given)-set(c.inputs))
             if unknown:
                 return f"Error: unknown inputs {', '.join(unknown)} (the chain takes {', '.join(c.inputs) or 'none'})"
-            got = lucy_tasks.queue_chain(db, shortcut, given, by)
+            got = lucy_tasks.queue_chain(db, shortcut, given, by, origin=origin)
         return f"OK: queued shortcut {shortcut} run {got}" if got else f"OK: {shortcut} already has a queued run"
     return _store_bounded(work, "queueing")
 
@@ -1591,7 +1611,8 @@ def recall(query: str, kinds: str = "", k: int = 8, rerank: bool = False) -> str
     most, lines = int(lucy_config.get("knowledge.hit_chars")), []
     for h in hits or ():
         if isinstance(h, dict):
-            lines += ["> "+_clean(f"[{h.get('why')}] {h.get('title')} — {h.get('ref')}", 400).replace("\n", " "),
+            old = ", archived" if h.get("status") == "archived" else ""   # an archived page or faded memory: ranked down
+            lines += ["> "+_clean(f"[{h.get('why')}{old}] {h.get('title')} — {h.get('ref')}", 400).replace("\n", " "),
                       _quoted(h.get("text"), most)]
     lines += [] if lines else ["No hits."]
     return _fenced(f"Recall: {len(hits or ())} hits for {q!r}", lines+([note] if note else []))
@@ -1725,12 +1746,619 @@ def dismiss_ask(id: str) -> str:
     return _store_bounded(work, "dismissing")
 
 
+# Stacks (plan 42 T5): the voices' stack_* tools. The author is always the calling voice (LUCY_PANE: C lucy, CC luke),
+# never an argument. instructions/, fixed text, owner pages and big shrinks go to the owner as a stack draft
+# (propose); people/ (the voices read it to learn preferences, owner Dec 14) and a page whose body may not reach a
+# cloud model (a kind left out of stacks.cloud_kinds) are append-only for a voice (a dated line under
+# "## Notes from <Voice>"); the kept-local page's body never comes back. Every write counts against
+# stacks.writes_per_hour, is journaled (lucy-claude) and published as the voice's bus act (stack.write/archive); a
+# write in an initiative turn is autonomous: stopped by stacks.autonomous false, F12 and a missing git.
+STACK_NOTES = "## Notes from {voice}"
+STACK_ROUTE = ('propose it instead: propose("stack", "{ref}", <the whole page body>, why) files a draft the owner '
+               'approves in Decisions')
+APPEND_ONLY = ("people",)   # stack kinds a voice only appends to (a dated note), whatever the page's cloud opt-in says
+
+
+def _stacks():
+    import lucytop.knowledge.stacks as lucy_stacks
+    return lucy_stacks
+
+
+def _stack_voice():
+    voice = _voice()
+    if voice is None:
+        raise _stacks().Refused("Stacks writes come only from Lucy's or Luke's own pane (LUCY_PANE)")
+    return voice
+
+
+def _stack_ref(path):
+    """kind/slug of a page path (kind/slug, kind/slug.md, stack:kind/slug), confined; Refused otherwise."""
+    st = _stacks()
+    if not isinstance(path, str) or not path.strip():
+        raise st.Refused("path is a page: kind/slug")
+    return st.ref(path.strip().removeprefix("stack:"))
+
+
+def _stack_page(ref):
+    try:
+        return _stacks().read(ref+".md")
+    except FileNotFoundError:
+        return None
+
+
+def _hidden(ref, page):
+    """True when the page's body may not reach a cloud voice (the cloud boundary, T3's cloud_ok; the voices are cloud)."""
+    st = _stacks()
+    meta = page.meta if page is not None else {}
+    return not st.cloud_ok(ref+".md", meta) or (page is not None and st.fenced(page.body))
+
+
+def _append_only(ref, page):
+    """True when a voice may only add a note to the page: an APPEND_ONLY kind (people/, even with cloud: allowed), or a
+    page whose body it can't see."""
+    return ref.split("/")[0] in APPEND_ONLY or _hidden(ref, page)
+
+
+def _owners(page):
+    """True when the page counts as the owner's (stacks.owners: fail closed)."""
+    return _stacks().owners(page)
+
+
+def _by(meta):
+    for field in ("updated", "created"):
+        got = meta.get(field) if isinstance(meta, dict) else None
+        if isinstance(got, dict) and got.get("by"):
+            return str(got["by"])
+    return "unknown"
+
+
+def _route(exc, ref):
+    """A refusal's text, with the proposal route when the refusal names it (owner-only kinds, fixed text)."""
+    text = str(exc)
+    return f"Error: {text}" + (f" — {STACK_ROUTE.format(ref=ref)}" if "propose" in text else "")
+
+
+def _cohere(ref, page, body):
+    """The cohere rules for a voice's change to a visible page: an owner's page, or a shrink past
+    stacks.cohere.max_shrink, goes to the owner as a draft (Refused naming the route)."""
+    st = _stacks()
+    if page is None:
+        return
+    if _owners(page):
+        raise st.Refused(f"{ref} is the owner's page: a voice changes it only by a draft; propose")
+    share = max(0.0, min(1.0, float(lucy_config.number("stacks.cohere.max_shrink", 0.5))))
+    old, new = len(page.body.strip()), len(body.strip())
+    if old and new < old*(1-share):
+        raise st.Refused(f"{ref} would shrink by more than {share:.0%} (stacks.cohere.max_shrink): propose")
+
+
+def _note(old_body, voice, text):
+    """old_body with one dated line from voice under its "## Notes from <Voice>" section (added at the end when the
+    last section is not already it). Continuation lines are indented: a note never opens a section of its own."""
+    head = STACK_NOTES.format(voice=voice.capitalize())
+    lines = [line.rstrip() for line in str(text or "").strip().splitlines()] or [""]
+    note = f"- {time.strftime('%Y-%m-%d')}: {lines[0]}" + "".join(f"\n    {line}" for line in lines[1:])
+    body = (old_body or "").rstrip("\n")
+    sections = [line.strip() for line in body.split("\n") if line.startswith("## ")]
+    if sections and sections[-1] == head:
+        return f"{body}\n{note}\n"
+    return f"{body}{chr(10)*2 if body.strip() else ''}{head}\n\n{note}\n"
+
+
+def _stack_limit():
+    return _stacks().writes_limit()
+
+
+def _stack_spend(now):
+    """Count one voice write against stacks.writes_per_hour (knowledge/stacks.py spend: shared with dreaming's tidy)."""
+    return _stacks().spend(now)
+
+
+def _stack_refund(at):
+    _stacks().refund(at)
+
+
+def _stack_gate(voice):
+    """Before a voice write: "" for an explicit write (a turn the owner started); " on my own initiative" in an
+    initiative turn, which is autonomous: refused while stacks.autonomous is false, F12 pauses initiative (unreadable
+    counts as paused) or git is not available (no revert path)."""
+    import lucytop.knowledge.stackgit as lucy_stackgit
+    import lucytop.plane.initiative as lucy_initiative
+    import lucytop.plane.pause as lucy_pause
+    import lucytop.plane.store as lucy_store
+    st = _stacks()
+    with lucy_store.connect() as db:
+        if not lucy_initiative.in_turn(voice, db):
+            return ""
+        if lucy_config.get("stacks.autonomous", True) is not True:
+            raise st.Refused("Stacks writes on your own initiative are off (stacks.autonomous); note it instead")
+        try:
+            paused = lucy_pause.blocks(db, lucy_initiative.SOURCE)
+        except Exception:
+            paused = True
+        if paused:
+            raise st.Refused("paused (F12): no Stacks writes on your own initiative")
+    if not lucy_stackgit.available():
+        raise st.Refused(f"{st.NO_GIT}: no Stacks writes on your own initiative")
+    return " on my own initiative"
+
+
+STACK_JOURNALED = ("stack.write", "stack.archive")   # acts that change a page: journaled as well as published
+
+
+def _stack_act(voice, topic, ref, why="", own="", **extra):
+    """The act: one lucy-claude journal entry (the narration, keyed by this pane) for a change, and the voice's bus event."""
+    import lucytop.knowledge.grammar as lucy_grammar
+    import lucytop.plane.journal as lucy_journal
+    import lucytop.plane.store as lucy_store
+    record = {"by": voice.capitalize(), "voice": voice, "ref": ref, "kind": ref.split("/")[0], "why": why, "own": own, **extra}
+    pane = os.environ.get("LUCY_PANE") or None
+    with lucy_store.connect() as db:
+        with db:
+            if topic in STACK_JOURNALED:
+                lucy_journal.record_now(db, "lucy-claude", "action", lucy_grammar.say(topic, record), key=pane,
+                                        refs={"stack": ref, "act": topic, "voice": voice, **({"pane": pane} if pane else {})})
+            lucy_store.publish(db, topic, voice, record, commit=False)
+
+
+def _stack_wait():
+    st = _stacks()
+    lock = min(float(lucy_config.number("stacks.lock_wait", 5)), st.CAPS["lock_wait"])
+    git = min(float(lucy_config.number("stacks.git_timeout", 10)), st.CAPS["git_timeout"])
+    return lock*2+git*4+READ_WAIT
+
+
+def _stack_run(work, what):
+    """work() off the caller's thread, bounded (the Stacks lock and git waits); its text, or an Error line."""
+    st = _stacks()
+    try:
+        done, text = _bounded(work, _stack_wait())
+    except st.Refused as exc:
+        return f"Error: {exc}"
+    except FileNotFoundError as exc:
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    return text if done else f"Error: {what} is taking long; read the page again before retrying"
+
+
+def _stack_write(voice, ref, write, why, topic="stack.write", **extra):
+    """One voice write: the initiative gate, the hourly budget (refunded when the write fails), then the act."""
+    st = _stacks()
+    own = _stack_gate(voice)
+    now = time.time()
+    if not _stack_spend(now):
+        raise st.Refused(f"too many Stacks writes this hour (stacks.writes_per_hour {_stack_limit()}); note it instead")
+    try:
+        if own:   # unasked: the page's front matter says so (autonomous: true), and the turn context "on her own"
+            with st.unasked():
+                got = write()
+        else:
+            got = write()
+    except BaseException:
+        _stack_refund(now)
+        raise
+    try:   # the page is committed: a journal or bus failure only warns (never a retry that writes it twice)
+        _stack_act(voice, topic, ref, why, own, **extra)
+        return got, ""
+    except Exception as exc:
+        return got, f" (warning: saved, but not journaled or published: {type(exc).__name__})"
+
+
+def stack_read(path: str) -> str:
+    """One Stacks page (path kind/slug): its front matter and body, quoted as data with its author, plus its sha (the
+    base for stack_edit). A page kept local (a kind outside stacks.cloud_kinds) shows its front matter only. Read-only."""
+    voice = _voice()
+
+    def work():
+        st = _stacks()
+        ref = _stack_ref(path)
+        page = _stack_page(ref)
+        if page is None:
+            return f"Error: no page {ref}"
+        hidden = _hidden(ref, page)
+        import yaml
+        yaml_lines = yaml.safe_dump(page.meta, sort_keys=False, allow_unicode=True, default_flow_style=False).splitlines()
+        most = int(lucy_config.get("knowledge.hit_chars"))*4
+        lines = [_quoted("\n".join(yaml_lines), most), f"sha {page.sha}"]
+        lines += ["(body kept local: this page never goes to a cloud model; add a note with stack_write)"] if hidden \
+            else [_quoted(page.body, int(lucy_config.get("tasks.tool_result_bytes")))]
+        if voice:
+            _stack_act(voice, "stack.read", ref, body=not hidden)   # --audit: a kept-local body never read
+        return _fenced(f"Stacks page {ref} ({ref.split('/')[0]}), written by {_by(page.meta)}", lines)
+    return _stack_run(work, "reading the page")
+
+
+def stack_search(query: str, kind: str = "", k: int = 8) -> str:
+    """Search the Stacks by meaning and keywords (recall, kind stack): one block per page hit, "[why] title — ref" and
+    its text, quoted as data. kind: one stack kind to keep (e.g. projects; empty: all). Pages kept local never come
+    back. Read-only."""
+    import lucytop.knowledge.recall as lucy_recall
+    st = _stacks()
+    q = query.strip() if isinstance(query, str) else ""
+    if not q:
+        return "Error: query is required"
+    want = kind.strip() if isinstance(kind, str) else ""
+    if want and want not in st.kinds():
+        return f"Error: kind is one of {', '.join(st.kinds())}"
+    if isinstance(k, bool) or not isinstance(k, int) or not 1 <= k <= lucy_recall.k_max():
+        return f"Error: k must be 1-{lucy_recall.k_max()}"
+    voice = _voice()
+
+    def work():
+        hits = lucy_recall.recall(q, [st.HIT_KIND], min(lucy_recall.k_max(), k*3 if want else k), agent=voice, local=False)
+        hits = [h for h in hits or () if isinstance(h, dict) and st.cloud_ok(h)
+                and (not want or st._path_kind(h.get("ref")) == want)][:k]   # the boundary again, per hit (fail closed)
+        return [(h, _author_of(h)) for h in hits], lucy_recall.notice()
+    try:
+        done, got = _bounded(work, READ_WAIT)
+    except Exception as exc:
+        return f"Error: {type(exc).__name__}: {exc}"
+    if not done:
+        return "Error: recall timed out"
+    hits, note = got
+    most, lines = int(lucy_config.get("knowledge.hit_chars")), []
+    for h, by in hits:
+        lines += ["> "+_clean(f"[{h.get('why')}] {h.get('title')} — {h.get('ref')}, written by {by}", 400).replace("\n", " "),
+                  _quoted(h.get("text"), most)]
+    if voice:
+        try:
+            _stack_act(voice, "stack.search", f"search {q[:80]}", query=q[:200], hits=len(hits))
+        except Exception:
+            pass   # the answer stands without its bus act
+    return _fenced(f"Stacks: {len(hits)} pages for {q!r}", (lines or ["No pages."])+([note] if note else []))
+
+
+def _author_of(hit):
+    """Who wrote a hit's page (its front matter, read again from the page), or "unknown"."""
+    try:
+        page = _stack_page(_stack_ref(str(hit.get("ref") or "")))
+    except Exception:
+        return "unknown"
+    return _by(page.meta) if page is not None else "unknown"
+
+
+def stack_write(kind: str, slug: str, body: str, meta: dict | None = None, why: str = "") -> str:
+    """Write a Stacks page as yourself: kind (projects, ideas, research, books, journals, sets, concepts …), slug its
+    name, body the whole Markdown text, meta front-matter fields (title, tags, links, people, project, status,
+    confidence, members for a set: [memory:<id>, stack:<page id>, set:<page id>]), why one line. Makes or replaces the
+    page (replacing follows stack_edit's rules). On people/ or a page kept local it only appends body as a dated note
+    under "## Notes from <you>". instructions/, fixed text and owner pages: propose("stack", …) instead."""
+    try:
+        voice = _stack_voice()
+    except Exception as exc:
+        return f"Error: {exc}"
+    if meta is not None and not isinstance(meta, dict):
+        return "Error: meta is a mapping of front-matter fields"
+    if not isinstance(body, str):
+        return "Error: body is text"
+    ref = f"{kind}/{slug}"
+
+    def work():
+        st = _stacks()
+        nonlocal ref
+        if kind in st.OWNER_KINDS:
+            raise st.Refused(f"{kind}/ is owner-only: propose")
+        ref = _stack_ref(ref)
+        page = _stack_page(ref)
+        reason = (why or "").strip() or f"{voice} wrote {ref}"
+        if _append_only(ref, page):   # a note only: no front-matter change (title, tags, status, members stay)
+            text = _note(page.body if page else "", voice, body)
+            _, warn = _stack_write(voice, ref, lambda: st.write(ref+".md", text, {}, author=voice,
+                                                                base=page.sha if page else "", why=reason), reason)
+            return (f"OK: noted on {ref} under \"{STACK_NOTES.format(voice=voice.capitalize())}\" (append-only for voices"
+                    f"{'; meta ignored' if meta else ''}){warn}")
+        _cohere(ref, page, body)
+        sha, warn = _stack_write(voice, ref, lambda: st.write(ref+".md", body, dict(meta or {}), author=voice,
+                                                              base=page.sha if page else "", why=reason), reason)
+        return f"OK: wrote {ref} (sha {sha}){warn}"
+    out = _stack_run(work, "writing the page")
+    return _route(out[len("Error: "):], ref) if out.startswith("Error: ") else out
+
+
+def stack_edit(path: str, old: str, new: str, base: str = "") -> str:
+    """Change one passage of a Stacks page as yourself: old (exact text, found once in the body) becomes new. base: the
+    sha stack_read gave (stale when the page changed since). Refused on a page kept local (add a note with stack_write),
+    inside fixed text, on an owner page and for a big shrink: propose("stack", …) instead. Returns ok or stale."""
+    try:
+        voice = _stack_voice()
+    except Exception as exc:
+        return f"Error: {exc}"
+    ref = str(path or "")
+
+    def work():
+        nonlocal ref
+        st = _stacks()
+        ref = _stack_ref(path)
+        page = _stack_page(ref)
+        if page is None:
+            return f"Error: no page {ref}"
+        if _append_only(ref, page):
+            raise st.Refused(f"{ref} is append-only for voices: add a note with stack_write")
+        if base and base != page.sha:
+            return f"Error: stale: {ref} changed since you read it; read it again"
+        if not isinstance(old, str) or not old or page.body.count(old) != 1:
+            return "Error: old must be exact text found once in the page body"
+        body = page.body.replace(old, str(new or ""), 1)
+        _cohere(ref, page, body)
+        sha, warn = _stack_write(voice, ref, lambda: st.write(ref+".md", body, {}, author=voice, base=page.sha,
+                                                              why=f"{voice} edited {ref}"), f"edited {ref}")
+        return f"OK: edited {ref} (sha {sha}){warn}"
+    out = _stack_run(work, "editing the page")
+    return _route(out[len("Error: "):], _route_ref(ref)) if out.startswith("Error: ") and not out.startswith("Error: stale") else out
+
+
+def _route_ref(ref):
+    try:
+        return _stack_ref(ref)
+    except Exception:
+        return str(ref)
+
+
+def stack_link(a: str, b: str) -> str:
+    """Link page a to b (a page kind/slug, or memory:<id>): the weak reference [[stack:<page id>]] or
+    [[memory:<id>]] is added to a's text (once). On an append-only page (people/) it goes into your notes section."""
+    try:
+        voice = _stack_voice()
+    except Exception as exc:
+        return f"Error: {exc}"
+
+    def work():
+        st = _stacks()
+        ref = _stack_ref(a)
+        page = _stack_page(ref)
+        if page is None:
+            return f"Error: no page {ref}"
+        target = b.strip() if isinstance(b, str) else ""
+        name = st.reference(target if target.startswith("memory:") else _stack_ref(target)+".md")
+        why = f"link {ref} → {name}"
+        if _append_only(ref, page):   # always a note: the answer never tells whether the body already names it
+            text = _note(page.body, voice, f"[[{name}]]")
+            write = lambda: st.write(ref+".md", text, {}, author=voice, base=page.sha, why=why)
+        else:
+            _cohere(ref, page, page.body)   # an owner's page: the draft route
+            if name in st.wikilinks(page.body):
+                return f"OK: {ref} → {name}"
+            write = lambda: st.link(ref+".md", target if target.startswith("memory:") else _stack_ref(target)+".md",
+                                    author=voice, why=why)
+        _, warn = _stack_write(voice, ref, write, why)
+        return f"OK: {ref} → {name}{warn}"
+    out = _stack_run(work, "linking")
+    return _route(out[len("Error: "):], _route_ref(a)) if out.startswith("Error: ") else out
+
+
+def stack_archive(path: str, why: str = "") -> str:
+    """Put a Stacks page away as yourself: moved to archive/<kind>/ (never deleted, revertable). Not a page kept local,
+    an owner page, instructions/ or a page with fixed text: those are the owner's to put away."""
+    try:
+        voice = _stack_voice()
+    except Exception as exc:
+        return f"Error: {exc}"
+
+    def work():
+        st = _stacks()
+        ref = _stack_ref(path)
+        page = _stack_page(ref)
+        if page is None:
+            return f"Error: no page {ref}"
+        if _append_only(ref, page):
+            raise st.Refused(f"{ref} is append-only for voices: only the owner puts it away")
+        if _owners(page):
+            raise st.Refused(f"{ref} is the owner's page: only the owner puts it away (ask in Decisions)")
+        reason = (why or "").strip() or f"{voice} archived {ref}"
+        dest, warn = _stack_write(voice, ref, lambda: st.archive(ref+".md", author=voice, why=reason), reason,
+                                  topic="stack.archive", to=f"archive/{ref}")
+        return f"OK: archived {ref} (kept as {st.ref(dest)}){warn}"
+    out = _stack_run(work, "archiving")
+    return _route(out[len("Error: "):], _route_ref(path)) if out.startswith("Error: ") else out
+
+
+def start_nudger(voice):
+    """The voice's initiative Nudger (plan 42 T7), started by its own MCP server like handoff.watch: a daemon thread
+    for the server's life. One per voice: a lock file in the data folder held for the process's life (flock, never
+    waited for); None when another server (or this one) already runs it."""
+    import fcntl
+    import lucytop.plane.initiative as lucy_initiative
+    lucy_initiative._voice(voice)
+    name = lucy_config.private_folder(lucy_config.data_dir())/f"initiative-{voice}.lock"
+    fd = os.open(name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    stop = threading.Event()
+    _NUDGERS[voice] = (fd, stop)   # the lock lives as long as the process
+    threading.Thread(target=lucy_initiative.Nudger(voice).run, args=(stop,), daemon=True, name=f"nudger-{voice}").start()
+    return stop
+
+
+_NUDGERS = {}
+
+
+# Initiative turns (plan 42 T8): the one gate around every voice tool. In a turn the owner started it only reads the
+# mark and steps aside. In an initiative turn (the voice's turn mark: a nudge, or a handoff made on Luke's own
+# initiative) the level is the voice's, held to the mark's cap; a tool outside initiative.GATE at that level is refused
+# ("propose it instead"), heavy and command tools at every level (the journal hook's PreToolUse denies them, and every
+# tool outside LucyTop, before a permission prompt; this refuses them again); a non-read act is refused while F12
+# pauses the source initiative, a Stacks write while stacks.autonomous is false, and past
+# initiative.budget.acts_per_hour. An act spends the budget and is journaled "attempted" in one transaction, then runs;
+# its outcome is journaled (even when it raises), published (initiative.act) and narrated "on my own initiative", with
+# the mark's origin. The reads are bounded (READ_WAIT); a store that cannot be read refuses (fail closed); a spend that
+# outlives the wait is refunded once it lands, since the act never ran.
+
+_ACT = contextvars.ContextVar("initiative_act", default=None)   # the running act: {voice, level, origin} (task/chain runs)
+
+
+def _initiative_state(voice):
+    """(in_turn, level, paused, mark) for the voice, the level held to the mark's cap; None when the store could not
+    be read within READ_WAIT."""
+    import lucytop.plane.initiative as lucy_initiative
+    import lucytop.plane.pause as lucy_pause
+    import lucytop.plane.store as lucy_store
+
+    def read():
+        with lucy_store.connect() as db:
+            if not lucy_initiative.in_turn(voice, db):
+                return False, 0, False, None
+            try:
+                paused = lucy_pause.blocks(db, lucy_initiative.SOURCE)
+            except Exception:
+                paused = True
+            mark = lucy_initiative.turn_mark(voice, db)
+            n = lucy_initiative.cap(mark, lucy_initiative.level(voice, db)) if mark is not False else 0
+            return True, n, paused, mark if isinstance(mark, dict) else None
+    try:
+        done, got = _bounded(read, READ_WAIT)
+    except Exception:
+        return None
+    return got if done else None
+
+
+def _initiative_refusal(voice, name, n, paused):
+    """Why an initiative turn at level n may not use tool name now ("" when it may)."""
+    import lucytop.llm.tools as lucy_tools
+    import lucytop.plane.initiative as lucy_initiative
+    tool = lucy_tools.CATALOG.get(name)
+    if tool is not None and tool.grade in lucy_initiative.NEVER_GRADES:
+        return f"{name} needs the owner, who did not start this turn: propose it instead"
+    if not lucy_initiative.permits(n, name, voice):
+        return (f"{name} is above your initiative level {n} {lucy_initiative.NAMES[n]} in a turn you did not get from the "
+                "owner: propose it instead")
+    if tool is not None and tool.grade == "read":
+        return ""
+    if paused:
+        return "paused (F12): nothing on your own initiative until the owner resumes; note it instead"
+    if name in lucy_initiative.STACK_WRITES and lucy_config.get("stacks.autonomous", True) is not True:
+        return "Stacks writes on your own initiative are off (stacks.autonomous); note it instead"
+    return ""
+
+
+def _act_record(voice, name, n, origin, what):
+    record = {"voice": voice.capitalize(), "act": name, "why": what}
+    pane = os.environ.get("LUCY_PANE") or None
+    return record, {"voice": voice, "level": n, "tool": name, "origin": origin or {}, **({"pane": pane} if pane else {})}
+
+
+def _initiative_spend(voice, name, n, origin, now, cancel):
+    """Spend one act and journal it "attempted", in one write transaction; False when over the budget (or cancelled)."""
+    import lucytop.knowledge.grammar as lucy_grammar
+    import lucytop.plane.initiative as lucy_initiative
+    import lucytop.plane.journal as lucy_journal
+    import lucytop.plane.store as lucy_store
+    record, refs = _act_record(voice, name, n, origin, "attempted")
+    with lucy_store.connect() as db:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if cancel.is_set() or not lucy_initiative.spend(db, voice, "acts_per_hour", 1, now):
+                return False
+            lucy_journal.record_now(db, lucy_initiative.SOURCE, "action", lucy_grammar.say("initiative.act", record),
+                                    refs={"initiative": "attempt", **refs}, at=now)
+            return True
+
+
+def _initiative_record(voice, name, n, origin, out):
+    """One initiative act's outcome: journaled (source initiative, kind action), published (initiative.act), narrated."""
+    import lucytop.knowledge.grammar as lucy_grammar
+    import lucytop.knowledge.monologue as lucy_monologue
+    import lucytop.plane.initiative as lucy_initiative
+    import lucytop.plane.journal as lucy_journal
+    import lucytop.plane.store as lucy_store
+    head = " ".join(str(out).split())[:120] if out is not None else ""
+    record, refs = _act_record(voice, name, n, origin, lucy_store.mask_text(head)[0])
+    said = lucy_grammar.say("initiative.act", record)
+    with lucy_store.connect() as db:
+        with db:
+            lucy_journal.record_now(db, lucy_initiative.SOURCE, "action", said,
+                                    refs={"initiative": "act", "ok": not head.startswith("Error"), **refs})
+            lucy_store.publish(db, "initiative.act", voice, {**record, "origin": origin or {}}, commit=False)
+            lucy_monologue.narrate(said, by=lucy_initiative.SOURCE, db=db)
+
+
+def _late_refund(thread, box, voice, now, name=None, n=0, origin=None):
+    """The spend outlived the wait: once it lands, give it back (the act never ran), and journal the attempt it
+    recorded as cancelled, so no "attempted" line stays open."""
+    import lucytop.knowledge.grammar as lucy_grammar
+    import lucytop.plane.initiative as lucy_initiative
+    import lucytop.plane.journal as lucy_journal
+    import lucytop.plane.store as lucy_store
+    thread.join(60)
+    if box and box[0] is True:
+        try:
+            lucy_initiative.refund(voice, "acts_per_hour", now)
+            record, refs = _act_record(voice, name or "?", n, origin, "cancelled: it never ran (refunded)")
+            with lucy_store.connect() as db:
+                with db:
+                    lucy_journal.record_now(db, lucy_initiative.SOURCE, "action", lucy_grammar.say("initiative.act", record),
+                                            refs={"initiative": "cancelled", "attempt_at": now, **refs})
+        except Exception:
+            pass
+
+
+def _initiative_gated(fn):
+    """fn for a voice's server, held to the initiative gate (see above). Outside a voice pane (no LUCY_PANE) it is fn."""
+    import lucytop.llm.tools as lucy_tools
+    import lucytop.plane.initiative as lucy_initiative
+    name = fn.__name__
+
+    @functools.wraps(fn)
+    def tool(**kwargs):
+        voice = _voice()
+        if voice is None:
+            return fn(**kwargs)
+        state = _initiative_state(voice)
+        if state is None:
+            return "Error: the initiative state could not be read; refused (try again)"
+        on, n, paused, mark = state
+        if not on:
+            return fn(**kwargs)   # a turn the owner started: untouched
+        refusal = _initiative_refusal(voice, name, n, paused)
+        if refusal:
+            return f"Error: {refusal}"
+        t = lucy_tools.CATALOG.get(name)
+        if t is not None and t.grade == "read":
+            return fn(**kwargs)
+        origin = (mark or {}).get("origin")
+        now, cancel, box = time.time(), threading.Event(), []
+
+        def spend():
+            try:
+                box.append(_initiative_spend(voice, name, n, origin, now, cancel))
+            except Exception as exc:
+                box.append(exc)
+        worker = threading.Thread(target=spend, daemon=True)
+        worker.start()
+        worker.join(READ_WAIT)
+        if worker.is_alive():
+            cancel.set()
+            threading.Thread(target=_late_refund, args=(worker, box, voice, now, name, n, origin), daemon=True).start()
+            return "Error: the initiative budget could not be read in time; refused (try again)"
+        if box[0] is not True:
+            return ("Error: the initiative budget could not be read; refused (try again)" if box[0] is not False else
+                    f"Error: no more acts on your own initiative this hour (initiative.budget.acts_per_hour "
+                    f"{lucy_initiative.limit('acts_per_hour')}); propose it instead")
+        out, token = None, _ACT.set({"voice": voice, "level": n, "origin": origin or {}})
+        try:
+            out = fn(**kwargs)
+            return out
+        except Exception as exc:
+            out = f"Error: {type(exc).__name__}: {exc}"
+            raise
+        finally:
+            _ACT.reset(token)
+            try:
+                _bounded(lambda: _initiative_record(voice, name, n, origin, out), READ_WAIT)
+            except Exception:
+                pass   # the act ran: a journal or bus failure never turns it into an error
+    return tool
+
+
 TOOLS = (snapshot, inspect, report, layout, brief, summary, changes, events, read_pane, lazy_feed, focus, zoom, dashboard_key,
          dashboard_click, dashboard_confirm, restart_pane, fix_layout, lazy_request, runbook, runbook_save, propose, drafts,
          current, setting, run_tests, decisions, tasks, task_run, task_cancel, providers, preview, approve, reject, pause,
          chains, chain_run, chain_propose, plan_save, plan_handoff, plan_status, plan_result, recall, mind, facts, remember, pin,
          forget, note, dismiss_ask, models, model_load, model_unload, model_pull, model_remove, server_start, server_stop,
-         service_control)
+         service_control, stack_read, stack_search, stack_write, stack_edit, stack_link, stack_archive)
 
 
 def journal_chars():
@@ -1875,11 +2503,11 @@ def luke_tools():
     (keyed by LUCY_PANE). Decisions go through the same lucy-prompt door, so every refusal Lucy has, Luke has."""
     import lucytop.llm.tools as lucy_tools
     import lucytop.lucy.panes as lucy_panes
-    return tuple(_lucy_journaled(fn, lucy_panes.LUKE_ALLOWED) for fn in TOOLS
+    return tuple(_lucy_journaled(_initiative_gated(fn), lucy_panes.LUKE_ALLOWED) for fn in TOOLS
                  if fn.__name__ in lucy_tools.CATALOG and "luke" in lucy_tools.CATALOG[fn.__name__].roles)
 
 
-PROFILES = {"lucy": lambda: tuple(_lucy_journaled(fn) for fn in TOOLS), "luke": luke_tools, "native": native_tools,
+PROFILES = {"lucy": lambda: tuple(_lucy_journaled(_initiative_gated(fn)) for fn in TOOLS), "luke": luke_tools, "native": native_tools,
             "task": task_tools}
 
 
@@ -1927,6 +2555,8 @@ if __name__ == "__main__":
     _profile = parse_args()
     if _profile[0] == "lucy" and os.environ.get("LUCY_PANE") == "C":
         start_handoff_watch()
+    if _profile[0] in ("lucy", "luke") and _voice() == _profile[0]:
+        start_nudger(_profile[0])   # plan 42 T7: one initiative Nudger per voice, in that voice's own server
     if (_profile[0], os.environ.get("LUCY_PANE")) in (("lucy", "C"), ("luke", "CC")):
         start_chat_watch(os.environ["LUCY_PANE"])
     build(*_profile).run()

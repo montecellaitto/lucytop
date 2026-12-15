@@ -18,7 +18,7 @@
 **Spec:** design 41 (all of it), with the binding defaults in design 40, "Stacks and Initiative: execution":
 1. Stacks live in `<data folder>/stacks/`, and `stacks.folder` overrides that.
 2. Every change is a commit in a local git repo in the Stacks folder. The author is owner, lucy, luke or librarian, and pages are archived, never deleted.
-3. `people/` is never sent to a cloud model (`stacks.cloud_kinds` leaves it out).
+3. ~~`people/` is never sent to a cloud model (`stacks.cloud_kinds` leaves it out).~~ **Superseded (owner, Dec 14: "people pages are for luke and lucy to learn preferences"; doc 23):** `stacks.cloud_kinds` carries every kind, people/ included; Lucy and Luke read people/ through `stack_read`, recall and the turn context. The kept-local mechanism (T3) stays for any kind the owner leaves out; people/ stays append-only for voices, secrets are masked, and the `--audit` check is `audit_kept_local_to_cloud`. The `people/` rules below describe the plan as first built.
 4. Initiative is level 2 for both voices.
 5. Media are linked, each with a `.md` card.
 6. Plan 42 is built after fw1b, in the beta.
@@ -34,11 +34,47 @@ Names follow design 12.
 
 **Execution corrections:** none yet. Corrections found during the build go here and win over the task bodies.
 
+## Consolidated revision for Beta 2 (Dec 14; binding; this section wins over the amendment text below where they differ)
+
+The owner's Beta 2 scope is closed. Anything new goes to Beta 3 unless the owner places it. The amendments below stay as the record of why. **Superseded:** "memories and pages point to each other" and "the librarian auto-links" are both replaced by "links are weak". Other amendments are folded in as listed here.
+
+Rules on every task:
+- **Safety fence:** every page is data, fenced with its author. `instructions/` is owner-only. Autonomous writes are attributed and hypothesis-only. Voice-authored pages get no ranking boost. F12 stops autonomous writes and nudges.
+- **No logs in Stacks.**
+- **Fixed truths are owner-only.**
+- **Decay reuses the existing mechanisms.** A bespoke decay, score or lifecycle is a review failure.
+- **Every UI region is in click_map.**
+- **Test budget:** parametrized cases, no wording tests.
+
+| Task | Set | Final scope (amendments folded in) | Tests |
+|---|---|---|---|
+| T1 Stacks core ✓ | 0 | Pages, front matter, confined paths, masking, archive, log-like refusal. Kinds: books, journals, sets, concepts. Stable page `id`. Text references `[[memory:<id>]]`/`[[stack:<id>]]`. `sets/` members with the cycle refusal, failing closed at `stacks.sets.max_depth`. `fixed: true` and ```fixed are owner-only, with the `fixed_spans()` helper. | 4 |
+| T2 Versions in git | 1 | As planned, plus folder adoption (the `.lucytop-stacks` marker; a non-empty folder is refused). | 3 |
+| T3 Cloud boundary | 1 | As planned. It is applied at recall to `people/` hits, one-hop partners and set members (never at indexing). | 3 |
+| T7 Initiative core | 1 | As planned. `initiative.CAPS` ≥ the schema maxima; the 30 s `quiet_seconds` floor is in code. | 4 |
+| T4a Index and recall | 2 | Every page kind and every memory (seed, gist, auto, owner, voice; pinned or not) goes into chunks, `fast` (plus `long` by route, never mixed) and FTS. Re-embedding is coalesced on `stack.write`, by hash; the mtime sweep is the backstop. Archived items are ranked down and never dropped. One fused, labelled recall, with the keyword fallback. A narrow guard exception lets the librarian read the Stacks folder. Page nodes in the mind use the existing edge decay. Fixed statements are owner facts, hard (no decay); a collector contradiction opens one deduplicated Decision. | 4 |
+| T5 `stack_*` tools | 2 | As planned. `author` comes from the calling voice (`LUCY_PANE`), never an argument. `people/` is append-only for voices, and `link` there is gated. `stack_edit` follows the cohere rules. Voices make sets and concepts through `stack_write`. Voice writes are journaled and published as bus acts. `writes_per_hour` is enforced. | 4 |
+| T4b References and sets | 3 | References are parsed into the mind's mention edges; similarity edges are the semantic links; no link table. Sets resolve into `part_of` statements (hypotheses unless the owner made the set) for `in`/`part_of`/`any`/`all`/`count`. Recall expands one hop and one set level, bounded by `recall.link_max`/`set_max`, below direct hits. The grammar gets `like` (role `because`) and `example_of`, always hypotheses. "Referenced by" and "In sets" are computed at display time. | 2 |
+| T6 Pages in each turn | 3 | As planned, through the attention assembly (bounded, fenced, attributed). | 2 |
+| T8 Initiative turns enforced | 3 | As planned. Per-task review. | 4 |
+| T12 Seeds | 3 | The book `books/how-our-mind-works`, with its core model in fixed blocks. 5–8 pinned owner seed memories with provenance. `people/owner.md` (`cloud: allowed` off). `lucy.md`/`luke.md` point to the book, and the prompt golden is re-recorded. Idempotent; never overwrites an edit. | 3 |
+| T9 Dreaming tidy | 4 | The `stacks_gist` step (mind → memory). **cohere:** direct to non-owner pages with a one-key revert; owner pages and `instructions/` get a draft; `people/` loopback only; shrink and anti-thrash guards; fixed bytes stay identical. **Concepts** via the existing reflect/labels steps. Set proposals are drafts only. Per-task review (a model write that applies itself). | 4 |
+| T10 Control and CLI | 5 | Section 9 (`ui/sections` widened to 0–9), the Initiative row, cohere revert, a make-set key, fixed text shown, computed "Referenced by"/"In sets", every region clickable. No link keys. | 2 |
+| T11 Invariant, audit, docs | 6 | I22 (with "collector never writes memories, Stacks or the stream"); the three `--audit` Stacks checks (`audit_kept_local_to_cloud`, first `audit_people_to_cloud`, `audit_instruction_writes`, `audit_level_changes`); docs; the live check on scratch. | 1 |
+
+**Test cap: 40** (T1 has used 4).
+
+**Order:** Set 1 {T2, T3, T7} → Set 2 {T4a, T5} → Set 3 {T4b, T6, T8, T12} → T9 → T10 → T11. Within a set, tasks run in parallel worktrees; their files are disjoint, otherwise they run one after another.
+
+**Per-task review:** T2, T3, T7, T8 and T9. The rest are reviewed at set merge.
+
+**Handled outside plan 42:** per-voice streams and the librarian's Bus summaries are feature/mind2. The attention view, the clickable graph and the steering keys are plan 44.
+
 ## Global Constraints
 
 - **Tunables in config:**
   - `stacks.*` (folder, kinds, cloud_kinds, autonomous, max_page_kb, writes_per_hour, tidy.*, context.k/max_bytes) and `initiative.*` (levels.lucy/luke, events, budget.*) go in `config/lucytop.yaml` + `config/schema.yaml` + `config/README.md`. T1 adds all of them up front, plus every narrative and key-table entry, so later tasks never touch those shared files.
-  - `stacks.cloud_kinds` defaults to every kind except `people`, and the owner may change it.
+  - `stacks.cloud_kinds` defaults to every kind (people/ included since Dec 14; it first left `people` out), and the owner may change it.
 - **Security stays in code:**
   - the git argv builders (`stackgit.ARGV`, pinned in `security.json` as `stacks.git`);
   - the author set `AUTHORS = ("owner","lucy","luke","librarian")`;
@@ -418,3 +454,274 @@ The owner said: "attention is what is actually in the context and relational min
 - **Thoughts is the narrative voice that guides consciousness.** It holds the monologue's notes, intentions and focus moves, and it has no tool-call narration.
 - **A focus change is a stream line**, e.g. "Lucy: focus → stacks/projects/LucyTop". That line sets the focus marked in the Attention view.
 - **Amendments 1 and 3 stand.** Amendment 1's Attention view now also marks the current focus.
+
+## Amendment: who reads and writes what (Dec 14, owner; quotes in 23)
+
+- **Stacks are books, journals and projects, never logs** (owner: "stacks are like books and journals and projects not logs"). This is T1.
+  - The `write` path refuses a page that is mostly machine readings or event lines. A heuristic plus `stacks.log_like.*` thresholds in config decide it.
+  - Machine history stays in the store.
+  - Tested as a parametrized case of T1's write test.
+- **I22 (T11)** gains a line: the collector never writes memories, Stacks or a stream.
+- **Done outside plan 42, on the Mind track (feature/mind2):**
+  - the Bus chat shows the librarian's readable summaries;
+  - a stream per voice replaces the shared monologue.
+
+  T6 builds on the per-voice streams once mind2 has merged.
+
+## Amendment: LucyTop's own theory of mind lives in Stacks and memories (Dec 14, owner; quote in 23)
+
+**New task T12, Seeds.** It runs after T4 and T5, in Set 3 beside T6, T8 and T9. Its files are disjoint from theirs: `config/data/stacks/seed/`, `config/data/memory/seed.yaml`, `knowledge/seed.py` and the prompts.
+
+1. **The seed book: `config/data/stacks/seed/books/how-our-mind-works.md`.**
+   - Linked pages are allowed if the book reads better split. The author is the owner.
+   - The content is written from 23's Dec 14 entries, in plain language:
+     - attention, focus and consciousness: the stream guides, and acts go on the bus;
+     - Stacks → mind → memory, and the gist;
+     - who reads and writes what: Stacks are books, journals and projects, not logs;
+     - the bicameral roles (Luke advises, Lucy acts) and the librarian's summaries;
+     - the safety lines: drafts only, the listed exceptions, F12, and voice-written pages count as data.
+   - It carries ```statements blocks: owner facts where the owner ruled, and hypotheses otherwise.
+   - **Seeding:** on first start, and whenever a seed page is missing, it is committed to the Stacks repo as an owner commit. An edited page is never overwritten. The safety amendment's rules apply, so voices only propose changes.
+2. **Seed memories: `config/data/memory/seed.yaml`.**
+   - It holds 5–8 short memories, pinned, with source owner and provenance linking to the book page.
+   - They are seeded once and idempotently. Everything else forms through the gist path.
+3. **The owner profile: `people/owner.md`.**
+   - It is a stub of preferences taken from 23's quotes: short answers, decides fast, density over summaries, wants control.
+   - It is seeded with `cloud: allowed` off. The owner can turn it on.
+4. **Kinds.** `books/` and `journals/` join `stacks.kinds`. This is in T1. Journals are the voices' dated, curated reflections, and the no-logs rule applies to them.
+5. **Prompts.**
+   - `lucy.md` and `luke.md` point to the book ("how your mind works is in books/how-our-mind-works; recall it when unsure") instead of restating the model.
+   - Prompt growth stays minimal. `prompt_golden.json` is re-recorded deliberately.
+6. **Tests (3, within the plan's cap, now 39):**
+   - seeding is idempotent and never overwrites an owner edit;
+   - seed memories are pinned and owner-sourced;
+   - the book is recallable and enters attention.
+
+## Amendment: everything in the Stacks and memories is in the vector store (Dec 14, owner: "all the things in the stacks and memories should be part of the vector store for RAG")
+
+This is folded into T4, the indexer, with the test in T4's table.
+
+1. **Coverage.**
+   - Every Stacks page of every kind is chunked, embedded and in FTS: books, journals, projects, people, ideas, remember, instructions, research, references, media cards and the seed book.
+   - Every memory is too: seed, gist, auto, owner and voice, pinned or not.
+   - Archived pages and memories stay indexed. They are ranked down and never dropped.
+   - `people/` pages are embedded locally like everything else. The cloud boundary filters them at recall (T3), not at indexing.
+2. **Freshness.**
+   - A `stack.write` event triggers the librarian, coalesced by `stacks.index_coalesce_ms`, so a page is re-embedded right after its commit.
+   - Memories are embedded on write, as today.
+   - The mtime sweep stays the backstop for owner edits.
+   - Chunks are re-embedded only when their hash changes.
+3. **Spaces.**
+   - `fast` is always used.
+   - `long` is used too when it is on and the route sends that kind there.
+   - The two are never mixed.
+4. **One recall.**
+   - Recall returns memories and Stacks chunks in one fused list (RRF plus recency and importance), each labelled by kind and path so a voice can cite it.
+   - When the librarian is down, it falls back to keywords only, with the existing notice.
+5. **Test.** One parametrized test, within T4's count:
+   - after a write of each kind plus a memory, each one has `fast` vectors and FTS rows within the coalesce window, and recall finds each;
+   - an archived page is still found, but ranked lower;
+   - `people/` hits are absent from a cloud-route recall and present in a local one.
+
+## Amendment: memories and pages point to each other (Dec 14, owner: "the memories and stack docs can point to each other")
+
+There is no new store: links reuse `memory_links` and the mind's edges.
+
+- **T1:** front matter gets a stable `id` (a uuid set at creation and never changed) and a `memories:` list. A rename keeps the id, and the path is kept only as a hint.
+- **T4:** links are parsed from `[[memory:<id>]]` in the body, `memories:` in the front matter, and a memory's `refs: [stack:<path|id>]`.
+  - Backlinks are computed, so a link written on one side shows on both.
+  - Each link becomes a mind edge.
+  - A link to an archived page or a forgotten memory stays, shown "(archived)".
+  - Link text is masked.
+  - Recall may add a linked partner as a labelled one-hop companion, bounded by `recall.link_hops` (1) and `recall.link_max`, and ranked below direct hits. The cloud boundary applies: a `people/` partner never reaches a cloud route.
+- **T5:**
+  - `stack_link` accepts memory ids;
+  - `remember` and `memory_propose` accept `ref=stack:<path>`;
+  - voice links are journaled and published as bus acts.
+- **T9:** the gist links both ways automatically.
+- **T10:**
+  - a page shows "Memories pointing here", and a memory shows its "Pages";
+  - both are in Control's Stacks section and Memories rows (clickable, opening the other) and in the leaf;
+  - the owner can link from a row with a key that passes keys.check().
+- **Plan 44 T7:** links are graph edges.
+- **Tests:** one parametrized test inside T4's count:
+  - a link written on either side shows both ways;
+  - recall brings the partner exactly once;
+  - an archived target still resolves;
+  - a `people/` partner is absent from a cloud recall.
+
+## Amendment: sets (Dec 14, owner: "or groups of them, sets can be elements of sets")
+
+There is no new store.
+
+- **T1 (now, with the stable id):**
+  - add the kind `sets/` to `stacks.kinds`;
+  - add front matter `members: [memory:<id>, stack:<page id>, set:<page id>]`;
+  - `write` refuses a cycle (direct or transitive) with a plain message;
+  - add `stacks.sets.max_depth` (config, floor in code).
+- **T4:**
+  - **Membership:** it is computed both ways ("In sets: …") and becomes mind `part_of` edges and grammar statements `x part_of <set>`. Those are hypotheses unless the owner made the set. They work with `in`, `part_of`, `any`, `all` and `count` in chains and in `facts()`.
+  - **Recall:** a set hit may expand to its top members, and a member hit is labelled with its sets. This goes one level only, bounded by `recall.set_max`, and ranks below direct hits. The cloud boundary applies to `people/` members.
+- **T5:** voices make sets through `stack_write` and `stack_link`. These are journaled and published as bus acts.
+- **T9:** dreaming may PROPOSE a set from a strong memory cluster, as a draft for the owner. It never creates one.
+- **T10:** sets are shown with ◇ and members with ○ ▤ ◇. Everything is clickable. The owner can make a set from a row with a key that passes keys.check().
+- **Plan 44 T7:** a set is a graph node with `part_of` edges.
+- **Archiving a set** never archives its members. A member archived elsewhere is listed as "(archived)".
+- **Tests:** a cycle refusal case goes into T1's write table. One parametrized T4 test covers the rest:
+  - a nested set resolves;
+  - membership shows both ways;
+  - recall expansion is bounded;
+  - `count` and `part_of` work over a nested set.
+
+## Amendment: the librarian auto-links (Dec 14, owner: "the librarian can auto link")
+
+This reuses the link forms of the two-way-links amendment.
+
+- **T4: event-driven.** Right after a new or changed page or memory is embedded (coalesced), the librarian links it when either of these holds:
+  - fast-space similarity is at least `stacks.autolink.min_similar`;
+  - there is an explicit mention: a page names a memory's subject, or a project or person in front matter matches.
+
+  The rules for these links:
+  - **No model call.**
+  - **A cap:** at most `stacks.autolink.max_per_item` links per item, best first. Settings are in config, with floors in code.
+  - **Marked as automatic:** each link is marked `by: librarian, auto: true, score`. It is never `may_act`.
+  - **Removals are permanent:** a pair the owner removed is remembered and never re-linked.
+  - **Pausing:** F12 pauses it.
+  - **Visible:** each link is published as a coalesced bus act ("Librarian: linked … ↔ …") and journaled.
+  - **Privacy:** link text never carries a `people/` body to a cloud route.
+- **T9: a dreaming pass** applies the same rule over older items, under the idle gate and F12.
+- **Sets:** auto-linking never adds members to anyone's set. Dreaming proposals stay drafts. The librarian may keep only its own librarian-made sets updated.
+- **T10:** an auto link is shown as "auto" in lists. Two keys that pass keys.check() let the owner confirm one (it becomes a plain link) or remove it (remembered).
+- **Plan 44 T7:** an auto link is a dashed edge.
+- **Tests:** one parametrized T4 test:
+  - an auto link above the threshold shows both ways;
+  - the per-item cap holds;
+  - a removed pair is never re-linked;
+  - F12 stops linking;
+  - no model is called.
+
+## Amendment: links are weak (Dec 14, owner; SUPERSEDES the two-way-links and auto-link amendments above)
+
+The owner said: "links are weak ... just refeneces written into the memory or stack and expressed through semantic connection which is realized explcitly in the state of mind graph and stream and conscienceness".
+
+- **A link** is only a reference in the text of a memory or page: `[[memory:<id>]]` or `[[stack:<page id>]]`, with the path as a hint.
+  - T4b parses references at index time into the mind's existing mention edges.
+  - There is no link table, no `memory_links` addition, no `memories:` front matter, no confirm or remove keys, no auto or removed-pair records, and no bus act per link.
+- **Semantic connection** is the mind's existing similarity edges. The librarian keeps them current on embed events. It never writes anything into memories or pages.
+- **Where connections show:**
+  - the mind graph (mention edges solid, similarity dashed);
+  - attention ("brought back … via projects/x");
+  - the stream, when a voice notices one.
+
+  "Referenced by" and "In sets" are computed from mention edges at display time and never stored.
+- **Sets stay.** A `sets/` page's `members:` are references.
+  - Nesting is allowed, and cycles are refused at write (T1).
+  - Recall's set and one-hop expansion follows references only, and stays bounded.
+- **RAG coverage and freshness stay** as amended.
+- **T4 split:**
+  - T4a: indexing all kinds, freshness and fused recall.
+  - T4b: reference parsing into mention edges, set resolution and the cycle check.
+  - T10 drops its link keys.
+
+## Amendment: things decay (Dec 14, owner: "this is not meant to be super complicated things decay allowing for neuro plasticity")
+
+This adds no new mechanism. Every new Stacks piece uses the existing decay and reinforcement:
+- **Page nodes, reference/mention edges and set-membership edges** decay like other soft edges (`mind.edge_half_life_days`, `prune_weight`). Seeing or using them again re-strengthens them. The text reference stays; only its weight in the mind fades.
+- **Gist memories** decay like any memory (`memory.half_life_days`).
+- **Attention items** fade by `mind.tau_minutes`.
+- **Pages themselves never decay.** The library stays the library; only a page's presence in the mind fades.
+
+Review rule for every task in plans 42 and 44: a bespoke decay, score or lifecycle where an existing one fits is a review failure and gets cut.
+
+## Amendment: pages are dynamic, the `cohere` pass (Dec 14, owner; quote in 23)
+
+This goes into T9 as one more dream step. It reuses the step loop, the novelty gate, the gateway (tier per design 38), stackgit and narration.
+
+- **Which pages:** a page qualifies when its related items changed since its last revision. Related items are:
+  - reference and mention edges;
+  - strong similarity edges;
+  - recent attention;
+  - gist memories;
+  - trusted facts on the page's subject.
+
+  The pass is novelty-gated (nothing new means no model call), idle-gated and paused by F12. It has a per-day budget, `stacks.cohere.*`.
+- **The model call:** one call gets the page and the related excerpts, fenced as data. It returns the revised page:
+  - new information is integrated;
+  - irrelevant or contradicted text is removed;
+  - references are kept unless their target is irrelevant;
+  - statements stay hypotheses;
+  - trusted facts win: a contradicted claim is updated or marked "(contradicted by <fact>)".
+- **Applying the revision:**
+  - **Non-owner pages** (authored by lucy, luke or the librarian): one commit, author librarian. A diff summary goes on the bus as an act. It is journaled, and one key in Control reverts it.
+  - **Owner-authored pages and `instructions/`:** a draft Decision, never applied directly.
+  - **`people/` bodies:** a loopback model only. Without one, the page is skipped.
+  - Removed text survives in git history only.
+- **Voices:** they can do the same explicitly through `stack_edit`, under the same rules.
+- **Guards:**
+  - id, kind and author are never dropped;
+  - a page that would shrink by more than `stacks.cohere.max_shrink` (0.5) becomes a draft instead;
+  - a page revised within `stacks.cohere.min_interval` is skipped (anti-thrash).
+- **Review:** T9 now gets a per-task review. It is a model write that applies itself to non-owner pages, so it is listed in the Beta 2 security summary.
+- **Tests:** one parametrized T9 test covers:
+  - a novel related memory leads to one revision;
+  - nothing new means no call;
+  - an owner page becomes a draft;
+  - a big shrink becomes a draft;
+  - `people/` with no local model is skipped;
+  - revert restores the exact prior text.
+
+## Amendment: concepts, analogies and examples (Dec 14, owner: "luke and lucy can also work to abstract concepts and make memories and stack and use simily and analogies or examples")
+
+This goes into T9 and reuses what exists.
+
+- **The `concepts/` kind:** added to `stacks.kinds`. A concept page has:
+  - a short definition;
+  - **Examples**, citing real items by reference: memories, pages and facts;
+  - **Analogies** ("X is like Y because …");
+  - **Counter-examples**, when known;
+  - a ```statements block.
+- **Grammar:** two relations, `like` (role `because`) and `example_of`, added the same way as the core relations. They are always hypotheses, never `may_act`, and `facts.py` exempts nothing.
+- **Who makes concepts:**
+  - voices, explicitly, through `stack_write`;
+  - dreaming's existing reflect/labels steps (plan 35), which now write or revise a concept page citing the same existing ids. The reflect prompt gets one short instruction: include examples and an analogy.
+
+  There is no new task or process.
+- **Memory:** a concept's gist goes through the normal gist and gate path.
+- **Mind:** `like` and `example_of` are soft edges with the existing decay. In the graph they are dashed, and a click shows the word (plan 44 T7).
+- **Cohere** treats concept pages like any non-owner page.
+- **Tests:** two cases in T9's parametrized test:
+  - a reflect run yields a concept page whose examples resolve to real ids;
+  - an analogy is a hypothesis.
+
+## Amendment: fixed hard truths (Dec 14, owner: "but some parts of stack docs are statics hard truths")
+
+- **T1: marking and the owner-only rule.**
+  - A whole page is marked with front matter `fixed: true`, which joins OWNER_FIELDS. A block is marked with a ```fixed fence.
+  - Only an owner write may add, change or remove fixed text or the flag.
+  - A non-owner write that alters fixed text, or adds a fixed fence or flag, is refused with the proposal route offered (a draft Decision).
+- **Binding: who counts as the owner.** A write's `author` is never taken from a tool argument.
+  - The MCP tools (T5) set it from the calling voice's identity (`LUCY_PANE`).
+  - Only owner doors (CLI, Control, an approved draft) write as owner.
+  - T5 tests this.
+- **T4: hard truths in the mind.**
+  - Statements inside owner-fixed text are owner facts, `may_act` under the grammar's owner rule.
+  - They are hard in the mind: no decay, like pinned memories.
+  - A trusted collector fact that contradicts a fixed statement changes nothing. It opens one deduplicated Decision ("fixed truth X vs observed Y").
+- **T9: cohere never edits inside fixed text.**
+  - Before applying a revision, it checks that the fixed bytes are identical and that no fixed statement is contradicted. Otherwise the revision is dropped and noted.
+- **T12:** the seed book's core model ships as fixed blocks.
+- **Tests:** each is a case inside the owning task's parametrized test:
+  - a non-owner write touching fixed text is refused (T1);
+  - a tool cannot claim the owner as author (T5);
+  - cohere keeps fixed bytes identical (T9);
+  - a fixed statement is `may_act` and hard, and a collector contradiction opens one Decision (T4).
+
+## Amendment: research defaults folded into Beta 2 (design 45 §5 #5 and #7; owner decision 3)
+
+- **T9 cohere guard (reconsolidation).** A page is revised only when it entered attention recently AND either is contradicted by a trusted fact, or a newer item overlaps it (cos ≥ `stacks.cohere.overlap`, 0.8) with new content.
+  - A small mismatch is edited in place.
+  - A large one adds a new section or page that the old one references.
+  - Established content and gists need two independent mismatches.
+  - This replaces the broader "related items changed" trigger.
+- **The gist rule's default** is 3 uses on at least 3 distinct days within 30 d: `stacks.gist.min_episodes` 3, `stacks.gist.window_days` 30, and a new `stacks.gist.min_days` 3.
+- **The librarian's stream.** T9's reflect, labels, concepts and cohere narrate into the `librarian` stream; plan 44 T1 adds the stream. Self-assessment signals are Beta 3 (plan 46).

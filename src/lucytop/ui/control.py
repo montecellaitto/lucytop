@@ -2028,15 +2028,18 @@ def load_meta():
     with lucy_store.connect() as db:
         opened=lucy_actions.listing(db,lucy_actions.OPEN)
         recent=lucy_actions.listing(db,CLOSED,limit=RECENT)
-    stale={}
+    stale,facts={},{}
     for a in opened:
         if a.kind=="draft" and a.state=="proposed":
             try:
-                if lucy_drafts.changed(lucy_drafts.load(a.payload.get("draft"))):
+                draft=lucy_drafts.load(a.payload.get("draft"))
+                if lucy_drafts.changed(draft):
                     stale[a.id]=lucy_drafts.CHANGED
+                if draft.kind=="stack":   # what approving records as the owner's: said in the ⚠
+                    facts[a.id]=lucy_drafts.stack_facts(draft)
             except (OSError,ValueError) as exc:
                 stale[a.id]=str(exc)
-    return {"open":opened,"recent":sorted(recent,key=lambda a:-(a.decided_at or a.created)),"stale":stale,"event":event}
+    return {"open":opened,"recent":sorted(recent,key=lambda a:-(a.decided_at or a.created)),"stale":stale,"facts":facts,"event":event}
 
 
 def decision_detail(a):

@@ -2,7 +2,7 @@
 
 A section module either is the section (module-level name, index, load, lines, rows, act, doc, optionally question)
 or exposes one as SECTION. REGISTRY is discovered from this package's modules, never listed by hand: discover() imports each module
-(names starting with _ are helpers), keeps one section per index 0-8 and reports what it could not use."""
+(names starting with _ are helpers), keeps one section per index 0-9 and reports what it could not use."""
 import importlib
 import pkgutil
 from concurrent.futures import Future
@@ -14,7 +14,7 @@ from lucytop.core.keys import Confirm
 
 class Section(Protocol):
     name: str    # its heading, e.g. "Decisions"
-    index: int   # its digit key, 0-8
+    index: int   # its digit key, 0-9
 
     def load(self, pool) -> Future:
         """Read the section's data on the view's pool (never on the tick)."""
@@ -110,8 +110,8 @@ def discover(package=__name__):
             continue   # a helper module without a section
         missing = [p for p in PARTS if not hasattr(sec, p)]
         index = getattr(sec, "index", None)
-        if missing or not isinstance(index, int) or not 0 <= index <= 8:
-            problems.append(f"section {info.name}: " + (f"missing {', '.join(missing)}" if missing else f"index {index!r} is not 0-8"))
+        if missing or not isinstance(index, int) or not 0 <= index <= 9:
+            problems.append(f"section {info.name}: " + (f"missing {', '.join(missing)}" if missing else f"index {index!r} is not 0-9"))
         elif index in found:
             problems.append(f"section {info.name}: index {index} is already {found[index].name}")
         else:

@@ -119,7 +119,8 @@ def test_event_bus_row_opens_live_feed():
     calls = []
     lf = leafpane.Leaf(tmux=lambda *a, **k: calls.append(a) or "%7")
     lf.live(got.argv, got.label).join(2)
-    assert calls[-1][:3] == ("respawn-pane", "-k", "-t") and list(calls[-1][-2:]) == ["--mind-pane", "bus"]
+    spawn = next(c for c in calls if c[0] == "respawn-pane")   # then the leaf's local flag is cleared (a live view)
+    assert spawn[:3] == ("respawn-pane", "-k", "-t") and list(spawn[-2:]) == ["--mind-pane", "bus"]
     assert lf.shown == "live:the event bus feed"
 
 

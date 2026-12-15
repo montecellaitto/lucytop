@@ -148,6 +148,13 @@ CATALOG: dict[str, Tool] = {t.name: t for t in (
     Tool("server_stop", "stop a model server: a Decision (or a command handed to the owner)", "heavy", _L, lucy_mcp.server_stop),
     # B16: a voice only proposes a service start/stop/restart (a Decision); the owner's approval runs ui/services.py act()
     Tool("service_control", "start, stop or restart a launchd service: files a Decision (never runs it)", "heavy", _L, lucy_mcp.service_control),
+    # plan 42 T5: the Stacks, for the voices only (no task role in v1); the author is the calling voice, never an argument
+    Tool("stack_read", "a Stacks page as data (a page kept local: front matter only)", "read", _LK, lucy_mcp.stack_read),
+    Tool("stack_search", "search the Stacks (recall kind stack, cloud boundary applied)", "read", _LK, lucy_mcp.stack_search),
+    Tool("stack_write", "write a Stacks page as yourself (people/: a dated note only)", "light", _LK, lucy_mcp.stack_write),
+    Tool("stack_edit", "change one passage of a Stacks page (cohere rules; never a body kept local)", "light", _LK, lucy_mcp.stack_edit),
+    Tool("stack_link", "add a weak reference to a Stacks page", "light", _LK, lucy_mcp.stack_link),
+    Tool("stack_archive", "put a Stacks page away (moved, never deleted)", "light", _LK, lucy_mcp.stack_archive),
     Tool("approve", "approve an action", "heavy", _L, lucy_mcp.approve),
     Tool("reject", "reject an action", "heavy", _L, lucy_mcp.reject),
     Tool("pause", "F12 pause on or off", "heavy", _L, lucy_mcp.pause),

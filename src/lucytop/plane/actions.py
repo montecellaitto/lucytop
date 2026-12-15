@@ -310,6 +310,8 @@ LUCY_REFUSED = ("command", "memory", "model", "service")   # approved only at th
 # a command runs on the machine; a memory's model-written text would enter every voice's context; a model action spends
 # the machine's memory or deletes (models/actions.py: Lucy files them, the owner decides); a service action starts, stops or
 # restarts a launchd service (B16, ui/services.py: a voice only proposes, the owner decides)
+LUCY_REFUSED_DRAFTS = ("stack",)   # draft kinds approved only in Control (F8), never by a voice: an approved stack draft is
+# written as the owner (plan 42 T5), so a voice approving its own would launder instructions/ or fixed text
 WAITING = "paused (F12): waiting for resume"
 
 
@@ -330,7 +332,7 @@ def _carry(db, a):
     try:
         if a.kind == "draft":
             import lucytop.lucy.drafts as lucy_drafts
-            out, note = lucy_drafts.carry(a.payload.get("draft"), "apply"), ""
+            out, note = lucy_drafts.carry(a.payload.get("draft"), "apply", a.decided_by or "control"), ""
         elif a.kind == "optimizer":
             import lucytop.lazy.optimize as lazy_optimize
             out, note = lazy_optimize.operate(["apply", str(int(a.payload.get("version")))], None), ""
@@ -420,6 +422,8 @@ def decide(db, id, verb, by) -> str:
     a = get(db, id)
     if a is None:
         raise ValueError("no such action")
+    if a.kind == "draft" and a.payload.get("kind") in LUCY_REFUSED_DRAFTS and by == "lucy-prompt":   # plan 42 T5, both verbs
+        raise ValueError(f"{verb} {a.payload.get('kind')} drafts in Lucy Control (F8)")
     if a.kind in LUCY_REFUSED and by == "lucy-prompt":   # hotfix: a voice never decides these, approve or reject
         raise ValueError(f"{verb} " + {"command": "commands", "memory": "memories", "model": "model actions", "service": "service actions"}[a.kind] + " in Lucy Control")
     if verb == "reject":

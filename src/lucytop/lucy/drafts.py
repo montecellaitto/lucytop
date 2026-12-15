@@ -1,7 +1,9 @@
 """Drafts: changes Lucy proposes (propose()) that apply only when the owner approves them in Decisions (F8, section 0).
 A draft is <data folder>/drafts/<id>.md: front matter (id, kind, target, why, base_hash, created, source), then the
 proposed text. It is validated when made, with the checks the apply path uses, and applied only through
-lucy_settings (versioned, undoable) and only while its target still has the text it was drafted against."""
+lucy_settings (versioned, undoable) and only while its target still has the text it was drafted against.
+Kind "stack" (plan 42 T5): target a Stacks page (kind/slug), text its whole proposed body; the owner-only route for
+instructions/, fixed text and owner pages. Approved, it is written by knowledge/stacks.py with author owner."""
 import difflib
 import hashlib
 import os
@@ -18,7 +20,7 @@ import lucytop.lucy.settings as lucy_settings
 import lucytop.plane.store as lucy_store
 import lucytop.plane.summary as lucy_summary
 
-KINDS = ("prompt", "setting", "file", "spec")
+KINDS = ("prompt", "setting", "file", "spec", "stack")
 CHANGED = "Changed since this draft — ask Lucy again"
 _ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
 
@@ -38,8 +40,57 @@ def folder(*parts):
     return lucy_config.data_dir().joinpath("drafts", *parts)
 
 
+def _stack_path(target):
+    """A stack draft's page (kind/slug.md), confined as every Stacks write is; never an archived page."""
+    import lucytop.knowledge.stacks as lucy_stacks
+    try:
+        ref = lucy_stacks.ref(target)
+    except lucy_stacks.Refused as exc:
+        raise ValueError(str(exc)) from None
+    if ref.startswith(lucy_stacks.ARCHIVE+"/"):
+        raise ValueError("archived pages are read-only")
+    return ref+".md"
+
+
+def _text(kind, target):
+    """The target's current text: lucy_settings.target_text, or a Stacks page's body ("" while it does not exist)."""
+    if kind != "stack":
+        return lucy_settings.target_text(kind, target)
+    import lucytop.knowledge.stacks as lucy_stacks
+    try:
+        return lucy_stacks.read(_stack_path(target)).body
+    except FileNotFoundError:
+        return ""
+    except lucy_stacks.Refused as exc:
+        raise ValueError(str(exc)) from None
+
+
+STACK_DRAFT_FIELDS = ("title", "members")   # front matter a stack draft's text may carry (a proposed set, plan 42 T9)
+
+
+def stack_facts(draft):
+    """(fixed blocks, members) a stack draft's approval records as the owner's facts (written by the owner's door)."""
+    import lucytop.knowledge.stacks as lucy_stacks
+    meta, body = _stack_text(draft.text)
+    members = meta.get("members") if isinstance(meta.get("members"), list) else []
+    return len(lucy_stacks.fixed_spans(body)), len([m for m in members if isinstance(m, str)])
+
+
+def _stack_text(text):
+    """(front matter, body) of a stack draft's text: a leading --- block sets only STACK_DRAFT_FIELDS (a proposed
+    set's title and members); any other text is the whole body."""
+    import lucytop.knowledge.stacks as lucy_stacks
+    if not text.startswith("---\n"):
+        return {}, text
+    try:
+        meta, body = lucy_stacks.parse(text)
+    except lucy_stacks.Refused:
+        return {}, text
+    return {k: meta[k] for k in STACK_DRAFT_FIELDS if k in meta}, body
+
+
 def _hash(kind, target):
-    return hashlib.sha256(lucy_settings.target_text(kind, target).encode("utf-8")).hexdigest()
+    return hashlib.sha256(_text(kind, target).encode("utf-8")).hexdigest()
 
 
 def _check(kind, target, text):
@@ -48,6 +99,13 @@ def _check(kind, target, text):
         raise ValueError(f"kind must be one of {', '.join(KINDS)}")
     if not isinstance(target, str) or not target:
         raise ValueError("target is required")
+    if kind == "stack":
+        import lucytop.knowledge.stacks as lucy_stacks
+        _stack_path(target)
+        refused = lucy_stacks.log_like(text)
+        if refused:
+            raise ValueError(refused)
+        return
     if kind == "prompt":
         import lucytop.knowledge.selfmod as lucy_selfmod
         if target in lucy_selfmod.OWNER_PROMPTS:
@@ -59,11 +117,12 @@ def _check(kind, target, text):
         lucy_settings.check_spec(target, text)
     else:
         lucy_settings.check_file(target, text)
+    lucy_settings.check_owner_only(kind, target, text)   # plan 42: initiative.* and stacks.* are never drafted
 
 
 def _no_new_secret(kind, target, text):
     """Refuse text that brings in what looks like a secret the target's current text does not already hold."""
-    if lucy_store.mask_text(text)[1] and not lucy_store.mask_text(lucy_settings.target_text(kind, target))[1]:
+    if lucy_store.mask_text(text)[1] and not lucy_store.mask_text(_text(kind, target))[1]:
         raise ValueError("draft contains what looks like a secret; propose it without the secret")
 
 
@@ -174,7 +233,7 @@ NO_NEWLINE = "\\ No newline at end of file"
 def diff(draft):
     """Unified diff of the target's current effective text against the draft."""
     try:
-        current = lucy_settings.target_text(draft.kind, draft.target)
+        current = _text(draft.kind, draft.target)
     except (OSError, ValueError):
         current = ""
     # As diff -u does: a last line with no newline gets its own note, so it never runs into the next line and a
@@ -202,7 +261,7 @@ def _decide(draft_id, verb, by):
         a = _action(db, draft_id)
         if a is not None:
             return lucy_actions.decide(db, a.id, verb, by)
-    return carry(draft_id, verb)
+    return carry(draft_id, verb, by)
 
 
 def apply(draft_id, by="control"):
@@ -213,16 +272,24 @@ def reject(draft_id, by="control"):
     return _decide(draft_id, "reject", by)
 
 
-def carry(draft_id, verb):
-    """The apply ("apply") or reject ("reject") itself; actions.decide calls it once the draft's action is decided."""
-    return _apply(draft_id) if verb == "apply" else _reject(draft_id)
+def carry(draft_id, verb, by="control"):
+    """The apply ("apply") or reject ("reject") itself; actions.decide calls it once the draft's action is decided, by
+    the door that decided it (control, lazy or cli: journaled as is)."""
+    return _apply(draft_id, by) if verb == "apply" else _reject(draft_id)
 
 
-def _apply(draft_id):
+def _apply(draft_id, by="control"):
     draft = load(draft_id)
+    if draft.kind == "stack" and by not in STACK_DOORS:
+        raise ValueError(f"approve stack drafts in Lucy Control (F8), not {by!r}")
     if _hash(draft.kind, draft.target) != draft.base_hash:
         raise ValueError(CHANGED)
     _no_new_secret(draft.kind, draft.target, draft.text)  # the draft file may have been edited since
+    try:   # who filed it: a librarian stack_merge folds a page, put away once the merge is written
+        source = str(lucy_config.read_prompt_file(draft.path)[0].get("source") or "")
+    except (OSError, ValueError, KeyError, TypeError):
+        source = ""
+    folds = []
     try:
         claimed = _move(draft.path, "applied")  # one apply only, even if two race
     except FileNotFoundError:
@@ -237,14 +304,51 @@ def _apply(draft_id):
         elif draft.kind == "spec":
             lucy_settings.check_spec(draft.target, draft.text)
             lucy_summary.save_spec(draft.text)
+        elif draft.kind == "stack":   # the owner's approval: written as the owner (plan 42 safety amendment rule 2)
+            import lucytop.knowledge.stacks as lucy_stacks
+            try:
+                meta, body = _stack_text(draft.text)
+                lucy_stacks.write(_stack_path(draft.target), body, meta, author=lucy_stacks.OWNER,
+                                  why=f"approved draft {draft.id}: {draft.why}", door=_write_door(by))
+            except lucy_stacks.Refused as exc:
+                raise ValueError(str(exc)) from None
+            folds.append(source == "librarian")
         else:
             raise ValueError(f"unknown kind: {draft.kind!r}")
     except BaseException:
         os.replace(claimed, draft.path)
         raise
     _journal(f"draft applied {draft.kind} {draft.target}: {draft.why}", "draft.applied",
-             {"id": draft.id, "kind": draft.kind, "target": draft.target})
-    return f"Applied draft {draft.id}: {draft.kind} {draft.target}"
+             {"id": draft.id, "kind": draft.kind, "target": draft.target, "door": by})
+    said = f"Applied draft {draft.id}: {draft.kind} {draft.target}"
+    if folds and folds[0]:
+        said += _archive_folded(draft, by)
+    return said
+
+
+STACK_DOORS = ("control", "lazy", "cli", "owner")   # the owner's doors a stack draft is approved at (never lucy-prompt)
+
+
+def _write_door(by):
+    """The stacks.write door for an approval at by: an owner door as is; the Lazy Terminal is the owner's ("owner")."""
+    import lucytop.knowledge.selfmod as lucy_selfmod
+    return by if by in lucy_selfmod.OWNER_DOORS else "owner"
+
+
+def _archive_folded(draft, by="control"):
+    """An approved stack_merge (the librarian's draft): the folded page is archived as the owner's (T9 carry). The merge
+    is written already: a failure here is said, never undone."""
+    import lucytop.knowledge.stacks as lucy_stacks
+    import lucytop.knowledge.stacktidy as lucy_stacktidy
+    target = _stack_path(draft.target)
+    fold = lucy_stacktidy.folded(draft.why, target)
+    if fold is None:
+        return ""
+    try:
+        dest = lucy_stacktidy.archive_folded(fold, target, draft.id, by)
+    except (OSError, lucy_stacks.Refused) as exc:
+        return f"; {lucy_stacks.ref(fold)} was not archived: {exc}"
+    return f"; archived {lucy_stacks.ref(fold)} (kept as {lucy_stacks.ref(dest)})"
 
 
 def _reject(draft_id):

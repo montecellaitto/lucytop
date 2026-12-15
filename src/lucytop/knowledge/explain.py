@@ -35,7 +35,7 @@ JOURNAL = "journals/librarian.md"        # the librarian's journal in Stacks
 CURSOR = "explain.journal"               # state meta {id, serial, at}: the newest explained row already in the Stacks journal
 WRITTEN = "explain.written"              # state meta: explanations recorded so far (each row's refs serial; never pruned)
 STACKS = "lucytop.knowledge.stacks"
-_absent = []                             # said once: Stacks is not here yet
+_absent = []                             # said once: Stacks is not here yet (True), and each write refusal
 
 
 class Refused(PermissionError):
@@ -114,7 +114,7 @@ def journal(db=None, now=None) -> int:
             return journal(own, now)
     mod = stacks()
     if mod is None:
-        if not _absent:
+        if True not in _absent:
             _absent.append(True)
             lucy_config.warn("explainer: Stacks (knowledge.stacks) is not here yet; journals/librarian.md is not written")
         return 0
@@ -153,7 +153,10 @@ def journal(db=None, now=None) -> int:
             mod.write(JOURNAL, body, meta, author=LIBRARIAN, base=base,
                       why=f"librarian journal: {len(new)} self-tuning explanation{'' if len(new) == 1 else 's'}")
     except (ValueError, OSError) as exc:   # stale, refused, locked: the cursor stays, the next call tries again
-        lucy_config.warn(f"explainer: journals/librarian.md not written: {lucy_store.mask_text(str(exc))[0][:200]}")
+        said = f"explainer: journals/librarian.md not written: {lucy_store.mask_text(str(exc))[0][:200]}"
+        if said not in _absent:   # each reason said once (git missing would repeat on every call)
+            _absent.append(said)
+            lucy_config.warn(said)
         return 0
     with db:
         lucy_trial._put(db, CURSOR, done)

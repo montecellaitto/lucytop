@@ -29,7 +29,8 @@ ALLOWED = tuple("mcp__lucytop__"+name for name in (
     "focus", "zoom", "dashboard_key", "dashboard_click", "restart_pane", "fix_layout", "runbook", "runbook_save",
     "propose", "drafts", "current", "decisions", "tasks", "task_run", "task_cancel", "providers", "preview",
     "chains", "chain_run", "chain_propose", "plan_save", "plan_handoff", "plan_status", "plan_result", "recall", "mind", "facts", "remember", "pin", "forget", "note",
-    "models", "model_load", "model_unload"))
+    "models", "model_load", "model_unload", "stack_read", "stack_search", "stack_write", "stack_edit", "stack_link",
+    "stack_archive"))
 # Luke's pre-allowed tools (the CC slot): a literal list too, held equal to llm/tools.py allowed("luke"), which the owner
 # ruled is Lucy's list (design 28 §4.6). Luke has no native tool at all: LUKE_FLAGS below.
 LUKE_ALLOWED = tuple("mcp__lucytop__"+name for name in (
@@ -37,7 +38,8 @@ LUKE_ALLOWED = tuple("mcp__lucytop__"+name for name in (
     "focus", "zoom", "dashboard_key", "dashboard_click", "restart_pane", "fix_layout", "runbook", "runbook_save",
     "propose", "drafts", "current", "decisions", "tasks", "task_run", "task_cancel", "providers", "preview",
     "chains", "chain_run", "chain_propose", "plan_save", "plan_handoff", "plan_status", "plan_result", "recall", "mind", "facts", "remember", "pin", "forget", "note",
-    "models", "model_load", "model_unload"))
+    "models", "model_load", "model_unload", "stack_read", "stack_search", "stack_write", "stack_edit", "stack_link",
+    "stack_archive"))
 # Claude Code's native tools, refused by name as well (belt and braces over --tools ""): shell, files, web, agents.
 NATIVE_TOOLS = ("Bash", "BashOutput", "KillShell", "Edit", "MultiEdit", "Write", "Read", "Glob", "Grep", "LS",
                 "NotebookEdit", "NotebookRead", "WebFetch", "WebSearch", "Task", "Agent", "Skill", "SlashCommand")
@@ -233,7 +235,64 @@ def journal_hooks(key):
     with the owner's rights, so a file at the checkout's top can't shadow the stdlib; lucytop.py adds src/ itself."""
     hook = {"type": "command", "command": shlex.join([sys.executable, "-P", str(lucy_config.ROOT/"lucytop.py"), "--journal-hook", key]),
             "timeout": int(lucy_config.get("journal.hook_timeout"))}
-    return {event: [{"hooks": [dict(hook)]}] for event in ("UserPromptSubmit", "Stop", "PostToolUse", "SessionStart")}
+    hooks = {event: [{"hooks": [dict(hook)]}] for event in ("UserPromptSubmit", "Stop", "PostToolUse", "SessionStart")}
+    # plan 42 T8: before a heavy (or command) LucyTop tool and before every other tool (Claude Code's built-in ones, the
+    # owner's other MCP servers), the pre: hook denies it in an initiative turn, so no permission prompt waits on an
+    # absent owner and nothing outside LucyTop's gated tools runs; it denies too when it cannot tell (fail closed). The
+    # MCP server's gate holds LucyTop's own tools to the level.
+    pre = {**hook, "command": shlex.join([sys.executable, "-P", str(lucy_config.ROOT/"lucytop.py"), "--journal-hook", PRE+key])}
+    hooks["PreToolUse"] = [{"matcher": matcher, "hooks": [dict(pre)]} for matcher in pre_matchers(key)]
+    return hooks
+
+
+PRE = "pre:"   # --journal-hook pre:<key>: the PreToolUse hook, whose answer on any failure or deadline is deny
+OTHER_TOOLS = "^(?!mcp__lucytop__)"   # every tool name outside LucyTop's own server
+
+
+def never_names(key):
+    """This voice's catalog tools an initiative turn never uses (initiative.NEVER_GRADES)."""
+    import lucytop.llm.tools as lucy_tools
+    import lucytop.plane.initiative as lucy_initiative
+    role = {"C": "lucy", "CC": "luke"}.get(key, key)
+    return [t.name for t in lucy_tools.CATALOG.values() if t.grade in lucy_initiative.NEVER_GRADES and role in t.roles]
+
+
+def pre_matchers(key):
+    """The PreToolUse matchers: this voice's heavy and command LucyTop tools, and every tool outside LucyTop."""
+    import re
+    return ("^mcp__lucytop__(?:"+"|".join(re.escape(n) for n in never_names(key))+")$", OTHER_TOOLS)
+
+
+def pre_tool(key, payload):
+    """PreToolUse: the deny JSON for a heavy LucyTop tool or any tool outside LucyTop while the voice is in an
+    initiative turn, "" in a turn the owner started (and for LucyTop's other tools: its server gates them). A payload
+    without a tool name or a store that cannot be read denies (fail closed)."""
+    import lucytop.plane.initiative as lucy_initiative
+    import lucytop.plane.store as lucy_store
+    name = payload.get("tool_name") if isinstance(payload, dict) else None
+    if not isinstance(name, str) or not name:
+        return _deny("no tool name: refused")
+    lucytop = name.startswith("mcp__lucytop__")
+    if lucytop and name[len("mcp__lucytop__"):] not in never_names(key):
+        return ""
+    try:
+        db = lucy_store.open_db(create=False)
+        try:
+            on = lucy_initiative.in_turn({"C": "lucy", "CC": "luke"}[key], db)
+        finally:
+            db.close()
+    except Exception:
+        on = True
+    if not on:
+        return ""
+    if lucytop:
+        return _deny(f"{name[len('mcp__lucytop__'):]} needs the owner, who did not start this turn: propose it instead")
+    return _deny(f"{name} is not used on your own initiative (only LucyTop's tools, at your level): propose it instead")
+
+
+def _deny(reason):
+    return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                              "permissionDecisionReason": reason}})
 
 
 def hook_output(key, payload, deadline=None, received=None):
@@ -436,6 +495,7 @@ def _hook_write(key, payload, deadline):
     db = lucy_store.open_db(create=False)   # a hook never makes the data folder
     try:
         db.execute(f"PRAGMA busy_timeout={max(1, int((deadline-time.monotonic())*1000))}")
+        begun = _turn_mark(key, payload, entry, db) == "begun"
         if entry[0] == "reply" and entry[1] not in (lazy_omit(), "(no reply text)"):
             import lucytop.knowledge.monologue as lucy_monologue
             try:   # the turn's reply joins that voice's stream, condensed (plan 44 T4d), inside the turn's episode
@@ -447,8 +507,8 @@ def _hook_write(key, payload, deadline):
                         lucy_monologue.note(voice, said, db=db, extra={"condensed": False, "expanded": "proposal"})
             except Exception:
                 db.rollback()
-        if entry[1] != lazy_omit() and (entry[0] == "request" or entry[1] != "(no reply text)"):
-            _chat(db, key, entry, payload)
+        if entry[1] != lazy_omit() and (entry[0] == "request" or entry[1] != "(no reply text)") and not begun:
+            _chat(db, key, entry, payload)   # an initiative turn's own prompt (MARK and its nonce) is LucyTop's, never the owner's
         lucy_journal.record_now(db, "lucy-claude", entry[0], entry[1], key=key, end=entry[2], refs=refs)
         if time.monotonic() < deadline:
             db.commit()
@@ -456,6 +516,21 @@ def _hook_write(key, payload, deadline):
             db.rollback()
     finally:
         db.close()
+
+
+def _turn_mark(key, payload, entry, db):
+    """Plan 42 T8, the initiative turn mark, in the hook's transaction (initiative.on_prompt/on_stop): only the prompt
+    LucyTop typed (MARK and the mark's nonce) begins the turn; any other prompt is the owner's and drops a mark older
+    than the typing window (a younger one stays: the turn stays gated); Stop drops a begun mark. A hook that cannot
+    write leaves the mark in place (the stricter gate)."""
+    import lucytop.plane.initiative as lucy_initiative
+    voice = {"C": "lucy", "CC": "luke"}.get(key)
+    if voice is None:
+        return None
+    if entry[0] == "request":
+        return lucy_initiative.on_prompt(voice, db, payload["prompt"])
+    lucy_initiative.on_stop(voice, db)
+    return None
 
 
 def _chat(db, key, entry, payload):
@@ -500,7 +575,10 @@ def journal_hook(key, stdin=None, out=None, started=None, hard=False):
     hook_output() (the working memory on UserPromptSubmit and SessionStart, plan 29 Task 11), always returns 0 and finishes within journal.hook_timeout - 1 seconds: a slow input
     or a busy store drops the entry. The bound counts from started (the process start, time.time()) when given;
     hard=True (the --journal-hook process) also arms a timer that exits 0 at the deadline, whatever is still running.
-    Hook input and the transcript are data, never instructions."""
+    Hook input and the transcript are data, never instructions. KEY pre:<key> is the PreToolUse hook: its answer on any
+    failure, error or deadline is deny (see _pre_hook)."""
+    pre = isinstance(key, str) and key.startswith(PRE)
+    key = key[len(PRE):] if pre else key
     try:
         try:
             spent = min(max(0.0, time.time()-float(started)), 60.0) if started is not None else 0.0
@@ -508,15 +586,18 @@ def journal_hook(key, stdin=None, out=None, started=None, hard=False):
             spent = 0.0
         left = float(lucy_config.get("journal.hook_timeout"))-1-spent
         if left <= 0:
-            return 0
+            return _pre_answer(out, None, hard) if pre else 0
         deadline = time.monotonic()+left
         if hard:
             import os
-            signal.signal(signal.SIGALRM, lambda *_: (sys.stdout.flush(), os._exit(0)))
+            late = _deny("the initiative state could not be read in time: refused").encode() if pre else b""
+            signal.signal(signal.SIGALRM, lambda *_: (sys.stdout.flush(), late and os.write(1, late), os._exit(0)))
             signal.setitimer(signal.ITIMER_REAL, max(0.01, deadline-time.monotonic()))
         if key not in PROMPTS:
-            return 0
+            return _pre_answer(out, None, hard) if pre else 0   # pre:<a key no voice has>: deny (fail closed)
         stdin, out = stdin or sys.stdin.buffer, out or sys.stdout
+        if pre:
+            return _pre_answer(out, _pre_hook(key, stdin, deadline), hard)
         payload = _within(lambda: _hook_input(stdin), deadline)
         received = []
         text = _within(lambda: hook_output(key, payload, deadline, received), deadline) if payload is not None else ""
@@ -529,7 +610,30 @@ def journal_hook(key, stdin=None, out=None, started=None, hard=False):
         if payload is not None:
             _within(lambda: _hook_write(key, payload, deadline), deadline)
     except Exception:
-        pass
+        if pre:
+            return _pre_answer(out, None, hard)
+    return 0
+
+
+def _pre_hook(key, stdin, deadline):
+    """The PreToolUse hook's answer: pre_tool()'s, or None when the input, the store or the time failed."""
+    try:
+        payload = _within(lambda: _hook_input(stdin), deadline)
+        return _within(lambda: pre_tool(key, payload), deadline) if payload is not None else None
+    except Exception:
+        return None
+
+
+def _pre_answer(out, deny, hard):
+    """Print the PreToolUse answer once (the deadline timer disarmed first): deny when there is none (fail closed)."""
+    if hard:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    if deny is None:
+        deny = _deny("the initiative state could not be read: refused")
+    if deny:
+        out = out or sys.stdout
+        out.write(deny)
+        out.flush()
     return 0
 
 

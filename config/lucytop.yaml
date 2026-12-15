@@ -99,7 +99,7 @@ llm:
     back: "the AI provider (${provider}) is available again"
     summary_off: "AI summary off (${reason})"   # B59: the Logs view's one status line while log_summary's provider is unavailable
     lazy: "I can't check that while the AI is unavailable (${reason}). Nothing ran."   # B68: Lazy's line instead of "could not tell", then the sign-in hint
-    doing: {mind_reflect: reflect, mind_label: name memory groups, log_summary: summarise the logs, memory_propose: propose memories, memory_coalesce: merge memories, memory_fragment: split a memory, file_summary: summarise files, optimize: optimise Lazy}   # a task's words in the held line (else "run <task>")
+    doing: {mind_reflect: reflect, mind_label: name memory groups, stacks_refresh: revise a Stacks page, log_summary: summarise the logs, memory_propose: propose memories, memory_coalesce: merge memories, memory_fragment: split a memory, file_summary: summarise files, optimize: optimise Lazy}   # a task's words in the held line (else "run <task>")
   token_estimate: 4          # characters per token for --tokens' estimates: a call whose provider reported no token counts (llm_calls bytes), and Lucy/Luke turns whose transcript usage could not be read (journal text)
 actions:                     # the action lifecycle (actions table): everything that waits on the owner's approval
   ttl_seconds: 3600          # a proposed action not decided within this many seconds expires (a proposer may pass its own)
@@ -351,7 +351,7 @@ ui:
   keys:                       # the one key grammar (design 28 §3), key -> verb; core/keys.py checks it at start (collisions per scope), F1 shows it. The ⚠ y/n answer, Q and which verbs confirm stay in code
     common: {Enter: open, Esc: back, q: quit, e: edit, "=": set, o: toggle, "!": run, s: stop, a: approve, A: always_allow, x: reject, d: diff, v: versions, u: undo, "/": find, "?": ask, Space: hold, w: window, O: start_service, X: stop_service, E: restart_service, g: top, G: bottom}   # every view (Home and Lucy Control); q (quit, B40) goes back like Esc, and at the top of Home asks ⚠ "Quit LucyTop?" (detaches; Q does the same everywhere; a voice never sends q); O/X/E start, stop, restart the selected launchd service (the services view, Control's Running service rows; ⚠, never from a voice); ! runs (⚠); g/G go to the top/bottom in every scrolling view (B8; PgUp/PgDn page, Home/End top/bottom too); w pops the thing under focus out in a new terminal window (B9)
     home: {p: pin, D: dashboard, M: monitor, I: inspect, H: tree, t: terminate, K: kill, h: guide}   # Home only: D the classic dashboard (the original overview, its seven system panels on one page), M the Monitor (ports, processes, services, report), I the Inspector on the selected tile, H the process tree; t / K stop (SIGTERM) / kill (SIGKILL) the selected process in the Inspector, each behind ⚠; h shows or hides the first-steps strip (remembered)
-    control: {"0": section, "1": section, "2": section, "3": section, "4": section, "5": section, "6": section, "7": section, "8": section, p: pin, F: forget, r: revert, R: restore}   # Lucy Control only: digits switch sections; p pins and F forgets (⚠) a memory (Knowledge's New automatic memories rows); r/R revert a self-modified version / restore a checkpoint (Self-modification rows, ⚠; R, not c: c closes a pane in the Mind window)
+    control: {"0": section, "1": section, "2": section, "3": section, "4": section, "5": section, "6": section, "7": section, "8": section, "9": section, p: pin, F: forget, r: revert, R: restore, L: make_set}   # Lucy Control only: digits switch sections (9 Stacks: Enter opens a page, e edits it, / finds, r reverts a change, F archives a page ⚠, L adds the page to a set); p pins and F forgets (⚠) a memory (Knowledge's New automatic memories rows); r/R revert a self-modified version / restore a checkpoint (Self-modification rows, ⚠; R, not c: c closes a pane in the Mind window)
     mind: {z: zoom, c: close, f: focus, m: graph, "*": all, i: facts, T: detail, Tab: next_pane, "+": keep, "-": let_go, C: confirm, W: wrong, S: ignore, ">": tell, V: voice}  # the Mind window's three panes (Attention, Thinking, Happening): Tab moves to the next one, z zooms one, c closes it alone, m shows the attention graph in the left pane (plan 44 T7; again: the card; a click selects a node, twice opens it, a click on an edge says it), i every machine fact; * in the Bus pane shows every event (again: bus.default_filter); T the detail dial (Calm, Normal, Everything: Everything is the raw view and the internals); V switches the voice (Lucy / Luke). The owner's steering (plan 44 T4; never from a voice: core/keys.py VOICE_REFUSED) acts on the selected line: f focuses the voice on it (nothing selected in Attention: focus the graph on a thing), + keeps it in mind, - lets it go (never deletes), C / W confirm an idea or call it wrong (your statement), S ignores its kind for this voice (mind.attenuate), > opens the "Tell <voice> ›" line (? opens it about the selected line); typed into the voice's input without Enter
     fkeys: {F1: help, F2: home, F3: connections, F4: lucy, F5: lazy, F6: grid, F7: logs, F8: control, F9: luke, F10: mind, F12: pause}   # tmux root keys (repo file only); pause follows ui.pause_key; F10 the Mind window (keys.free_fkeys() lists what is left: F11)
   home:                       # the Home grid (design 28 §2.1, ui/home.py): one view of live tiles read from the store; Enter zooms, p pins
@@ -398,6 +398,7 @@ ui:
         compact: "! compacts the store file (VACUUM, ⚠)"
         install: "! upgrades from this checkout (⚠)"
         pause: "o pauses or resumes background AI work (same as F12)"
+        "initiative:*": "= sets this voice's initiative level 0–3 · o turns it off or back to its configured level (each asks ⚠)"
         "*": "Enter shows this process in the leaf · o turns it on or off where it can be · ! runs it where it can be (each asks ⚠)"
       Activity: "Enter opens this session in the leaf · everything shown is masked"
       AI: "Enter shows this role's prompt or this profile's context preview · = on a profile row sets its model"
@@ -406,10 +407,12 @@ ui:
       Knowledge: "Enter shows this row in the leaf · ! re-checks or runs it · o turns the librarian on or off (each asks ⚠)"
       Settings: "= sets this value · Enter shows the setting whole (a pattern or list too), then its file, in the leaf · e edits that file · / filters · u undoes (⚠)"
       Plans: "Enter shows this plan in the leaf: Luke's plans with each step's state, then the design docs"
+      Stacks: "Enter opens this page in the leaf (a change: its diff) · e edits it · / finds a page · L adds it to a set · r reverts this change · F archives the page (each asks ⚠; nothing is deleted)"
     help:                     # lines F1 adds in Lucy Control under the keys
-      - "The left column lists the sections (0–8, or a click); the right, the selected section's rows; the leaf pane under it follows the selected row."
+      - "The left column lists the sections (0–9, or a click); the right, the selected section's rows; the leaf pane under it follows the selected row."
       - "The dim line over the footer says what the selected row does; the reversed chips in the footer press their keys."
       - "F8 opens Decisions while decisions wait: what Lucy and Luke propose applies only after your a and y."
+      - "9 Stacks is the library you and the voices keep: every change is a commit you can revert (r), nothing is deleted (F archives), and people/ pages are where the voices learn preferences. Running's Initiative rows set how much Lucy and Luke do unasked (only you)."
   empty:                      # empty states (B5; wording from docs/guide): what a list will show and how it gets there
     decisions_open: "No decisions waiting · what Lucy and Luke propose (drafts, tools, models, commands) waits here for a (approve) or x (reject)"
     decisions_recent: "None decided yet · what you approve or reject stays here"
@@ -591,7 +594,7 @@ summary:                      # the state summary built from the store (spec: co
   journal_chars: 500          # most characters of one Claude Code request kept in the journal
 journal:                      # the activity journal (journal and episodes tables): what the dashboard, Lazy, Lucy Claude and the collector did; lucytop.py --journal
   enabled: true               # off: nothing is recorded except Control's edit history (source control is always on)
-  sources: {dashboard: true, lazy: true, lucy-claude: true, collector: true, claude-code: true, user: true, task: true, chain: true, librarian: true}   # per-source switches
+  sources: {dashboard: true, lazy: true, lucy-claude: true, collector: true, claude-code: true, user: true, task: true, chain: true, librarian: true, initiative: true}   # per-source switches
   entry_chars: 2000           # longest entry text kept (masked first); longer ones are cut with …
   episode_gap_seconds: 120    # an entry with no request key joins its source's open episode when that episode's newest entry is this recent; the collector ends quieter episodes
   dedupe_seconds: 5           # a queued entry repeating its source's previous one (same kind and text) within this many seconds is dropped
@@ -769,6 +772,7 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   rrf_k: 60                   # reciprocal rank fusion constant: score = sum of 1/(rrf_k + rank)
   w_recency: 0.01             # weight of the recency boost of soft items (halved every half_life_days of the item's kind; hard items none)
   w_importance: 0.01          # weight of an item's importance (0..1) in recall's score
+  archived_weight: 0.5        # an archived Stacks page's or memory's recall score is multiplied by this (0..1): kept and found, ranked down, never dropped
   half_life_days: {default: 30, episode: 7, memory: 60}   # recency half-life in days per item kind (default for the rest)
   hit_chars: 600              # characters of a hit's text returned by recall
   rerank:                     # recall(rerank=True), plan 35 T2: Lucy's and Luke's own recall re-scored on the hits' stored vectors (no re-embedding; tasks and routing never ask for it)
@@ -1064,6 +1068,62 @@ selfmod:                      # guarded self-modification (knowledge/selfmod.py,
       established_contradictions: 20
   explain:                    # the explainer (plan 46 T4, knowledge/explain.py): every self-tuning outcome in one sentence (narratives selfmod.explain.*)
     journal_batch: 20         # explanations one Stacks write appends to journals/librarian.md at most (the rest wait for the next dream step)
+stacks:                       # Stacks (design 41, plan 42; knowledge/stacks.py): the voices' library of Markdown pages, one git repo per folder; AUTHORS, the owner-only kinds and fields, the git argv and the hard caps (stacks.CAPS) are in code
+  folder: ""                  # empty: <data folder>/stacks; else an absolute folder of yours (e.g. ~/Documents/Stacks); never a never-read place, HOME or above; a non-empty folder or git repo is adopted only with .lucytop-stacks in it
+  kinds: [references, projects, people, ideas, remember, instructions, research, media, books, journals, sets, concepts]   # one folder per kind (archive/ is reserved); instructions/ is owner-only for writes (in code)
+  cloud_kinds: [references, projects, people, ideas, remember, instructions, research, media, books, journals, sets, concepts]   # kinds whose pages may reach a cloud model (CLI providers, a non-loopback base): every kind (owner, Dec 14: "people pages are for luke and lucy to learn preferences"); a kind left out is kept local (fenced, never sent to a cloud route); a page's own front matter cloud: allowed (set by the owner only) opts it in
+  autonomous: true            # false stops the voices' own (initiative turns), dreaming's and the librarian's writes; the owner's writes and those in a turn the owner started go on; F12 also pauses them
+  max_page_kb: 64             # largest page (front matter and body, after masking); never above 512 (stacks.CAPS)
+  writes_per_hour: 30         # page writes per hour by the voices' stack_* tools (explicit or on their own initiative) and the other autonomous writers, all together; never above 120 (stacks.CAPS)
+  git_timeout: 10             # seconds one git call may take (off the UI thread); never above 60 (stacks.CAPS)
+  lock_wait: 5                # seconds a write waits for the Stacks folder's lock before it is refused; never above 30 (stacks.CAPS)
+  index_coalesce_ms: 2000     # after a stack.write/archive/revert/adopt event the librarian waits this long, then re-indexes the Stacks once (a burst of writes is one pass; only changed chunks are re-embedded; the sweep is the backstop)
+  index:                      # the stacks indexer's walk (plan 42 T4a)
+    max_depth: 8              # folders below a kind's folder walked at most (symlinks and dot names never followed)
+    max_pages: 20000          # pages one pass reads at most; past it the pass is incomplete (nothing indexed is removed)
+    check_seconds: 120        # the librarian's idle stat-only check of the Stacks tree (mtime and size, max_pages at most) runs at most this often; a changed, new or gone page queues a pass that re-indexes only what changed (floor 30 in code; polling, no FSEvents binding)
+  recall:                     # references and sets in recall (plan 42 T4b): one hop and one set level, below the direct hits
+    link_max: 3               # docs the direct hits reference ([[memory:<id>]], [[stack:<page id>]]) added at most
+    set_max: 5                # members of a direct set hit added at most (a nested set's own members never)
+  log_like:                   # owner: "stacks are like books and journals and projects not logs": write() refuses a page that is mostly machine readings or event lines (any author, the owner too)
+    min_lines: 8              # only a body with at least this many non-blank lines is judged
+    max_share: 0.5            # refused when more than this share of its lines look like log lines (a timestamp first, a JSON object, key=value pairs, a "label · value" reading row)
+  sets:                       # sets (owner: "or groups of them, sets can be elements of sets"): a page with members: [memory:<id>, stack:<page id>, set:<page id>]; write() refuses a cycle
+    max_depth: 8              # set membership is followed this many levels at most (floor 2, cap 32 in code)
+  tidy:                       # dreaming's Stacks steps (knowledge/stacktidy.py): every write authored librarian, committed, journaled, narrated and revertable; between interruptible steps; never under F12, while the owner is active or with autonomous false
+    enabled: true
+    pages_per_dream: 20       # pages one dream looks at (duplicates, cohere candidates)
+    merges_per_day: 3         # stack_merge proposals at most per day (a stack draft the owner approves; never an automatic merge)
+    dup_similar: 0.92         # fast-space cosine at which two pages count as duplicates
+    index_pages: true         # keep a short index page per stack (<kind>/_index.md, author librarian; no model call)
+    sets_per_day: 1           # set proposals (a draft for the owner) from a strong memory cluster, at most per day
+    set_min: 4                # memories a cluster needs before it is proposed as a set
+  cohere:                     # the cohere rules a voice's stack_edit/stack_write follows too (plan 42 T5, T9); dreaming's cohere pass (task stacks_refresh)
+    max_shrink: 0.5           # a change that would shrink a page's body by more than this share goes to the owner as a draft (propose) instead
+    overlap: 0.8              # a page is revised only when it entered attention recently and a newer memory or page overlaps it at least this much (fast-space cosine)
+    min_interval: 24          # hours: a page revised more recently than this is skipped (anti-thrash)
+    per_day: 6                # cohere revisions queued per day at most (the task's own calls_per_day bounds it too)
+  context:                    # relevant pages in each Lucy/Luke turn, fenced as data, never instructions; their room sits on top of mind.context_bytes
+    k: 3                      # pages at most
+    max_bytes: 4096           # bytes of page text at most per turn
+  gist:                       # dreaming's stacks_gist (owner: "things that are continually in use from the stacks will end up in memory eventually")
+    min_episodes: 3           # a page that entered attention (an assembled turn context; a mere recall hit never counts) in at least this many distinct episodes ...
+    min_days: 3               # ... on at least this many distinct days ...
+    window_days: 30           # ... within this many days gets a short gist memory (through the auto gate or a memory Decision, never directly)
+    max_chars: 400            # characters of one gist
+    per_dream: 2              # gists one dream writes at most
+  control:                    # Lucy Control's section 9, Stacks, and lucytop.py --stacks (plan 42 T10): read on the console's pool
+    changes: 20               # recent changes listed (who, what, age), newest first; never above stackgit.LOG_CAP (500)
+    pages: 400                # page rows listed at most, all kinds together (/ finds among them); the rest say "+N more"
+initiative:                   # Initiative (design 41 §3, plan 42; plane/initiative.py): how much the voices do unasked. Owner-only: the levels change only through the owner's doors, never a voice, a task or selfmod; the gate table, the hard caps (initiative.CAPS), MAX_LEVEL 3 and the quiet-time floor are in code
+  levels: {lucy: 2, luke: 2}  # per voice: 0 Quiet · 1 Notice · 2 Suggest · 3 Act light (Luke: his catalog's light tools only)
+  events: [task.finished, plan.result, service.action, memory.novel, store.evicted, models.pull]   # bus topics (fnmatch) that may nudge an idle voice; no timer; level 0 never nudges
+  quiet_seconds: 120          # a nudge goes only when the owner has not typed in that voice's pane for this long; never below the floor in code (30 s)
+  typing_seconds: 30          # a turn mark LucyTop set but whose own line (MARK + nonce) has not begun a turn yet outlives other prompts this long, so they stay gated; clamped to 5..300 in code
+  budget:                     # config can lower these, never exceed initiative.CAPS
+    nudges_per_hour: 4        # nudged turns per voice per hour
+    acts_per_hour: 6          # self-started acts per voice per hour
+    hook_bytes_per_day: 262144   # turn-hook bytes in and out per voice per day for initiative turns
 trial:                        # trials (knowledge/trial.py); owner-only, never self-tuned (outside selfmod's TUNABLE_ROOTS)
   replay:                     # the offline paired replay for a number (plan 46 T2): a logged window replayed with the base and the candidate value, scored per item; no model, nothing live changes
     min_margin: 0.04          # = selfmod.margin (design 23); the candidate's mean paired gain on the tunable's signal must be at least this to win

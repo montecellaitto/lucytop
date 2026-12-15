@@ -12,7 +12,7 @@
 version: 1
 # How a relation reads in a sentence (grammar narrate): a `be` relation reads "is <words>" (was / will be in the past
 # and future tense); a verb is [present, past, base]. Any other relation reads as its words (slows_down: slows down).
-be: {is_a: a, part_of: part of, same_as: the same as, about: about, derived_from: derived from}
+be: {is_a: a, part_of: part of, same_as: the same as, about: about, derived_from: derived from, like: like, example_of: an example of}
 verbs:
   has: [has, had, have]
   supports: [supports, supported, support]
@@ -193,6 +193,30 @@ sources:
   memory.auto:             # {id, text, why}: why is small or unique
     prose: true
     say: "remembered: ${text} (${why}, ${id})"
+  # Stacks (plan 42, knowledge/stacks.py) and Initiative (plane/initiative.py): the journal line and the narration of a
+  # Stacks change or an initiative act, spoken in the voice's own name (by: Lucy, Luke, Librarian, You). An initiative
+  # turn's acts add "on my own initiative" (own: that phrase, or empty). prose: plain sentences, never statements.
+  stack.write:             # {by, ref, kind, why, own}
+    prose: true
+    say: ["${by} updated ${ref}${own}: ${why}", "${by} updated ${ref}: ${why}", "${by} updated ${ref}${own}", "${by} updated ${ref}"]
+  stack.archive:           # {by, ref, to, own}
+    prose: true
+    say: ["${by} archived ${ref} (kept in ${to})${own}", "${by} archived ${ref} (kept in ${to})", "${by} archived ${ref}${own}", "${by} archived ${ref}"]
+  stack.revert:            # {by, ref, commit}
+    prose: true
+    say: ["${by} reverted ${ref} to ${commit}", "${by} reverted ${ref}"]
+  stack.adopt:             # {folder, how}: how is initialised, adopted or refused: <reason>
+    prose: true
+    say: ["Stacks folder ${folder}: ${how}", "Stacks folder ${how}"]
+  initiative.nudge:        # {voice, event, why}
+    prose: true
+    say: ["${voice} looked at ${event}, on my own initiative: ${why}", "${voice} looked at ${event}, on my own initiative"]
+  initiative.act:          # {voice, act, why}
+    prose: true
+    say: ["${voice}: ${act}, on my own initiative (${why})", "${voice}: ${act}, on my own initiative"]
+  initiative.level:        # {voice, level, name, by}
+    prose: true
+    say: ["${voice}'s initiative set to ${level} ${name} by ${by}", "${voice}'s initiative set to ${level}"]
   # The librarian's explanations of self-tuning (plan 46 T4, knowledge/explain.py; owner: "slowly and explain"): one
   # sentence per outcome, what changed (old -> new), why, and what to watch. A record has name and version plus the
   # fields named per source; the first sentence whose fields are all there is said.
@@ -354,6 +378,36 @@ sources:
   bus.selfmod:
     prose: true
     say: ["self-modification ${last}: ${name}", "self-modification ${last}"]
+  bus.stack.read:
+    prose: true
+    say: ["read ${ref}", "read a Stacks page"]
+  bus.stack.write:
+    prose: true
+    say: ["wrote ${ref}${own}", "wrote ${ref}", "wrote a Stacks page"]
+  bus.stack.archive:
+    prose: true
+    say: ["archived ${ref}${own}", "archived ${ref}", "archived a Stacks page"]
+  bus.stack.search:
+    prose: true
+    say: ["searched the Stacks for ${query} (${hits} pages)", "searched the Stacks"]
+  bus.stack.revert:
+    prose: true
+    say: ["reverted ${ref}", "reverted a Stacks page"]
+  bus.stack.adopt:
+    prose: true
+    say: ["Stacks folder ${folder}: ${how}", "Stacks folder ${how}"]
+  bus.stack.gist:
+    prose: true
+    say: ["kept the gist of ${ref} in memory", "kept a Stacks gist"]
+  bus.initiative.nudge:
+    prose: true
+    say: ["noticed ${event}: ${why}", "noticed ${event}"]
+  bus.initiative.act:
+    prose: true
+    say: ["${act}, on my own initiative", "acted on my own initiative"]
+  bus.initiative.level:
+    prose: true
+    say: ["initiative of ${voice} set to ${level} ${name}", "initiative of ${voice} set to ${level}"]
   bus.bus.gap:
     prose: true
     say: "some events were missed (older than the bus keeps)"

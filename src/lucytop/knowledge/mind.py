@@ -47,6 +47,7 @@ from pathlib import Path
 
 import lucytop.core.config as lucy_config
 import lucytop.knowledge.grammar as lucy_grammar
+import lucytop.knowledge.stacks as lucy_stacks
 import lucytop.plane.store as lucy_store
 from lucytop.lazy.baseline import private
 
@@ -55,8 +56,16 @@ VOICES = ("lucy", "luke")
 LIBRARIAN = "librarian"          # the librarian's own stream (plan 44): a speaker everyone hears, not a voice with activation
 STREAM_IDS = (*VOICES, LIBRARIAN)   # every stream (knowledge/monologue.py note): each written only by its own writer
 PRUNABLE = "COALESCE(status, '') NOT IN ('hypothesis', 'retired')"   # pruning never deletes hypotheses: the cap retires them
+# An owner's set membership (plan 42 T4b, Mind.references): a soft `part_of` fact from the owner, open only while the
+# owner door's recorded members hash matches (links() turns it into a hypothesis, or closes it, when it no longer does).
+# Its weight fades like any soft edge's, but weight pruning never deletes it: the owner's set holds until the owner
+# changes it. Cheaper than re-asserting every membership on each links pass (no writes at all).
+OWNER_SET = "NOT (kind='mentions' AND rel='part_of' AND created_by='owner' AND status='fact' AND valid_to IS NULL)"
 SOFT = ("co_occurs", "similar", "mentions")   # soft statements: their weight fades (mind.edge_half_life_days) and they are pruned
-KINDS = ("entity", "episode", "memory", "concept", "idea")
+KINDS = ("entity", "episode", "memory", "concept", "idea", "page")   # page: a Stacks page (plan 42 T4a), stack:<path>
+FIXED = "stack:"   # the source of an owner fact from a Stacks page's fixed text (Mind.fixed): pinned, hard, never closed by
+# a reading; a trusted collector fact that contradicts one opens one deduplicated Decision and changes nothing
+FIXED_ROW = f"pinned=1 AND created_by='owner' AND source LIKE '{FIXED}%'"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS nodes(id TEXT PRIMARY KEY, kind TEXT, label TEXT, ref TEXT, created REAL, last_seen REAL, meta TEXT);
 CREATE TABLE IF NOT EXISTS edges(src TEXT NOT NULL, dst TEXT NOT NULL, kind TEXT NOT NULL, weight REAL, source TEXT,
@@ -299,6 +308,8 @@ class Mind:
         if set(roles)-set(ROLES):
             raise TypeError(f"unknown statement roles {sorted(set(roles)-set(ROLES))}")
         status = status or ("fact" if created_by == "collector" else None)
+        if (rel or kind) in lucy_grammar.HYPOTHESES_ONLY:
+            status = "hypothesis"   # an analogy or an example is always a hypothesis, whoever says it (plan 42 T4b)
         if status in ("fact", "confirmed") and lucy_grammar._source(created_by) not in lucy_grammar.ACTORS:
             raise ValueError(f"a {status} comes only from {', '.join(lucy_grammar.ACTORS)}, not {created_by!r}")
         src, dst = mask(src), mask(dst)
@@ -316,8 +327,13 @@ class Mind:
                 bool(lucy_grammar.parse(row[4] or "").not_) != bool(roles.get("not_")):
             if now < float(row[5] or 0):
                 return False   # an older reading never overturns a newer one
+            if self.db.execute(f"SELECT 1 FROM edges WHERE rowid=? AND {FIXED_ROW}", (row[0],)).fetchone():
+                return False   # an owner's fixed truth stays (its contradictions are Decisions, fixed_conflicts)
             self._contradict([row[0]], now)   # the newer negation supersedes it (design 32 §15, design 33 §7.4)
             row = None
+        if fact and created_by == "collector" and row is None:   # a new reading against the owner's fixed truths: a
+            # Decision, nothing changed (readings already held are checked when the fixed truths are synced: fixed())
+            self.fixed_conflicts(src, rel or kind, dst, bool(roles.get("not_")), now)
         if fact and not self._functional(src, dst, kind, rel, roles, now):
             return False
         if row is not None and fact and row[3] == "hypothesis":   # the trusted evidence of an open hypothesis
@@ -391,7 +407,9 @@ class Mind:
         return True
 
     def _contradict(self, rowids, now):
-        """Older facts a newer one contradicts: status contradicted and closed (valid_to), kept, never deleted."""
+        """Older facts a newer one contradicts: status contradicted and closed (valid_to), kept, never deleted. An owner's
+        fixed truth (FIXED_ROW) is never closed here."""
+        rowids = [r for r in rowids if not self.db.execute(f"SELECT 1 FROM edges WHERE rowid=? AND {FIXED_ROW}", (r,)).fetchone()]
         self.db.executemany("UPDATE edges SET status='contradicted', valid_to=MAX(?, valid_from) WHERE rowid=?",
                             [(now, r) for r in rowids])
 
@@ -409,6 +427,82 @@ class Mind:
             return False
         self._contradict([r for r, _ in old], now)
         return True
+
+    def fixed(self, pages, now=None):
+        """The owner facts of the Stacks pages' fixed text ({page doc id: [compact statement lines]}, from the library)
+        as hard statements: kind `statement`, status fact, created_by owner, source the page (FIXED+path), pinned (no
+        decay: not a soft kind; never pruned or closed by a reading). A page's facts no longer listed are closed (kept).
+        Each is checked against the open collector facts (fixed_conflicts). Returns how many are held."""
+        now = self.clock() if now is None else now
+        held = 0
+        with self.db:
+            for page, lines in pages.items():
+                source, keep = mask(page), set()
+                for line in lines[:lucy_grammar.limit_of("statements")]:
+                    st = lucy_grammar.parse(line)
+                    if not (st.formal() and st.obj and lucy_grammar.may_act(st) and lucy_grammar._source(st.from_) == "owner"):
+                        continue
+                    src, dst = self._term(st.subj, now), self._term(st.obj, now)
+                    for r, roles in self.db.execute("SELECT rowid, roles FROM edges WHERE src=? AND dst=? AND kind='statement' "
+                                                    "AND source=? AND valid_to IS NULL", (src, dst, source)).fetchall():
+                        if bool(lucy_grammar.parse(roles or "").not_) != bool(st.not_):   # the owner turned it around
+                            self.db.execute("UPDATE edges SET valid_to=MAX(?, valid_from) WHERE rowid=?", (now, r))
+                    self.edge(src, dst, "statement", source, now, created_by="owner", rel=st.rel, status="fact",
+                              of=st.of, for_=st.for_, in_=st.in_, not_=bool(st.not_))
+                    got = self.db.execute("SELECT rowid FROM edges WHERE src=? AND dst=? AND kind='statement' AND valid_to IS "
+                                          "NULL AND created_by='owner' AND status IN ('fact', 'confirmed') AND source=?",
+                                          (src, dst, source)).fetchone()
+                    if got is None:
+                        continue   # held already as another owner statement (not this page's): never taken over
+                    self.db.execute("UPDATE edges SET pinned=1 WHERE rowid=?", (got[0],))
+                    keep.add(got[0])
+                    held += 1
+                    for orow in self.db.execute("SELECT dst, roles FROM edges WHERE src=? AND COALESCE(rel, kind)=? AND "
+                                                "created_by='collector' AND status='fact' AND valid_to IS NULL",
+                                                (src, st.rel)).fetchall():
+                        self.fixed_conflicts(src, st.rel, orow[0], bool(lucy_grammar.parse(orow[1] or "").not_), now)
+                gone = [r[0] for r in self.db.execute("SELECT rowid FROM edges WHERE source=? AND created_by='owner' AND "
+                                                      "pinned=1 AND valid_to IS NULL", (source,)) if r[0] not in keep]
+                self.db.executemany("UPDATE edges SET valid_to=MAX(?, valid_from) WHERE rowid=?", [(now, r) for r in gone])
+            listed = [mask(p) for p in pages]
+            stale = self.db.execute(f"SELECT rowid, source FROM edges WHERE {FIXED_ROW} AND valid_to IS NULL").fetchall()
+            self.db.executemany("UPDATE edges SET valid_to=MAX(?, valid_from) WHERE rowid=?",
+                                [(now, r) for r, src in stale if src not in listed])   # a page gone or no longer fixed
+        return held
+
+    def fixed_conflicts(self, src, rel, dst, negated, now=None):
+        """A trusted reading `src rel dst` (negated: `not`) against the owner's open fixed truths on src and rel: the same
+        object with the other polarity, or (a relation in thought.functional) another object, contradicts one. Nothing
+        changes; each contradiction opens ONE `memory` Decision (deduplicated by fixed truth and reading, whatever its
+        state) for the owner ("fixed truth X vs observed Y"). Returns the Decision ids."""
+        rows = self.db.execute(f"SELECT dst, roles, source, text FROM edges WHERE src=? AND kind='statement' AND rel=? AND "
+                               f"{FIXED_ROW} AND valid_to IS NULL", (src, rel)).fetchall()
+        functional = rel in set(lucy_config.get("thought.functional") or [])
+        out = []
+        for fdst, roles, source, text in rows:
+            told = bool(lucy_grammar.parse(roles or "").not_)
+            if not ((fdst == dst and told != negated) or (fdst != dst and functional and not told and not negated)):
+                continue
+            seen = statement(self.label(src), rel, self.label(dst), from_="collector", status="fact", not_=negated)
+            key = mask(f"{roles} | {lucy_grammar.render(seen)}")[:500]
+            out.append(self._fixed_decision(key, text or roles, seen.text, source))
+        return out
+
+    def _fixed_decision(self, key, fixed, seen, source):
+        import lucytop.plane.actions as lucy_actions
+        state = self.state()
+        got = state.execute("SELECT id FROM actions WHERE source='librarian' AND kind='memory' AND "
+                            "json_extract(payload, '$.fixed')=? ORDER BY id LIMIT 1", (key,)).fetchone()
+        if got:
+            return got[0]
+        text = mask(f"Fixed truth in {source.removeprefix(FIXED)}: {fixed} — observed: {seen}")[:400]
+        local = not lucy_stacks.cloud_ok({"source": source})   # a kept-local page: its title names nothing (decisions())
+        title = "fixed truth vs observed (a local-only page: see Control)" if local else f"fixed truth vs observed: {fixed}"
+        return lucy_actions.propose(state, "memory", mask(title)[:120], "safe", "librarian",
+                                    {"text": text, "form": "episode", "fixed": key, "page": source, "sources": [source],
+                                     **({"local_only": True} if local else {}),
+                                     "why": "the machine contradicts one of your fixed truths; nothing was changed: approve to "
+                                            "remember the conflict, then edit the page if the truth changed"})
 
     def pin(self, src, dst, kind, on=True):
         """Pin (or unpin) the open edge src -kind-> dst: a pinned hypothesis is never retired by the cap."""
@@ -749,7 +843,7 @@ class Mind:
             return
         for other, score in near[:int(setting("similar_k"))]:
             other = mask(other)
-            if other != id and score >= threshold("similar") and other.split(":", 1)[0] in ("memory", "episode") and \
+            if other != id and score >= threshold("similar") and other.split(":", 1)[0] in ("memory", "episode", "stack") and \
                     self.db.execute("SELECT 1 FROM nodes WHERE id=?", (other,)).fetchone():
                 self.edge(id, other, "similar", "engine", now, weight=float(score), confidence=float(score), created_by="engine")
 
@@ -1066,21 +1160,55 @@ class Mind:
         rows.sort(key=lambda r: -r[1])
         out = []
         for node, a, tag in rows[:n]:
+            if not self.cloud_node(node):
+                continue   # a page node of a Stacks page no cloud model may see (a kept-local kind), or a term only it names
             got = self.db.execute("SELECT kind, label FROM nodes WHERE id=?", (node,)).fetchone()
             kind, label = got if got else ("entity", node)
             out.append({"id": node, "kind": kind, "label": label, "line": self._line(node, label),
                         "pointers": self._pointers(node), "a": round(a, 4), "tag": tag})
         return lucy_store.mask(out)
 
+    def _memory_cloud(self, mid):
+        """stacks.cloud_ok on memory mid's row (hints.local_only, sources naming a refused page), read-only from the
+        state store; a store that can't be read: refused (fail closed)."""
+        import lucytop.knowledge.recall as lucy_recall
+        db = lucy_recall._state_db()
+        if db is None:
+            return not lucy_store.path().is_file()   # no store at all: no memory there to be local-only
+        try:
+            row = db.execute("SELECT hints, sources FROM memories WHERE id=?", (mid,)).fetchone()
+        except sqlite3.Error:
+            return False
+        finally:
+            db.close()
+        return row is None or lucy_stacks.cloud_ok({"kind": "memory", "hints": row[0], "sources": row[1]})
+
+    def cloud_node(self, node):
+        """True when a cloud model may see node (stacks.cloud_ok, the one boundary): not a refused page's node, and not a
+        term that only refused pages name (every open edge on it, among its newest mind.branch_limit, has such a
+        source)."""
+        if str(node).startswith(FIXED) and not lucy_stacks.cloud_ok({"src": node}):
+            return False
+        if str(node).startswith("memory:") and not self._memory_cloud(str(node)[len("memory:"):]):
+            return False   # a local-only memory's node: its label is the memory's text
+        most = int(setting("branch_limit"))
+        sources = [str(r[0] or "") for r in self.db.execute(
+            "SELECT source FROM (SELECT source FROM edges WHERE src=? AND valid_to IS NULL LIMIT ?) UNION ALL "
+            "SELECT source FROM (SELECT source FROM edges WHERE dst=? AND valid_to IS NULL LIMIT ?)", (node, most, node, most))]
+        pages = [s for s in sources if lucy_stacks.STACK_REF in s]
+        return len(pages) < len(sources) or not pages or any(lucy_stacks.cloud_ok({"source": s}) for s in pages)
+
     def _line(self, node, label):
         """The node's newest structural facts (each direction its own indexed branch with its own LIMIT: a hub's soft
         links are never read, design 37 R5), else its label."""
         cap, kinds = int(setting("line_chars")), ",".join("'"+k.replace("'", "''")+"'" for k in structural() or ("",))
         facts = [r[0] for r in self._indexed(
-            f"SELECT text FROM (SELECT text, valid_from FROM (SELECT text, valid_from FROM edges {{src}} WHERE src=? AND kind IN "
-            f"({kinds}) AND valid_to IS NULL ORDER BY valid_from DESC LIMIT 3) UNION ALL SELECT text, valid_from FROM (SELECT "
-            f"text, valid_from FROM edges {{dst}} WHERE dst=? AND kind IN ({kinds}) AND valid_to IS NULL ORDER BY valid_from DESC "
-            "LIMIT 3)) ORDER BY valid_from DESC LIMIT 3", (node, node), src="INDEXED BY edges_src_kind", dst="INDEXED BY edges_dst_kind")]
+            f"SELECT text, source FROM (SELECT text, valid_from, source FROM (SELECT text, valid_from, source FROM edges {{src}} "
+            f"WHERE src=? AND kind IN ({kinds}) AND valid_to IS NULL ORDER BY valid_from DESC LIMIT 3) UNION ALL SELECT text, "
+            f"valid_from, source FROM (SELECT text, valid_from, source FROM edges {{dst}} WHERE dst=? AND kind IN ({kinds}) AND "
+            "valid_to IS NULL ORDER BY valid_from DESC LIMIT 3)) ORDER BY valid_from DESC LIMIT 3", (node, node),
+            src="INDEXED BY edges_src_kind", dst="INDEXED BY edges_dst_kind")
+            if lucy_stacks.STACK_REF not in str(r[1] or "") or lucy_stacks.cloud_ok({"source": r[1]})]
         line = " · ".join(facts) if facts else label
         return line if len(line) <= cap else line[:cap-1]+"…"
 
@@ -1124,15 +1252,103 @@ class Mind:
         """Publish mind.share {from, to, nodes, reason} (pointers only); the receiver's ingest injects them."""
         if from_voice not in VOICES or to_voice not in VOICES or from_voice == to_voice:
             raise ValueError("share goes from one voice to the other")
+        nodes = [n for n in nodes if self.cloud_node(mask(n))]   # the one boundary: shared pointers stay cloud-safe
         payload = {"from": from_voice, "to": to_voice, "nodes": [mask(n) for n in nodes][:int(setting("working_set"))],
                    "reason": mask(reason)[:200]}
         if self.publish is not None:
             return self.publish("mind.share", payload)
         return lucy_store.publish(self.state(), "mind.share", from_voice, payload)
 
+    def page(self, hit, now=None):
+        """A recalled Stacks page (a hit of kind "stack") as its `page` node stack:<path> (label its masked title; the
+        body is never stored), with its similar edges: soft, so they fade like any (mind.edge_half_life_days) and are
+        strengthened when seen again. Returns the node id."""
+        now = self.clock() if now is None else now
+        meta = {k: hit[k] for k in ("stack_kind", "cite", "status") if isinstance(hit.get(k), str)}
+        id = self.node(str(hit["id"]), "page", str(hit.get("title") or hit.get("ref") or hit["id"])[:200],
+                       str(hit.get("ref") or ""), now, **meta)
+        self._similar(id, str(hit.get("text") or ""), now)
+        return id
+
+    def references(self, docs, nodes, gone=(), now=None):
+        """The weak references and sets of changed library docs into the mind (plan 42 T4b; owner: "links are weak"):
+        docs [{id, refs: [doc ids], members: [doc ids], owner: bool, conf}] (refs and members already resolved and
+        cloud-checked by the librarian), nodes {doc id: (node kind page|memory, label, ref)} for every end. Each
+        reference is a soft `mentions` edge doc -> target (source the doc, created_by librarian); each set member a
+        soft `mentions` edge member -> set whose statement is `member part_of set` (source the set): a hypothesis, a
+        `fact` from the owner only when owner is set (an owner door recorded the members). They are the existing soft
+        edges: they fade (mind.edge_half_life_days) and are strengthened when the doc changes again. A doc's edges it no
+        longer lists, and every edge of a doc in gone, are closed (kept). Nothing is stored about the link itself.
+        Returns the edges written or strengthened."""
+        now = self.clock() if now is None else now
+        made = 0
+
+        def end(id):
+            if id not in nodes:
+                return None
+            kind, label, ref = nodes[id]
+            return self.node(id, kind, str(label or id)[:200], ref, now, **({"memory": ref} if kind == "memory" else {}))
+        with self.db:   # what a doc no longer lists is closed first, so a pair another doc still names is written anew
+            for doc in [*docs, *({"id": g} for g in gone)]:
+                src = mask(doc["id"])
+                keep = {(src, mask(t)) for t in doc.get("refs") or () if t in nodes} | \
+                    {(mask(m), src) for m in doc.get("members") or () if m in nodes}
+                for rowid, a, b in self.db.execute("SELECT rowid, src, dst FROM edges WHERE source=? AND kind='mentions' AND "
+                                                   "created_by IN ('librarian', 'owner') AND valid_to IS NULL", (src,)).fetchall():
+                    if (a, b) not in keep:
+                        self.db.execute("UPDATE edges SET valid_to=MAX(?, valid_from) WHERE rowid=?", (now, rowid))
+            for doc in docs:
+                src = end(doc["id"])
+                if src is None:
+                    continue
+                for target in doc.get("refs") or ():
+                    dst = end(target)
+                    if dst is not None and dst != src:
+                        self.edge(src, dst, "mentions", src, now, created_by="librarian")
+                        made += 1
+                for member in doc.get("members") or ():
+                    one = end(member)
+                    if one is not None and one != src:
+                        made += 1
+                        self._member(one, src, bool(doc.get("owner")), doc.get("conf"), now)
+        return made
+
+    def _member(self, member, set_node, owner, conf, now):
+        """member part_of set_node as a soft `mentions` edge (one per pair: a member that also names the set in its
+        text keeps this one, the set's statement): a hypothesis from the librarian, or the owner's fact."""
+        status, by = ("fact", "owner") if owner else ("hypothesis", "librarian")
+        conf = float(conf) if isinstance(conf, (int, float)) and not isinstance(conf, bool) and 0 < conf <= 1 else 1.0
+        row = self.db.execute("SELECT rowid, rel, status FROM edges WHERE src=? AND dst=? AND kind='mentions' AND "
+                              "valid_to IS NULL", (member, set_node)).fetchone()
+        if row is not None and (row[1] != "part_of" or row[2] != status):
+            st = statement(self.label(member), "part_of", self.label(set_node), from_=by, status=status,
+                           conf=None if conf == 1.0 else round(conf, 3))
+            self.db.execute("UPDATE edges SET rel='part_of', status=?, created_by=?, source=?, confidence=?, weight=1.0, "
+                            "seen=?, text=?, roles=? WHERE rowid=?", (status, by, set_node, conf, now, mask(st.text),
+                                                                      mask(lucy_grammar.render(st)), row[0]))
+            return
+        self.edge(member, set_node, "mentions", set_node, now, confidence=conf, created_by=by, rel="part_of", status=status)
+
+    def backlinks(self, node, n=None):
+        """What "Referenced by" and "In sets" show for node, computed now from the open mention edges (never stored):
+        {"referenced_by": [ids], "in_sets": [ids]}, each at most n (mind.branch_limit), cloud-checked (stacks.cloud_ok)."""
+        most = int(setting("branch_limit") if n is None else n)
+        node = mask(node)
+        refs = [r[0] for r in self.db.execute("SELECT src FROM edges WHERE dst=? AND kind='mentions' AND COALESCE(rel, "
+                                              "'mentions')='mentions' AND valid_to IS NULL ORDER BY seen DESC LIMIT ?",
+                                              (node, most)) if self.cloud_node(r[0])]
+        sets = [r[0] for r in self.db.execute("SELECT dst FROM edges WHERE src=? AND kind='mentions' AND rel='part_of' AND "
+                                              "valid_to IS NULL ORDER BY seen DESC LIMIT ?", (node, most)) if self.cloud_node(r[0])]
+        return {"referenced_by": refs, "in_sets": sets}
+
     def on_recall(self, agent, hits):
-        """What an agent recalled joins its activation (design 26 §4.6 step 5): hits that are nodes already."""
+        """What an agent recalled joins its activation (design 26 §4.6 step 5): hits that are nodes already, and every
+        Stacks page, which becomes (or wakes) its page node (plan 42 T4a)."""
         if agent in VOICES:
+            with self.db:
+                for h in hits:
+                    if h.get("kind") == "stack" and str(h.get("id") or "").startswith(FIXED):
+                        self.page(h)
             ids = [h["id"] for h in hits if self.db.execute("SELECT 1 FROM nodes WHERE id=?", (h["id"],)).fetchone()]
             if ids:
                 self.inject(agent, ids, float(setting("recall_gain")))
@@ -1181,7 +1397,11 @@ class Mind:
                 (f"SELECT {cols} FROM edges {{h}} WHERE src=? AND valid_to IS NOT NULL AND status='contradicted' AND dst IN ({marks})",
                  "INDEXED BY edges_src")) for r in self._indexed(sql, (i, *keep), h=hint)]
         names = cols.split(", ")
-        return lucy_store.mask(nodes), lucy_store.mask([dict(zip(names, r)) for r in found])
+        nodes = [x for x in nodes if self.cloud_node(x["id"])]   # the one boundary: no kept-local page or its terms
+        edges = [e for e in (dict(zip(names, r)) for r in found)
+                 if not any(lucy_stacks.STACK_REF in str(e[k] or "") for k in ("source", "src", "dst")) or lucy_stacks.cloud_ok(
+                     {k: e[k] for k in ("source", "src", "dst")})]
+        return lucy_store.mask(nodes), lucy_store.mask(edges)
 
     # -- the cap -----------------------------------------------------------------------------------------------------
     def used_mb(self):
@@ -1226,6 +1446,8 @@ class Mind:
                                                       "AND valid_to IS NULL"):
             if pinned or (src, kind, dst) in held:
                 ends |= {src, dst}
+        for src, dst in self.db.execute(f"SELECT src, dst FROM edges WHERE {FIXED_ROW} AND valid_to IS NULL"):
+            ends |= {src, dst}   # the owner's fixed truths are hard: never pruned through their ends
         self.db.execute("CREATE TEMP TABLE IF NOT EXISTS exempt_nodes(id TEXT PRIMARY KEY)")
         with self.db:
             self.db.execute("DELETE FROM temp.exempt_nodes")
@@ -1241,13 +1463,15 @@ class Mind:
         now = self.clock() if now is None else now
         soft = ",".join(f"'{k}'" for k in SOFT)
         weak = float(setting("prune_weight"))
-        dropped = self._batches(f"SELECT rowid FROM edges WHERE kind IN ({soft}) AND mind_decay(weight, seen, ?)<? AND {PRUNABLE}",
+        dropped = self._batches(f"SELECT rowid FROM edges WHERE kind IN ({soft}) AND mind_decay(weight, seen, ?)<? AND {PRUNABLE} "
+                                f"AND {OWNER_SET}",
                                 (now, weak))
         keep = self._exempt_nodes()
         dropped += self._batches(f"SELECT id FROM nodes WHERE json_extract(meta,'$.gone')<? AND {keep}",
                                  (now-86400*float(setting("gone_days")),), nodes=True, now=now)
         steps = ((f"SELECT rowid FROM edges WHERE valid_to IS NOT NULL AND {PRUNABLE} ORDER BY valid_to", (), False),
-                 (f"SELECT rowid FROM edges WHERE kind IN ({soft}) AND {PRUNABLE} ORDER BY mind_decay(weight, seen, ?), seen", (now,), False),
+                 (f"SELECT rowid FROM edges WHERE kind IN ({soft}) AND {PRUNABLE} AND {OWNER_SET} ORDER BY mind_decay(weight, "
+                  "seen, ?), seen", (now,), False),
                  (f"SELECT id FROM nodes WHERE kind='episode' AND json_extract(meta,'$.ended')<? AND {keep} ORDER BY last_seen",
                   (now-86400*float(setting("episode_days")),), True),
                  (f"SELECT id FROM nodes WHERE {keep} AND NOT (kind='entity' AND json_extract(meta,'$.gone') IS NULL AND "
@@ -1284,7 +1508,8 @@ class Loop(threading.Thread):
 
     def recalled(self, agent, hits):
         """Librarian.on_recall: queue what an agent recalled (the mind's connection belongs to this thread)."""
-        self.recalls.append((agent, [{"id": h.get("id")} for h in hits if isinstance(h, dict)]))
+        self.recalls.append((agent, [{k: h.get(k) for k in ("id", "kind", "title", "ref", "text", "stack_kind", "cite", "status")}
+                                     for h in hits if isinstance(h, dict)]))
 
     def used(self, voice, refs):
         """What a voice's turn used (the prompt hook, plan 35 T11): marked on this thread (Mind.mark_used)."""

@@ -17,7 +17,8 @@ VERBS = {"open": "open / zoom", "back": "back", "quit": "back (at the top of Hom
          "ask": "ask Lucy", "hold": "hold (freeze refresh)", "window": "open in a new terminal window",
          "pin": "pin (a zoomed tile; a memory)", "forget": "forget (archive, never delete)", "section": "sections", "zoom": "zoom this pane (again: back)",
          "close": "close this pane (the others stay)", "focus": "focus (the voice on the selected thing; the Mind graph on a thing)",
-         "revert": "revert a self-modified version", "restore": "restore a self-modification checkpoint",
+         "revert": "revert (a self-modified version; a Stacks change)", "restore": "restore a self-modification checkpoint",
+         "make_set": "add this page to a set (a new set when the name is new)",
          "dashboard": "the classic dashboard (the older one-page view, before the tiles)", "monitor": "Monitor: ports, processes, services, report",
          "inspect": "Inspector on the selected tile", "tree": "process tree",
          "terminate": "stop a process (SIGTERM, Inspector)", "kill": "kill a process (SIGKILL, Inspector)",
@@ -54,11 +55,14 @@ RESERVED = frozenset({"y", "Y", "n", "N", "Q"})   # never bindable: the ⚠ answ
 # Steering a voice's mind (plan 44 T4: focus, keep, let go, confirm, wrong, ignore this kind) and talking back to it
 # (tell) are the owner's acts: a voice never presses them, in any scope.
 VOICE_REFUSED = frozenset({"edit", "set", "window", "revert", "restore", "terminate", "kill", "start_service", "stop_service",
-                           "restart_service", "quit",   # quit (q, B40): back, and at Home's top the ⚠ quit (owner ruling)
+                           "restart_service", "make_set",   # make_set (plan 42 T10): the owner's set, written by door control
+                           "quit",   # quit (q, B40): back, and at Home's top the ⚠ quit (owner ruling)
                            "focus", "keep", "let_go", "confirm", "wrong", "ignore", "tell"})
-# Verbs a voice never sends on an owner-only row (the Self-modification row's o: freeze/unfreeze, plan 35 T12): the
-# console marks @lucy_owner_only while such a row is selected and MCP dashboard_key refuses these (fail closed).
-OWNER_ROW_REFUSED = frozenset({"toggle", "approve", "always_allow", "reject"})   # hotfix: a Decision a voice never decides (actions.LUCY_REFUSED) is an owner-only row
+# Verbs a voice never sends on an owner-only row (the Self-modification row's o: freeze/unfreeze, plan 35 T12; a Decisions
+# row only the owner decides: LUCY_REFUSED kinds (hotfix) and stack drafts (plan 42 T5)): the console marks
+# @lucy_owner_only while such a row is selected and MCP dashboard_key refuses these (fail closed); dashboard_confirm
+# refuses any ⚠ there too.
+OWNER_ROW_REFUSED = frozenset({"toggle", "approve", "always_allow", "reject"})
 NAMED = ("Enter", "Esc", "Space", "Tab")
 # The shipped grammar (config/lucytop.yaml ui.keys), used only when ui.keys or one of its scopes is missing or malformed:
 # the views then fail closed to these keys with a notice, never to an empty table or an exception.
@@ -69,7 +73,8 @@ DEFAULTS = {"common": {"Enter": "open", "Esc": "back", "q": "quit", "e": "edit",
                        "g": "top", "G": "bottom"},
             "home": {"p": "pin", "D": "dashboard", "M": "monitor", "I": "inspect", "H": "tree", "t": "terminate", "K": "kill",
                      "h": "guide"},
-            "control": {**{str(n): "section" for n in range(9)}, "p": "pin", "F": "forget", "r": "revert", "R": "restore"},
+            "control": {**{str(n): "section" for n in range(10)}, "p": "pin", "F": "forget", "r": "revert", "R": "restore",
+                        "L": "make_set"},   # L, not S: S is the Mind window's ignore (one key, one meaning)
             "mind": {"z": "zoom", "c": "close", "f": "focus", "m": "graph", "*": "all", "i": "facts", "T": "detail",
                      "Tab": "next_pane", "+": "keep", "-": "let_go", "C": "confirm", "W": "wrong", "S": "ignore",
                      ">": "tell", "V": "voice"},

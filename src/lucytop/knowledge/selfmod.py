@@ -110,7 +110,8 @@ PROTECTED_KEYS = ("selfmod.*", "llm.*", "llm.profiles.*", "tasks.*", "knowledge.
                   "knowledge.embedder", "knowledge.embedder.*", "claude.*", "paths.*", "actions.*", "pause.*",
                   "*calls_per_day*", "*budget*", "*provider*", "*model*", "*embedder*", "*spaces*", "*allow*",
                   "*never*", "*guard*", "*mask*", "*secret*",
-                  "memory.auto.*")   # automatic memories: the owner's ruling, never self-tuned (a memory with no Decision)
+                  "memory.auto.*",   # automatic memories: the owner's ruling, never self-tuned (a memory with no Decision)
+                  "initiative.*", "stacks.*")   # plan 42: initiative levels and budgets, and Stacks, are the owner's only
 # The fallbacks of per-space thresholds: never in scope (writing them would not change what the code reads).
 FLAT_FALLBACKS = ("memory.novel_similarity", "memory.novel", "memory.join", "memory.merge_similarity",
                   "memory.fragment_split", "mind.similar", "mind.jump_similar")

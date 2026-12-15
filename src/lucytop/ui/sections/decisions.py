@@ -41,16 +41,18 @@ class Decisions(sources.Base):
             self.looked.add(sel)
         return out
 
-    def find(self, key):
-        return next((a for _, a in control.meta_items(self.data) if a.id == key), None)
-
     def owner_only(self, key):
-        """A Decision a voice never decides (actions.LUCY_REFUSED: commands, memories, model and service actions) is the
-        owner's row: the console marks @lucy_owner_only, so MCP refuses a/A/x there and dashboard_confirm refuses its ⚠
-        (hotfix: the Control door let a voice approve what its approve tool may not). Unknown rows are not owner-only."""
+        """A row only the owner approves (plan 42 T5): an action kind in actions.LUCY_REFUSED (command, memory, model,
+        service) or a draft of a kind in actions.LUCY_REFUSED_DRAFTS (a stack draft is written as the owner). The console
+        marks @lucy_owner_only while it is selected, so MCP refuses a voice's a/A/x and dashboard_confirm there (the hotfix:
+        the Control door let a voice decide what its approve tool may not). Unknown rows are not owner-only."""
         import lucytop.plane.actions as lucy_actions
         a = self.find(key) if self.data is not None else None
-        return a is not None and a.kind in lucy_actions.LUCY_REFUSED
+        return a is not None and (a.kind in lucy_actions.LUCY_REFUSED or
+                                  (a.kind == "draft" and a.payload.get("kind") in lucy_actions.LUCY_REFUSED_DRAFTS))
+
+    def find(self, key):
+        return next((a for _, a in control.meta_items(self.data) if a.id == key), None)
 
     def step(self, verb, key, value=None):
         a = self.find(key)
@@ -80,7 +82,10 @@ class Decisions(sources.Base):
             return self.refuse(f"stale: {stale}")
         if verb == "approve" and time.time() > a.expires:
             return self.refuse(f"#{a.id} expired: it can't be approved")
-        return self.confirm(f"{verb.capitalize()} {self.describe(a)}?", outcome, a, verb)
+        facts = ((self.data or {}).get("facts") or {}).get(a.id) if verb == "approve" else None
+        said = (f" {facts[0]} fixed block{'' if facts[0] == 1 else 's'} / {facts[1]} member{'' if facts[1] == 1 else 's'}"
+                " become your facts." if facts else "")
+        return self.confirm(f"{verb.capitalize()} {self.describe(a)}?{said}", outcome, a, verb)
 
     def always(self, a):
         """A: always allow needs a grant draft on data/tasks.yaml:<task>.tools, which the schema keeps locked (a

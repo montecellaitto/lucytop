@@ -199,7 +199,7 @@ class ArgsTests(unittest.TestCase):
             settings = json.loads(lucy_panes.branding(key)[3])
             self.assertIn("statusLine", settings)
             self.assertIn("companyAnnouncements", settings)
-            self.assertEqual(sorted(settings["hooks"]), ["PostToolUse", "SessionStart", "Stop", "UserPromptSubmit"])
+            self.assertEqual(sorted(settings["hooks"]), ["PostToolUse", "PreToolUse", "SessionStart", "Stop", "UserPromptSubmit"])
             for event in ("UserPromptSubmit", "Stop", "PostToolUse", "SessionStart"):
                 (entry,) = settings["hooks"][event]
                 (one,) = entry["hooks"]
@@ -382,7 +382,7 @@ def test_voice_shell_always_asks(key, mode, command, asks, monkeypatch, tmp_path
     server = json.loads(args[args.index("--mcp-config")+1])["mcpServers"]["lucytop"]
     assert server == {"command": sys.executable, "env": {"LUCY_PANE": key},
                       "args": [str(Path(lucy_mcp.__file__).resolve()), *(("--profile", "luke") if key == "CC" else ())]}
-    for (group,) in settings["hooks"].values():
+    for group in (g for groups in settings["hooks"].values() for g in groups):   # PreToolUse: one group per matcher
         assert shlex.split(group["hooks"][0]["command"])[:3] == [sys.executable, "-P", str(lucy_config.ROOT/"lucytop.py")]
     assert "allowUnixSockets" not in raw and "excludedCommands" not in raw
     if key == "CC":

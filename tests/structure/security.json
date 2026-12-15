@@ -127,7 +127,13 @@
   "mcp__lucytop__note",
   "mcp__lucytop__models",
   "mcp__lucytop__model_load",
-  "mcp__lucytop__model_unload"
+  "mcp__lucytop__model_unload",
+  "mcp__lucytop__stack_read",
+  "mcp__lucytop__stack_search",
+  "mcp__lucytop__stack_write",
+  "mcp__lucytop__stack_edit",
+  "mcp__lucytop__stack_link",
+  "mcp__lucytop__stack_archive"
  ],
  "LUKE_ALLOWED": [
   "mcp__lucytop__snapshot",
@@ -173,7 +179,13 @@
   "mcp__lucytop__note",
   "mcp__lucytop__models",
   "mcp__lucytop__model_load",
-  "mcp__lucytop__model_unload"
+  "mcp__lucytop__model_unload",
+  "mcp__lucytop__stack_read",
+  "mcp__lucytop__stack_search",
+  "mcp__lucytop__stack_write",
+  "mcp__lucytop__stack_edit",
+  "mcp__lucytop__stack_link",
+  "mcp__lucytop__stack_archive"
  ],
  "luke_flags": [
   "--strict-mcp-config",
@@ -184,109 +196,6 @@
   "--permission-mode",
   "default"
  ],
- "voice_shell_ask": [
-  "Bash(tmux *)",
-  "Bash(/*/tmux *)",
-  "Bash(/*/tmux)",
-  "Bash(lucytop *)",
-  "Bash(/*/lucytop *)",
-  "Bash(/*/lucytop)",
-  "Bash(~/*/lucytop *)",
-  "Bash(~/*/lucytop)",
-  "Bash(*lucytop.py*)",
-  "Bash(lazy *)",
-  "Bash(/*/lazy *)",
-  "Bash(/*/lazy)",
-  "Bash(./lazy *)",
-  "Bash(./lazy)",
-  "Bash(~/*/lazy *)",
-  "Bash(~/*/lazy)",
-  "Bash(*venv/bin/python*)",
-  "Bash(*import lucytop*)",
-  "Bash(*-m lucytop*)",
-  "Bash(*PYTHON*)",
-  "Bash(dangerouslyDisableSandbox:true)"
- ],
- "voice_protected": {
-  "whole_checkout": true,
-  "home": [
-   "~/.claude/settings*.json",
-   "~/.claude.json",
-   "~/.local/bin/lazy"
-  ],
-  "strict_home": [
-   "~/.claude/",
-   "~/.local/bin/",
-   "~/.zshenv",
-   "~/.zshrc",
-   "~/.zprofile",
-   "~/.zlogin",
-   "~/.bashrc",
-   "~/.bash_profile",
-   "~/.profile",
-   "~/Library/LaunchAgents/",
-   "~/.gitconfig",
-   "~/.config/git/",
-   "~/.ssh/"
-  ]
- },
- "voice_sandbox": {
-  "strictAllowlist": true,
-  "strict": {
-   "enabled": true,
-   "failIfUnavailable": true,
-   "allowUnsandboxedCommands": false
-  },
-  "keys": {
-   "filesystem": [
-    "denyRead",
-    "denyWrite"
-   ],
-   "network": [
-    "allowedDomains",
-    "strictAllowlist"
-   ],
-   "top": [
-    "allowUnsandboxedCommands",
-    "enabled",
-    "failIfUnavailable",
-    "filesystem",
-    "network"
-   ]
-  },
-  "default": "guard",
-  "superseded": {
-   "default": "strict"
-  },
-  "guard": {
-   "write": [
-    "/",
-    "~"
-   ],
-   "network": {
-    "allowAllUnixSockets": true,
-    "allowLocalBinding": true
-   },
-   "keys": {
-    "filesystem": [
-     "allowWrite",
-     "denyRead",
-     "denyWrite"
-    ],
-    "network": [
-     "allowAllUnixSockets",
-     "allowLocalBinding"
-    ],
-    "top": [
-     "allowUnsandboxedCommands",
-     "enabled",
-     "failIfUnavailable",
-     "filesystem",
-     "network"
-    ]
-   }
-  }
- },
  "luke_tools": [
   "approve",
   "brief",
@@ -340,6 +249,12 @@
   "service_control",
   "setting",
   "snapshot",
+  "stack_archive",
+  "stack_edit",
+  "stack_link",
+  "stack_read",
+  "stack_search",
+  "stack_write",
   "summary",
   "task_cancel",
   "task_run",
@@ -441,6 +356,12 @@
   "service_control",
   "setting",
   "snapshot",
+  "stack_archive",
+  "stack_edit",
+  "stack_link",
+  "stack_read",
+  "stack_search",
+  "stack_write",
   "summary",
   "task_cancel",
   "task_run",
@@ -484,7 +405,7 @@
   "Tab",
   "Up"
  ],
- "CONFIRMING": "\u26a0 .*\\?|\\bY\\s+(yes|Close all)",
+ "CONFIRMING": "⚠ .*\\?|\\bY\\s+(yes|Close all)",
  "SECRET_RULES": [
   "(?i)(authorization[\\\"']?\\s*[:=]\\s*[\\\"']?(?>(?:(?:bearer|basic|digest|token)\\s+)?))(?!\\[redacted\\])[^\\s\\\"',;}]+",
   "(?i)\\b(bearer\\s+)(?!\\[redacted\\])[\\w.~+/=-]+",
@@ -880,6 +801,48 @@
   ],
   "service_control": [
    "heavy",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "stack_read": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "stack_search": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "stack_write": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "stack_edit": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "stack_link": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "stack_archive": [
+   "light",
    [
     "lucy",
     "luke"
@@ -1305,6 +1268,7 @@
    "keep",
    "kill",
    "let_go",
+   "make_set",
    "quit",
    "restart_service",
    "restore",
@@ -1497,10 +1461,6 @@
    "laws",
    "laws_librarian"
   ],
-  "OWNER_PROMPTS": [
-   "laws",
-   "laws_librarian"
-  ],
   "TUNABLE_ROOTS": [
    "memory",
    "mind",
@@ -1530,7 +1490,9 @@
    "*guard*",
    "*mask*",
    "*secret*",
-   "memory.auto.*"
+   "memory.auto.*",
+   "initiative.*",
+   "stacks.*"
   ],
   "MAX_STEP_CAP": 0.5,
   "WRITERS": [
@@ -1558,6 +1520,10 @@
   "SELF_APPLIED": [
    "optimizer",
    "rollback"
+  ],
+  "OWNER_PROMPTS": [
+   "laws",
+   "laws_librarian"
   ],
   "KNOWLEDGE": {
    "knowledge.half_life_days.default": [
@@ -1687,6 +1653,9 @@
   "stop",
   "reembed",
   "install"
+ ],
+ "LUCY_REFUSED_DRAFTS": [
+  "stack"
  ],
  "mcp_keys": {
   "SEQUENCE": "\\[<|\\[\\d+(;\\d*)*[~A-Za-z]",
@@ -1835,6 +1804,366 @@
    "start": "sudo launchctl bootstrap system /PLIST",
    "stop": "sudo launchctl bootout system/LABEL",
    "restart": "sudo launchctl kickstart -k system/LABEL"
+  }
+ },
+ "knowledge.stacks": {
+  "AUTHORS": [
+   "owner",
+   "lucy",
+   "luke",
+   "librarian"
+  ],
+  "OWNER_KINDS": [
+   "instructions"
+  ],
+  "OWNER_FIELDS": [
+   "cloud",
+   "fixed"
+  ],
+  "CAPS": {
+   "max_page_kb": 512,
+   "writes_per_hour": 120,
+   "git_timeout": 60,
+   "lock_wait": 30
+  },
+  "LOCAL_FENCE": "⟦lucytop:local-only⟧",
+  "LOCAL_FENCE_ASCII": "<<lucytop:local-only>>",
+  "MEMBER": "(memory|stack|set):([A-Za-z0-9][\\w:.-]{0,79})",
+  "SETS_DEPTH": [
+   2,
+   32
+  ]
+ },
+ "plane.initiative": {
+  "MAX_LEVEL": 3,
+  "CAPS": {
+   "nudges_per_hour": 30,
+   "acts_per_hour": 60,
+   "hook_bytes_per_day": 4194304
+  },
+  "QUIET_FLOOR": 30,
+  "GATE": {
+   "0": [
+    [],
+    []
+   ],
+   "1": [
+    [
+     "read"
+    ],
+    [
+     "note",
+     "remember",
+     "stack_write",
+     "stack_edit",
+     "stack_link",
+     "stack_archive"
+    ]
+   ],
+   "2": [
+    [
+     "read"
+    ],
+    [
+     "note",
+     "remember",
+     "stack_write",
+     "stack_edit",
+     "stack_link",
+     "stack_archive",
+     "propose",
+     "chain_propose",
+     "plan_save",
+     "plan_handoff"
+    ]
+   ],
+   "3": [
+    [
+     "read",
+     "light"
+    ],
+    [
+     "note",
+     "remember",
+     "stack_write",
+     "stack_edit",
+     "stack_link",
+     "stack_archive",
+     "propose",
+     "chain_propose",
+     "plan_save",
+     "plan_handoff"
+    ]
+   ]
+  },
+  "NEVER_GRADES": [
+   "heavy",
+   "command"
+  ],
+  "MARK": "[initiative]",
+  "NONCE": "\\s*\\[initiative\\] ([0-9a-f]{12})(?![0-9A-Za-z])",
+  "TYPING_SECONDS": [
+   5,
+   300
+  ],
+  "PRE_TOOL_HOOK": [
+   "pre:",
+   "^(?!mcp__lucytop__)"
+  ],
+  "PAUSED_SOURCES": [
+   "task",
+   "handoff",
+   "action",
+   "initiative"
+  ],
+  "SETTINGS_OWNER_ONLY": [
+   "lucytop.yaml:initiative.*",
+   "lucytop.yaml:stacks.*"
+  ]
+ },
+ "stacks.git": {
+  "PREFIX": [
+   "git",
+   "--no-pager",
+   "-c",
+   "core.hooksPath=/dev/null",
+   "-c",
+   "core.fsmonitor=",
+   "-c",
+   "commit.gpgsign=false",
+   "-c",
+   "gc.auto=0",
+   "-c",
+   "maintenance.auto=false",
+   "-c",
+   "core.symlinks=false",
+   "-c",
+   "core.attributesFile=/dev/null"
+  ],
+  "ARGV": {
+   "version": [
+    "version"
+   ],
+   "init": [
+    "init",
+    "-q",
+    "--initial-branch=main"
+   ],
+   "add": [
+    "add",
+    "-A",
+    "--",
+    "{paths}"
+   ],
+   "staged": [
+    "diff",
+    "--cached",
+    "--quiet",
+    "--no-ext-diff",
+    "--",
+    "{paths}"
+   ],
+   "commit": [
+    "-c",
+    "user.name={who}",
+    "-c",
+    "user.email={who}@lucytop.local",
+    "commit",
+    "-q",
+    "--no-verify",
+    "--author={who} <{who}@lucytop.local>",
+    "-m",
+    "{message}",
+    "--",
+    "{paths}"
+   ],
+   "mv": [
+    "mv",
+    "--",
+    "{src}",
+    "{dst}"
+   ],
+   "log": [
+    "log",
+    "-n",
+    "{n}",
+    "--format=%H%x1f%an%x1f%aI%x1f%s",
+    "--",
+    "{paths}"
+   ],
+   "changes": [
+    "log",
+    "-n",
+    "{n}",
+    "--name-only",
+    "--no-renames",
+    "--format=%x1e%H%x1f%an%x1f%aI%x1f%s",
+    "--",
+    "{paths}"
+   ],
+   "show": [
+    "show",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--format=%H%x1f%an%x1f%aI%x1f%s",
+    "{rev}",
+    "--",
+    "{path}"
+   ],
+   "diff": [
+    "diff",
+    "--no-ext-diff",
+    "--no-textconv",
+    "{rev}",
+    "--",
+    "{path}"
+   ],
+   "checkout": [
+    "checkout",
+    "-q",
+    "{rev}",
+    "--",
+    "{path}"
+   ],
+   "cat-file": [
+    "cat-file",
+    "blob",
+    "{rev}:{path}"
+   ],
+   "config": [
+    "config",
+    "--file",
+    ".git/config",
+    "--no-includes",
+    "--name-only",
+    "--list"
+   ]
+  },
+  "ENV": [
+   "PATH",
+   "HOME",
+   "GIT_CONFIG_NOSYSTEM",
+   "GIT_CONFIG_GLOBAL",
+   "GIT_DIR",
+   "GIT_WORK_TREE",
+   "GIT_TERMINAL_PROMPT",
+   "LC_ALL",
+   "GIT_LITERAL_PATHSPECS"
+  ],
+  "REV": "[0-9a-f]{7,40}",
+  "ODD": [
+   "*",
+   "?",
+   "[",
+   "]",
+   "\\",
+   "\u0000",
+   "\n",
+   "\r"
+  ],
+  "UNSAFE_CONFIG": "^(filter\\.|include|core\\.(hookspath|fsmonitor|askpass|sshcommand)$)"
+ },
+ "voice_shell_ask": [
+  "Bash(tmux *)",
+  "Bash(/*/tmux *)",
+  "Bash(/*/tmux)",
+  "Bash(lucytop *)",
+  "Bash(/*/lucytop *)",
+  "Bash(/*/lucytop)",
+  "Bash(~/*/lucytop *)",
+  "Bash(~/*/lucytop)",
+  "Bash(*lucytop.py*)",
+  "Bash(lazy *)",
+  "Bash(/*/lazy *)",
+  "Bash(/*/lazy)",
+  "Bash(./lazy *)",
+  "Bash(./lazy)",
+  "Bash(~/*/lazy *)",
+  "Bash(~/*/lazy)",
+  "Bash(*venv/bin/python*)",
+  "Bash(*import lucytop*)",
+  "Bash(*-m lucytop*)",
+  "Bash(*PYTHON*)",
+  "Bash(dangerouslyDisableSandbox:true)"
+ ],
+ "voice_protected": {
+  "whole_checkout": true,
+  "home": [
+   "~/.claude/settings*.json",
+   "~/.claude.json",
+   "~/.local/bin/lazy"
+  ],
+  "strict_home": [
+   "~/.claude/",
+   "~/.local/bin/",
+   "~/.zshenv",
+   "~/.zshrc",
+   "~/.zprofile",
+   "~/.zlogin",
+   "~/.bashrc",
+   "~/.bash_profile",
+   "~/.profile",
+   "~/Library/LaunchAgents/",
+   "~/.gitconfig",
+   "~/.config/git/",
+   "~/.ssh/"
+  ]
+ },
+ "voice_sandbox": {
+  "strictAllowlist": true,
+  "strict": {
+   "enabled": true,
+   "failIfUnavailable": true,
+   "allowUnsandboxedCommands": false
+  },
+  "keys": {
+   "filesystem": [
+    "denyRead",
+    "denyWrite"
+   ],
+   "network": [
+    "allowedDomains",
+    "strictAllowlist"
+   ],
+   "top": [
+    "allowUnsandboxedCommands",
+    "enabled",
+    "failIfUnavailable",
+    "filesystem",
+    "network"
+   ]
+  },
+  "default": "guard",
+  "superseded": {
+   "default": "strict"
+  },
+  "guard": {
+   "write": [
+    "/",
+    "~"
+   ],
+   "network": {
+    "allowAllUnixSockets": true,
+    "allowLocalBinding": true
+   },
+   "keys": {
+    "filesystem": [
+     "allowWrite",
+     "denyRead",
+     "denyWrite"
+    ],
+    "network": [
+     "allowAllUnixSockets",
+     "allowLocalBinding"
+    ],
+    "top": [
+     "allowUnsandboxedCommands",
+     "enabled",
+     "failIfUnavailable",
+     "filesystem",
+     "network"
+    ]
+   }
   }
  },
  "group_chat": {

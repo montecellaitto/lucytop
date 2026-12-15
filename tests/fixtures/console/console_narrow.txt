@@ -1,4 +1,4 @@
- Lucy Control · Decisions  0–8 sections  ↑↓… ⧉ 
+ Lucy Control · Decisions  0–9 sections  ↑↓… ⧉ 
  0  │3 rows
  1  │▸ row d1
  2  │  row d2

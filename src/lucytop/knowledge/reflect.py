@@ -33,7 +33,7 @@ import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
 
 REFLECT, LABEL = "mind_reflect", "mind_label"
-RELS = ("supports", "contradicts", "derived_from", "about")
+RELS = ("supports", "contradicts", "derived_from", "about", "example_of", "like")   # like/example_of: always hypotheses (plan 42 T9)
 ITEM_KINDS = ("concept", "idea")
 MAX_ITEMS = 3              # concept or idea nodes one reflection may write (design 26 §4.7): a bound in code
 LABEL_CHARS, TEXT_CHARS = 120, 400

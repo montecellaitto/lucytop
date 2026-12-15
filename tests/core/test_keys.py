@@ -190,14 +190,14 @@ def test_help_renders_scope_table():
     text = "\n".join(lines)
     assert lines and all(len(line) <= 80 for line in lines)
     assert "Lucy Control" in lines[0]
-    for want in ("Enter", "open / zoom", "Esc", "back", "0–8", "always allow", "A ", "F1", "help", "F12", "pause",
+    for want in ("Enter", "open / zoom", "Esc", "back", "0–9", "always allow", "A ", "F1", "help", "F12", "pause",
                  "F9", "Luke", "ask Lucy"):
         assert want in text, want
     assert "pin (a zoomed tile; a memory)" in text and "forget" in text   # Control pins and forgets a memory (Knowledge)
     assert any("⚠" in line and "approve" in line for line in lines)        # destructive verbs are marked
     assert "open / zoom ⚠" not in text and "approve ⚠" in text
     home = "\n".join(lucy_help.lines("home", 80))
-    assert "pin" in home and "0–8" not in home and "Home" in lucy_help.lines("home", 80)[0]
+    assert "pin" in home and "0–9" not in home and "Home" in lucy_help.lines("home", 80)[0]
     from lucytop.lucy.mcp import CONFIRMING   # beta B21: help never reads as a pending ⚠ question
     assert not any(CONFIRMING.search(line) or "y/n" in line for line in lucy_help.lines("home", 200)+lines)
     narrow = lucy_help.lines("home", 30)

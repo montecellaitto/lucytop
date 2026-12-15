@@ -153,16 +153,45 @@ def security():
             # pre-beta security pass: constants that bound what init, approved model actions, MCP keys and embedders may do
             "init": {"TARGETS": list(load("lucy_init.py").TARGETS), "JOBS": sorted(load("lucy_init.py").JOBS)},
             "MODEL_VERBS": list(load("lucy_actions.py").MODEL_VERBS),
+            "LUCY_REFUSED_DRAFTS": list(load("lucy_actions.py").LUCY_REFUSED_DRAFTS),   # plan 42 T5: stack drafts, Control only
             "mcp_keys": {"SEQUENCE": mcp.SEQUENCE.pattern, "GUARDED": sorted(mcp.GUARDED)},
             "embedding": {"SPACES": dict(load("lucy_spaces.py").SPACES), "RUNTIMES": list(load("lucy_embed.py").RUNTIMES)},
             # B16 service control: the only launchctl lines that change a service, the sudo line handed to Lazy for a
             # system daemon, the read-only re-check, the states each action acts on and the never-touch list
             "service_control": _service_control(load("lucy_services.py")),
+            # plan 42 T1: Stacks' authors, owner-only kinds and fields, hard caps and the local-only fence marker
+            "knowledge.stacks": {"AUTHORS": list(load("lucy_stacks.py").AUTHORS),
+                                 "OWNER_KINDS": list(load("lucy_stacks.py").OWNER_KINDS),
+                                 "OWNER_FIELDS": list(load("lucy_stacks.py").OWNER_FIELDS),
+                                 "CAPS": dict(load("lucy_stacks.py").CAPS),
+                                 "LOCAL_FENCE": load("lucy_stacks.py").LOCAL_FENCE,
+                                 "LOCAL_FENCE_ASCII": load("lucy_stacks.py").LOCAL_FENCE_ASCII,   # plan 42 T3
+                                 "MEMBER": load("lucy_stacks.py").MEMBER.pattern,
+                                 "SETS_DEPTH": [load("lucy_stacks.py").SETS_DEPTH_FLOOR, load("lucy_stacks.py").SETS_DEPTH_CAP]},
+            # plan 42 T7: Initiative's level gate, hard budget caps, top level, quiet floor and the pause sources
+            "plane.initiative": {"MAX_LEVEL": load("lucy_initiative.py").MAX_LEVEL,
+                                 "CAPS": dict(load("lucy_initiative.py").CAPS),
+                                 "QUIET_FLOOR": load("lucy_initiative.py").QUIET_FLOOR,
+                                 "GATE": {str(k): [list(g), list(v)] for k, (g, v) in load("lucy_initiative.py").GATE.items()},
+                                 "NEVER_GRADES": list(load("lucy_initiative.py").NEVER_GRADES),
+                                 "MARK": load("lucy_initiative.py").MARK,   # plan 42 T8: a prompt so marked is an initiative turn
+                                 "NONCE": load("lucy_initiative.py").NONCE.pattern,   # T8: MARK + the mark's own nonce begins it
+                                 "TYPING_SECONDS": list(load("lucy_initiative.py").TYPING_SECONDS),
+                                 "PRE_TOOL_HOOK": [panes.PRE, panes.OTHER_TOOLS],   # T8: denies outside LucyTop in a marked turn
+                                 "PAUSED_SOURCES": list(load("lucy_pause.py").PAUSED_SOURCES),
+                                 "SETTINGS_OWNER_ONLY": list(load("lucy_settings.py").OWNER_ONLY)},
+            # plan 42 T2: the only git command lines Stacks runs (shell-free, hooks off, "--" before paths), their env
+            "stacks.git": _stacks_git(load("lucy_stackgit.py")),
             # plan 44 T4b, the group chat: the only writers of stream.owner, the owner doors that decide (owner-chat
             # among them), the Mind line's decision verbs (never --say, never a voice) and the delivery heads the
             # pane hook writes as unsure (You?) when unmarked
             "group_chat": {"STREAM_DOORS": list(load("lucy_chat.py").DOORS), "DECIDE_DOORS": list(load("lucy_actions.py").DOORS),
                            "DECIDE": load("lucy_chat.py").DECIDE.pattern, "DELIVERY_HEADS": list(load("lucy_chat.py").DELIVERY_HEADS)}}
+
+
+def _stacks_git(git):
+    return {"PREFIX": list(git.PREFIX), "ARGV": {k: list(v) for k, v in git.ARGV.items()}, "ENV": list(git.ENV),
+            "REV": git.REV.pattern, "ODD": list(git.ODD), "UNSAFE_CONFIG": git.UNSAFE_CONFIG.pattern}
 
 
 def _service_control(svc):

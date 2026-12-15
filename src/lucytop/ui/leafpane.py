@@ -15,10 +15,12 @@ import shlex
 import shutil
 import subprocess
 import threading
+import weakref
 
 import lucytop.core.config as lucy_config
 
 OPTION = "@lucy_ctl_leaf"
+LOCAL = "@lucy_leaf_local"   # set on the leaf pane while it shows a Stacks page kept local; read_pane("leaf") refuses
 
 
 def _tmux(*args, timeout=3):
@@ -47,6 +49,20 @@ def edit_command(path, which=shutil.which, env=None):
     return [*shlex.split(editor), str(path)]
 
 
+def _local(argv):
+    """True when the document the argv shows (its last word, a file) carries the Stacks local-only mark; an unreadable
+    document counts as local (fail closed). A live view (no file) is not a document."""
+    import lucytop.knowledge.stacks as lucy_stacks
+    path = str(argv[-1]) if argv else ""
+    if not os.path.isfile(path):
+        return False
+    try:
+        with open(path, "rb") as handle:
+            return lucy_stacks.fenced(handle.read())
+    except OSError:
+        return True
+
+
 class Live:
     """A live pane command for the leaf (not a document): what a section's Enter returns to run, e.g., the bus feed
     (Running → Event bus, `lucytop.py --mind-pane bus`). Leaf.live(argv) shows it."""
@@ -66,6 +82,7 @@ class Leaf:
         self.tmux, self.which, self.heal, self.clock = tmux or _tmux, which, heal, clock or time.monotonic
         self.lock, self.timer, self.wanted, self.shown = threading.Lock(), None, None, None
         self.healed = None   # when heal last ran (clock)
+        _LEAVES.add(self)
 
     def follow(self, path):
         """Show path in the leaf pane after ui.leaf.debounce_ms without another follow(). Never blocks."""
@@ -89,9 +106,15 @@ class Leaf:
     def _show(self):
         with self.lock:
             path, self.timer = self.wanted, None
-            if path is None or path == self.shown or not os.path.exists(path):   # a row whose document isn't written yet
+            if path is None or not os.path.exists(path):   # a row whose document isn't written yet
                 return
-            self.shown = path
+            again, self.shown = path == self.shown, path
+        if again:   # the same document, reloaded in place by leaf --watch: its local flag worked out again
+            try:
+                self.flag(_local([path]))
+            except Exception:
+                pass   # a failed set leaves the flag as it was; a failed clear leaves it set (fail closed)
+            return
         try:
             self.respawn(command(path, self.which))
         except Exception:
@@ -131,9 +154,23 @@ class Leaf:
             raise LookupError("the leaf pane is not open")
         return got
 
+    def flag(self, local):
+        """Set (local) or clear the leaf pane's @lucy_leaf_local; raises when tmux can't."""
+        pane = self.pane()
+        if local:
+            self.tmux("set-option", "-p", "-t", pane, LOCAL, "1", timeout=_wait())
+        else:
+            self.tmux("set-option", "-pu", "-t", pane, LOCAL, timeout=_wait())
+
     def respawn(self, argv):
         try:
-            self.tmux("respawn-pane", "-k", "-t", self.pane(), *argv, timeout=_wait())
+            pane = self.pane()
+            local = _local(argv)
+            if local:   # flagged before the page shows, so a scrolled leaf with no mark line in view still refuses
+                self.tmux("set-option", "-p", "-t", pane, LOCAL, "1", timeout=_wait())
+            self.tmux("respawn-pane", "-k", "-t", pane, *argv, timeout=_wait())
+            if not local:
+                self.tmux("set-option", "-pu", "-t", pane, LOCAL, timeout=_wait())
         except (LookupError, RuntimeError):   # no leaf pane, or a stale @lucy_ctl_leaf: repaired in the background
             self.repair()
             raise
@@ -164,6 +201,31 @@ class Leaf:
 
 
 _default = []
+_LEAVES = weakref.WeakSet()   # this process's leaf followers: a document rewritten in place re-flags the leaf showing it
+
+
+def rewriting(path, text):
+    """Before the document at path is rewritten with text (ui.sources.write_view): a leaf showing it in place (leaf
+    --watch reloads it without a respawn) is flagged local first when text is fenced; raises when it can't be (the
+    write then doesn't happen: fail closed). Returns the leaves to clear after the write (rewritten)."""
+    import lucytop.knowledge.stacks as lucy_stacks
+    showing = [leaf for leaf in list(_LEAVES) if leaf.shown == str(path)]
+    if not showing:
+        return []
+    if lucy_stacks.fenced(text):
+        for leaf in showing:
+            leaf.flag(True)
+        return []
+    return showing
+
+
+def rewritten(leaves):
+    """After a non-local rewrite: clear the flag of each leaf rewriting() returned (a failure leaves it set)."""
+    for leaf in leaves:
+        try:
+            leaf.flag(False)
+        except Exception:
+            pass
 
 
 def follow(path, tmux=None):

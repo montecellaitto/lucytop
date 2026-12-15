@@ -120,13 +120,20 @@ def _canon(text):
 _ROOTS = {}
 
 
+STACKS = "stacks folder"   # never(): the Stacks folder (plan 42 T3); only the Stacks indexer reads it (T4a's exception)
+
+
 def _roots():
-    """HOME and the data folder, as given and resolved, in canonical form (cached per HOME and data folder)."""
+    """HOME, the data folder and the Stacks folder (stacks.folder, empty: inside the data folder), as given and
+    resolved, in canonical form (cached per HOME, data folder and stacks.folder)."""
     home, data = str(Path.home()), str(lucy_config.data_dir())
-    key = (home, data)
+    raw = str(lucy_config.get("stacks.folder", "") or "").strip()
+    key = (home, data, raw)
     if key not in _ROOTS:
         _ROOTS.clear()
-        _ROOTS[key] = ({_canon(home), _canon(_kernel_path(home))}, {_canon(data), _canon(_kernel_path(data))})
+        stacks = os.path.abspath(os.path.expanduser(raw)) if raw else os.path.join(os.path.abspath(data), "stacks")
+        _ROOTS[key] = ({_canon(home), _canon(_kernel_path(home))}, {_canon(data), _canon(_kernel_path(data))},
+                       {_canon(stacks), _canon(os.path.realpath(stacks))})
     return _ROOTS[key]
 
 
@@ -180,8 +187,9 @@ def _extra():
     return [(str(p), _canon(str(p))) for p in extra if isinstance(p, str) and p.strip()]
 
 
-def _check(text, homes, data):
-    """Why an absolute, normalised path text is refused, or None. Pure string work: no syscall on the path."""
+def _check(text, homes, data, stacks=()):
+    """Why an absolute, normalised path text is refused, or None. Pure string work: no syscall on the path. Every
+    other reason wins over STACKS, so a Stacks folder in a never-read place is still refused as such."""
     if secret_clean(text) != text:
         return "secret in path"
     text = _canon(text)
@@ -199,7 +207,9 @@ def _check(text, homes, data):
         if hit:
             return f"never: {pattern}"
     found = NAME_RULES.search(text+"/")
-    return f"never: {found.group(0)}" if found else None
+    if found:
+        return f"never: {found.group(0)}"
+    return STACKS if any(_under(text, s) for s in stacks) else None
 
 
 def never(path):
@@ -226,14 +236,15 @@ def _refused_access(path, meta):
     return "access"
 
 
-def _vet(path, purpose, meta):
+def _vet(path, purpose, meta, check=None):
     """(why, fd, canonical path): why is None when allowed, and then fd is open on the checked file (the caller
     closes it). Order: lexical check; realpath and re-check; lstat (type, links, dataless) before any open; open with
     O_NOFOLLOW|O_NONBLOCK (a swapped-in symlink fails, a FIFO cannot block); fstat must be the same file; the
     kernel's own spelling of the open file is checked once more; then the size cap."""
     try:
         roots = _roots()
-        why = _check(os.path.abspath(os.fspath(path)), *roots)
+        check = check or (lambda text: _check(text, *roots))
+        why = check(os.path.abspath(os.fspath(path)))
     except Exception:   # fail closed
         return "check failed", None, None
     if why:
@@ -247,7 +258,7 @@ def _vet(path, purpose, meta):
     except Exception:        # fail closed: a path that cannot be resolved is never read
         return "cannot canonicalise", None, None
     try:
-        why = _check(real, *roots)
+        why = check(real)
     except Exception:
         return "check failed", None, None
     if why:
@@ -276,7 +287,7 @@ def _vet(path, purpose, meta):
             why = _kind(now, purpose)
         if not why:
             canon = _fd_path(fd)
-            why = _check(canon, *roots) if canon else "cannot canonicalise"
+            why = check(canon) if canon else "cannot canonicalise"
         if not why and purpose == "read" and now.st_size > _cap():
             why = "too big"
     except OSError:
@@ -339,6 +350,51 @@ def read(path, meta=None, tail=False):
         start = max(0, os.fstat(fd).st_size-cap) if tail else 0
         while len(out) < cap:
             chunk = os.pread(fd, min(1 << 20, cap-len(out)), start+len(out))
+            if not chunk:
+                break
+            out += chunk
+        return bytes(out)
+    finally:
+        os.close(fd)
+
+
+def _stack_check(root):
+    """The check of read_stack(): a path strictly inside the Stacks folder root (canonical, as stacks.folder() gave it),
+    whose own part below root passes every name rule (NEVER names, NAME_RULES, secret shapes), checked rooted at "/"
+    like knowledge/stacks.py's own confinement. Anything else is refused, whatever the folder's own reason."""
+    base = _canon(root)
+
+    def check(text):
+        canon = _canon(text)
+        if not _under(canon, base) or canon == base:
+            return "outside the Stacks folder"
+        rel = os.path.relpath(canon, base)
+        if rel.startswith("..") or any(part.startswith(".") for part in Path(rel).parts):
+            return "outside the Stacks folder"
+        homes, data, _ = _roots()
+        return _check("/"+rel, homes, data, ())
+    return check
+
+
+def read_stack(path):
+    """The narrow exception to never() for the Stacks folder (plan 42 T4a): the librarian's Stacks indexer
+    (knowledge/indexers/stacks.py) reads its pages through this, and nothing else does. The folder is the configured
+    one, validated by knowledge/stacks.py folder() (never a never-read place, HOME or above, a symlink); the page is
+    checked and read like read() (realpath, lstat, O_NOFOLLOW, fstat, the kernel's own path, the size cap), with the
+    one difference that its place inside the Stacks folder (the data folder's stacks/ by default) is no refusal; its
+    own name still is. Refused otherwise."""
+    import lucytop.knowledge.stacks as lucy_stacks
+    try:
+        root = lucy_stacks.folder()
+    except Exception as exc:   # fail closed
+        raise Refused(f"{os.fspath(path)}: no Stacks folder ({exc})") from None
+    why, fd, _ = _vet(path, "read", None, _stack_check(str(root)))
+    if why:
+        raise Refused(f"{os.fspath(path)}: {why}")
+    try:
+        cap, out = _cap(), bytearray()
+        while len(out) < cap:
+            chunk = os.pread(fd, min(1 << 20, cap-len(out)), len(out))
             if not chunk:
                 break
             out += chunk

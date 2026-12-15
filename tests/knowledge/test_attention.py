@@ -75,7 +75,8 @@ def test_empty_mind_speaks_from_config(voice, state, mind, monkeypatch, tmp_path
     ("concept:c1", "concept", {}, 0, False, "concepts", "concept", None),
     ("process:4611", "entity", {"jobs": ["processes"]}, 0, False, None, None, None),            # raw: hidden by default
     ("process:4611", "entity", {"jobs": ["processes"]}, 0, True, "in_mind", "fact", "up"),       # ... unless asked for
-    ("page:notes", "page", {}, 0, False, None, None, None),                                      # no Stacks yet: no ▤
+    pytest.param("page:notes", "page", {}, 0, False, "in_mind", "page", "up",                    # Stacks are here (plan 42): ▤
+                 id="page:notes-page-meta7-0-False-None-None-None"),   # its id from before Stacks (collected.txt)
     ("episode:lucy-claude|CC|s", "episode", {}, 0, False, "in_mind", "episode", "up"),           # T6: narrated, as Thinking
 ])
 def test_kind_and_trend_table(id, kind, meta, minutes, internals, where, glyph, trend, state, mind):

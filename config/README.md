@@ -15,6 +15,7 @@ Edit these files to change how LucyTop behaves. Changes apply the next time a pa
 | `data/toolchains.yaml` | Tools probed for the machine summary (name and version arguments), probe timeout, and the limits of the active-projects scan (`projects.max`, `max_dirs`, `budget_seconds`, `lsof_timeout`) |
 | `data/narratives.yaml` | Every narrator (also `decision`, `decision.<kind>`: Decisions' "What:" line, B27) (design 32 §11-§13; `knowledge/grammar.py` keeps only the generic `narrate(records, mapping)`), in the format `data/schemas/narratives.yaml`: `be`/`verbs` (how a relation reads in a sentence; any other relation reads as its words), and per source (each collector job, its structured records, `changes`, the journal, Lazy's catalog, the tool catalog `catalog.tool`/`catalog.parameter`, the recipes `recipe`, `recipe.source`, `recipe.uses`, `recipe.step.<kind>`, the norms' rule text `norm`, `norm.metric`, `norm.change`) the row `columns`, one or more `say` templates in the compact form `subject relation object {role: value}` with `${path}`, `roles_from` (a field's mapping as more roles), `prose: true` (every template a plain sentence with `${path}`, never read as the compact form; `knowledge/norms.py` `render` keeps no text of its own) and, for collector jobs, the state of mind's `perceive` rules (`match` column regexes with named groups, `find` arrays, formal `say`: `<id> is_a <type> {label, ref, weak, <meta>}` declares an entity, `<id> <relation> <id>` a structural edge; `knowledge/mind.py` names no job, row shape or relation). Yours: `<data folder>/narratives.yaml` wins as a whole when valid (Settings `e` on the file target `data/narratives.yaml`, versioned as `narratives`, or Lucy's `propose` kind `file` with that target); a broken one is refused with its reasons and the shipped file keeps working (narratives always exist). Read-only, grants no access |
 | `data/schemas/narratives.yaml` | The narratives format and its bounds (`max_bytes`, `max_regex`, `max_match`, `max_templates`, `max_rules`), checked on load and on save |
+| `data/stacks/seed/<kind>/*.md`, `data/memory/seed.yaml` | The owner's seeds (plan 42 T12, `knowledge/seed.py`): the book `books/how-our-mind-works` (its core model in ```fixed blocks) and the owner's profile `people/owner` (read by the voices like every people/ page), written into the Stacks as owner commits by `--install` and `--upgrade` (an owner door, so the fixed text counts as the owner's); 5-8 pinned seed memories, source owner, with provenance `seed:<key>` and `stack:<page>`. Idempotent: a page that is there is never overwritten (only one still exactly as the seeder wrote it takes a changed seed), an archived one is not brought back, a missing one is; a memory key is written once (forgetting one keeps it forgotten). Only kinds in `stacks.kinds` are seeded |
 | `data/services.yaml`, `data/network.yaml`, `data/system_logs.yaml` | Service descriptions, network lookup tables, which system logs are read |
 | `summary_spec.yaml` | The state summary: its sections (name, tier `core` or `section`, priority, the jobs or source `from: changes`/`journal`/`logs` (the log summaries) with `since`, optional `labels`, `max_rows`, `max_chars`, at most `summary.section_max_rows`/`section_max_chars`). The personal copy `<data folder>/knowledge/summary_spec.yaml` wins; `lucytop.py --summary validate` checks it, every save is a version (`--summary rollback` brings back the spec active just before the current one, the repo default after the first save) |
 | `prompts/*.md` | Every prompt sent to Claude, as Markdown with optional front matter (`description`, `meta`), including Lucy Claude's standing orders (`lucytop_claude.md`), Luke's (`luke.md`, the CC slot, with `$runbook` and `$meta_prompter`) and the meta prompting method it follows (`meta_prompter.md`, `meta: true`); the Laws of LucyTop (`laws.md`, doc 48), first in Lucy's and Luke's prompts, and their short header for the librarian's speaking tasks (`laws_librarian.md`, named by `laws:` in `data/tasks.yaml`): both owner-only, never drafted by a voice or self-modified |
@@ -140,6 +141,133 @@ prefix and the never-touch list are in code, pinned in `tests/structure/security
 - `services.wording.*` (repo-only): what the views say: `question`, `how_user`, `how_system`, `changed`,
   `never_touch`, `wrong_state`. Placeholders are `$label`, `$domain`, `$action`, `$why` and `$how`.
 
+
+## Stacks and Initiative (`stacks.*`, `initiative.*`, plan 42)
+
+Stacks (design 41; `src/lucytop/knowledge/stacks.py`) are the voices' library of Markdown pages: books, journals and
+projects, never logs. Each page has front matter (title, kind, tags, links, people, project, created/updated `{by, at}`,
+confidence, status, and the owner's `cloud: allowed`). Every change is a commit by owner, lucy, luke or librarian,
+and nothing is deleted: archiving moves a page under `archive/<kind>/`. These stay in code: the authors, the
+owner-only kind (`instructions/`: a voice only proposes there) and field (`cloud`, which only an owner write may set,
+change or remove), the confinement rules (no `..`, absolute names, a leading `-`, symlinks, unknown kinds or
+never-read places), masking before the disk, the git argv and the hard caps `stacks.CAPS` (max_page_kb 512,
+writes_per_hour 120, git_timeout 60, lock_wait 30). Config can lower a cap, never raise it.
+
+- `stacks.folder` "" (empty: `<data folder>/stacks`): an absolute folder of yours instead, e.g. `~/Documents/Stacks`.
+  Never a never-read place, HOME or above. A non-empty folder or git repo is adopted only with `.lucytop-stacks` in it.
+  Changing it later points at the new folder and leaves the old one untouched.
+- `stacks.kinds` [references, projects, people, ideas, remember, instructions, research, media, books, journals, sets, concepts]: one folder each; journals are the voices' dated reflections (the no-logs rule applies to them too); concepts are abstractions with examples and analogies (the voices write them through `stack_write`)
+  (`archive` is reserved).
+- `stacks.cloud_kinds`: every kind, `people` included (owner, Dec 14: "people pages are for luke and lucy to learn
+  preferences": Lucy and Luke read `people/` through `stack_read`, recall and the turn context like any other kind;
+  secrets are masked as everywhere). The mechanism stays for a kind the owner leaves out: such a page never reaches a
+  cloud model (a CLI provider, or an http base off loopback); its text carries `LOCAL_FENCE` and its ASCII twin
+  `LOCAL_FENCE_ASCII`, which the gateway refuses on a non-loopback route, escaped or not. A page's own `cloud: allowed`,
+  set by the owner, opts that page in; recall reads it again from the page, so a stale index never sends it. The
+  boundary is applied at recall and when a payload is built, never at indexing (plan 42 T3; `stacks.cloud_ok` is the
+  one check). No other indexer reads the Stacks folder (the guard's `never()` says "stacks folder").
+  - Local means `gateway.local_route`: an http provider whose base is on loopback and whose billing is `local`; a
+    profile is local when all its routes are. A loopback proxy that forwards off the machine (an SSH tunnel, a relay to
+    a hosted API) counts as local: pointing a registry base at one is the owner's choice. Every CLI provider (claude,
+    codex, gemini) is cloud. A task's own profile decides, not its recipe's name.
+- `stacks.autonomous` true: false stops the voices' own, dreaming's and the librarian's writes; F12 pauses them.
+  The owner's writes, and the voices' writes in a turn the owner started, go on.
+- `stacks.max_page_kb` 64, `writes_per_hour` 30, `git_timeout` 10, `lock_wait` 5 (each under its cap in code).
+  `writes_per_hour` counts every write by the voices' `stack_*` tools (both voices together, a rolling hour), explicit
+  or on their own initiative; past it a write is refused ("note it instead").
+- `stacks.cohere.max_shrink` 0.5: a voice's `stack_edit`/`stack_write` that would shrink a page's body by more than
+  this share is refused with the draft route (`propose("stack", …)`), as is any voice change to a page the owner
+  created. The voices' tools (plan 42 T5): the author is the calling voice (`LUCY_PANE`), never an argument;
+  `instructions/` and fixed text only by a `stack` draft the owner approves (written as owner); a page kept local
+  (`people/`) is append-only for a voice, a dated line under `## Notes from <Voice>`, and its body never comes back.
+- `stacks.index_coalesce_ms` 2000 (plan 42 T4a): after a `stack.write`/`archive`/`revert`/`adopt` event the librarian
+  waits this long, then runs the `stacks` indexer once; only chunks whose hash changed are re-embedded, and the mtime
+  sweep (`knowledge.sweep_hours`) is the backstop for edits made by hand. Every page kind and every memory is in the
+  library (chunks, FTS, `fast`; `long` when `knowledge.route.stack` sends pages there) and in one fused recall;
+  `knowledge.archived_weight` 0.5 multiplies an archived page's or memory's score (found, ranked down, never dropped).
+- `stacks.index.max_depth` 8, `stacks.index.max_pages` 20000: the `stacks` indexer walks each kind's folder (and its
+  archive) at most this deep, never through a symlink (the kind folder itself included) or a dot name, and reads at
+  most this many pages a pass (past it the pass is incomplete and nothing indexed is removed). Fixed text is an owner
+  fact only where an owner door (the CLI, the console: `stacks.write(..., door=)` or a revert, author owner)
+  recorded its hash in the store (meta `stacks.fixed.<path>`); git authorship proves nothing, and anything else
+  (plain file access, the MCP, a voice) is a hypothesis. A page
+  `stacks.cloud_ok` refuses (a kind left out of `stacks.cloud_kinds`) is indexed `local_only`; its statements, facts and Decisions stay local.
+- `stacks.index.check_seconds` 120 (plan 42 T4b; owner: "the stack and its vectors need to be indexed for RAG"): while
+  idle the librarian checks the Stacks tree by stat alone (mtime and size, at most `stacks.index.max_pages` pages, a
+  few seconds at most, on its own thread) at most this often, never more often than every 30 s (in code); a page
+  changed outside LucyTop, a new or a gone one queues the `stacks` pass, which re-reads and re-embeds only what changed,
+  so an outside edit is found by recall within one interval. It polls: FSEvents would need a framework binding.
+- References and sets (plan 42 T4b; "links are weak"): a `[[memory:<id>]]` or `[[stack:<page id>]]` in a page or a
+  memory becomes a soft mention edge in the mind at index time, and a set page's `members:` become `member part_of set`
+  statements, hypotheses unless an owner door recorded the members (then the owner's facts, which chain guards may use).
+  They fade like every soft edge; there is no link table, and "Referenced by"/"In sets" are computed when shown. A set
+  that would contain itself, or nests past `stacks.sets.max_depth`, resolves to no statements. `stacks.recall.link_max`
+  3 and `set_max` 5: recall adds the docs its direct hits reference and a direct set's members, one hop and one set
+  level, below the direct hits (`why` link or set, with `via`), each through the same cloud boundary.
+- `stacks.log_like.min_lines` 8, `max_share` 0.5 (owner: "stacks are like books and journals and projects not logs"):
+  a body of at least `min_lines` non-blank lines is refused when more than `max_share` of them look like machine
+  history (a timestamp first, a JSON object, key=value pairs, a `label · value` reading row). This holds for every
+  author, the owner too. Machine history stays in the store.
+- Page ids and links: every page carries a stable `id` (a uuid set at creation; no write may change or remove it, and a
+  rename or archive keeps it). Links are weak (owner: "just references written into the memory or stack"): a page
+  names a memory or another page as `[[memory:<id>]]` or `[[stack:<page id>]]` in its text, and `link(a, b)` only
+  appends such a reference.
+- Fixed hard truths (owner: "some parts of stack docs are statics hard truths"): a ```` ```fixed ```` block in a page, or
+  front matter `fixed: true` (the whole page). Only an owner write may change, remove or add fixed text, or set, change or
+  remove the flag; a voice or the librarian is refused ("propose a draft instead") and may write around it. Archiving a
+  page with fixed text is the owner's too. `stacks.fixed_spans(body)` lists the blocks.
+- Sets (owner: "or groups of them, sets can be elements of sets"): a page with `members: [memory:<id>, stack:<page id>,
+  set:<page id>]` (the `sets` kind holds them). A write that would make a set contain itself, directly or through other
+  sets, is refused. `stacks.sets.max_depth` 8: levels followed at most (floor 2, cap 32 in code). Fail closed: a set whose membership still goes on past that depth is refused ("this set nests deeper than N levels").
+- `stacks.tidy.*`: dreaming's tidy steps (`knowledge/stacktidy.py`): `enabled` true, `pages_per_dream` 20,
+  `merges_per_day` 3, `dup_similar` 0.92 (duplicate cosine, fast space: a `stack_merge` proposal, a `stack` draft the
+  owner approves, never an automatic merge), `index_pages` true (`<kind>/_index.md`, no model call), `sets_per_day` 1
+  and `set_min` 4 (a strong memory cluster proposed as a set, a draft only). Every tidy write is authored `librarian`,
+  committed, journaled, narrated and revertable, counts against `stacks.writes_per_hour`, and runs only while
+  dreaming: never under F12, while the owner is active, or with `stacks.autonomous` false.
+- `stacks.context.k` 3, `max_bytes` 4096: relevant pages per Lucy/Luke turn, fenced as data. Their room sits on top of `mind.context_bytes` (a turn's context is at most `context_bytes` plus `max_bytes` plus a line per page); the page search and the library open are each bounded by `knowledge.fallback_wait`, so the turn hook spends at most about 0.45 s on them in the worst case.
+- `stacks.gist.min_episodes` 3, `min_days` 3, `window_days` 30, `max_chars` 400, `per_dream` 2: a page that entered
+  attention (an assembled turn context; a recall hit alone never counts) in `min_episodes` distinct episodes on
+  `min_days` distinct days within `window_days` gets one short gist memory, admitted through the auto gate or a memory
+  Decision; a page change makes its gist stale (a new one follows). A kept-local page's gist stays local-only.
+- `stacks.cohere.overlap` 0.8, `min_interval` 24 (hours), `per_day` 6: dreaming's cohere pass (task `stacks_refresh`)
+  revises a page that entered attention recently when a newer memory or page overlaps it; a page by a voice or the
+  librarian gets one librarian commit (one revert puts it back), an owner page, `instructions/`, a big shrink or a
+  changed fixed text a draft; `people/` only through a loopback model, else skipped.
+- `stacks.control.changes` 20, `stacks.control.pages` 400 (plan 42 T10): Lucy Control's section 9, Stacks, lists the
+  recent changes (who, what, age; Enter shows the diff in the leaf, `r` reverts one behind ⚠: the librarian's newest
+  change goes back to the page before it, any other to the text before that change) and the pages per stack (`/`
+  finds, Enter opens one with its fixed text marked and its computed "Referenced by" and "In sets", `e` edits it in
+  `$EDITOR` in a new terminal, `L` adds it to a set, `F` archives it behind ⚠). Every write there is the owner's,
+  through the door `control` (`lucytop.py --stacks …`: the door `cli`), so its fixed text is recorded as the owner's.
+  A voice's unasked write stamps `autonomous: true` in the page's front matter; its turn context says "on her own".
+
+Initiative (design 41 §3; `src/lucytop/plane/initiative.py`): how much the voices do unasked. Only the owner changes a
+level (the owner's doors); no voice tool, task or selfmod can (`initiative.*` and `stacks.*` are selfmod-protected).
+
+- `initiative.levels.lucy` 2, `initiative.levels.luke` 2: 0 Quiet, 1 Notice, 2 Suggest, 3 Act light (`MAX_LEVEL` 3
+  in code).
+- `initiative.events` [task.finished, plan.result, service.action, memory.novel, store.evicted, models.pull]: bus
+  topics that may nudge an idle voice. There's no timer, and level 0 never nudges.
+- `initiative.quiet_seconds` 120: a nudge goes only when the owner hasn't typed in that pane for this long; never
+  below the floor in code (30 s). F12 stops nudges, and they show in the Thoughts chat.
+- `initiative.budget.nudges_per_hour` 4, `acts_per_hour` 6, `hook_bytes_per_day` 262144: per voice; config can lower
+  them, never exceed `initiative.CAPS` (30 nudges and 60 acts per hour, 4 MiB of hook bytes per day).
+- Level changes and nudges are journaled under the source `initiative` (`journal.sources.initiative`); each level
+  change also leaves a versions row `initiative-level:<voice>` (the audit record). F12 pauses the source `initiative`.
+- A nudged turn is held to the level's tools (`initiative.GATE`, in code). It begins only on the line LucyTop typed:
+  `[initiative]` followed by the turn mark's own nonce. Heavy LucyTop tools and every tool outside LucyTop (built-in
+  and other servers' tools) are refused at every level, before any permission prompt (the hook denies when it can't
+  tell), and the voice is told to propose instead. Each act spends `acts_per_hour`, is journaled under `initiative`
+  ("attempted", then its outcome) and narrated "on my own initiative"; task and chain runs it queues carry the origin.
+  A handoff Luke makes in such a turn starts one for Lucy, at the lower of the two levels (dropped at her level 0,
+  held by F12).
+- Lucy Control's Running section (1) has one Initiative row per voice: its level, the hour's nudges and acts against the
+  budget, today's count, ⏸ under F12, and a line when a turn mark LucyTop set never began a turn. `=` sets a level,
+  `o` turns it off (0) or back to `initiative.levels.<voice>`, each behind ⚠ (the door `control`);
+  `lucytop.py --initiative status | set VOICE N` is the same at the command line (the door `cli`).
+- `initiative.typing_seconds` 30 (5..300 in code): any other prompt is the owner's and ends the mark, unless the mark
+  is younger than this, when the turn stays gated (fail toward gating).
 
 ## New-user fixes (beta B20-B37)
 

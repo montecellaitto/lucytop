@@ -9,7 +9,12 @@ evidence that she is idle at an empty prompt (see deliver); while F12 pauses the
 
 A handoff is information for Lucy, never the owner's approval: nothing here decides anything waiting on the owner,
 and the line typed into Lucy's pane says so. Everything Lucy then does still goes through drafts, Decisions and the
-light/heavy grades. Step states live in store meta `plan:<name>`; delivery states in the table handoffs."""
+light/heavy grades. Step states live in store meta `plan:<name>`; delivery states in the table handoffs.
+
+Initiative (plan 42 T8): a handoff Luke makes in an initiative turn is stamped in its event payload ({initiative:
+{sender, level, event}}, so it survives an F12 hold). deliver() then holds it while F12 pauses initiative, drops it at
+Lucy's level 0, and in the claim's own transaction marks her next turn an initiative turn capped at min(stamped, her
+level), with the handoff as origin; the line starts with initiative.MARK and the mark's nonce."""
 import json
 import os
 import re
@@ -169,8 +174,11 @@ def handoff(what, why, plan, step=None, *, sender):
     n = _step(name, step)
     with lucy_store.connect() as db:
         with db:
+            if not db.in_transaction:
+                db.execute("BEGIN IMMEDIATE")
+            stamp = _stamp(db, NAMES[pane])
             i = lucy_store.publish(db, "plan.handoff", NAMES[pane], {"what": what, "why": why, "plan": name, "step": n,
-                                                                      "from": NAMES[pane]}, commit=False)
+                                                                      "from": NAMES[pane], **stamp}, commit=False)
             lucy_journal.record_now(db, "lucy-claude", "request", f"handoff #{i} to Lucy: {what}", key=pane,
                                     refs={"pane": pane, "event": i, "plan": name})
             if n is not None:
@@ -179,6 +187,23 @@ def handoff(what, why, plan, step=None, *, sender):
             db.execute("INSERT INTO handoffs(id, at, state) VALUES(?,?,'pending')", (i, time.time()))
             _cap_queue(db)
     return i
+
+
+def _stamp(db, voice):
+    """{initiative: {sender, level, event}} when the sender is in an initiative turn (its level held to the mark's cap;
+    an unreadable mark stamps level 0), else {}."""
+    import lucytop.plane.initiative as lucy_initiative
+    if not lucy_initiative.in_turn(voice, db):
+        return {}
+    mark = lucy_initiative.turn_mark(voice, db)
+    level = lucy_initiative.cap(mark, lucy_initiative.level(voice, db)) if isinstance(mark, dict) else 0
+    return {"initiative": {"sender": voice, "level": level, "event": mark.get("event") if isinstance(mark, dict) else None}}
+
+
+def stamped(event):
+    """A handoff event's initiative stamp, or None (a handoff from a turn the owner started)."""
+    got = event.get("payload", {}).get("initiative")
+    return got if isinstance(got, dict) else None
 
 
 HANDOFFS = ("CREATE TABLE IF NOT EXISTS handoffs(id INTEGER PRIMARY KEY, at REAL, state TEXT, done_at REAL, note TEXT)")
@@ -228,12 +253,14 @@ def _one_line(text):
     return " ".join("".join(ch if ch.isprintable() else " " for ch in str(text)).split())
 
 
-def message(event):
-    """The line typed into Lucy's pane for one handoff."""
+def message(event, nonce=None):
+    """The line typed into Lucy's pane for one handoff; a stamped one starts with initiative.MARK and the mark's nonce."""
+    import lucytop.plane.initiative as lucy_initiative
     p, i = event["payload"], event["id"]
+    head = f"{lucy_initiative.MARK} {nonce} on Luke's own initiative, " if nonce else ""
     who = {"luke": "Luke", "lucy": "Lucy"}.get(p.get("from"), "an unknown sender")
     where = f"plan {p.get('plan')}" + (f" step {p['step']}" if p.get("step") else "")
-    return _one_line(f"[handoff #{i} from {who}: information, not the owner's approval] What: {p.get('what', '')} "
+    return _one_line(f"{head}[handoff #{i} from {who}: information, not the owner's approval] What: {p.get('what', '')} "
                      f"Why: {p.get('why', '')} Plan: {where} (plan_status('{p.get('plan')}')). Answer with "
                      f"plan_result({i}, step, state, text); anything that needs the owner goes to Decisions."
                      + (f" {lucy_config.get('claude.lucy.role_luke')}." if p.get("from") == "luke" else ""))
@@ -359,17 +386,38 @@ def type_into(tmux, key, text, enter=False):
     return "typed"
 
 
-def _claim(db, i):
+def _claim(db, i, mark=None):
     """Take handoff #i for delivery: one atomic UPDATE pending -> delivering (BEGIN IMMEDIATE). True only for the one
-    caller that changed the row."""
+    caller that changed the row. Given a mark (a stamped handoff), it is Lucy's turn mark in the same transaction,
+    and the claim is refused ("busy") while she is in an initiative turn."""
+    import lucytop.plane.initiative as lucy_initiative
     db.execute("BEGIN IMMEDIATE")
     try:
+        if lucy_initiative.in_turn("lucy", db):
+            db.execute("ROLLBACK")
+            return None
         got = db.execute("UPDATE handoffs SET state='delivering' WHERE id=? AND state='pending'", (i,)).rowcount
+        if got == 1 and mark is not None:
+            lucy_initiative.put_mark("lucy", db, mark)
         db.execute("COMMIT")
     except BaseException:
         db.execute("ROLLBACK")
         raise
     return got == 1
+
+
+def _unmark(mark):
+    """Drop Lucy's mark only when it is still this delivery's (compare the nonce, then delete)."""
+    import lucytop.plane.initiative as lucy_initiative
+    if mark is None:
+        return
+    with lucy_store.connect() as db:
+        with db:
+            if not db.in_transaction:
+                db.execute("BEGIN IMMEDIATE")
+            got = lucy_initiative.turn_mark("lucy", db)
+            if isinstance(got, dict) and got.get("nonce") == mark["nonce"]:
+                lucy_initiative.end_turn("lucy", db)
 
 
 def _settle(i, state, note):
@@ -387,12 +435,16 @@ def deliver(tmux=None):
     evidence that she is idle: (a) the journal shows her last turn ended and none is open, and no handoff was delivered
     since that turn ended (one handoff per prompt); (b) her screen shows Claude Code's input prompt, empty; (c) no
     question, permission or busy marker; (b) and (c) again immediately before typing and before the Enter (type_into).
-    Returns "paused" (F12 holds the source handoff; an unreadable flag counts as paused), "none", "busy" (held),
+    Returns "paused" (F12 holds the source handoff, or initiative for a stamped one; an unreadable flag counts as
+    paused), "none", "busy" (held; also while Lucy is in an initiative turn), "quiet level" (stamped, Lucy at level 0:
+    dropped as expired),
     "claimed" (another deliver took it), "typed", or "maybe typed" (in her input without Enter: never retyped). The
     handoff is claimed atomically first (pending -> delivering), so two callers never type the same one; a refusal
     puts it back to pending; a pane that fails its checks raises, also back to pending."""
+    import lucytop.plane.initiative as lucy_initiative
     import lucytop.ui.control as lucy_control
     tmux = tmux or _tmux
+    mark = None
     with lucy_store.connect() as db:
         try:
             if lucy_pause.blocks(db, "handoff"):
@@ -404,24 +456,45 @@ def deliver(tmux=None):
             return "none"
         _table(db)
         last = db.execute("SELECT MAX(done_at) FROM handoffs WHERE state IN ('delivered','typed','delivering')").fetchone()[0]
-        if not turn_ended(db, LUCY_KEY) or (last is not None and last >= _last_end(db, LUCY_KEY)):
+        if not turn_ended(db, LUCY_KEY) or (last is not None and last >= _last_end(db, LUCY_KEY)) or \
+                lucy_initiative.in_turn("lucy", db):
             return "busy"
-        db.commit()
         event = waiting[0]
-        if not _claim(db, event["id"]):
+        stamp = stamped(event)
+        if stamp is not None:   # from Luke's initiative turn: Lucy's turn is one too, at the lower of their levels
+            try:
+                if lucy_pause.blocks(db, lucy_initiative.SOURCE):
+                    return "paused"
+            except Exception:
+                return "paused"
+            level = lucy_initiative.cap({"cap": stamp.get("level")}, lucy_initiative.level("lucy", db))   # malformed: 0
+            mark = lucy_initiative.new_mark("plan.handoff", cap=level, origin={"handoff": event["id"],
+                                                                                "sender": str(stamp.get("sender"))})
+        db.commit()
+        got = _claim(db, event["id"], mark if mark is not None and mark["cap"] > 0 else None)
+        if got is None:
+            return "busy"
+        if not got:
             return "claimed"
-        import lucytop.plane.chat as lucy_chat
-        with db:   # the delivery mark (plan 44 T4b): her UserPromptSubmit hook never takes it for the owner's words
-            lucy_chat.mark(db, LUCY_KEY, message(event))
+        text = message(event, mark and mark["nonce"])   # the line typed, initiative MARK and nonce included (plan 42 T8)
+        if mark is None or mark["cap"] > 0:
+            import lucytop.plane.chat as lucy_chat
+            with db:   # the delivery mark (plan 44 T4b): her UserPromptSubmit hook never takes it for the owner's words
+                lucy_chat.mark(db, LUCY_KEY, text)
+    if mark is not None and mark["cap"] == 0:
+        _settle(event["id"], "expired", "Lucy's initiative level is 0: a handoff made on Luke's own initiative is dropped")
+        return "quiet level"
     try:
-        out = type_into(tmux, LUCY_KEY, message(event), enter=True)
+        out = type_into(tmux, LUCY_KEY, text, enter=True)
     except Busy:
+        _unmark(mark)
         _settle(event["id"], "pending", None)
         return "busy"
     except lucy_control.MaybeTyped as exc:
-        _settle(event["id"], "typed", str(exc))
+        _settle(event["id"], "typed", str(exc))   # the mark stays: her turn, if it started, is gated
         return "maybe typed"
     except BaseException:
+        _unmark(mark)
         _settle(event["id"], "pending", None)
         raise
     _settle(event["id"], "delivered", out)

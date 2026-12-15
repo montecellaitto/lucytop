@@ -1,5 +1,5 @@
 """The global pause (F12, --pause): background work waits — the task runner, task gateway calls, handoffs and execution
-of approved actions. What the owner starts interactively (Lazy, Lucy, Luke, Control) never waits. Meta key `pause`
+of approved actions, and the voices' initiative nudges. What the owner starts interactively (Lazy, Lucy, Luke, Control) never waits. Meta key `pause`
 ({at, by}) while paused; pause.on/pause.off events; a journal action entry; the tmux marks refreshed. Distinct from
 store.is_full() (store over its cap)."""
 import json
@@ -9,7 +9,7 @@ import time
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as lucy_store
 
-PAUSED_SOURCES = ("task", "handoff", "action")
+PAUSED_SOURCES = ("task", "handoff", "action", "initiative")   # initiative: the voices' event nudges (plan 42 T7)
 JOURNAL_SOURCE = {"control": "control", "lucy-prompt": "lucy-claude", "lazy": "lazy"}   # anything else: the owner (user)
 
 

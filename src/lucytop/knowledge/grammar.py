@@ -42,7 +42,11 @@ import lucytop.core.config as lucy_config
 import lucytop.plane.store as store
 
 CORE = ("is_a", "has", "part_of", "same_as", "about", "supports", "contradicts", "derived_from", "follows", "runs",
-        "listens_on", "serves", "contains")
+        "listens_on", "serves", "contains", "like", "example_of")
+# Analogies and examples (plan 42 T4b, the concepts amendment): `x like y {because: ...}` and `x example_of y` are core
+# relations, but always hypotheses: never may_act and never confirmed, whoever says them. `like` is a relation only
+# with a role block (bare prose such as "it looks like rain" stays a sentence).
+HYPOTHESES_ONLY = ("like", "example_of")
 STATUS = ("fact", "hypothesis", "confirmed", "contradicted", "retired")
 TENSES = ("was", "is", "will")
 CLAUSES = ("because", "if", "so_that", "although", "after", "before")   # `when` is the time role (and the tense)
@@ -151,7 +155,7 @@ def _compact(text):
             if not m or not m.group(2).strip():
                 return None
             pairs.append((m.group(1), m.group(2).strip()))
-    at = next((i for i, t in enumerate(tokens) if i and t in CORE), None)
+    at = next((i for i, t in enumerate(tokens) if i and t in CORE and (t != "like" or roles is not None)), None)
     if at is None:   # an open verb: the word after the subject (and any number that follows the subject)
         at = 1
         while at < len(tokens) and tokens[at][0].isdigit():
@@ -312,8 +316,10 @@ def match(st, pattern):
 
 def may_act(st):
     """Only a `fact` or `confirmed` statement with a formal face, whose evidence is the collector, an index or the
-    owner, may drive an action (design 32 §6). A voice's or the model's statement never does."""
-    return st.formal() and st.status in ("fact", "confirmed") and _source(st.from_) in ACTORS
+    owner, may drive an action (design 32 §6). A voice's or the model's statement never does, nor any HYPOTHESES_ONLY
+    relation (an analogy or an example), whoever says it."""
+    return st.formal() and st.status in ("fact", "confirmed") and _source(st.from_) in ACTORS and \
+        st.rel not in HYPOTHESES_ONLY
 
 
 def confirm(hypothesis, evidence):

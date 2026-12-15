@@ -37,9 +37,14 @@ def view_path(section, key):
 
 
 def write_view(path, text):
-    """Write a leaf document, masked, owner-only; returns its path."""
+    """Write a leaf document, masked, owner-only; returns its path. A leaf pane showing it in place is flagged local
+    before a fenced text lands, and cleared after a text that is not (ui.leafpane.rewriting)."""
+    import lucytop.ui.leafpane as lucy_leafpane
+    text = lucy_store.mask_text(text)[0]
     lucy_config.private_folder(path.parent)
-    lucy_config.write_private(path, lucy_store.mask_text(text)[0])
+    clear = lucy_leafpane.rewriting(path, text)
+    lucy_config.write_private(path, text)
+    lucy_leafpane.rewritten(clear)
     return path
 
 
