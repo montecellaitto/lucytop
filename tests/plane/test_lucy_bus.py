@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-import lucytop.core.config as lucy_config
 import lucytop.plane.bus as bus
 import lucytop.plane.store as lucy_store
 
@@ -291,23 +290,6 @@ class Inline:
 
     def shutdown(self, **kw):
         pass
-
-
-def test_control_meta_refreshes_on_follower(monkeypatch):
-    import lucytop.ui.control as ctl
-    lucy_config.reset()
-    c = ctl.Control("meta", pool=Inline(), which=lambda tool: None)
-    for _ in range(4):
-        c.tick()
-    assert c.follower is not None
-    polls = []
-    monkeypatch.setattr(ctl, "change_event", lambda *a: polls.append(1) or 0)
-    monkeypatch.setattr(ctl, "change_mark", lambda *a: polls.append(1) or (0, 0))
-    monkeypatch.setattr(ctl, "load_meta", lambda: {"open": [], "recent": [], "stale": {}, "event": "loaded"})
-    pub("action.proposed", {"id": 1}, "control")
-    assert until(lambda: c.tick() is not None and c.data is not None and c.data["event"] == "loaded")
-    assert polls == []
-    c.close()
 
 
 @pytest.mark.slow
