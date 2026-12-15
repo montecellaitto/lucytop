@@ -33,6 +33,7 @@ Every principle below holds only within the Laws of LucyTop, which come first.
    - what woke it;
    - "since your last turn": how long it has been, and what it heard meanwhile (two clocks);
    - what waits on the owner, and whether it is paused;
+   - the owner's standing rules;
    - the few things nearest in meaning to what woke it.
 
    It can retrieve or query more, within a sensible limit. What wakes a voice: the owner; the other voice speaking to it (a spoken line, not its inner speech); or a surprise or forecast worth raising, within its Initiative level.
@@ -53,7 +54,7 @@ Thirteen of the fourteen are arithmetic on the local embedder (MiniLM) and numpy
 | 6 | **Calibrated "don't know":** match strength is judged against what an unrelated match scores on this owner's own data, not a fixed number | 10 |
 | 7 | **Conversations from meaning, time and people:** online grouping that splits easily; loops are caught when new lines stop adding anything; neither loops nor grouping count as use | 7, 9 |
 | 8 | **Lineage:** every summary or derived item records what it was made from, so the owner's forget can erase everything that came from the item | 4 |
-| 9 | **The wake packet:** the Laws, what woke the voice, "since your last turn", what waits on the owner, the pause state, and the nearest few items; then tools with a limit | 8 |
+| 9 | **The wake packet:** the Laws, what woke the voice, "since your last turn", what waits on the owner, the pause state, the owner's standing rules, and the nearest few items; then tools with a limit | 8 |
 | 10 | **A language model only for language and planning:** called when surprise, novelty and someone to talk to come together, or in idle batches; a small local model when possible | purpose |
 | 11 | **Outcomes:** for every act, the readings before and after; the owner's Decisions and corrections are the labels; associations and accessibility learn from them | 3, 4, 11 |
 | 12 | **Habits:** a surprise answered well by the same act, again and again, is proposed as a shortcut (an approved chain); once the owner approves it, it runs without a voice when that surprise recurs, its outcome is checked, and it's withdrawn if outcomes turn bad | 11, Law 1 |

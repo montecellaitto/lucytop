@@ -810,3 +810,5 @@ This is an owner-approved exception to "experience becomes a memory only through
   - anticipation becomes forecasts.
 - (design lead, Dec 14) people/ revisions follow the normal Stacks rules: the local-model limit is withdrawn along with the local-only rule.
 - (design lead, Dec 14, applying the owner's "acted on before the event") **Which forecasts wake:** one about a real limit (a volume full within 7 days at its trend) wakes a voice once, or triggers a habit. One about a stream merely leaving its normal range gets attention only.
+- (design lead, Dec 14, applying "the owner's words stay") **The owner's standing rules are in every wake packet,** like the Laws, because their wording rarely matches the moment they apply to. Only the owner's own statements count as rules.
+- (design lead, Dec 14) **What a loop is:** over a run of turns the same items keep being found and nothing new enters the conversation. It is flagged to Luke; it never ends the conversation.
