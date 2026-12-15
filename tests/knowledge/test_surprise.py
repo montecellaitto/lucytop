@@ -5,6 +5,7 @@ trend is forecast before it crosses; the rhythm makes a weekly cycle expected. A
 level 0 for the machine event are rows of tests/plane/test_initiative.py's nudge test. Scratch HOME (autouse)."""
 import json
 import threading
+import time
 
 import pytest
 
@@ -131,3 +132,50 @@ def test_loop_wakes_only_on_a_machine_surprise(case, state):
     assert not lucy_initiative.Nudger("lucy").wanted({"topic": "mind.surprise", "source": "librarian",
                                                       "payload": {"voice": "lucy", "why": "missed"}})   # never a missed anticipation
     assert state.execute("SELECT COUNT(*) FROM llm_calls").fetchone()[0] == calls   # perception adds no model call
+
+
+@pytest.mark.parametrize("batches, wakes", [
+    ([[("cpu:CPU", 10)], [("cpu:Core 1", 10)], [("cpu:CPU", 9)]], 1),       # one episode of a kind: one wake
+    ([[("cpu:CPU", 10)], [("cpu:CPU", 25)]], 2),                             # clearly worse (past HABIT_SPAN): again
+    ([[("cpu:CPU", 10)], [("cpu:CPU", .5), ("cpu:Core 1", .2)], [("cpu:CPU", 10)]], 2),   # back to normal, then again
+    ([[("cpu:CPU", 10)], [("gpu:GPU", 10)]], 2),                             # another kind
+    ([[("cpu:CPU", 10)], [("gpu:GPU", .5)], [("cpu:CPU", 10)]], 1)])         # another job read normal: still open
+def test_one_wake_per_kind_per_episode(state, batches, wakes):
+    """Day 2's repeat wakes (DP): a kind (job and direction) raised stays quiet while its departure persists, whichever
+    row reads it; it wakes again only clearly worse (surprise.HABIT_SPAN) or after it read normal; kinds are apart."""
+    now = [MONDAY]
+    loop = lucy_mind.Loop(threading.Event())
+    loop.mind = lucy_mind.Mind(state=state, clock=lambda: now[0])
+    for batch in batches:
+        now[0] += 120   # past the raise cooldown
+        loop._surprised([lucy_surprise.Surprise("metric:"+k, 50.0+z, 50.0, z, z, True) for k, z in batch])
+    got = [json.loads(p) for p, in state.execute("SELECT payload FROM events WHERE topic='mind.surprise'")]
+    assert sum(1 for w in got if w.get("wake")) == wakes
+
+
+@pytest.mark.parametrize("plan, wakes", [
+    ([(120, ["A"]), (180, ["A", "B"])], 2),      # one drive goes, another an hour later: two things, two wakes
+    ([(120, ["A"]), (130, []), (150, ["A"])], 1)])   # the same drive flapping within the hour: one
+def test_one_wake_per_kind_per_episode_gone(state, monkeypatch, plan, wakes):
+    """gone:<job> (DP): one episode per thing that went, not per job: another label going raises as usual while the
+    first is still out; the same label raises again only once it is back and stable (an hour)."""
+    now = [MONDAY]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    loop = lucy_mind.Loop(threading.Event())
+    loop.mind = lucy_mind.Mind(state=state, clock=lambda: now[0])
+    base = [["Disk used", "50"], ["/Volumes/A", "1 used · 2 free · 3 GiB total"], ["/Volumes/B", "1 used · 5 free · 6 GiB total"]]
+    seen = [0]
+
+    def at(minute, out):
+        now[0] = MONDAY+minute*60
+        store.write(state, store.local_host(), "volumes", [r for r in base if r[0].rsplit("/", 1)[-1] not in out], 60,
+                    kind="state")
+        rows = state.execute("SELECT id, at, topic, source, payload FROM events WHERE id>? ORDER BY id", (seen[0],)).fetchall()
+        seen[0] = rows[-1][0] if rows else seen[0]
+        loop._perceive([{"id": r[0], "at": r[1], "topic": r[2], "source": r[3], "payload": json.loads(r[4] or "null")}
+                        for r in rows])
+    at(0, [])
+    for minute, out in plan:
+        at(minute, out)
+    got = [json.loads(p) for p, in state.execute("SELECT payload FROM events WHERE topic='mind.surprise'")]
+    assert sum(1 for w in got if w.get("wake") and w["stream"] == "gone:volumes") == wakes

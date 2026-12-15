@@ -1638,6 +1638,7 @@ class Mind:
 
 
 SPACE_KEY = "perception.space"   # mind meta: the storage-space streams' hourly means, kept across a restart
+OPEN_KEY = "perception.open"     # mind meta: the open episodes (Loop.open_kinds), kept across a restart
 METRIC_ROWS = 2000   # metrics rows one perception step reads at most (doc 51 mechanism 1)
 
 
@@ -1670,6 +1671,10 @@ class Loop(threading.Thread):
         self.space_kept = None             # the hour the storage-space streams were last kept (mind meta SPACE_KEY)
         self.label_seen = {}               # {job: (collected_at, labels)} of the latest-only jobs' readings perceived
         self.raised_at = None              # wall time of the last machine surprise raised (at most one per RAISE_SECONDS)
+        self.open_kinds = None             # kind -> [departure |value - expected|, expected, stream, at] it was raised
+        # at, while it persists
+        self.held = deque(maxlen=1024)     # (at, kind, stream, departure) of raises an open episode held back (read-only)
+        # (mind meta OPEN_KEY; read on first use)
 
     def recalled(self, agent, hits):
         """Librarian.on_recall: queue what an agent recalled (the mind's connection belongs to this thread)."""
@@ -1962,6 +1967,8 @@ class Loop(threading.Thread):
                              at-start >= max(lucy_surprise.WARMUP*every, lucy_surprise.LEVEL_SECONDS))
         if gone and not self.perception.known(key):
             self.perception.prior(key, 0.0, 0.0, rare=True, rhythmic=False)
+        elif gone:   # one episode per thing that went (DP): a label counts once (it must come back and be stable an hour
+            self.perception.dishabituate(key)   # to count again), so a loss is never habituated to another's
         return self.perception.observe(key, gone, at, rare=True, rhythmic=False) if self.perception.known(key) else None
 
     def _forecasts(self):
@@ -2091,7 +2098,11 @@ class Loop(threading.Thread):
         """What surprised (doc 51 principle 1): felt at least mind.surprise_attend reaches attention, the stream's job
         node raised in every voice at the gain's breakthrough (tasks.surprise_gain); the loudest felt at least
         mind.surprise_raise is raised, at most once per RAISE_SECONDS: an idea, and on a machine stream the bus
-        mind.surprise with wake true (Initiative's machine event, principle 8). Arithmetic only, never a model."""
+        mind.surprise with wake true (Initiative's machine event, principle 8). One episode raises once per kind
+        (_episodes): a kind already raised stays quiet while its departure persists (gone:<job> aside: each thing that
+        went is its own episode, _gone counts a label once until it is back and stable), unless the departure itself (|value -
+        expected|, in the stream's units: its z also grows with the spread the episode adds) grows past
+        surprise.HABIT_SPAN times the raised one. Arithmetic only, never a model."""
         import lucytop.knowledge.ideas as lucy_ideas
         import lucytop.knowledge.surprise as lucy_surprise
         import lucytop.plane.tasks as lucy_tasks
@@ -2105,7 +2116,12 @@ class Loop(threading.Thread):
                 self.mind.associate([node], lucy_surprise.sigma(s.felt))   # mechanism 2: what was active predicted it
                 for voice in VOICES:
                     self.mind.inject(voice, [node], gain, tag="surprise")
+        kinds = self._episodes(got)
+        open_ = lambda s: s.lead is None and not s.stream.startswith("gone:") and kinds[s] in self.open_kinds and \
+            abs(s.value-s.expected) <= lucy_surprise.HABIT_SPAN*self.open_kinds[kinds[s]][0]
         loud = [s for s in attended if s.felt >= lucy_surprise.setting("surprise_raise")]
+        self.held.extend((self.mind.clock(), kinds[s], s.stream, round(abs(s.value-s.expected), 4)) for s in loud if open_(s))
+        loud = [s for s in loud if not open_(s)]
         if not loud:
             return None
         now = self.mind.clock()
@@ -2113,6 +2129,10 @@ class Loop(threading.Thread):
         if self.raised_at is not None and now-self.raised_at < self.RAISE_SECONDS and not s.full:   # a full forecast
             return None   # wakes once per pending forecast, so the cooldown never drops it
         self.raised_at = now
+        if s.lead is None and not s.stream.startswith("gone:"):   # a departure opens an episode; a forecast (attention,
+            # or a full one: once per pending) never, nor a loss (gone:<job>: one per thing that went, _gone)
+            self.open_kinds[kinds[s]] = [abs(s.value-s.expected), s.expected, s.stream, now]
+            self._keep_open()
         name = s.stream.split(":", 1)[1] if ":" in s.stream else s.stream
         if s.lead is None:
             why = self._breach(s)
@@ -2125,12 +2145,50 @@ class Loop(threading.Thread):
         habit = self._habit(kind) if s.raised else None   # mechanism 12: an approved habit answers it, no voice woken
         detail = {"stream": s.stream, "value": s.value, "expected": round(s.expected, 4), "z": s.z, "felt": s.felt,
                   "wake": s.raised and habit is None, "kind": kind, **({"habit": habit} if habit else {}),
+                  **({"episode": True} if s.lead is None and not s.stream.startswith("gone:") else {}),   # it opened an episode (open_kinds): closed by mind.episode
                   **({"lead": s.lead, "bound": round(s.bound, 4), "full": s.full} if s.lead is not None else {})}
         if self.ideas is not None:
             self.ideas.surprise(why, **detail)
         else:
             lucy_store.publish(self.mind.state(), "mind.surprise", "librarian", {"voice": None, "why": mask(why), **detail})
         return s
+
+    def _episodes(self, got):
+        """{surprise: its kind} of one batch of readings; an open episode (a kind raised, open_kinds) ends when its
+        stream (the job of a metric) is read back inside the normal in that direction (no reading of it departs by
+        surprise_attend or more): only then may the kind raise again at any size. Per-row habituation stays for
+        attention; this is the wake's gate, per kind (job and direction)."""
+        import lucytop.knowledge.surprise as lucy_surprise
+        kinds = {s: lucy_surprise.kind(s.stream, s.value, s.expected, s.lead, s.full, s.bound) for s in got}
+        if self.open_kinds is None:
+            row = self.mind.db.execute("SELECT value FROM meta WHERE key=?", (OPEN_KEY,)).fetchone()
+            try:
+                got_open = json.loads(row[0]) if row else {}
+            except (TypeError, ValueError):
+                got_open = {}
+            self.open_kinds = {str(k): v for k, v in got_open.items() if isinstance(v, list) and len(v) == 4} \
+                if isinstance(got_open, dict) else {}
+        if self.open_kinds:
+            attend, read, away = lucy_surprise.setting("surprise_attend"), set(), set()
+            for s, k in kinds.items():
+                if s.lead is None:
+                    read.update((k.rsplit(" ", 1)[0]+" up", k.rsplit(" ", 1)[0]+" down"))
+                    if s.z >= attend:
+                        away.add(k)
+            closed = [k for k in self.open_kinds if k in read and k not in away]
+            for k in closed:   # the episode's end, on the bus: outcomes links an act to an open episode's kind
+                dep, expected, stream, at = self.open_kinds.pop(k)
+                now = next((x.value for x in kinds if x.stream == stream), None)   # back near where it was raised from,
+                by = None if now is None else "normal" if abs(now-expected) < dep/2 else "learned"   # or the normal moved
+                lucy_store.publish(self.mind.state(), "mind.episode", "librarian",
+                                   {"kind": mask(k), "closed": True, "opened": at, "by": by})
+            if closed:
+                self._keep_open()
+        return kinds
+
+    def _keep_open(self):
+        with self.mind.db:
+            self.mind.db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (OPEN_KEY, json.dumps(self.open_kinds)))
 
     def _habit(self, kind):
         """Doc 51 mechanism 12: the approved habit queued for this kind of surprise (llm/chains.py habit_run), or None

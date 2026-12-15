@@ -196,6 +196,12 @@ class Perception:
     def known(self, key):
         return key in self.streams
 
+    def dishabituate(self, key):
+        """Drop a stream's habituated pattern: its next departure is felt in full (gone:<job>: each thing that went is its
+        own episode, so another label going is never expected from the last one)."""
+        if key in self.streams:
+            self.streams[key].habit = None
+
     def norm(self, key, mid, sd):
         """The stream's norm band (centre, sd; knowledge/norms.py): fixed for its window, so a slow trend the running
         prediction follows is still forecast against what is normal (mechanism 13)."""
