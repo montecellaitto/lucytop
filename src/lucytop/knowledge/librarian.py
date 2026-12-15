@@ -535,7 +535,7 @@ class Librarian:
         when finding by meaning is not running (no embedder) or missed the deadline (keywords alone)."""
         if not lucy_library.path().is_file():
             return {"hits": [], "down": self.engine is None}   # no library yet: nothing, not a failure
-        got = lucy_recall.answer({"query": query, "k": k, "local": True, "rerank": True},
+        got = lucy_recall.answer({"query": query, "k": k, "local": True, "rerank": True, "collapse": True},
                                  lucy_library.path(), self.embedder, self.engine, self.lock, spaces=self.recall_spaces(None))
         if "error" in got:
             raise ValueError(got["error"])

@@ -671,6 +671,8 @@ def _sure(hit, state):
     """How sure: a confidence when the item carries one (doc 51 mechanism 4), else its provenance."""
     if isinstance(hit.get("confidence"), (int, float)):
         return f"confidence {float(hit['confidence']):.2f}"
+    if isinstance(hit.get("who"), str):   # an experience item: who said or did it, and how sure (its record's conf)
+        return f"by {clean(hit['who'], 80, False)}, {clean(hit.get('conf') or 'unconfirmed', 40, False)}"
     if hit.get("kind") == "memory":
         return _memory_origin(state, str(hit.get("ref") or hit["id"]).removeprefix("memory:"))
     if hit.get("kind") == lucy_stacks.HIT_KIND:
@@ -683,7 +685,7 @@ def _why(hit, state, now):
     """The line that says why an item is here: source, when, how sure, match strength."""
     kind = clean(hit.get("stack_kind") and f"{hit['stack_kind']} page" or hit.get("kind") or "?", 40, False)
     where = clean(hit.get("ref") or hit.get("id") or "", 160, False)
-    title = clean(hit.get("title") or "", 120, False)
+    title = "" if hit.get("who") else clean(hit.get("title") or "", 120, False)   # an experience title repeats who/when
     at = float(hit.get("at") or 0)
     parts = [f"{kind} {where}"+(f" · {title}" if title and title != where else ""),
              f"{ago(now-at)} ago" if at else "undated", _sure(hit, state)]
@@ -695,12 +697,16 @@ def _why(hit, state, now):
         parts.append("old: re-check before acting")
     if hit.get("status") == "archived":
         parts.append("archived")
+    if hit.get("also"):
+        parts.append(f"and {int(hit['also'])} more like it")
+    if hit.get("episode") is not None and hit.get("kind") != "episode":   # summary attached: the episode it was in
+        parts.append(f"in episode {clean(str(hit['episode']), 80, False)}")
     return clean(" · ".join(parts), ITEM_LINE, False)
 
 
 def _nearest(voice, prompt, search, now, state, marks):
     """The nearest few items in meaning to what woke the voice (doc 51 mechanisms 3, 6 and 9): one fused recall over
-    raw items (the librarian's search, local view), diverse (at most context.packet.per_kind of one kind), at most
+    raw items (the librarian's search, local view, near-duplicates folded into one with a count), diverse (at most context.packet.per_kind of one kind), at most
     context.packet.k; each item its why line (source, when, how sure, calibrated match strength) and its ORIGINAL text,
     within context.packet.item_bytes. A summary whose sources are among the items is folded into them as a pointer;
     one found alone is shown as a summary pointing to its sources. A hit stacks.cloud_ok refuses is one line saying a
@@ -714,7 +720,10 @@ def _nearest(voice, prompt, search, now, state, marks):
     except Exception:   # a search that failed or ran out of time: one short line, the turn goes on
         return [DOWN], [], True
     got = got if isinstance(got, dict) else {"hits": got}
-    hits = [h for h in got.get("hits") or () if isinstance(h, dict) and isinstance(h.get("id"), str) and not _let_go(h, marks)]
+    cue = " ".join(prompt.split()).casefold()
+    hits = [h for h in got.get("hits") or () if isinstance(h, dict) and isinstance(h.get("id"), str) and not _let_go(h, marks)
+            and not (h.get("journal") is not None and cue in " ".join(str(h.get("text") or "").split()).casefold()
+                     and len(str(h.get("text") or "")) <= len(cue)+40)]   # the line that woke the voice is in "woke"
     down = bool(got.get("down"))
     summaries = {}   # source id -> the summaries citing it (doc 51 principle 9: a summary points to its sources)
     for h in hits:
