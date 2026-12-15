@@ -58,26 +58,6 @@ def made_since(mind_db, since):
                            (BY, since)).fetchone()[0]
 
 
-def recent(mind_db, voice=None, since=None, limit=None):
-    """[(id, text, because, at)] newest first: the open ideas made here (for a turn's Ideas section)."""
-    limit = int(setting("context_max") if limit is None else limit)
-    since = time.time()-float(setting("context_hours"))*3600 if since is None else since
-    try:
-        rows = mind_db.execute("SELECT id, label, meta, created FROM nodes WHERE kind='idea' AND json_extract(meta, '$.by')=? "
-                               "AND created>=? AND COALESCE(json_extract(meta, '$.status'), 'open')='open' "
-                               "ORDER BY created DESC LIMIT ?", (BY, since, limit)).fetchall()
-    except Exception:   # a mind file from before ideas
-        return []
-    out = []
-    for id, label, meta, at in rows:
-        try:
-            meta = json.loads(meta) if meta else {}
-        except ValueError:
-            meta = {}
-        out.append((id, label, str(meta.get("because") or ""), at))
-    return out
-
-
 class Ideas:
     """The ideas of one mind loop (see the module doc). mind: its Mind; similar(text, k): the fast-space kNN."""
 

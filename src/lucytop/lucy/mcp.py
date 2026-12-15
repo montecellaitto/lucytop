@@ -1559,10 +1559,10 @@ def _quoted(text, most):
     return lucy_recall.quote(text, most)
 
 
-def _fenced(header, lines):
+def _fenced(header, lines, limit=None):
     import lucytop.knowledge.recall as lucy_recall
     import lucytop.llm.tools as lucy_tools
-    return lucy_tools.cap(lucy_recall.fence(header, lines))
+    return lucy_tools.cap(lucy_recall.fence(header, lines), limit)
 
 
 def _voice_statements(text, voice):
@@ -1609,12 +1609,16 @@ def recall(query: str, kinds: str = "", k: int = 8, rerank: bool = False) -> str
         return "Error: recall timed out"
     hits, note = got
     most, lines = int(lucy_config.get("knowledge.hit_chars")), []
+    import lucytop.knowledge.monologue as lucy_monologue
     for h in hits or ():
         if isinstance(h, dict):
             old = ", archived" if h.get("status") == "archived" else ""   # an archived page or faded memory: ranked down
-            lines += ["> "+_clean(f"[{h.get('why')}{old}] {h.get('title')} — {h.get('ref')}", 400).replace("\n", " "),
+            old += ", old: re-check before acting" if h.get("old") else ""
+            sure = f", {lucy_monologue.STRENGTH_WORDS[h['strength']]}" if h.get("strength") in lucy_monologue.STRENGTH_WORDS else ""
+            lines += ["> "+_clean(f"[{h.get('why')}{sure}{old}] {h.get('title')} — {h.get('ref')}", 400).replace("\n", " "),
                       _quoted(h.get("text"), most)]
-    lines += [] if lines else ["No hits."]
+    down = bool(note)
+    lines += [] if lines else ["No hits: not sure (finding by meaning is down)." if down else "No hits."]
     return _fenced(f"Recall: {len(hits or ())} hits for {q!r}", lines+([note] if note else []))
 
 
@@ -1945,27 +1949,67 @@ def _stack_write(voice, ref, write, why, topic="stack.write", **extra):
         return got, f" (warning: saved, but not journaled or published: {type(exc).__name__})"
 
 
-def stack_read(path: str) -> str:
-    """One Stacks page (path kind/slug): its front matter and body, quoted as data with its author, plus its sha (the
-    base for stack_edit). A page kept local (a kind outside stacks.cloud_kinds) shows its front matter only. Read-only."""
-    voice = _voice()
+def _read_limit(voice):
+    """The most bytes stack_read hands back: Lucy and Luke stacks.read.voice_bytes (0: no cap, owner Dec 14: "any
+    portion or size"); anyone else (a task, through current or dispatch) tasks.tool_result_bytes."""
+    if voice:
+        n = int(lucy_config.number("stacks.read.voice_bytes", 0))
+        return n if n > 0 else sys.maxsize
+    return int(lucy_config.get("tasks.tool_result_bytes"))
 
-    def work():
-        st = _stacks()
-        ref = _stack_ref(path)
+
+def stack_read(path: str | list[str], section: str = "", lines: str = "") -> str:
+    """Stacks pages (path kind/slug, or a list of them): each page's front matter and body, quoted as data with its
+    author, plus its sha (the base for stack_edit). section: one heading's part of each page (its heading through the
+    next heading of its level); lines: a body line range "a-b", "a-" or "a" (1-based). Lucy and Luke get the whole of
+    what they ask for, any size. A page kept local (a kind outside stacks.cloud_kinds) shows its front matter only.
+    Read-only; each page read is told to the librarian (stack.read)."""
+    voice = _voice()
+    act = _ACT.get() or {}
+    thread = (act.get("origin") or {}).get("thread") if isinstance(act.get("origin"), dict) else None
+    paths = [path] if isinstance(path, str) else list(path) if isinstance(path, (list, tuple)) else []
+    if not paths or not all(isinstance(p, str) for p in paths):
+        return "Error: path is a page (kind/slug) or a list of pages"
+    most = _read_limit(voice)
+
+    def one(st, ref):
         page = _stack_page(ref)
         if page is None:
             return f"Error: no page {ref}"
         hidden = _hidden(ref, page)
         import yaml
         yaml_lines = yaml.safe_dump(page.meta, sort_keys=False, allow_unicode=True, default_flow_style=False).splitlines()
-        most = int(lucy_config.get("knowledge.hit_chars"))*4
-        lines = [_quoted("\n".join(yaml_lines), most), f"sha {page.sha}"]
-        lines += ["(body kept local: this page never goes to a cloud model; add a note with stack_write)"] if hidden \
-            else [_quoted(page.body, int(lucy_config.get("tasks.tool_result_bytes")))]
-        if voice:
-            _stack_act(voice, "stack.read", ref, body=not hidden)   # --audit: a kept-local body never read
-        return _fenced(f"Stacks page {ref} ({ref.split('/')[0]}), written by {_by(page.meta)}", lines)
+        lines_ = [_quoted("\n".join(yaml_lines), most if voice else int(lucy_config.get("knowledge.hit_chars"))*4),
+                  f"sha {page.sha}"]
+        if hidden:
+            text, label = "", "front matter"
+            lines_ += ["(body kept local: this page never goes to a cloud model; add a note with stack_write)"]
+        else:
+            try:
+                text, label = st.part(page.body, section, lines)
+            except st.Refused as exc:
+                if len(paths) == 1:
+                    raise
+                text, label = "", "missing"   # ruling (doc 51 s1b): noted for this page; the other pages still come
+                lines_ += [f"({exc})"]
+            else:
+                lines_ += [f"({label})"] if label != "whole" else []
+                lines_ += [_quoted(text, most)]
+        out = _fenced(f"Stacks page {ref} ({ref.split('/')[0]}), written by {_by(page.meta)}", lines_, most)
+        if voice and label != "missing":   # --audit: a kept-local body never read; the librarian counts the read as a use
+            pid = page.meta.get("id")
+            _stack_act(voice, "stack.read", ref, body=not hidden, part=label, bytes=len(text.encode()),
+                       **({"page_id": pid} if isinstance(pid, str) else {}),
+                       **({"thread": thread} if isinstance(thread, str) and thread else {}))
+        return out
+
+    def work():
+        st = _stacks()
+        refs = list(dict.fromkeys(_stack_ref(p) for p in paths))
+        if len(refs) == 1:
+            return one(st, refs[0])
+        import lucytop.llm.tools as lucy_tools
+        return lucy_tools.cap("\n\n".join(one(st, r) for r in refs), most)
     return _stack_run(work, "reading the page")
 
 
@@ -2401,6 +2445,31 @@ def _lucy_record(kind, name, detail):
         pass
 
 
+RETRIEVALS = ("recall", "mind", "facts", "stack_read", "events")   # doc 51 mechanism 9: how a voice grabs the rest
+_turn_reads, _turn_lock = {"token": None, "n": 0}, threading.Lock()
+
+
+def _retrieval_note():
+    """Counts one retrieval of this voice's turn (a turn: the wake packet's token its pane's hook last received,
+    monologue.read_token) and, past context.packet.tool_limit (0: no limit), the one line that reminds it to answer
+    with what it has. The limit is the packet's guidance, never a refusal: the tool has answered in full."""
+    voice = _voice()
+    if voice is None:
+        return ""
+    import lucytop.knowledge.monologue as lucy_monologue
+    token = lucy_monologue.read_token(voice)
+    with _turn_lock:
+        if token != _turn_reads["token"]:
+            _turn_reads.update(token=token, n=0)
+        _turn_reads["n"] += 1
+        n = _turn_reads["n"]
+    most = int(lucy_config.number("context.packet.tool_limit", 8))
+    if most <= 0 or n <= most:
+        return ""
+    return (f"\n(retrieval {n} this turn, past context.packet.tool_limit {most}: answer with what you have, "
+            "or say what is missing)")
+
+
 def _lucy_journaled(fn, allowed=None):
     """Lucy Claude's tool fn, journaled: "<tool> <json args>" as command, or approval for a tool outside ALLOWED (Luke's:
     LUKE_ALLOWED; it ran only because the user approved it); an Error: result or an exception adds an error entry."""
@@ -2417,6 +2486,8 @@ def _lucy_journaled(fn, allowed=None):
             raise
         if isinstance(out, str) and out.startswith("Error:"):
             _lucy_record("error", fn.__name__, out)
+        elif isinstance(out, str) and fn.__name__ in RETRIEVALS:
+            out += _retrieval_note()
         return out
     return tool
 

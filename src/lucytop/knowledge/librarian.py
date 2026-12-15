@@ -63,7 +63,7 @@ EVENT_ITEMS = {"librarian.summary": "line", "plan.handoff": "act", "plan.result"
                "stack.read": "act", "stack.revert": "act"}   # bus lines and the acts the journal does not echo
 XP_CHECKS = {"journal": "SELECT 1 FROM journal WHERE id=?", "event": "SELECT 1 FROM events WHERE id=?",
              "change": "SELECT 1 FROM changes WHERE rowid=?", "episode": "SELECT 1 FROM episodes WHERE id=?"}
-TOPICS = ("knowledge.reindex", "task.finished", "init.run", *STACK_TOPICS, *EXPERIENCE_TOPICS)   # init.run: an initialization recipe (knowledge/init.py)
+TOPICS = ("knowledge.reindex", "task.finished", "init.run", "stack.read", *STACK_TOPICS, *EXPERIENCE_TOPICS)   # init.run: an initialization recipe (knowledge/init.py)
 SUMMARY_TASK = "file_summary"   # its answers are stored here (knowledge/summaries.py apply), never by the task runner
 CANDIDATES = 50                 # soft items handed to memory.candidate() per call at most
 MEMORY_SECONDS = 5.0            # between memory upkeeps (embed new memories, candidates) while idle
@@ -219,6 +219,11 @@ def _xp_change(rows):
                     host=host)
 
 
+def _voices():
+    import lucytop.knowledge.mind as lucy_mind
+    return lucy_mind.VOICES
+
+
 class Librarian:
     def __init__(self, host, registry=None, embedder=LOAD, clock=time.time):
         self.host, self.registry, self.embedder, self.clock = host, registry, embedder, clock
@@ -302,6 +307,10 @@ class Librarian:
         if lucy_spaces.served(kdb, "long") and self.long is None:   # recall searches it (bounded by its query_wait)
             self.long = lucy_spaces.load("long")                     # from the start; it embeds only on long_ready
         self.sync(kdb)
+        try:   # recall's calibrated strength from the start (doc 51 mechanism 6), then refreshed with the access flush
+            self.calibrate(kdb)
+        except Exception as exc:
+            self.report("calibration", exc)
 
     def _snapshot(self, space, model, dim):
         """A space's engine from its snapshot (another model or a damaged file: an empty one, rebuilt by sync)."""
@@ -519,17 +528,18 @@ class Librarian:
         return sorted(docs.items(), key=lambda d: -d[1])[:k]
 
     # -- recall ------------------------------------------------------------------------------------------------------
-    def page_search(self, query, k):
-        """Stacks pages for a turn's Relevant pages (knowledge/monologue.py build): this process's fused search within
-        knowledge.recall_deadline, local view (build splits it with stacks.cloud_ok: a refused page is its title only)."""
+    def packet_search(self, query, k):
+        """The nearest items for a turn's wake packet (knowledge/monologue.py build, doc 51 mechanism 9): one fused
+        recall over every kind (meaning and keywords, reranked on the stored vectors), local view (build splits it with
+        stacks.cloud_ok: a refused item is its title only), within knowledge.recall_deadline. {"hits", "down"}: down
+        when finding by meaning is not running (no embedder) or missed the deadline (keywords alone)."""
         if not lucy_library.path().is_file():
-            return []   # no library yet: no pages, not a failure
-        got = lucy_recall.answer({"query": query, "kinds": [lucy_stacks.HIT_KIND], "k": k, "local": True},
-                                 lucy_library.path(), self.embedder, self.engine, self.lock,
-                                 spaces=self.recall_spaces([lucy_stacks.HIT_KIND]))
+            return {"hits": [], "down": self.engine is None}   # no library yet: nothing, not a failure
+        got = lucy_recall.answer({"query": query, "k": k, "local": True, "rerank": True},
+                                 lucy_library.path(), self.embedder, self.engine, self.lock, spaces=self.recall_spaces(None))
         if "error" in got:
             raise ValueError(got["error"])
-        return got.get("hits") or []
+        return {"hits": got.get("hits") or [], "down": got.get("notice") in (lucy_recall.LATE, lucy_recall.UNEMBEDDED)}
 
     def answer(self, message):
         if message.get("status") is True:
@@ -550,13 +560,15 @@ class Librarian:
                 got_at = self.built.get((voice, since)) if isinstance(since, str) else None
             now = self.clock()
             last = self.since_cursor(voice, got_at)
-            placed = []   # plan 42 T6: the Relevant pages by this process's own search, no second round trip
+            placed = []   # doc 51: the wake packet's nearest items by this process's own search, no second round trip
             got = lucy_monologue.build(voice, prompt if isinstance(prompt, str) else None, refs=refs, previous=previous,
-                                       now=now, since=last, search=self.page_search, placed=placed)
-            if placed and self.on_recall is not None:   # the recalled pages that went in wake their page nodes
+                                       now=now, since=last, search=self.packet_search, placed=placed,
+                                       fresh=message.get("full") is True)
+            if placed and self.on_recall is not None:   # the nearest items that went in wake their nodes
                 self.on_recall(voice, placed)
-            if placed:   # plan 42 T9: they entered attention (stacks_gist counts episodes); on the journal's writer
-                self._attended(voice, placed)
+            pages = [p for p in placed if p.get("kind") == lucy_stacks.HIT_KIND]
+            if pages:   # plan 42 T9: they entered attention (stacks_gist counts episodes); on the journal's writer
+                self._attended(voice, pages)
             token = None
             if voice in lucy_monologue.PANE_OF:   # the hook sends this token back only once it got this context
                 token = os.urandom(8).hex()
@@ -603,6 +615,22 @@ class Librarian:
                 return float(row[0]) if row and row[0] is not None else None
         except Exception:
             return None
+
+    def calibrate(self, kdb, now=None):
+        """Doc 51 mechanism 6: measure again each space's null distribution of unrelated matches when it is due
+        (recall.needs_refresh), install it for recall in this process and keep its summary in the library's meta
+        (calibration.<space>). Arithmetic on this thread; a space gone drops its null. Returns the spaces measured."""
+        done = []
+        for space in set(self.engines) | set(lucy_recall._nulls):
+            engine = self.engines.get(space)
+            if not lucy_recall.needs_refresh(lucy_recall.null_of(space), engine, now):
+                continue
+            null = lucy_recall.measure_null(engine, lock=self.lock)
+            lucy_recall.set_null(space, null)
+            with lucy_library.write(kdb):
+                lucy_library.set_meta(kdb, f"calibration.{space}", json.dumps(lucy_recall.null_summary(null)) if null else None)
+            done.append(space)
+        return done
 
     def _flush(self, kdb):
         with self.touch_lock:
@@ -860,6 +888,16 @@ class Librarian:
         if stored and self.engine is not None:
             self.sync(kdb)
         return stored
+
+    def page_read(self, payload):
+        """A voice's stack_read (the stack.read event, lucy/mcp.py) is a use of that page: a plain "used" signal for
+        now (Mind.used: its anticipation counts as used, the need-curve log hears it; doc 51 lane 2 turns use into
+        accessibility). A missing or kept-local body still counts as the page asked for. True when it was counted."""
+        voice, ref = payload.get("voice"), payload.get("ref")
+        if self.mind is None or not isinstance(ref, str) or not ref or voice not in _voices():
+            return False
+        self.mind.used(voice, [f"{lucy_stacks.HIT_KIND}:{ref}.md"])
+        return True
 
     def stack_event(self, topic):
         """A bus event: a Stacks change (STACK_TOPICS) starts the coalescing window (stacks.index_coalesce_ms) unless one
@@ -1195,6 +1233,11 @@ class Librarian:
                             self.report("init", exc)
                     self.stack_event(e.get("topic"))
                     self.experience_event(e.get("topic"))
+                    if e.get("topic") == "stack.read":
+                        try:
+                            self.page_read(payload)
+                        except Exception as exc:
+                            self.report("stack.read", exc)
                     if e.get("topic") == "knowledge.reindex":
                         name = (e.get("payload") or {}).get("name") if isinstance(e.get("payload"), dict) else None
                         queue += [n for n in ([name] if name in ORDER else ORDER) if n not in queue]
@@ -1291,6 +1334,10 @@ class Librarian:
                         self._flush(kdb)
                     except Exception as exc:
                         self.report("last_access", exc)
+                    try:
+                        self.calibrate(kdb)
+                    except Exception as exc:
+                        self.report("calibration", exc)
                 self.save_snapshots()
                 lucy_embed.idle_check()
                 state = self.mind_status()

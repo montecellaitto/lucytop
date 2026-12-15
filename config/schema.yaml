@@ -155,7 +155,6 @@
 "lucytop.yaml:mind.graph_label_chars": {"type": "int", "min": 6, "max": 80, "desc": "Longest node label the Mind pane draws (a trailing parenthesis goes first, then cut with …; its text list allows twice this)", "apply": "live"}
 "lucytop.yaml:mind.graph_max_draw.nodes": {"type": "int", "min": 2, "max": 500, "desc": "Past this many things the Mind pane lists its slice as text instead of drawing it", "apply": "live"}
 "lucytop.yaml:mind.graph_max_draw.edges": {"type": "int", "min": 1, "max": 1000, "desc": "Past this many statements the Mind pane lists its slice as text instead of drawing it", "apply": "live"}
-"lucytop.yaml:mind.monologue_min_each": {"type": "int", "min": 0, "max": 50, "desc": "Each speaker's own newest stream lines always in a turn's Streams tail", "apply": "live"}
 "lucytop.yaml:mind.journal_window": {"type": "int", "min": 100, "max": 10000000, "desc": "Newest journal entries the stream and focus readers look through", "apply": "live"}
 "lucytop.yaml:mind.attention.focus_max": {"type": "int", "min": 1, "max": 10, "desc": "Focus sentences the Mind window shows at most (the owner's focus, the open task)", "apply": "live"}
 "lucytop.yaml:mind.attention.in_mind": {"type": "int", "min": 1, "max": 100, "desc": "Things listed under In mind at most, of the working set's total", "apply": "live"}
@@ -228,10 +227,21 @@
 "lucytop.yaml:ideas.per_hour": {"type": "int", "min": 0, "max": 200, "desc": "Most ideas the librarian makes in any hour", "apply": "live"}
 "lucytop.yaml:ideas.strong_cites": {"type": "int", "min": 1, "max": 20, "desc": "An idea citing at least this many things is strong: it publishes idea.strong (an Initiative event)", "apply": "live"}
 "lucytop.yaml:ideas.min_similar": {"type": "float", "min": 0, "max": 1, "desc": "Least cosine for an analogy idea", "apply": "live"}
+"lucytop.yaml:context.packet.k": {"type": "int", "min": 0, "max": 20, "desc": "Nearest items in meaning in a voice's wake packet, at most", "apply": "live"}
+"lucytop.yaml:context.packet.per_kind": {"type": "int", "min": 1, "max": 20, "desc": "Wake-packet items of one kind at most (diverse)", "apply": "live"}
+"lucytop.yaml:context.packet.item_bytes": {"type": "int", "min": 0, "max": 8192, "desc": "Bytes of one wake-packet item's original text at most", "apply": "live"}
+"lucytop.yaml:context.packet.decisions": {"type": "int", "min": 0, "max": 20, "desc": "Newest open Decisions named in the wake packet", "apply": "live"}
+"lucytop.yaml:context.packet.tool_limit": {"type": "int", "min": 0, "max": 100, "desc": "Retrievals in one turn before each answer reminds the voice to answer with what it has (0: none; never a refusal)", "apply": "live"}
+"lucytop.yaml:knowledge.calibration.sample": {"type": "int", "min": 64, "max": 8192, "desc": "Library vectors sampled per space for the null distribution of unrelated matches", "apply": "live"}
+"lucytop.yaml:knowledge.calibration.min_rows": {"type": "int", "min": 3, "max": 100000, "desc": "Vectors needed before a null is measured", "apply": "live"}
+"lucytop.yaml:knowledge.calibration.refresh_share": {"type": "float", "min": 0.01, "max": 10, "desc": "Measure the null again when the vector count moved by this share", "apply": "live"}
+"lucytop.yaml:knowledge.calibration.refresh_hours": {"type": "float", "min": 0.1, "max": 720, "desc": "Measure the null again when it is older than this", "apply": "live"}
+"lucytop.yaml:knowledge.calibration.strong": {"type": "float", "min": 0, "max": 100, "desc": "A hit is strong when fewer unrelated items would score as high by chance", "apply": "live"}
+"lucytop.yaml:knowledge.calibration.fair": {"type": "float", "min": 0, "max": 1000, "desc": "A hit is fair under this many expected chance matches, else weak", "apply": "live"}
+"lucytop.yaml:stacks.read.voice_bytes": {"type": "int", "min": 0, "max": 104857600, "desc": "Most bytes Lucy and Luke get from one stack_read (0: no cap)", "apply": "live"}
+"lucytop.yaml:context.since.window_hours": {"type": "float", "min": 0, "max": 720, "desc": "Hours the catch-up covers for a fresh session or a voice with no confirmed turn", "apply": "live"}
 "lucytop.yaml:context.since.lines": {"type": "int", "min": 0, "max": 100, "desc": "Newest stream lines heard since a voice's last turn shown in its context", "apply": "live"}
 "lucytop.yaml:context.since.bytes": {"type": "int", "min": 0, "max": 16384, "desc": "Most bytes of those lines (whole lines)", "apply": "live"}
-"lucytop.yaml:context.since.stale_factor": {"type": "float", "min": 1, "max": 100, "desc": "Normal reading intervals after which a working-set fact is marked re-check before acting", "apply": "live"}
-"lucytop.yaml:context.since.stale_seconds": {"type": "int", "min": 10, "max": 86400, "desc": "Seconds after which a fact with no norm is marked re-check before acting", "apply": "live"}
 "lucytop.yaml:plans.brief_chars": {"type": "int", "min": 100, "max": 10000, "desc": "Longest what/why of a handoff and text of a plan result, in characters", "apply": "live"}
 "lucytop.yaml:meta.draft_bytes": {"type": "int", "min": 1024, "max": 1048576, "desc": "Largest draft text Lucy may propose, in bytes", "apply": "live"}
 "lucytop.yaml:meta.max_open": {"type": "int", "min": 1, "max": 1000, "desc": "Most open drafts; propose() refuses more until some are applied or rejected", "apply": "live"}
@@ -501,14 +511,7 @@
 "lucytop.yaml:mind.working_set": {"type": "int", "min": 1, "max": 500, "desc": "Nodes in a voice's working set", "apply": "live"}
 "lucytop.yaml:mind.inject_form": {"type": "choice", "choices": ["add", "saturating"], "desc": "How an input raises a node's activation: add (min(1, a + gain)) or saturating (a + gain x (1 - a))", "apply": "live"}
 "lucytop.yaml:mind.line_chars": {"type": "int", "min": 40, "max": 2000, "desc": "Characters of one working-set line", "apply": "live"}
-"lucytop.yaml:mind.context_bytes": {"type": "int", "min": 512, "max": 65536, "desc": "Most bytes of working memory a voice gets each turn", "apply": "live"}
-"lucytop.yaml:mind.context_pct_pending": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for Pending (handoffs, one memory ask)", "apply": "live"}
-"lucytop.yaml:mind.context_pct_focus": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the open task's focus", "apply": "live"}
-"lucytop.yaml:mind.context_pct_working": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the working set", "apply": "live"}
-"lucytop.yaml:mind.context_pct_monologue": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the voice's own stream", "apply": "live"}
-"lucytop.yaml:mind.context_pct_anticipated": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the anticipated tier (predictions, never facts)", "apply": "live"}
-"lucytop.yaml:mind.context_pct_since": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for Since your last turn", "apply": "live"}
-"lucytop.yaml:mind.context_pct_ideas": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the librarian's ideas", "apply": "live"}
+"lucytop.yaml:mind.context_bytes": {"type": "int", "min": 512, "max": 65536, "desc": "Most bytes of the wake packet a voice gets each turn", "apply": "live"}
 "lucytop.yaml:mind.now.margin": {"type": "float", "min": 0, "max": 1, "desc": "Hysteresis: a new focus replaces a voice's current focus only when its activation beats it by this much", "apply": "live"}
 "lucytop.yaml:mind.now.kept_local": {"type": "str", "max_length": 80, "desc": "What a focus on a kept-local page (or its terms) reads as everywhere a cloud model can see", "apply": "live"}
 "lucytop.yaml:mind.now.owner_chars": {"type": "int", "min": 20, "max": 600, "desc": "Longest owner line kept as a voice's current focus", "apply": "live"}
@@ -524,7 +527,6 @@
 "lucytop.yaml:mind.branch_limit": {"type": "int", "min": 3, "max": 100000, "desc": "Strongest open edges each way read for a working-set line's pointers", "apply": "live"}
 "lucytop.yaml:mind.tick_min_seconds": {"type": "float", "min": 0, "max": 600, "desc": "Seconds at least between two ticks on events (they coalesce)", "apply": "live"}
 "lucytop.yaml:mind.focus_tail": {"type": "int", "min": 1, "max": 200, "desc": "Newest focus entries of the open task in each turn", "apply": "live"}
-"lucytop.yaml:mind.monologue_tail": {"type": "int", "min": 1, "max": 200, "desc": "Newest entries of the voice's own stream in each turn", "apply": "live"}
 "lucytop.yaml:mind.note_chars": {"type": "int", "min": 40, "max": 4000, "desc": "Longest monologue or focus note kept", "apply": "live"}
 "lucytop.yaml:mind.focus_idle_hours": {"type": "float", "min": 0.1, "max": 720, "desc": "Hours without an entry after which a focus closes", "apply": "live"}
 "lucytop.yaml:mind.graph_nodes": {"type": "int", "min": 1, "max": 500, "desc": "Nodes in the mind graph view", "apply": "live"}
@@ -678,8 +680,7 @@
 "lucytop.yaml:stacks.cohere.overlap": {"type": "float", "min": 0.5, "max": 1, "desc": "Cohere revises a page only when a newer memory or page overlaps it at least this much (fast-space cosine)", "apply": "live"}
 "lucytop.yaml:stacks.cohere.min_interval": {"type": "float", "min": 1, "max": 720, "desc": "Hours: a page revised more recently than this is skipped by cohere (anti-thrash; floor 1 in code)", "apply": "live"}
 "lucytop.yaml:stacks.cohere.per_day": {"type": "int", "min": 0, "max": 50, "desc": "Cohere revisions dreaming queues per day at most (cap 50 in code)", "apply": "live"}
-"lucytop.yaml:stacks.context.k": {"type": "int", "min": 0, "max": 20, "desc": "Relevant Stacks pages at most in each Lucy/Luke turn", "apply": "live"}
-"lucytop.yaml:stacks.context.max_bytes": {"type": "int", "min": 0, "max": 65536, "desc": "Bytes of Stacks page text at most per turn", "apply": "live"}
+"lucytop.yaml:stacks.context.k": {"type": "int", "min": 0, "max": 20, "desc": "Stacks pages at most in a context recipe", "apply": "live"}
 "lucytop.yaml:stacks.gist.min_episodes": {"type": "int", "min": 1, "max": 100, "desc": "A page that entered attention in at least this many distinct episodes gets a gist memory", "apply": "live"}
 "lucytop.yaml:stacks.gist.window_days": {"type": "int", "min": 1, "max": 365, "desc": "Days the gist's episode count looks back", "apply": "live"}
 "lucytop.yaml:stacks.gist.min_days": {"type": "int", "min": 1, "max": 365, "desc": "Distinct days those episodes must fall on", "apply": "live"}

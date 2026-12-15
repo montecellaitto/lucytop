@@ -325,3 +325,27 @@ def test_stack_tool_rules(folder, settings, monkeypatch, case):
     fn = RULES[case]
     names = fn.__code__.co_varnames[:fn.__code__.co_argcount]
     fn(*[{"folder": folder, "settings": settings, "monkeypatch": monkeypatch}[n] for n in names])
+
+
+@pytest.mark.parametrize("ask, want, gone", [
+    ({"path": "projects/beta", "section": "Steps"}, ["## Steps", "check the backup"], ["the owner's plan", "## Notes"]),
+    ({"path": "projects/beta", "lines": "3-4"}, ["## Steps", "check the backup"], ["the owner's plan"]),
+    ({"path": ["projects/beta", "projects/gamma"], "section": "Steps"}, ["check the backup", "no section 'Steps'",
+                                                                        "Stacks page projects/gamma"], ["Error"]),
+    ({"path": "projects/gamma", "section": "Steps"}, ["Error: no section"], []),
+])
+def test_stack_read_portions_and_use(folder, monkeypatch, ask, want, gone):
+    """feature/stack-read (doc 51 s1b): a section, a line range, or a list of pages; a section missing on one page of a
+    list is noted for that page and the others still come (ruling); each page read is a stack.read the librarian counts
+    as a use of the page (Mind.used on stack:<path>)."""
+    import lucytop.knowledge.librarian as lucy_librarian
+    _owner("projects/beta", "the owner's plan\n\n## Steps\ncheck the backup\n\n## Notes\nlater")
+    _owner("projects/gamma", "no headings here")
+    out = mcp.stack_read(**ask)
+    assert all(w in out for w in want) and not any(g in out for g in gone), out
+    reads = _events("stack.read")
+    lib, used = lucy_librarian.Librarian(store.local_host(), embedder=None), []
+    lib.mind = type("Loop", (), {"used": lambda self, voice, refs: used.append((voice, refs))})()
+    for _, _, payload in reads:
+        assert lib.page_read(payload)
+    assert ("lucy", ["stack:projects/beta.md"]) in used if "check the backup" in out else not used

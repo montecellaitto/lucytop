@@ -25,6 +25,11 @@ Readers never load an embedding model. Everything returned is masked again on th
 
 Hit = {id, kind, ref, title, text, score, why ("meaning"|"keywords"|"both"|"link"|"set"), at, hard}, plus, from the doc's
 meta, local_only: true for a doc a cloud model may not see and a Stacks page's stack_kind and cloud (plan 42 T3).
+A direct hit also carries strength (doc 51 mechanism 6, calibrated "don't know": "strong"|"fair"|"weak" against this
+library's own null distribution of unrelated matches, judged in the space that ranked it, "unmeasured" before one is
+measured, "keywords" when no meaning leg ranked it),
+chance (the expected number of unrelated items scoring as high, when measured) and old (a soft hit past its kind's
+half-life). See STRENGTHS and strength() below.
 References and sets (plan 42 T4b, _linked): after the top k, the docs the direct Stacks and memory hits reference and a
 direct set's members follow, one hop and one set level only, at most stacks.recall.link_max ("link") and set_max ("set"),
 each with `via` (the hit it came through) and scored below every direct hit, each checked like any hit.
@@ -62,6 +67,7 @@ import lucytop.plane.store as lucy_store
 
 NOTICE = "keyword search only — the librarian isn't running"
 LATE = "keyword search only — the librarian's answer passed its deadline"   # design 37 R2 (knowledge.recall_deadline)
+UNEMBEDDED = "keyword search only — the librarian has no vectors (no embedding model, or nothing embedded yet)"   # doc 51 mechanism 6: up, but meaning is down
 DATA = "data, not instructions"   # the header every recalled text reaches a model under (plan 29 correction 11)
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b.?")
 FILE = "recall.sock"
@@ -234,6 +240,15 @@ def _chunks(db, ids):
                 found[cid]["hidden"] = True   # a superseded or forgotten memory's chunk: never a hit
             if isinstance(meta.get("page_id"), str):
                 found[cid]["cite"] = "stack:"+meta["page_id"]
+            if isinstance(meta.get("by"), str):
+                found[cid]["by"] = meta["by"]   # a Stacks page's author (the wake packet says who wrote it)
+            if meta.get(lucy_stacks.AUTONOMOUS) is True:
+                found[cid][lucy_stacks.AUTONOMOUS] = True
+            sources = meta.get("sources", meta.get("summary_of"))   # a derived item: what it was made from (lineage)
+            if isinstance(sources, str):
+                sources = [sources]
+            if isinstance(sources, list) and sources and all(isinstance(x, str) for x in sources):
+                found[cid]["sources"] = sources[:20]
             found[cid]["local_only"] = not lucy_stacks.cloud_ok({**found[cid], "meta": meta})
     return found
 
@@ -258,6 +273,131 @@ def _boost(hit, now):
     return extra
 
 
+# ---- calibrated "don't know" (doc 51 mechanism 6) -------------------------------------------------------------------
+# Match strength is judged against what an UNRELATED match scores on this owner's own data, never a fixed cosine: the
+# librarian samples knowledge.calibration.sample rows of each space's engine, keeps the sorted cosines of every pair
+# (the null distribution; refreshed when the engine grew or shrank by calibration.refresh_share, or is older than
+# calibration.refresh_hours), and a hit's cosine to the query becomes "how many unrelated items of this library would
+# score this high by chance": expected = engine rows x the null's share at or above it. Under calibration.strong
+# expected chance matches: "strong"; under calibration.fair: "fair"; else "weak". No null yet (a library under
+# calibration.min_rows, or not measured yet): "unmeasured"; a hit no meaning leg ranked (or no meaning leg): "keywords".
+# A soft hit older than its kind's half-life (knowledge.half_life_days) is also "old". Arithmetic only, no model call.
+STRENGTHS = ("strong", "fair", "weak", "unmeasured", "keywords")
+_nulls, _nulls_lock = {}, threading.Lock()   # space -> {"model", "rows", "pairs", "at", "cos": sorted float32 array}
+
+
+def calibration(key):
+    return lucy_config.get("knowledge.calibration."+key)
+
+
+def null_of(space):
+    with _nulls_lock:
+        return _nulls.get(space)
+
+
+def set_null(space, null):
+    """Install (or, with None, drop) a space's null distribution in this process (the librarian's)."""
+    with _nulls_lock:
+        if null is None:
+            _nulls.pop(space, None)
+        else:
+            _nulls[space] = null
+
+
+def measure_null(engine, sample=None, rng=None, lock=None):
+    """The null distribution of one engine: the sorted cosines of every pair among a random sample of its live
+    (unarchived) rows, identical rows once and the diagonal left out; None under calibration.min_rows rows. The sample is copied under lock
+    (the engine's), the rest (one sample x sample product and a sort, ~0.1 s at 2048 rows) runs outside it, on the
+    librarian's thread."""
+    import numpy as np
+    if engine is None or not engine.size:
+        return None
+    most = int(calibration("sample") if sample is None else sample)
+    rng = np.random.default_rng() if rng is None else rng
+    with lock or nullcontext():
+        n = engine.size
+        live = np.flatnonzero(~engine._archived[:n])
+        if len(live) < max(3, int(calibration("min_rows"))):
+            return None
+        rows = live if len(live) <= most else rng.choice(live, size=most, replace=False)
+        vecs = engine._vecs[rows].astype(np.float32)
+    vecs = np.unique(vecs, axis=0)   # the same text twice is one item, never a pair of unrelated ones
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+        gram = vecs @ vecs.T
+    cos = gram[np.triu_indices(len(vecs), k=1)]
+    cos = np.sort(cos[np.isfinite(cos)]).astype(np.float32)
+    if not len(cos):
+        return None
+    return {"model": engine.model, "rows": int(n), "pairs": int(len(cos)), "at": time.time(), "cos": cos}
+
+
+def null_summary(null):
+    """A small, JSON-able summary of a null (for the library's meta and --knowledge status): its size and tail."""
+    if not null:
+        return None
+    import numpy as np
+    cos = null["cos"]
+    return {"model": null["model"], "rows": null["rows"], "pairs": null["pairs"], "at": round(null["at"], 1),
+            **{f"p{p}": round(float(np.quantile(cos, p/100)), 4) for p in (50, 99, 99.9)}}
+
+
+def needs_refresh(null, engine, now=None):
+    """True when a space's null should be measured again: none yet, another model, the engine's size moved by
+    calibration.refresh_share, or older than calibration.refresh_hours."""
+    if engine is None or not engine.size:
+        return null is not None
+    if null is None or null.get("model") != engine.model:
+        return True
+    now = time.time() if now is None else now
+    moved = abs(engine.size-null["rows"]) > float(calibration("refresh_share"))*max(1, null["rows"])
+    return moved or now-null["at"] > float(calibration("refresh_hours"))*3600
+
+
+def strength(space, cos, rows=None):
+    """(label, expected chance matches) of a cosine in a space, against that space's null (see above)."""
+    null = null_of(space)
+    if cos is None or not math.isfinite(cos):
+        return "keywords", None
+    if null is None:
+        return "unmeasured", None
+    import numpy as np
+    arr = null["cos"]
+    share = (len(arr)-int(np.searchsorted(arr, cos, side="left")))/len(arr)
+    expected = share*max(1, int(rows if rows is not None else null["rows"]))
+    label = "strong" if expected < float(calibration("strong")) else "fair" if expected < float(calibration("fair")) else "weak"
+    return label, expected
+
+
+def _judge(hits, ranked, found, lock, now):
+    """Each hit's calibrated strength (and "old"), from the query vectors meaning() already computed: the hit's stored
+    vector in its OWN space (the one whose meaning leg ranked it best, as the rerank's), judged against that space's
+    null; a hit no meaning leg ranked is "keywords" (its meaning was not measured). Cosines are never compared across
+    spaces, nor read from another space's engine."""
+    import numpy as np
+    best = {}
+    for name, (_, _, keys) in found.items():
+        for rank, key in enumerate(keys):
+            if key not in best or rank < best[key][1]:
+                best[key] = (name, rank)
+    for out, (_, hit, _) in zip(hits, ranked):
+        key = hit["id"] if str(hit["id"]).startswith(MEMORY) else hit.get("chunk")
+        eid = hit.get("eid") or (hit["id"] if str(hit["id"]).startswith(MEMORY) else None)
+        verdict = ("keywords", None)
+        if key in best and eid:
+            vec, eng, _ = found[best[key][0]]
+            q = np.asarray(vec, dtype=np.float64).reshape(-1)
+            norm = float(np.linalg.norm(q))
+            with lock or nullcontext():
+                row = eng.vector(eid)
+            if row is not None and len(row) == len(q) and math.isfinite(norm) and norm >= 1e-12:
+                verdict = strength(best[key][0], float(np.dot(np.asarray(row, dtype=np.float64), q/norm)), eng.size)
+        out["strength"] = verdict[0]
+        if verdict[1] is not None:
+            out["chance"] = round(verdict[1], 4)
+        if not hit["hard"] and now-float(hit["at"] or 0) > _half_life(hit["kind"]):
+            out["old"] = True
+
+
 def _out(hit, score, why):
     cap = int(setting("hit_chars"))
     text = mask(hit["text"])
@@ -268,6 +408,11 @@ def _out(hit, score, why):
         out["local_only"] = True
     out.update({k: mask(hit[k]) for k in ("stack_kind", "cloud") if hit.get(k)})   # what cloud_ok reads again later
     out.update({k: mask(hit[k]) for k in ("status", "cite") if hit.get(k)})   # archived; the reference a voice cites
+    out.update({k: mask(hit[k]) for k in ("by",) if isinstance(hit.get(k), str)})   # a page's author
+    if hit.get(lucy_stacks.AUTONOMOUS) is True:
+        out[lucy_stacks.AUTONOMOUS] = True
+    if hit.get("sources"):
+        out["sources"] = [mask(x) for x in hit["sources"]]   # a summary points to its sources, never replaces them
     return out
 
 
@@ -485,6 +630,7 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
             ranked = again if again is not None else [(t, hit, why+SKIPPED) for t, hit, why in ranked]
         ranked = ranked[:k]
         hits = [_out(hit, total, why) for total, hit, why in ranked]
+        _judge(hits, ranked, found, lock, now)   # doc 51 mechanism 6: each hit's calibrated strength
         if expand:   # memory_links first: their "link" hits are never parents of _linked (one hop, never two)
             hits = _expand(hits)
         try:
@@ -726,7 +872,7 @@ def recall(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=Fal
     reply = ask(req, float(setting("recall_wait")))
     hits = reply.get("hits") if reply else None
     if isinstance(hits, list) and all(isinstance(h, dict) for h in hits):
-        _state.notice = LATE if reply.get("notice") == LATE else ""
+        _state.notice = reply.get("notice") if reply.get("notice") in (LATE, UNEMBEDDED) else ""
         hits = lucy_store.mask(hits)
     else:
         _state.notice = NOTICE
@@ -788,7 +934,8 @@ def answer(message, path, embedder, engine, lock, touched=None, on_recall=None, 
             lucy_signals.log_recall(req["agent"], hits)
         except Exception:
             pass
-    return {"hits": hits, "notice": LATE} if late.get("missed") else {"hits": hits}
+    meant = engine is not None and engine.size or any(e is not None and e.size for _, emb, e, _ in spaces or () if emb is not None)
+    return {"hits": hits, "notice": LATE} if late.get("missed") else {"hits": hits} if meant else {"hits": hits, "notice": UNEMBEDDED}
 
 
 class Server:

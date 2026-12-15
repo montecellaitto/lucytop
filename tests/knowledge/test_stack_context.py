@@ -1,7 +1,7 @@
-"""Plan 42 T6: relevant Stacks pages in every voice turn. The librarian's answer to a turn's context request carries a
-fenced "Relevant pages" section (at most stacks.context.k pages, heads within stacks.context.max_bytes, each with its
-kind, path and author), chosen in the same request by its own search plus the working set; a people/ page shows its
-title only; a failed search is one line. The end-to-end binding test: a sentinel body in people/ reaches no cloud-bound
+"""Plan 42 T6 under doc 51 mechanism 9: Stacks pages in every voice turn's wake packet. The librarian's answer to a
+turn's context request carries the fenced "Nearest in meaning" section (at most context.packet.k items, each its text
+within context.packet.item_bytes, a page with its kind, path and author), chosen in the same request by its own fused
+search; a failed search is one line saying finding by meaning is down. The end-to-end binding test: a sentinel body in people/ reaches no cloud-bound
 surface (stack_read, stack_search, MCP recall, the turn hook's context, the Lazy recipe). Scratch HOME, a scratch Stacks
 folder with real git, the librarian's socket in this process (keyword-only); no model, no network."""
 import io
@@ -12,7 +12,6 @@ import pytest
 import lucytop.knowledge.indexers as lucy_indexers
 import lucytop.knowledge.librarian as lucy_librarian
 import lucytop.knowledge.library as lucy_library
-import lucytop.knowledge.mind as lucy_mind
 import lucytop.knowledge.monologue as lucy_monologue
 import lucytop.knowledge.recall as lucy_recall
 import lucytop.knowledge.stacks as lucy_stacks
@@ -60,9 +59,9 @@ def _hook(pane, prompt):
 
 
 def _section(context):
-    """The Relevant pages section: its header and its quoted lines."""
+    """The Nearest in meaning section: its header and its quoted lines."""
     lines = context.splitlines()
-    at = next((i for i, l in enumerate(lines) if l.startswith("Relevant pages")), None)
+    at = next((i for i, l in enumerate(lines) if l.startswith("Nearest in meaning")), None)
     if at is None:
         return None, []
     body = []
@@ -73,11 +72,12 @@ def _section(context):
     return lines[at], body
 
 
-@pytest.mark.parametrize("case", ["recalled", "held", "bounds", "no_librarian", "search_fails"])
-def test_turn_context_carries_relevant_pages_fenced_within_wait(case, stacks, settings, monkeypatch):
-    """Within knowledge.hook_wait the hook's context carries the fenced section: pages by kind, path and author, quoted;
-    a people/ page like any other (owner, Dec 14: the voices learn preferences there); at most k pages with heads within max_bytes; the recalled pages that went in wake
-    their page nodes. No librarian: the one notice line; a failed search: one short line."""
+@pytest.mark.parametrize("case", ["recalled", "bounds", "no_librarian", "search_fails"])
+def test_turn_packet_carries_pages_fenced_within_wait(case, stacks, settings, monkeypatch):
+    """Within knowledge.hook_wait the hook's wake packet carries the fenced nearest items: pages by kind, path and
+    author, quoted; a people/ page like any other (owner, Dec 14: the voices learn preferences there); at most k items,
+    each within item_bytes; the items that went in wake their nodes (on_recall). No librarian: the one notice line; a
+    failed search: one line, finding by meaning is down."""
     if case == "no_librarian":
         assert _hook("C", "zqgarden") == lucy_monologue.NOTICE
         return
@@ -85,43 +85,30 @@ def test_turn_context_carries_relevant_pages_fenced_within_wait(case, stacks, se
     woke = []
     lib.on_recall = lambda agent, hits: woke.append((agent, [h["id"] for h in hits]))
     if case == "search_fails":
-        monkeypatch.setattr(lib, "page_search", lambda q, k: (_ for _ in ()).throw(TimeoutError("late")))
+        monkeypatch.setattr(lib, "packet_search", lambda q, k: (_ for _ in ()).throw(TimeoutError("late")))
     if case == "bounds":
-        settings(**{"stacks.context.k": 2, "stacks.context.max_bytes": 300})
-    if case == "held":   # no prompt match: the page node the voice holds comes in from the working set
-        state = store.open_db()
-        mind = lucy_mind.Mind(state=state)
-        with mind.db:
-            for rel in ("projects/beta.md", "people/sis.md"):
-                mind.page({"id": f"stack:{rel}", "kind": "stack", "title": "x", "ref": rel, "text": ""})
-        mind.inject("lucy", ["stack:projects/beta.md", "stack:people/sis.md"], 1.0)
-        mind.close()
-        state.close()
+        settings(**{"context.packet.k": 2, "context.packet.item_bytes": 120})
     server = lucy_recall.Server(lib.answer)
     assert server.start(), server.error
     try:
-        context = _hook("C", "nothing matches this" if case == "held" else "zqgarden")
+        context = _hook("C", "zqgarden")
     finally:
         server.stop()
     assert context != lucy_monologue.NOTICE
     header, body = _section(context)
     assert header is not None and header.endswith(lucy_monologue.FENCE), context
     if case == "search_fails":
-        assert body == [lucy_monologue.UNAVAILABLE] and not woke and SENTINEL not in context
+        assert body == [lucy_monologue.DOWN] and not woke and SENTINEL not in context
         return
     pages = [l for l in body if " page " in l and " · " in l]
-    if case == "held":
-        assert any("projects/beta.md" in l for l in pages) and any("people/sis.md" in l for l in pages)
-        assert not woke   # nothing recalled, nothing woken
-        return
-    k, most = (2, 300) if case == "bounds" else (3, 4096)
+    k, most = (2, 120) if case == "bounds" else (5, 700)
     assert 0 < len(pages) <= k
-    heads = [l for l in body if l not in pages]
-    assert len("\n".join(heads).encode()) <= most+len(heads)
-    titles = [l for l in pages if "zqsis page" in l]
+    heads = [l for l in body if l not in pages and l != lucy_monologue.DOWN]
+    assert all(len(h.encode()) <= most for h in heads)
     if case == "recalled":
-        assert len(pages) == 3 and titles and any("people/sis.md" in l for l in pages) and SENTINEL in "\n".join(body)
-        assert any("ideas/shed.md" in l for l in pages) and any("projects/beta.md" in l for l in pages) and OPEN in context
+        assert len(pages) == 3 and any("people/sis.md" in l and "written by the owner" in l for l in pages)
+        assert SENTINEL in "\n".join(body) and OPEN in context and any("ideas/shed.md" in l for l in pages)
+        assert lucy_monologue.DOWN in body   # keyword-only librarian: not found means not sure
         assert woke and woke[0][0] == "lucy"
         assert set(woke[0][1]) == {"stack:projects/beta.md", "stack:ideas/shed.md", "stack:people/sis.md"}
 
