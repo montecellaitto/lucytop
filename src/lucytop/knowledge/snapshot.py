@@ -11,6 +11,7 @@ Wiring into the mind loop is plan 35 T11's job."""
 import time
 
 import lucytop.core.config as lucy_config
+import lucytop.core.text as lucy_layout
 import lucytop.knowledge.memory as lucy_memory
 import lucytop.knowledge.mind as lucy_mind
 import lucytop.knowledge.monologue as lucy_monologue
@@ -71,7 +72,7 @@ def text_of(voice, reason, items, focus, now):
         lines.append(f"Focus: {focus[0]}")
         lines += [f"- {e['text']}" for e in focus[1]]
     text, most = "\n".join(lines), max(20, int(setting("snapshot_chars")))
-    return text if len(text) <= most else text[:most-1]+"…"
+    return lucy_layout.cap(text, most)
 
 
 def snapshot(voice, reason, *, mind_db, state, task=None, now=None) -> str | None:

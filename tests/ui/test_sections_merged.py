@@ -23,10 +23,6 @@ def fresh():
     lucy_config.reset()
 
 
-def test_no_stubs_remain():
-    assert sources.STUBS == ()   # Track K's Mind window merged last (ui/mindwindow.py)
-
-
 # ---- 4 Models·GPU (Track M)
 def test_models_gpu_rows_and_keys(monkeypatch):
     store_models([MUP, MDOWN], [LLAMA, QWEN])

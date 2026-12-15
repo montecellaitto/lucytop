@@ -9,7 +9,8 @@ import lucytop.core.keys as keys
 import lucytop.lucy.settings as lucy_settings
 import lucytop.ui.sources as sources
 from lucytop.ui.sections import context, knowledge, models_gpu, plans, settings
-from tests.ui.test_sections_a import Inline, asked, loaded, text
+from tests.helpers import Inline
+from tests.ui.test_sections_a import asked, loaded, text
 
 
 @pytest.fixture(autouse=True)
@@ -30,7 +31,6 @@ def test_sections_have_names_and_digits():
 
 # ---- the data interface (every stub merged; Track K's Mind window last: tests/ui/test_mindwindow.py)
 def test_sources_stub_names_are_stable():
-    assert sources.STUBS == ()
     assert list(inspect.signature(sources.models_gpu).parameters) == []
     assert list(inspect.signature(sources.mind_window).parameters) == []
     assert list(inspect.signature(sources.plans).parameters) == []

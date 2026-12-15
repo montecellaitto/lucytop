@@ -11,6 +11,7 @@ import time
 
 import pytest
 
+from tests.helpers import until
 import lucytop.cli as app
 import lucytop.core.config as lucy_config
 import lucytop.knowledge.librarian as lucy_librarian
@@ -31,15 +32,6 @@ def quick_init(settings, monkeypatch):
     settings(init__idle_wait_minutes=0)
     for name in list(lucy_init.JOBS):
         monkeypatch.setitem(lucy_init.JOBS, name, lambda runner, args: (0, "stub"))
-
-
-def until(test, limit=20.0):
-    end = time.monotonic()+limit
-    while time.monotonic() < end:
-        if test():
-            return True
-        time.sleep(.05)
-    return False
 
 
 def gone(pid):

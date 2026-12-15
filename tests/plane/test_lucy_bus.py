@@ -3,12 +3,11 @@ import socket
 import stat
 import threading
 import time
-from concurrent.futures import Future
 from pathlib import Path
 
 import pytest
 
-import lucytop.core.config as lucy_config
+from tests.helpers import until
 import lucytop.plane.bus as bus
 import lucytop.plane.store as lucy_store
 
@@ -31,15 +30,6 @@ def server():
 def pub(topic, payload=None, source="test"):
     with lucy_store.connect() as db:
         return lucy_store.publish(db, topic, source, payload or {})
-
-
-def until(check, timeout=3.0):
-    deadline = time.monotonic()+timeout
-    while time.monotonic() < deadline:
-        if check():
-            return True
-        time.sleep(.02)
-    return check()
 
 
 class Sink:
@@ -278,36 +268,6 @@ def test_collector_runs_bus_only_for_all_and_service(monkeypatch):
         calls.clear()
         collector.Collector("h", {}, scope).run(stop)
         assert calls == want, scope
-
-
-class Inline:
-    def submit(self, fn, *a):
-        f = Future()
-        try:
-            f.set_result(fn(*a))
-        except Exception as exc:
-            f.set_exception(exc)
-        return f
-
-    def shutdown(self, **kw):
-        pass
-
-
-def test_control_meta_refreshes_on_follower(monkeypatch):
-    import lucytop.ui.control as ctl
-    lucy_config.reset()
-    c = ctl.Control("meta", pool=Inline(), which=lambda tool: None)
-    for _ in range(4):
-        c.tick()
-    assert c.follower is not None
-    polls = []
-    monkeypatch.setattr(ctl, "change_event", lambda *a: polls.append(1) or 0)
-    monkeypatch.setattr(ctl, "change_mark", lambda *a: polls.append(1) or (0, 0))
-    monkeypatch.setattr(ctl, "load_meta", lambda: {"open": [], "recent": [], "stale": {}, "event": "loaded"})
-    pub("action.proposed", {"id": 1}, "control")
-    assert until(lambda: c.tick() is not None and c.data is not None and c.data["event"] == "loaded")
-    assert polls == []
-    c.close()
 
 
 @pytest.mark.slow

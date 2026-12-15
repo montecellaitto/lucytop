@@ -31,6 +31,7 @@ from hypothesis import HealthCheck, event, given, settings, strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
 
 import lucytop.core.config as lucy_config
+import lucytop.core.text as lucy_layout
 import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.knowledge.library as lucy_library
 import lucytop.knowledge.memory as lucy_memory
@@ -1140,7 +1141,7 @@ def test_inv_1_narrative_always_present(recs, mapping, lines):
         assert not lucy_store.mask_text(st_.text)[1]
     for line in lines:
         parsed = lucy_grammar.parse(line)
-        if lucy_grammar._flat(line):   # a line with anything in it is a statement with text
+        if lucy_layout.one_line(line):   # a line with anything in it is a statement with text
             assert parsed.text, line
         if parsed.formal():
             assert lucy_grammar.narrate(parsed)

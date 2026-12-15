@@ -39,6 +39,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 import lucytop.core.config as lucy_config
+import lucytop.core.text as lucy_layout
 import lucytop.plane.store as store
 
 CORE = ("is_a", "has", "part_of", "same_as", "about", "supports", "contradicts", "derived_from", "follows", "runs",
@@ -108,15 +109,6 @@ class Statement:
         return bool(self.subj and self.rel)
 
 
-def _flat(text):
-    """One line: control characters become spaces, runs of white space one space."""
-    return " ".join("".join(ch if ch.isprintable() else " " for ch in text).split())
-
-
-def _cap(text, most):
-    return text if len(text) <= most else text[:most-1]+"…"
-
-
 def is_core(st):
     return st.rel in CORE
 
@@ -125,7 +117,7 @@ def is_core(st):
 
 def parse(line):
     """A Statement from one line. Never fails: a line not in the compact form is a text-only statement."""
-    text = _cap(_flat("" if line is None else str(line)), limit_of("text"))
+    text = lucy_layout.cap(lucy_layout.one_line("" if line is None else str(line)), limit_of("text"))
     try:
         st = _compact(text)
     except (ValueError, TypeError):
@@ -258,7 +250,7 @@ def narrate(what, mapping=None):
         tail = [what.status] if what.status else []
         tail += [f"confidence {what.conf:g}"] if what.conf is not None else []
         tail += [f"from {what.from_}"] if what.from_ else []
-        return _cap(_sentence(what) + (f" ({', '.join(tail)})" if tail else "") + ".", limit_of("text"))
+        return lucy_layout.cap(_sentence(what) + (f" ({', '.join(tail)})" if tail else "") + ".", limit_of("text"))
     if isinstance(what, str):
         return narrate(parse(what))
     return narrate_records(what, mapping)
@@ -352,9 +344,9 @@ def _value_text(value):
         text = json.dumps(value, default=str)[:limit_of("term")*4]
     else:
         text = str(value)[:limit_of("term")*4]
-    text = _flat(text).replace("{", "(").replace("}", ")")
+    text = lucy_layout.one_line(text).replace("{", "(").replace("}", ")")
     text = re.sub(r",(\s*[A-Za-z_]\w*\s*:)", r";\1", text)   # a value can't start a new role
-    return _cap(_mask(text), limit_of("term"))
+    return lucy_layout.cap(_mask(text), limit_of("term"))
 
 
 def _segments(path):
@@ -417,7 +409,7 @@ def _fill(term, record, env, context_ok):
             return ""
         return _value_text(value)
     out = _PLACEHOLDER.sub(one, term)
-    return None if missing else _cap(out, limit_of("term"))
+    return None if missing else lucy_layout.cap(out, limit_of("term"))
 
 
 def _identifier(text):
@@ -455,7 +447,7 @@ def _expand(template, record, env, depth, out, work):
         if value:
             extra[key] = value
     st = dataclasses.replace(template, subj=subj, rel=rel, obj=obj, extra=extra, **roles)
-    st.text = _cap(_mask(narrate(st)), limit_of("text"))
+    st.text = lucy_layout.cap(_mask(narrate(st)), limit_of("text"))
     out.append(st)
 
 
@@ -482,7 +474,7 @@ def plain(record):
         text = store.FIELD_SEP.join(_value_text(v) for v in itertools.islice(record, limit_of("fields")) if v is not None)
     else:
         text = _value_text(record)
-    return Statement(text=_cap(_mask(text+"." if text else ""), limit_of("text")))
+    return Statement(text=lucy_layout.cap(_mask(text+"." if text else ""), limit_of("text")))
 
 
 def templates(entry):
@@ -522,7 +514,7 @@ def _graph(records, spec, source):
                                      extra=props(edge.get("properties"), None)))
     out = out[:limit_of("statements")]
     for st in out:
-        st.text = _cap(_mask(narrate(st)), limit_of("text"))
+        st.text = lucy_layout.cap(_mask(narrate(st)), limit_of("text"))
     return out
 
 
@@ -576,9 +568,9 @@ def _prose_records(records, lines):
                     missing.append(m.group(1))
                     return ""
                 return _value_text(value)
-            text = _PLACEHOLDER.sub(one, _flat(line))
+            text = _PLACEHOLDER.sub(one, lucy_layout.one_line(line))
             if not missing and text.strip():
-                out.append(Statement(text=_cap(_mask(text), limit_of("text"))))
+                out.append(Statement(text=lucy_layout.cap(_mask(text), limit_of("text"))))
         if len(out) == before:
             out.append(plain(record))
     return [st for st in out if st.text][:limit_of("statements")]
@@ -594,7 +586,7 @@ def _spread(made, roles):
     for st in made:
         if st.formal():
             st.extra = {**st.extra, **{k: v for k, v in extra.items() if k not in st.extra}}
-            st.text = _cap(_mask(narrate(st)), limit_of("text"))
+            st.text = lucy_layout.cap(_mask(narrate(st)), limit_of("text"))
 
 
 def narrate_records(records, mapping):
@@ -626,7 +618,7 @@ def narrate_records(records, mapping):
             else:   # a prose template: its paths filled into the text only
                 text = _fill(template.text, record, {}, False) if isinstance(record, Mapping) else None
                 if text:
-                    out.append(Statement(text=_cap(text, limit_of("text"))))
+                    out.append(Statement(text=lucy_layout.cap(text, limit_of("text"))))
         if spread and isinstance(record, Mapping) and isinstance(record.get(spread), Mapping):
             _spread(out[before:], record[spread])
         if len(out) == before:

@@ -36,10 +36,6 @@ def probe(path):
         return ()
 
 
-def version_of(path):
-    return probe(path)[:2]
-
-
 def usable(info):
     return bool(info) and info[:2] >= MINIMUM and info[2]
 

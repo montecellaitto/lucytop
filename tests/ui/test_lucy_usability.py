@@ -1,7 +1,5 @@
 import re
 import unittest
-from types import SimpleNamespace
-from unittest.mock import patch
 import lucytop.cli as app
 import lucytop.ui.overview as ui
 from lucytop.core.text import fit, wrap
@@ -23,25 +21,6 @@ class StatusBarTests(unittest.TestCase):
         form = app.status_format(tiers)
         self.assertIn("#{e|>=:#{client_width},#{e|+:%d,#{@lucy_status_w}}}" % tiers["long"][0], form)
         self.assertNotIn("#{>=:", form)
-
-
-class RailKeyTests(unittest.TestCase):
-    def run_key(self, busy):
-        calls = []
-        def call(*args):
-            calls.append(args)
-            if args[:2] == ("show-options","-pqv"):
-                return busy
-            if args[0] == "show-options":
-                return "%0"
-            return ""
-        with patch.object(app, "main_call", side_effect=call), patch.object(app, "main_focus", return_value=""):
-            app.open_view(None, SimpleNamespace(main_pane=True), "4")
-        return [a for a in calls if a[0] == "send-keys"]
-
-    def test_key_reaches_grid_only(self):
-        self.assertEqual(len(self.run_key("")), 1)
-        self.assertEqual(self.run_key("1"), [])
 
 
 class HeaderFitTests(unittest.TestCase):
@@ -71,14 +50,6 @@ class WrapTests(unittest.TestCase):
         self.assertEqual(fit("abc\tdef", 10), "abc def")
         self.assertEqual(fit("abcdef", 4), "abc…")
         self.assertEqual(fit("abc", 0), "")
-
-
-class HeaderNameTests(unittest.TestCase):
-    def test_dashboard_pane_header_uses_owner_name(self):
-        self.assertEqual(ui.header_name(True), "Dashboard")
-        self.assertEqual(ui.header_name(False), "LucyTop")   # single-pane mode outside tmux is the whole app
-        import inspect
-        self.assertNotIn('f" LucyTop   {', inspect.getsource(ui.overview))
 
 
 import pytest

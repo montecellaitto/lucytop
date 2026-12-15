@@ -1,7 +1,6 @@
 """config/schema.yaml apply flags must tell the truth: a "live" key changes a running reader once settings.yaml
 changes (lucy_config re-stats it about once a second); a "restart" key is read once when a process starts.
 Each test pins a representative key to the code path that reads it."""
-import time
 
 import pytest
 
@@ -62,15 +61,6 @@ def test_job_intervals_are_read_when_a_process_starts():
     assert lucy_config.get("intervals.jobs.cpu") == before+7      # the config says so at once...
     assert lucy_collector.default_jobs()["cpu"][1] == before       # ...but the running collector's JOBS do not
     assert apply("lucytop.yaml:intervals.jobs.cpu") == "restart"
-
-
-def test_control_refresh_seconds_is_live():
-    import lucytop.ui.control as ctl
-    c = ctl.Control("services", clock=lambda: 1000.0)
-    change("lucytop.yaml:ui.control.refresh_seconds", 77)
-    c._services({"status": {}}, None)
-    assert c.due == 1077.0
-    assert apply("lucytop.yaml:ui.control.refresh_seconds") == "live"
 
 
 def test_layout_shares_are_read_at_each_resize():

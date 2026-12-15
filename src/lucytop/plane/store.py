@@ -773,11 +773,6 @@ def want_now(db, host):
         db.execute("INSERT OR REPLACE INTO demand VALUES('refresh',?,'*',?)", (host, time.time()))
 
 
-def take_refresh(db, host):
-    with db:
-        return db.execute("DELETE FROM demand WHERE host=? AND job='*'", (host,)).rowcount > 0
-
-
 def beat(db, host, pid, scope):
     with db:
         db.execute("INSERT OR REPLACE INTO heartbeat VALUES(?,?,?,?)", (host, scope, pid, time.time()))

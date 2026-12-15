@@ -55,6 +55,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 import lucytop.core.config as lucy_config
+import lucytop.core.text as lucy_layout
 import lucytop.knowledge.stacks as lucy_stacks
 import lucytop.plane.bus as lucy_bus
 import lucytop.plane.store as lucy_store
@@ -997,7 +998,7 @@ def clean(text, most):
     text = ANSI.sub("", str(text or ""))
     text = "".join(ch if ch == "\n" or ch.isprintable() else " " for ch in text)
     text = lucy_store.mask_text(text)[0]
-    return text if len(text) <= most else text[:most-1]+"…"
+    return lucy_layout.cap(text, most)
 
 
 def quote(text, most):

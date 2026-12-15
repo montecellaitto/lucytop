@@ -206,10 +206,10 @@ def baseline(seconds=60, transcript=None, socket=None):
     except sqlite3.Error as err:
         lines.append(f"Lazy checks per request: unavailable ({err})")
     if socket:
-        for name, value in socket_cpu(socket, "--overview --main-pane", seconds, heartbeat_pids()).items():
+        for name, value in socket_cpu(socket, "--home", seconds, heartbeat_pids()).items():
             lines.append(f"{name} CPU over {seconds:g}s (socket {socket}): {value}%")
     else:
-        lines.append(f"Dashboard+Rail CPU over {seconds:g}s: {cpu_percent('--overview --main-pane', seconds)}%")
+        lines.append(f"Home CPU over {seconds:g}s: {cpu_percent('--home', seconds)}%")
     try:
         lines.append(f"Machine.md size: {(data/'Machine.md').stat().st_size} B")
     except OSError:

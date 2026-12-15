@@ -30,14 +30,6 @@ QUERIES = {"resources": "pid:", "info": "app:", "docker": "port:", "access": "se
 KEYS_BY_NAME = {"Enter": "\n", "Esc": "\x1b", "Space": " ", "Tab": "\t", "F1": curses.KEY_F1}   # a footer button's key
 
 
-def _setting(path, default):
-    """lucy_config.get(path), or default when an older config lacks it (never raised into the view)."""
-    try:
-        return lucy_config.get(path)
-    except KeyError:
-        return default
-
-
 STATE_FILE = "ui_state.json"   # <data folder>/ui_state.json: the views' small private state (the first-steps strip)
 
 
@@ -172,11 +164,6 @@ def _pair(label, value, w):
     return fit(label+" "*max(1, w-len(label)-len(text))+text if label else text, w)
 
 
-def _ordered(rows, first):
-    rank = {k: i for i, k in enumerate(first)}
-    return sorted(rows, key=lambda r: rank.get(r[0], len(rank)))
-
-
 def tile_lines(name, samples, w, h, logs=None, specs=None):
     """At most h lines of at most w characters for tile name, from the last stored readings (never a command)."""
     spec = _spec(name, specs)
@@ -195,7 +182,7 @@ def tile_lines(name, samples, w, h, logs=None, specs=None):
         out += [fit(line, w) for line in str(logs.get("overview") or "").splitlines() if line.strip()]
         lines = logs.get("lines") or []
         out += [fit(t, w) for t in lines[-max(0, h-len(out)):]] if h > len(out) else []
-        return (out or [fit(logs.get("status") or _setting("ui.home.empty_logs", "No log lines yet"), w)])[:h]
+        return (out or [fit(logs.get("status") or lucy_config.get("ui.home.empty_logs", "No log lines yet"), w)])[:h]
     return ["".join(p for p, _ in row).rstrip() for row in tile_rows(name, samples, w, h, logs, specs)]   # the cards
 
 
@@ -310,7 +297,7 @@ def _stage1_args(**more):
     """The argparse namespace the stage-1 views (overview, cli.open_view, cli.monitor) read, standalone (never the
     old main-pane mode, which drove the Rail and other panes)."""
     import argparse
-    return argparse.Namespace(**{"panel": None, "main_pane": False, "rail": False, "verbose": False, "dashboard_pane": False, "home": True,
+    return argparse.Namespace(**{"panel": None, "verbose": False, "home": True,
                                  "view": "ports", "filter": "", "interval": lucy_config.get("intervals.default_refresh"), **more})
 
 
@@ -436,7 +423,7 @@ class Home:
             self.logs_due = now+float(lucy_config.get("collector.beat_seconds"))
             self.pending["logs"] = (self.pool.submit(self.read), self._logs)
         if "own" not in self.pending and now >= self.own_due:   # B57: LucyTop's own use, every ui.home.own_seconds
-            self.own_due = now+float(_setting("ui.home.own_seconds", 10) or 10)
+            self.own_due = now+float(lucy_config.get("ui.home.own_seconds", 10) or 10)
             import lucytop.plane.statusline as lucy_statusline
             self.pending["own"] = (self.pool.submit(lucy_statusline.own_usage), lambda got, error: setattr(self, "own", got if error is None else None))
         if "pause" not in self.pending and now >= getattr(self, "pause_due", 0.0):
@@ -641,7 +628,7 @@ class Home:
             under = next((a for row, c0, c1, a in self.click_map() if row == y and c0 <= x < c1), "")
             kind, _, name = under.partition(":")
             if kind in ("zoom", "select"):
-                step = int(_setting("ui.mouse.wheel_lines", 3) or 3)*max(1, int(getattr(ch, "steps", 1)))
+                step = int(lucy_config.get("ui.mouse.wheel_lines", 3) or 3)*max(1, int(getattr(ch, "steps", 1)))
                 self.scroll[name] = max(0, self.scroll.get(name, 0)+(step if button == 65 else -step))
             return True
         if button != 0:
@@ -731,7 +718,7 @@ class Home:
             text = (lucy_console.MARK+fit(lucy_console.question(self.confirm.text).removeprefix("⚠").strip(),
                                          max(0, w-len(lucy_console.MARK))))[:w]
             foot = (text, [(text, "yellow")], [])
-        tip = self._tip(w) if foot is not None and h >= int(_setting("ui.home.hint_min_rows", 10) or 10) else None
+        tip = self._tip(w) if foot is not None and h >= int(lucy_config.get("ui.home.hint_min_rows", 10) or 10) else None
         banner = self.paused and not self.zoomed and h >= 8   # what F12 paused and what still works (beta B33)
         # the strip wraps, never cut (the newcomer's first screen wins): it takes every line it needs, the grid keeping one
         # row at least; with too few rows left for boxes the tiles fall to one line each (_grid's list)
@@ -777,11 +764,11 @@ class Home:
         over the grid's last one), at least ui.home.guide_lines; cut with … only when even that is too few."""
         from lucytop.core.text import flow
         name = next((k for k, v in {**keys.table().get("common", {}), **keys.table().get("home", {})}.items() if v == "guide"), None)
-        label = f" {_setting('ui.home.guide_button', '✕ hide')} "
+        label = f" {lucy_config.get('ui.home.guide_button', '✕ hide')} "
         if not name or w < len(label)+8:
             return None
-        lines = flow(str(_setting("ui.home.guide", "")), w-len(label)-2, lead=" ", hang=3,
-                     limit=max(int(_setting("ui.home.guide_lines", 3) or 3), room), more="…") or [""]
+        lines = flow(str(lucy_config.get("ui.home.guide", "")), w-len(label)-2, lead=" ", hang=3,
+                     limit=max(int(lucy_config.get("ui.home.guide_lines", 3) or 3), room), more="…") or [""]
         text = fit(lines[0], w-len(label)-1).ljust(w-len(label)-1)+" "
         return text+label, [(text, "yellow"), (label, "button")], (len(text), len(text)+len(label), name), lines
 
@@ -795,8 +782,8 @@ class Home:
         key = lambda verb: next((k for k, v in mine.items() if v == verb), "?")
         fkey = keys.fkey(spec["source"]) if spec["source"] else None
         try:
-            also = str(_setting("ui.home.hint_fkey", "")).format(fkey=fkey) if fkey else ""
-            text = str(_setting("ui.home.hint", "")).format(title=spec["title"], open=key("open"), inspect=key("inspect"),
+            also = str(lucy_config.get("ui.home.hint_fkey", "")).format(fkey=fkey) if fkey else ""
+            text = str(lucy_config.get("ui.home.hint", "")).format(title=spec["title"], open=key("open"), inspect=key("inspect"),
                                                             ask=key("ask"), also=also)
         except (KeyError, IndexError, ValueError):
             text = spec["title"]
@@ -808,7 +795,7 @@ class Home:
         binds = keys.table()
         home = {**binds.get("common", {}), **binds.get("home", {})}
         out, pieces, buttons, x = "", [], [], 0
-        for verb, label in (_setting("ui.home.buttons", {}) or {}).items():
+        for verb, label in (lucy_config.get("ui.home.buttons", {}) or {}).items():
             name = keys.fkey("help") if verb == "help" else next((k for k, v in home.items() if v == verb), None)
             if not name:
                 continue
@@ -1005,7 +992,7 @@ def mark_modal(label):
         return
     import lucytop.ui.control as lucy_control
     # B69: the pane's frame names the view on screen (@lucy_live_title, cli.BORDER_FORMAT), never "Home" over Logs
-    title = str(_setting("ui.home.modal_title", "{view}")).format(view=modal_title(label)) if label else None
+    title = str(lucy_config.get("ui.home.modal_title", "{view}")).format(view=modal_title(label)) if label else None
     try:
         lucy_control.tmux_call("set-option", "-p", "-t", pane, *((MODAL_OPTION, label) if label else ("-u", MODAL_OPTION)),
                                ";", "set-option", "-p", "-t", pane, *((LIVE_TITLE, title) if title else ("-u", LIVE_TITLE)),

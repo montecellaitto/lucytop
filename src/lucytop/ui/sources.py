@@ -1,8 +1,6 @@
 """What Lucy Control's sections (ui/sections/*.py) read that is not merged on this branch yet, and the plumbing they share.
 
-Stubs: every function listed in STUBS returns "not available in this build" data in the shape its real source gives,
-so a section renders it as an unavailable row. Each stub's body is replaced at merge (its name and return shape stay).
-None is left. Merged (no longer stubs): mind_window and open_mind_window (Track K's Mind window, ui/mindwindow.py), knowledge_data, knowledge_lines, knowledge_view, librarian_role and set_librarian (plan 29's
+Every stub is merged: nothing here returns "not available in this build" data any more. Merged (no longer stubs): mind_window and open_mind_window (Track K's Mind window, ui/mindwindow.py), knowledge_data, knowledge_lines, knowledge_view, librarian_role and set_librarian (plan 29's
 Librarian, indexer, Mind and Thoughts rows, ui/control.py), memories_data, memories_view and dismiss_ask (plan 29's
 memories and asks), models_gpu (Track M, models/jobs.py state()), plan_steps (plan 36 Task 6, handoff.steps) and ask_lucy (Task 7, column.ask_lucy: `?` goes
 to Lucy, never to the CC pane, which is Luke since Task 5).
@@ -19,7 +17,6 @@ import lucytop.plane.store as lucy_store
 from lucytop.core.keys import DESTRUCTIVE, VERBS
 
 NOT_AVAILABLE = "not available in this build"
-STUBS = ()   # every stub is merged (Track K's Mind window last)
 
 
 # ---- plumbing shared by the sections

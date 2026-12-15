@@ -54,6 +54,7 @@ import threading
 import time
 
 import lucytop.core.config as lucy_config
+import lucytop.core.text as lucy_layout
 import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.knowledge.mind as lucy_mind
 import lucytop.knowledge.stacks as lucy_stacks
@@ -92,7 +93,7 @@ def _cap(text, most):
 def clean(text, most=None, lines=True):
     """Masked text without ANSI or control characters (blank lines dropped; one line when lines=False), capped."""
     text = lucy_store.mask_text(_ANSI.sub("", "" if text is None else str(text)))[0]
-    rows = [" ".join("".join(ch if ch.isprintable() else " " for ch in row).split()) for row in text.split("\n")]
+    rows = [lucy_layout.one_line(row) for row in text.split("\n")]
     rows = [row for row in rows if row]
     return _cap("\n".join(rows) if lines else " ".join(rows), most)
 

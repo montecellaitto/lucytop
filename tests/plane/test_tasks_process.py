@@ -7,8 +7,8 @@ import sys
 import threading
 import time
 
-import pytest
 
+from tests.helpers import until
 import lucytop.cli as app
 import lucytop.plane.collector as collector
 import lucytop.plane.service as lucy_service
@@ -16,15 +16,6 @@ import lucytop.plane.store as store
 import lucytop.plane.tasks as tasks
 
 LAUNCHER = os.path.join(app.REPO, "lucytop.py")
-
-
-def until(test, limit=20.0):
-    end = time.monotonic()+limit
-    while time.monotonic() < end:
-        if test():
-            return True
-        time.sleep(.1)
-    return False
 
 
 def gone(pid):

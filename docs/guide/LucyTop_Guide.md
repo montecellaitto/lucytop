@@ -2817,7 +2817,6 @@ Output below is **example output**.
 | `lucytop --panel resources` | one live overview panel (resources, info, docker, access, network, storage, apps) |
 | `lucytop --verbose` | the overview with verbose readings |
 | `lucytop --view processes` | a single table view (ports, processes, services, report); `--filter` text, `--interval` seconds (1–60) |
-| `lucytop --workspace` | the optional multi-window tmux workspace |
 | `lucytop --connections` | the Connections view on its own |
 | `lucytop --system-log` | the live macOS unified log on its own |
 | `lucytop --lazy` | Lazy Terminal with its feed |
