@@ -142,8 +142,8 @@ def memory(line):
         import lucytop.knowledge.erase as lucy_erase   # doc 51 ruling (a): the owner's forget erases, after its ⚠
         try:
             if len(words) == 1:
-                said = lucy_erase.describe(lucy_erase.plan([words[0]]))
-                return f"⚠ Forget {words[0]} everywhere? This {said}. Type: forget {words[0]} yes"
+                said = "\n".join("  "+x for x in lucy_erase.card_for([words[0]]))
+                return f"⚠ Forget {words[0]} everywhere? It erases:\n{said}\nType: forget {words[0]} yes"
             got = lucy_erase.erase([words[0]], by="lazy")
         except ValueError:
             return f"No memory {words[0]}."
