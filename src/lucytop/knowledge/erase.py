@@ -120,6 +120,35 @@ def _batches(needles, n=50):
         yield needles[i:i+n]
 
 
+def _citing(db, rel, passages):
+    """A passage's erase among what cites its page: (memories that go, memories kept). Machine-made gists and summaries
+    of the page all go (rewritten from what is left); one the owner or a voice stated goes only when it holds the
+    passage's meaning words or recall calls it a strong match for it (find's selection), else it is kept."""
+    import lucytop.knowledge.recall as lucy_recall
+    refs = {"stack:"+rel, "stack:"+rel[:-3]}
+    ids = {r[0][len(MEMORY):] for r in db.execute(f"SELECT item FROM lineage WHERE source IN ({','.join('?'*len(refs))})",
+                                                  sorted(refs)) if r[0].startswith(MEMORY+"m:")}
+    for ref in refs:
+        ids |= {r[0] for r in db.execute("SELECT id FROM memories WHERE instr(sources, ?) > 0", (json.dumps(ref),))}
+    text = " ".join(passages)
+    want = meaning(text)
+    try:
+        strong = {h.get("cite", "")[len(MEMORY):] for h in lucy_recall.recall(text, kinds=["memory"], k=FIND_K, local=True)
+                  if h.get("strength") in TAKEN}
+    except Exception:
+        strong = set()
+    go, keep = [], []
+    for mid in sorted(ids):
+        r = db.execute("SELECT text, sources, hints FROM memories WHERE id=?", (mid,)).fetchone()
+        if r is None:
+            continue
+        first = (json.loads(r[1] or "[]") or [""])[0]
+        hints = json.loads(r[2] or "{}") if (r[2] or "").startswith("{") else {}
+        machine = first in ("auto", "librarian") or bool(hints.get("auto") or hints.get("summary"))
+        (go if machine or says(want, r[0]) or mid in strong else keep).append(mid)
+    return go, keep
+
+
 def plan(items, *, passages=(), texts=(), db=None) -> dict:
     """What erasing items would remove, without writing anything: {"targets", "memories" (ids), "derived" (other refs),
     "revive" (ids that come back active), "pages", "passages", "needles", "rows" ({table: n} of tombstoned rows)}.
@@ -142,9 +171,12 @@ def plan(items, *, passages=(), texts=(), db=None) -> dict:
         for rel in pages:
             needles += passages or _page(rel)
         frontier = [MEMORY+m for m in mids]+["stack:"+rel for rel in pages]
-        if passages:
-            frontier = ["stack:"+rel for rel in pages]   # the gists of the page cite the passage
-        todo = set(mids)
+        todo, kept, rewrite = set(mids), [], []
+        if passages:   # the passage is forgotten, not the page (design partner): its machine gists go and are rewritten
+            frontier = []
+            gists, kept = _citing(db, pages[0], passages)
+            todo |= set(gists)
+            rewrite = sorted(gists)
         for mid in list(todo):   # the explicit targets' history: the memories they superseded
             stack = [mid]
             while stack:
@@ -176,7 +208,7 @@ def plan(items, *, passages=(), texts=(), db=None) -> dict:
             for batch in _batches(texts):   # a memory quoting an erased text goes too
                 for (other,) in db.execute(f"SELECT id FROM memories WHERE {_like_any('text', batch)}", batch):
                     todo.add(other)
-            for rel in pages:   # a page's gists and memories made from it
+            for rel in pages if not passages else ():   # a page's gists and memories made from it
                 for (other,) in db.execute("SELECT id FROM memories WHERE instr(sources, ?) > 0", (json.dumps("stack:"+rel[:-3]),)):
                     todo.add(other)
                 for (other,) in db.execute("SELECT id FROM memories WHERE instr(sources, ?) > 0", (json.dumps("stack:"+rel),)):
@@ -196,7 +228,8 @@ def plan(items, *, passages=(), texts=(), db=None) -> dict:
         return {"targets": [MEMORY+m for m in mids]+["stack:"+r for r in pages]+(["owner-words"] if said else []),
                 "said": said, "memories": sorted(erased),
                 "derived": derived, "revive": revive, "pages": pages, "passages": passages, "needles": needles,
-                "rows": counts, "summaries": sorted(m for m in erased if m not in mids and m in rows)}
+                "rows": counts, "summaries": sorted(m for m in erased if m not in mids and m in rows),
+                "rewrite": rewrite, "kept": [m for m in kept if m not in erased]}
     finally:
         if own:
             db.close()
@@ -519,6 +552,12 @@ def erase(items, *, by, passages=(), texts=(), now=None, db=None, mind_db=None, 
         for rel in p["pages"]:
             import lucytop.knowledge.stackgit as lucy_stackgit
             stacks = lucy_stackgit.erase(rel, by=by, passages=p["passages"])
+            if p["passages"]:   # queue a fresh gist of what is left (stacktidy.gist: its record names no current version)
+                import lucytop.knowledge.stacktidy as lucy_stacktidy
+                with db:
+                    got = lucy_stacktidy._meta(db, lucy_stacktidy.GISTS, {}) or {}
+                    if got.pop(rel, None) is not None:
+                        lucy_stacktidy._set(db, lucy_stacktidy.GISTS, got)
         if library_db is not None:   # an in-process caller's own library and engines
             library(library_db, list(engines or ()), owe(db, key))
             with db:
@@ -654,8 +693,15 @@ def card(found, db=None) -> list:
                 if mid not in seen:
                     seen.add(mid)
                     r = own.execute("SELECT text FROM memories WHERE id=?", (mid,)).fetchone()
-                    out.append(("summary" if mid in p["summaries"] else "memory")+": "+_line(r[0] if r else mid))
+                    rel = p["pages"][0] if p["pages"] else ""
+                    out.append(f"summary of {rel} (will be rewritten without it): " if mid in p.get("rewrite", ()) else
+                               ("summary" if mid in p["summaries"] else "memory")+": ")
+                    out[-1] += _line(r[0] if r else mid)
         out += ["derived: "+_line(ref) for ref in dict.fromkeys(r for p in plans for r in p["derived"])]
+        for p in plans:   # what cites the page but not the passage: named, kept
+            for mid in p.get("kept", ()):
+                r = own.execute("SELECT text FROM memories WHERE id=?", (mid,)).fetchone()
+                out.append("cites this page, kept: "+_line(r[0] if r else mid))
         out += ["said: "+_line(t) for t in found["said"]]
         out += [f"line in {rel}: "+_line(t) for rel, cut in found["passages"].items() for t in cut]
         rows = sum(n for p in plans for n in p["rows"].values())
