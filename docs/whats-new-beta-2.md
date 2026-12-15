@@ -29,6 +29,7 @@ In your LucyTop folder, run `git pull`, then `lucytop --upgrade`, then quit Lucy
 **Talk to both of them at once.** The "Say to everyone ›" line at the bottom of the Mind window (or `>`) sends your words to Lucy and Luke together.
 - Start a line with `@lucy` or `@luke` to talk to one.
 - When they disagree, they work it out in a few rounds and bring you both views.
+- Their back-and-forth counts as speaking up on their own, so it uses their Initiative budget (below): at Quiet, or once the hour's budget is spent, they wait. Your own lines never wait.
 - You settle it with `go`.
 - `approve #12` there shows the same ⚠ card as Lucy Control.
 
@@ -44,7 +45,8 @@ Nothing is deleted; she just weighs it differently.
 **The Stacks (F8, then 9).** A library of plain Markdown pages that Lucy and Luke keep outside their minds: projects, people, ideas, references and your instructions.
 - Every change is saved as a version, and you can undo any one of them (`r`).
 - Only you can write `instructions/`.
-- Lucy and Luke use `people/` to learn what you like. Passwords and keys are masked there, as everywhere.
+- Lucy and Luke can read `people/` (your ruling) and use it to learn what you like. Passwords and keys are masked there, as everywhere.
+- Each of them keeps notes in `models/` on how you like to work with them, and on each other. Every note is a guess, never an order, and your own words always win. F8 → Knowledge, the Signals row's "models" number, shows how often those guesses turn out wrong.
 
 **Initiative.** Lucy and Luke can now notice things and speak up without being asked. Each one has a level:
 - 0 Quiet
