@@ -787,3 +787,9 @@ This is an owner-approved exception to "experience becomes a memory only through
   - Conversations group by meaning, nearness in time and who is in them; they split easily and merge only when the owner or Luke says so.
   - **"Everything in this release":** all five build steps of 51 go into Beta 2, before the tag.
   - The mind book (47) is revised to match as 51 is built.
+- (design lead, Dec 14, applying the owner's "forget = erase everywhere" ruling) **How forget works:**
+  - The owner's forget erases the item's text, vectors and library rows, and every derived item that cites it. The vector snapshot is rebuilt at once.
+  - Journal, bus and stream entries keep a tombstone with no content.
+  - Stacks text is removed from the tree and from git history (fixed argv, behind ⚠, owner only).
+  - I8 becomes "nothing is deleted except by the owner's forget", plus a new invariant: after a forget, nothing of it remains.
+  - The selfmod pins that doc 51 retires are recorded as superseded, and the new tunables are pinned.
