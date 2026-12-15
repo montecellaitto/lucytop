@@ -156,7 +156,8 @@ class Stacks:
         updated = meta.get("updated") if isinstance(meta.get("updated"), dict) else {}
         spans = meta.get("fixed") is True or bool(lucy_stacks.fixed_spans(body))
         listed = members(meta)
-        recorded = lucy_stacks.fixed_recorded(rel) if (spans or listed) and not archived else frozenset()
+        recorded = lucy_stacks.fixed_recorded(rel) if (spans or listed) and not archived and not lucy_stacks.hypotheses_only(kind) \
+            else frozenset()   # a hypotheses-only kind (models/): no owner fact, even in fixed text
         guesses, facts = statements(meta, body, rel, archived, recorded)
         info = {"stack_kind": kind, "path": rel, "page_id": ident, "status": "archived" if archived else "active",
                 "by": updated.get("by") if updated.get("by") in lucy_stacks.AUTHORS else None, "fixed": spans}

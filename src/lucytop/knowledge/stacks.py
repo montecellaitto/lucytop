@@ -147,6 +147,12 @@ def kinds():
 HIT_KIND = "stack"   # the knowledge library's kind for a Stacks page (plan 42 T4a's indexer)
 
 
+def hypotheses_only(kind):
+    """True for a kind in stacks.hypothesis_kinds (models/: the voices' models of the owner and each other, plan 42 x 44
+    ToM 1): its pages' statements, fixed text included, are hypotheses, never an owner fact (never may_act)."""
+    return kind in (lucy_config.get("stacks.hypothesis_kinds", []) or [])
+
+
 def _kind_ok(kind, meta):
     if kind not in kinds():
         return False

@@ -156,7 +156,8 @@ PLAIN = "```statements\nshedpg listens_on p5432\n```\n"
     (FIXED, {}, "hand", False),                     # a fixed block added by plain file access: a hypothesis
     (FIXED, {}, "mcp", False),                      # written as the owner but through no owner door: a hypothesis
     (FIXED, {}, "people", True),                    # a people/ page: its fact holds, its Decision stays local
-], ids=["fixed block", "fixed page", "plain", "archived", "fixed by hand", "no owner door", "people"])
+    (FIXED, {}, "models", False),                   # a models/ page: hypotheses only, even its fixed text (ToM 1)
+], ids=["fixed block", "fixed page", "plain", "archived", "fixed by hand", "no owner door", "people", "models"])
 def test_fixed_statements_hard_owner_facts_and_one_decision(lib, settings, body, meta, how, acts, request):
     """Statements in the owner's fixed text are owner facts (may_act), pinned and hard in the mind, only where an owner
     door (the CLI, the console) recorded that text's hash; other page statements are hypotheses. A collector reading that contradicts
@@ -166,7 +167,7 @@ def test_fixed_statements_hard_owner_facts_and_one_decision(lib, settings, body,
         request.getfixturevalue("people_kept_local")   # the owner left people/ out of stacks.cloud_kinds
     lib, kdb = lib
     settings(thought__functional=["listens_on"])
-    kind = "people" if how == "people" else "references"
+    kind = how if how in ("people", "models") else "references"
     page(kind, "db", "intro\n" if how == "hand" else body, door=None if how == "mcp" else "cli", **meta)
     if how == "archive":
         lucy_stacks.archive(lucy_stacks.page_path(kind, "db"), author="owner")
