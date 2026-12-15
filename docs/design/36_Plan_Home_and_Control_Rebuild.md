@@ -65,7 +65,7 @@ K goes first, because it is small and everyone consumes `keys.lookup`. G, S and 
   - Tests: `test_models_gpu_stub_says_no_servers`, `test_sources_stub_names_are_stable`, `test_context_versions_restore_confirm`, `test_settings_quick_edit_via_lucy_settings`, `test_plans_lists_luke_and_design_docs`.
   - Commit: `feat(control): Models·GPU, Context, Knowledge, Settings and Plans sections`.
 - [ ] **T5 Luke (Set V; per-task review).**
-  - Files: modify `lucy/panes.py` (`CC` → Luke: `PROMPTS[CC]="luke"`, title `Luke · advises`, `LUKE_ALLOWED` = `tools.allowed("luke")` literal tuple, argv without native tools), `llm/tools.py` (luke holdings), `lucy/mcp.py` (`plan_handoff`, `plan_status`); create `config/prompts/luke.md` and delete `lucy_control_claude.md`; `tests/lucy/test_luke.py`; `security.json`.
+  - Files: modify `lucy/panes.py` (`CC` → Luke: `PROMPTS[CC]="luke"`, title `Luke · advises` (renamed "Luke · plans", 23 Dec 14), `LUKE_ALLOWED` = `tools.allowed("luke")` literal tuple, argv without native tools), `llm/tools.py` (luke holdings), `lucy/mcp.py` (`plan_handoff`, `plan_status`); create `config/prompts/luke.md` and delete `lucy_control_claude.md`; `tests/lucy/test_luke.py`; `security.json`.
   - Tests: `test_luke_argv_no_native_tools`, `test_luke_allowed_equals_catalog`, `test_luke_session_id_own_slot`, `test_luke_prompt_has_runbook_and_meta`.
   - Commit: `feat(lucy): Luke in the CC slot with catalog tools only`.
 - [ ] **T6 Handoff and plans (Set V).**

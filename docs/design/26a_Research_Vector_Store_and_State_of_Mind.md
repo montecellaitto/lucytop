@@ -2,6 +2,8 @@
 
 *Dec 13 2026. Input to design 26 (knowledge library). Two research passes run for the design partner: the vector engine and the state-of-mind network. Figures marked [measured] were taken on this M4 Pro with numpy and sqlite3 on synthetic data in scratch files, deleted afterwards. Nothing was installed. Other figures come from the sources listed.*
 
+> **Superseded in part by 51 (Dec 14).** This is research input, kept as written. The adopted mind design is doc 51 (with its research in `research/51a` and `51b`): one recall over raw items, two numbers (accessibility and confidence) in place of strength, associations learned from prediction in place of co-occurrence windows, a wake packet in place of an always-in-front working set, forecasts in place of anticipation, and the owner's forget erasing vectors too (a kept vector is not erasure).
+
 ## 1. Vector engine
 
 ### Measured on this machine (384-d float32, top-50)

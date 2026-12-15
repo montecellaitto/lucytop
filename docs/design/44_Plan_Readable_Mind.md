@@ -2,13 +2,15 @@
 
 > **For agentic workers:** use superpowers:subagent-driven-development. Steps use checkbox syntax.
 
+> **Superseded in part by 51 / 23 (Dec 14):** the turn's fixed context sections (the monologue tail within `context_pct_monologue`) give way to the wake packet (the Laws, what woke the voice, "since your last turn", what waits on the owner, the pause state, the nearest few items), and a voice grabs the stream tail and the rest with tools; inner speech never wakes a voice, but a spoken line from the other voice does, within Initiative (was: no stream line ever wakes a voice); Luke is "Luke · plans" and leads Lucy's work; group chat threads come from meaning, time and people and `chat.rounds` is retired (loops caught by meaning). The UI tasks here stand.
+
 **Goal.** Make the Mind window (F10) read as a mind: "in mind → thinking → happening". The owner steers attention from it.
 
 **Owner framing:** "use the idea of the bicameral mind, human memory and attention models, problem solving, focus and ways to interact". The brief is in the design partner's message, recorded in 23 and 41 §5.
 
 **Model the UI follows:**
 - **Global workspace:** attention is the stage; the bus is the broadcast.
-- **Bicameral:** Luke speaks guidance and Lucy hears and acts. Their dialogue is visible.
+- **Bicameral** (a metaphor only): Luke plans and leads the work, and Lucy acts. Their dialogue is visible.
 - **Narratization:** the stream guides focus.
 - **Excerption:** the working set is shown as "8 of 40".
 - **Sensory → short → long-term:** collector → attention → memories. Rehearsal leads to a gist.
@@ -226,8 +228,8 @@ This goes into T1, within the cap.
 
 - **Writes are unchanged:** lucy, luke and librarian each write only their own stream.
 - **Listening:** every stream line feeds each listener's activation through the mind loop's existing share path. The speaker's own lines use `mind.gain`; other speakers' lines use `mind.share_gain`. It is event-driven through the bus subscription, with no new process or timer.
-- **Context:** the turn's monologue section becomes the recent tail of all three streams, interleaved by time, labelled Lucy / Luke / Librarian, fenced as data, within `context_pct_monologue`. The librarian's assessments read the same tail.
-- **No wake-ups:** a stream line never wakes or nudges a voice by itself. Only Initiative's nudges and the owner do.
+- **Context** (51: the wake packet replaces this section; a voice reads the tail with tools, and "since your last turn" carries what it heard): the turn's monologue section becomes the recent tail of all three streams, interleaved by time, labelled Lucy / Luke / Librarian, fenced as data, within `context_pct_monologue`. The librarian's assessments read the same tail.
+- **No wake-ups from inner speech:** a stream line never wakes or nudges a voice by itself. Only Initiative's nudges and the owner do; since 51 / 23 (Dec 14), a spoken line from the other voice also wakes it, within Initiative (was: only Initiative and the owner).
 - **Tests:** cases folded into T1's tests:
   - a Luke line raises Lucy's activation of its subject at share gain;
   - the context tail carries all three streams, labelled;

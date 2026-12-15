@@ -2,6 +2,8 @@
 
 *Dec 14 2026. A paper for engineers: the formulas, parameters and theory behind LucyTop's knowledge library, memories, state of mind and grammar of thought. Its centre is a formal model (§F): the state, the operations as transitions, numbered invariants with their property tests, and the rules for extending it. Section P shows the whole process as flowcharts. It adds no decisions. Where it needs a number the sources don't give, it says **not yet set** and offers a range marked **Proposal**, for the owner to accept or change through the usual draft path.*
 
+> **Superseded in part by 51 / 23 (Dec 14).** Doc 51 is the adopted design of the mind for Beta 2 (owner: "everything in this release"); this paper's formulas describe what is built on `main`. What 51 changes here: §3 strength and maturity are replaced by two numbers, accessibility and confidence (confidence rises only with evidence or the owner; a derived item takes the lowest confidence of its sources); §F.2 `archive(m)` (= `forget`) and I8 change: the owner's forget **erases** the item and every derived item that cites it, with content-free tombstones and Stacks history included (I8 becomes "nothing is deleted except by the owner's forget", plus "after a forget, nothing of it remains"); §5 coalesce keeps its originals recallable; §6.2 the co-occurrence window gives way to associations learned from prediction, and mentions are by meaning; §6 anticipation becomes forecasts (mechanism 13); §7.4 contradiction by recency becomes validity in time; §10 context assembly (the fixed slots) is replaced by the wake packet, with "since your last turn", and the voices grab or query the rest; §14.3 self-tuning is continuous, with no count limits, paced by evidence; §14.10 `chat.rounds` is retired (loops are caught by meaning) and inner speech never wakes a voice. New in 51 and not formalised here: surprise-gated perception, a calibrated "don't know", outcomes, habits and the getting-smarter score.
+
 **How this relates to the other papers:** 33 is the mathematics. 31 is the overview paper, 32 the grammar of thought (formalised here in §7–§8), 45a the parameter evidence (priors, ranges, signals; §14 writes its adopted items), 45b the theory mapping (§14.11 writes its seven items as measures), and 47 the complete account of how the mind works (see 47 for the complete account). Doc 23 wins over all of them.
 
 **Sources, and which wins.** `23_Direction_Decisions.md` (newest sections, through the Dec 14 rulings on automatic memories, the three layers, attention and focus, streams, self-tuning by the librarian, the group chat and "put it all in 2"), `26_Design_Knowledge_Library_and_State_of_Mind.md`, `26a_Research_Vector_Store_and_State_of_Mind.md`, `32_Design_Grammar_of_Thought.md` (§1–§16), `29_Plan_Stage4a_Knowledge_Baseline.md`, `35_Plan_Stage4b_Mind.md` (its Execution corrections and rulings), `37_Performance_Estimates.md` (measurements), `38_Design_Model_Routing.md` (embedding spaces and LLM tiers; accepted, with its three rulings answered on Dec 14), `41_Design_Stacks_and_Initiative.md` and `42_Plan_Stacks_and_Initiative.md` (the Stacks → memory gist), `43_Executive_Guidance.md` (the Beta 2 anchor), `44_Plan_Readable_Mind.md` (attention and focus), `45_Design_Metacognition_and_Self_Tuning.md`, `45a_Research_Mind_Parameters.md` (priors, ranges and signals) and `46_Plan_Metacognition_and_Self_Tuning.md`, `31_LucyTop_Control_Plane_Paper.md`, `config/lucytop.yaml` on `main`, and the built code under `src/lucytop/knowledge/` on `main`. Where they conflict, the newer source wins: 23 over 26 and 38, `config/lucytop.yaml` on `main` over a plan's stated default, and a plan's *Execution corrections* over its task bodies. Paper 31 has no §2.2. Its theory of mind is in §2.1 ("Theoretical core") and §4.13–§4.15, and those sections are used here.
@@ -229,7 +231,7 @@ Each invariant holds in the initial state (empty sets, $\Theta$ the defaults) an
 | **I5** | Sharing moves attention, not truth | `share` and `note` leave $S$'s statuses, confidences and sources unchanged |
 | **I6** | No dangling references | every endpoint of $L$, every memory node in $V$, and every $\Phi_m$ id resolves: $\operatorname{res}(x)$ is defined and active, or $x$ itself is archived and kept |
 | **I7** | Supersession is a forest | the graph $\{(m, \mathrm{sup}(m))\}$ is acyclic; $\mathrm{sup}(m) \ne \bot \Leftrightarrow \mathrm{ms}(m) = \text{superseded}$ |
-| **I8** | Nothing is deleted | $\mathrm{ids}(\mathcal{M}) \subseteq \mathrm{ids}(o(\mathcal{M}))$ for every operation. Archive, supersede, retire and contradict only change status. |
+| **I8** | Nothing is deleted (from Beta 2: except by the owner's forget, which erases; 23 Dec 14) | $\mathrm{ids}(\mathcal{M}) \subseteq \mathrm{ids}(o(\mathcal{M}))$ for every operation. Archive, supersede, retire and contradict only change status. |
 | **I9** | Hard and pinned memories don't decay | $\mathrm{hard}(m) \vee \mathrm{pinned}(m) \Rightarrow h(m) = \infty$; such $m$ are never candidates, and never archived or superseded by upkeep |
 | **I10** | Decay is monotone between events | with no write to $m$, $i$ or $e$: $s_m$, $a_v(i, \cdot)$ and $w(e)$ are non-increasing in $t$ |
 | **I11** | Bounded quantities | $s, a, w, \mathrm{conf} \in [0,1]$ everywhere |
@@ -845,6 +847,8 @@ Recency with a half-life follows the Ebbinghaus forgetting curve in its exponent
 
 ## 3. Memory dynamics
 
+> **Doc 51 (Dec 14):** strength and maturity below are built on `main`; Beta 2 replaces them with accessibility (use that helped, spread over time, decaying) and confidence (evidence or the owner only). Remembered is not true.
+
 *Formal model:* $M$, $s_m(t)$; `remember`, `reinforce`, `decay`, `archive`, `pin` in §F.2; I8, I9, I10, I16.
 
 ### 3.1 Formulas
@@ -1388,7 +1392,7 @@ $$
 
 The status lattice is: `hypothesis` → `confirmed` | `retired`, and `fact` | `confirmed` → `contradicted`. The voices and the model may write only `hypothesis`. The collector, the indexers and the owner write `fact`.
 
-### 7.4 Contradiction by recency [built: plan 29 Task 10]
+### 7.4 Contradiction by recency [built: plan 29 Task 10; becomes validity in time in Beta 2, doc 51 mechanism 5]
 
 Two `fact` statements $\sigma_1, \sigma_2$ conflict when they share the key $(\text{subj}, \text{rel}, \text{in})$ and either:
 - their `not` differs with the same `obj`, or
@@ -1583,6 +1587,8 @@ Offline replay and consolidation during sleep (Wilson & McNaughton 1994), framed
 ---
 
 ## 10. Context assembly
+
+> **Doc 51 (Dec 14):** the fixed context sections below are built on `main` and are retired in Beta 2. The wake packet replaces them: the Laws, what woke the voice, "since your last turn" (elapsed time and what it heard), what waits on the owner, the pause state and the nearest few items by meaning; then the voice retrieves or queries more, within a limit.
 
 *Formal model:* a query over $\alpha$ (top-$n$) and $\Pi$; bounded by I13.
 
@@ -1861,7 +1867,7 @@ A trial still short of runs after `trial_max_days` is discarded. **Rollback** (`
 | `selfmod.trial_share` | 0.5 | share of knowledge task runs routed to the candidate |
 | `selfmod.trial_min` | 6 runs | runs of the candidate's own task before it can be promoted |
 | `selfmod.trial_days` / `trial_max_days` | 3 / 14 | minimum trial age; a short trial is discarded after this |
-| `selfmod.cooldown_days` / `max_per_week` | 2 / 2 | days between promotions; promotions in any 7 days |
+| `selfmod.cooldown_days` / `max_per_week` | 0 / 0 (were 2 / 2; no count limit, 23 Dec 14) | days between promotions; promotions in any 7 days |
 | `selfmod.watch_runs` | 10 | knowledge runs watched after a promotion |
 | `selfmod.checkpoint_every` | 5 promotions | checkpoint cadence |
 | `selfmod.probe_count` / `probe_k` / `probe_refresh_days` | 20 / 10 / 14 | held-out probes; hits a probe looks at; rebuild cadence |
@@ -1933,9 +1939,9 @@ $$
 
 On a loss the base is kept, and that tunable is not tried again for $2\times$ its pause.
 
-⚠ **Open (45a):** which margin a *tunable* must win by. The method text says `selfmod.margin` (0.04). The replay built on branch `feature/p46` (Phase A; not on `main`) wins on a mean paired gain of at least `trial.replay.min_margin` (0.01) over at least `min_pairs` (30) items, keeping `selfmod.margin` for prompt trials. 23 doesn't say which; the rule above is written with `margin` until it does. With too little history (under 7 days of signals), nothing is proposed: the librarian says why once, and never divides by zero.
+**Settled (23, Dec 14):** a replay trial must beat the base by `selfmod.margin` (0.04) on the signal, over at least `trial.replay.min_pairs` (30) pairs; `trial.replay.min_margin` aligns to `selfmod.margin` (was an open question between 0.01 and 0.04). With too little history (under 7 days of signals), nothing is proposed: the librarian says why once, and never divides by zero.
 
-**Pacing by class.** These are `selfmod.tune.*` settings: owner-only, outside SCOPE, with floors in code. None is in `config/lucytop.yaml` on `main` yet; they are on feature/p46 (`selfmod.tune.per_day` 1, `min_days` {fast 3, thresholds 7, slow 28}; code floors `PER_DAY_MAX` 1 and `MIN_DAYS`).
+**Pacing by class** *(superseded, 23 Dec 14: self-tuning is continuous; `selfmod.tune.per_day`, `max_per_week` and `cooldown_days` are 0, `min_days` is 0 by default, and a tunable changes again once its last change has enough new samples to judge, `selfmod.tune.min_samples` per signal; the classes below survive only as why some signals need more samples)*. These are `selfmod.tune.*` settings: owner-only, outside SCOPE, with floors in code. None is in `config/lucytop.yaml` on `main` yet; they are on feature/p46 (`selfmod.tune.per_day` 1, `min_days` {fast 3, thresholds 7, slow 28}; code floors `PER_DAY_MAX` 1 and `MIN_DAYS`).
 
 | Class | Members | Pause between changes | Why (45a §2.3) |
 |---|---|---|---|
@@ -1943,7 +1949,7 @@ On a loss the base is kept, and that tunable is not tried again for $2\times$ it
 | thresholds | cosines, `link_discount` | ≥ 7 d | about 50 new candidate items are needed |
 | slow | half-lives, stability, archive floor, gist | ≥ 28 d | a forgetting change shows only after a retention interval (Cepeda's ridgeline: 10–20% of a 30–90 d horizon) |
 
-At most `selfmod.tune.per_day` = 1 change a day, across all classes, while `cooldown_days` 2 and `max_per_week` 2 still bind. **Whole numbers** (23, plan 46 T3): when `max_step` × range < 1 and the range is ≤ 10, a count moves by exactly ±1. It is always slow class, and at `max_step` 0 nothing moves.
+One change at a time, across all classes, with no count limit (was at most `selfmod.tune.per_day` = 1 a day, with `cooldown_days` 2 and `max_per_week` 2). **Whole numbers** (23, plan 46 T3): when `max_step` × range < 1 and the range is ≤ 10, a count moves by exactly ±1. It is always slow class, and at `max_step` 0 nothing moves.
 
 **Scope widening** (46 T3; 45a §2.2 ranges, recommended, not yet in code):
 
@@ -2045,9 +2051,9 @@ A gist goes through the auto gate (§4.4) or a Decision, never directly in. A pa
 
 ### 14.10 Two clocks and three voices [beta 2: 23, 44, 45b]
 
-- **Two clocks.** The mind is continuous: activation, decay, streams, the bus and the librarian's ideas move in real time. The voices are turn-based and **sample** it at each turn, through a "since your last turn" block that gives elapsed time, what the voice heard, focus changes and fact ages. A voice is woken only through Initiative's rules (quiet time, budgets, F12).
+- **Two clocks.** The mind is continuous: activation, decay, streams, the bus and the librarian's ideas move in real time. The voices are turn-based and **sample** it at each turn, through a "since your last turn" block that gives elapsed time, what the voice heard, focus changes and fact ages. "Since your last turn" is part of the wake packet (51). A voice is woken by the owner, a spoken line from the other voice (inner speech never wakes), or a surprise or forecast worth raising, only through Initiative's rules (quiet time, budgets, F12).
 - **Three streams, all heard.** Lucy, Luke and the librarian each write only their own stream, and all three hear all three. Every stream line is ingested into each listener's mind: the speaker's own lines at gain $g$ and the others' at $\gamma_{\text{share}}$ = 0.3. Listening never wakes a voice by itself. The librarian's 💡 ideas are hypotheses, triggered by surprise and recording the surprise behind them.
-- **Consensus, bounded.** In the owner's group chat, an unaddressed line goes to Lucy and Luke both. They discuss as peers for at most `chat.rounds` (2) further exchanges, then either agree ("✓ agreed: <plan>") or end with both views side by side. "agreed" must carry a reason and a counter-point, and each voice states its view before reading the other's (45b). The librarian tracks the agreement rate as a guard against sycophantic consensus. Only the owner settles a Decision in the chat.
+- **Consensus, bounded.** In the owner's group chat, an unaddressed line goes to Lucy and Luke both. They discuss as peers (`chat.rounds` is retired; loops are caught by meaning, and Luke closes or recaps with `done:`/`open:`/`recap:`), then either agree ("✓ agreed: <plan>") or end with both views side by side. "agreed" must carry a reason and a counter-point, and each voice states its view before reading the other's (45b). The librarian tracks the agreement rate as a guard against sycophantic consensus. Only the owner settles a Decision in the chat.
 - **Confidence.** Answers carry a confidence line, calibrated by the librarian against §14.2's calibration signal. Low confidence routes to recall, the other voice or the owner.
 
 "Bicameral", "consciousness" and "dreaming" are metaphors for scheduling and visibility, not claims about experience (45 §6, 45a §4).

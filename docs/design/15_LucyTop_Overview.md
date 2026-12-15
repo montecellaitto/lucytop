@@ -1,6 +1,8 @@
 # LucyTop: the whole picture
 
 > **Updated by `23_Direction_Decisions.md` (Dec 13); where they conflict, 23 wins.** Not yet redrawn here: Lucy Control rebuilt as one view with sections (Decisions, Running, Activity, AI, Models·GPU, Context, Knowledge, Settings, Plans) and an always-visible leaf pane with live views; Home's center as a grid of live tiles; Lucy (acts, F4) and Luke (advises, F9) sharing the AI column; one Decisions list over one action lifecycle; F12 global pause; drafts only, forever (no auto-apply or auto-rollback); the task runner as its own process; providers claude, ollama, openai-compatible now, codex, gemini and opencode later as plugins; local Linux support after plan 20; memories are records kept when novel, shortcuts are approved Decisions.
+>
+> **Superseded in part by 51 / 23 (Dec 14):** the mind's design is doc 51 (purpose: cheap emergent intelligence that reacts in real time to machine events; the mind is the intelligence, language models its voices). Luke is "Luke · plans" and leads Lucy's work (was "advises"); two numbers, accessibility and confidence, replace memory strength and maturity; the owner's forget erases the item and everything derived from it (was archive); the Laws of LucyTop (48) come first.
 
 LucyTop is the universal control plane for this computer: a terminal dashboard (Python curses + tmux) that collects the machine's state once, shows it, records what changed, and gives two AI helpers what they need to work without rediscovering the machine. **Lucy Claude** operates LucyTop; **Lazy** is the fast stateless shell assistant.
 

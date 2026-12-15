@@ -28,7 +28,7 @@ In your LucyTop folder, run `git pull`, then `lucytop --upgrade`, then quit Lucy
 
 **Talk to both of them at once.** The "Say to everyone ›" line at the bottom of the Mind window (or `>`) sends your words to Lucy and Luke together.
 - Start a line with `@lucy` or `@luke` to talk to one.
-- When they disagree, they work it out in a few rounds and bring you both views.
+- When they disagree, they work it out; if they still don't agree, or start going in circles, Luke closes it and brings you both views.
 - Their back-and-forth counts as speaking up on their own, so it uses their Initiative budget (below): at Quiet, or once the hour's budget is spent, they wait. Your own lines never wait.
 - You settle it with `go`.
 - `approve #12` there shows the same ⚠ card as Lucy Control.

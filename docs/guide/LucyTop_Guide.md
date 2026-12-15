@@ -541,18 +541,18 @@ Each window's right-hand column shows one **voice**. By default Home shows **Luc
 - A click on the column's title swaps the voices.
 
 Nothing restarts: each is the same conversation on both windows. The title says who's showing (`Lucy · acts` or
-`Luke · advises`) and the other voice's state: `busy`, or `●` when a handoff waits for Lucy or a result for Luke.
+`Luke · plans`) and the other voice's state: `busy`, or `●` when a handoff waits for Lucy or a result for Luke.
 
 ```text
 you press:  F9 (on Home)
-you see:    the column title becomes "Luke · advises", and Lucy moves to Lucy Control's column
+you see:    the column title becomes "Luke · plans", and Lucy moves to Lucy Control's column
 next:       F9 again returns focus to the pane you were in before
 ```
 
 ### Lucy Control (F8)
 
 ```text
-┌ Lucy Control ─────────────────────────────────────────────────┬ Luke · advises (F9) ─ Lucy ┐
+┌ Lucy Control ─────────────────────────────────────────────────┬ Luke · plans (F9) ─ Lucy ──┐
 │ 0 Decisions  2 │ ● ✎ draft   setting floor_seconds  safe  1m  │                            │
 │ 1 Running      │   ⬇ model   pull llama3.1         spends ◷4m │                            │
 │ 2 Activity     │                                              │                            │

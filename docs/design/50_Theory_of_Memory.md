@@ -1,6 +1,8 @@
 # 50 · The theory of memory: one system
 
-**Status:** DESIGN, Dec 14. Owner: "you need to game out how this works to be a comprehensive system because you are getting caught in edge cases … the entire theory of memory".
+> **Superseded by 51 / 23 (Dec 14).** Doc 51 replaces this draft; kept as history. **Kept:** the item with its source and trust; the layers and their writers; owner writes land at once; voice writes are hypotheses; masking everywhere; one recall over meaning plus keywords; only facts and the owner's words act. **Changed:** two numbers, accessibility and confidence, replace strength and maturity (§1, rules 7, 12, 16); remembered is not true: confidence rises only with evidence or the owner's word, never with use; validity in time replaces "newest trusted reading wins" (rule 10); the owner's forget erases the item and every derived item that cites it, everywhere, leaving tombstones without content in the journal, bus and streams and removing Stacks text from git history (rule 5, row 8, gap 1: was "forget archives"); the wake packet plus tools replaces the fixed context slots (rule 17); calibrated "don't know" (rule 16's fallback); people/ is readable by the voices, with secrets masked and Law 4 (rule 14 stands). Read 51 and 47 for the current model.
+
+**Status:** SUPERSEDED by 51 (Dec 14); kept as history (was DESIGN, Dec 14). Owner: "you need to game out how this works to be a comprehensive system because you are getting caught in edge cases … the entire theory of memory".
 **What it is:** the one model that LucyTop's memory follows. That covers the store, attention, episodes, streams and conversations (doc 49), memories, statements, the Stacks, and the voices' models of the owner, of each other and of people. Docs 26, 32, 33, 42, 45 and 47 describe the parts; this doc says how they make one system.
 **Rule for edge cases:** every case is answered by the rules in §3. A case that needs a special rule means the model is wrong, so fix the model here first.
 
@@ -38,7 +40,7 @@ item = { id, kind, text, who (source), trust, strength, made_at, used_at, links,
 4. **Experience becomes a memory in one of two ways:**
    - **(a) the auto gate:** small (≤ 200 characters) or highly unique (similarity ≤ 0.5): a soft, unpinned memory that never acts;
    - **(b) otherwise, a proposed memory Decision** the owner approves.
-5. **Never deleted:** forgetting archives, pruning keeps the newest row, and pages keep their history. The only real deletion is the owner's `--purge`.
+5. **Never deleted** (changed by 51 / 23: the owner's forget erases, with lineage): forgetting archives, pruning keeps the newest row, and pages keep their history. The only real deletion is the owner's `--purge`.
 6. **Masked everywhere:** secrets are masked before anything is written, at every layer, the same way.
 
 **Moving between layers (consolidation)**
@@ -65,7 +67,7 @@ item = { id, kind, text, who (source), trust, strength, made_at, used_at, links,
 
 **Strength and forgetting**
 
-12. **Strength has one curve:** `strength = base · decay(age_since_use, half_life[kind]) + use_bonus`.
+12. **Strength has one curve** (replaced by 51's accessibility and confidence): `strength = base · decay(age_since_use, half_life[kind]) + use_bonus`.
     - Pinned items and library pages don't decay.
     - Archiving happens below `memory.archive_below`, and only during dreaming.
     - An archived item can still be recalled, ranked lower, and coming back into use restores it (resurrection).
@@ -79,7 +81,7 @@ item = { id, kind, text, who (source), trust, strength, made_at, used_at, links,
 **Retrieval**
 
 16. **One recall:** meaning plus keywords, fused, then ranked by recency, importance, strength and maturity. When the librarian is down, it falls back to keywords alone, and says so.
-17. **The turn context is assembled from fixed slots within a budget,** in this order:
+17. **The turn context is assembled from fixed slots within a budget** (retired by 51: the wake packet plus tools), in this order:
     1. the Laws;
     2. the time header;
     3. "since you last spoke" (doc 49);
@@ -107,7 +109,7 @@ item = { id, kind, text, who (source), trust, strength, made_at, used_at, links,
 | 5 | Port 5432 moves to 5433 | The store has the new reading. A memory saying "postgres on 5432" goes stale; recall shows its age, and a voice re-reads the store before acting. | 10 |
 | 6 | A memory unused for 6 months | Its strength decays below the threshold, and dreaming archives it. It's still recallable, ranked lower; if used again it comes back. | 12, 5 |
 | 7 | A pinned memory, unused for a year | No decay, no archive. Only the owner unpins or forgets it. | 12, 2 |
-| 8 | Owner: `forget 42` | It's archived, never deleted. A gist that cited it keeps a dangling link marked "forgotten". | 5, 2 |
+| 8 | Owner: `forget 42` | (51: erased, with every derived item that cites it.) Drafted: it's archived, never deleted. A gist that cited it keeps a dangling link marked "forgotten". | 5, 2 |
 | 9 | The owner wants something truly gone | `--purge` (the whole data folder), or a future owner-only `erase` of one item. Erasing one item is a gap, noted in §5. | 5 |
 | 10 | A Stacks page used on 3 days within a month | The librarian distils a gist memory pointing back to the page. The page is unchanged. | 7 |
 | 11 | The owner edits a page in their own editor | The stat check notices, re-indexes and versions it. It counts as the owner's text only if written through an owner door; otherwise it's attributed as an outside edit. | 1, 18 |

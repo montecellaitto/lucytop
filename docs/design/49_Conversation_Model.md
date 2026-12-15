@@ -1,6 +1,8 @@
 # 49 · The conversation model
 
-**Status:** DESIGN, Dec 14. Owner: "game out how this works to be a comprehensive system because you are getting caught in edge cases".
+> **Superseded by 51 / 23 (Dec 14).** Doc 51 (mechanism 7, principle 7) replaces this draft. **Kept:** lines, acts, turns and one stream per writer; no turn order and no duty to answer; Luke's `done:`/`open:`/`recap:`; the librarian filing the owner's unaddressed lines by meaning; `stack_read` of any size. **Changed:** conversations form from meaning, nearness in time and who is in them, split easily and merge only on the owner's or Luke's word (was a threads table with explicit membership); loops are caught by meaning, when new lines stop adding anything (was the `chat.rounds` backstop, now retired, rule 12 and row 3); inner speech never wakes a voice, a spoken line from the other voice does, within Initiative; "since your last turn" is part of the wake packet (51 mechanism 9, was "since you last spoke" plus fixed slots). Read 51 and 47 §5.19 for the current model.
+
+**Status:** SUPERSEDED by 51 (Dec 14); kept as history (was DESIGN, Dec 14). Owner: "game out how this works to be a comprehensive system because you are getting caught in edge cases".
 **Replaces:** the piecemeal Dec 14 entries in 23 on turns, refereeing, recaps, parallel threads, the librarian filing, bus threads and Stacks reads. Those rulings stand. This doc is the one model they come from.
 **Rule for edge cases:** every case is answered by the rules in §2, never by a special case. If one isn't, the model is wrong, so fix the model.
 
@@ -51,7 +53,7 @@
    - The owner can move a line; nobody else can.
 10. **Closing:** Luke closes with `done:` (what was settled) or `open:` (what's left, who has it). The owner can close too. A closed thread wakes no one. A later owner line filed there reopens it.
 11. **Recap:** Luke may post `recap:` at any time. Catch-up uses the latest recap instead of the full history once a thread is long (`chat.recap_after` lines).
-12. **The loop backstop:** within a thread, count the voice-to-voice wakes since the last owner line.
+12. **The loop backstop** (retired by 51: loops are caught by meaning, and `chat.rounds` is gone): within a thread, count the voice-to-voice wakes since the last owner line.
     - At `chat.rounds`, the next wake goes only to Luke, with "close or recap".
     - At `chat.rounds` + 2, the thread is held: it wakes no one until the owner speaks in it, and the owner gets one notice.
 
@@ -95,7 +97,7 @@ Each case names the rules that answer it.
 
 ## 4. What's new in code, and what's reused
 
-- **Reused:** streams; bus events; marks and the "You?" fallback; Initiative levels and budgets; recall's `similar`; the Decision door; `chat.rounds`.
+- **Reused:** streams; bus events; marks and the "You?" fallback; Initiative levels and budgets; recall's `similar`; the Decision door; `chat.rounds` (each as drafted; 51 retires `chat.rounds` and the threads table).
 - **New:**
   - a `thread` field on lines and acts, and a threads table;
   - kinds `done`/`open`/`recap`;

@@ -2,6 +2,12 @@
 
 > **For agentic workers:** use superpowers:subagent-driven-development or superpowers:executing-plans, task by task; follow `docs/design/11_Agent_Development_Framework.md`. Per task: the named failing tests → see them fail → implement → default suite → commit. Decisions here, not code.
 
+> **Superseded in part by 51 / 23 (Dec 14).** The plan is built; these rulings change what it describes as current:
+> - **people/ is readable by the voices** (owner: "people pages are for luke and lucy to learn preferences"): the local-only rule for people/, the title-only view for cloud voices and the `cloud: allowed` opt-in are withdrawn; secrets are masked as everywhere, and Law 4 holds (nothing leaves beyond the voices' own model calls unless the owner chooses). Whatever kind the owner leaves out of `stacks.cloud_kinds` still stays local (T3).
+> - **Forget erases:** the owner's forget removes a page from the tree and from git history (fixed argv, behind ⚠, owner only), with every derived item that cites it (gists, concept examples); journal, bus and stream entries keep a tombstone without content (was: forget is a `git mv` to `archive/`). Archive stays for pages no longer active. I22 reads "never deleted except by the owner's forget".
+> - **The wake packet** replaces fixed turn context: a voice wakes with the nearest few items and grabs pages with `stack_read` and recall (was: the turn context carries relevant pages).
+> - **Luke is "Luke · plans"** and leads Lucy's work (was "Luke advises").
+
 **Goal:** Stacks, the voices' own versioned Markdown library (references, projects, people, ideas, remember, instructions, research, media cards), read and written by the owner, Lucy, Luke and the librarian; and Initiative, an owner-set level per voice (0 Quiet · 1 Notice · 2 Suggest · 3 Act light) for how much the voices do without being asked.
 **Architecture:**
 - New modules:
@@ -17,7 +23,7 @@
 **Tech Stack:** Python 3.11+, sqlite3 and the system `git` (Xcode CLT). No new dependency, no network.
 **Spec:** design 41 (all of it), with the binding defaults in design 40, "Stacks and Initiative: execution":
 1. Stacks live in `<data folder>/stacks/`, and `stacks.folder` overrides that.
-2. Every change is a commit in a local git repo in the Stacks folder. The author is owner, lucy, luke or librarian, and pages are archived, never deleted.
+2. Every change is a commit in a local git repo in the Stacks folder. The author is owner, lucy, luke or librarian, and pages are archived, never deleted (except by the owner's forget, which erases; 51 / 23, Dec 14).
 3. ~~`people/` is never sent to a cloud model (`stacks.cloud_kinds` leaves it out).~~ **Superseded (owner, Dec 14: "people pages are for luke and lucy to learn preferences"; doc 23):** `stacks.cloud_kinds` carries every kind, people/ included; Lucy and Luke read people/ through `stack_read`, recall and the turn context. The kept-local mechanism (T3) stays for any kind the owner leaves out; people/ stays append-only for voices, secrets are masked, and the `--audit` check is `audit_kept_local_to_cloud`. The `people/` rules below describe the plan as first built.
 4. Initiative is level 2 for both voices.
 5. Media are linked, each with a `.md` card.
@@ -81,14 +87,14 @@ Rules on every task:
   - the initiative level gate table (`initiative.GATE`), the hard caps (`initiative.CAPS`, `stacks.CAPS`) and `MAX_LEVEL = 3`;
   - the owner doors (reusing `selfmod.OWNER_DOORS`).
   - Config can lower a budget but never exceed a cap. Each task that changes `security.json` re-records it (`python3 tests/structure/record.py`) and puts the diff in its report for the owner. At merge the fixture is regenerated once, after rebase.
-- **Never sent to a cloud model:**
+- **Never sent to a cloud model** (since Dec 14 people/ is in `stacks.cloud_kinds`; this holds for any kind the owner leaves out):
   - A page whose kind is not in `stacks.cloud_kinds` never reaches a non-loopback route. A CLI provider (claude, codex, gemini) counts as cloud, and so does an http base off loopback (`lucy_http.loopback`).
   - The producers leave such text out. The gateway refuses a non-loopback route for any payload that carries the local-only fence marker, and that includes fallbacks.
   - Lucy and Luke are cloud (Claude), so their MCP tools, recall results and turn context never carry that text.
 - **Mask first:** `store.mask_text` runs on the body, the front matter and the commit message before a write reaches disk, and again before indexing and embedding. The guard's `never()` applies to `stacks.folder` itself, to each media source path, and to the indexer's reads (`guard.read`).
 - **Knowledge, never actions:** statements in pages are hypotheses (`may_act` false, `from: stack:<path>`), counted under `thought.hypotheses.*`.
 - **Nothing is deleted:**
-  - "forget" or archive is a `git mv` into `archive/<kind>/`;
+  - archive is a `git mv` into `archive/<kind>/` (the owner's forget erases instead, including git history: 51 / 23, Dec 14; was "forget" or archive);
   - a revert is a new commit;
   - no code path calls unlink or `git rm` inside Stacks.
 - **Every autonomous write is journaled and narrated**, with the voice's own name ("Lucy updated projects/LucyTop beta"), and an initiative turn's acts are marked "on my own initiative". Autonomous means an initiative turn, dreaming or the librarian. `stacks.autonomous: false` and F12 stop autonomous writes. The owner's own writes, and the voices' writes in a turn the owner started, are explicit.
@@ -334,7 +340,7 @@ T4 needs T2 (adopting owner edits). T5 needs T2 and T3. T6 needs T4 and T5. T8 n
 
 ## Open rulings (design 41 leaves these open; the recommended default is applied unless the owner says otherwise)
 
-1. **The voices are cloud models.** Design 40's "people/ read by the voices but never sent to a cloud model" can't hold for Claude voices.
+1. **The voices are cloud models.** Design 40's "people/ read by the voices but never sent to a cloud model" can't hold for Claude voices. *(Settled Dec 14: people/ is readable by the voices, cloud included; see the note at the top.)*
    - **Default:** Lucy and Luke see an excluded page's title and front matter only. They may append or edit it blind (`stack_edit` returns no body). Bodies go only to loopback models and to the owner in Control.
 2. **Mind-node labels for excluded pages.** **Default:** the masked title is allowed in working sets and the Mind window; the body never is.
 3. **How a voice acts "unasked".** **Default:** event-driven nudges into an idle voice through handoff's pane delivery, with the events listed in `initiative.events`. No timer, never while the owner types, and level 0 means no nudges.
@@ -353,7 +359,7 @@ T4 needs T2 (adopting owner edits). T5 needs T2 and T3. T6 needs T4 and T5. T8 n
 
 Approved. All the defaults in Open rulings stand, except these two, which change:
 
-1. **people/ pages.** Voices never edit a page body they can't see.
+1. **people/ pages** (withdrawn Dec 14: the voices read people/ bodies; the append-only rule below is as built). Voices never edit a page body they can't see.
    - **Default:** a people/ page body goes only to loopback models and to the owner. Cloud voices see the title and front matter.
    - **Appending:** a voice may append to a people/ page, as a dated note in a separate section (`## Notes from <voice>`). It never rewrites or deletes a body it can't see.
    - **Per-page opt-in:** front matter `cloud: allowed` sends that page's body to cloud voices too.
@@ -478,7 +484,7 @@ The owner said: "attention is what is actually in the context and relational min
      - attention, focus and consciousness: the stream guides, and acts go on the bus;
      - Stacks → mind → memory, and the gist;
      - who reads and writes what: Stacks are books, journals and projects, not logs;
-     - the bicameral roles (Luke advises, Lucy acts) and the librarian's summaries;
+     - the bicameral roles (Luke plans and leads the work, Lucy acts; was "Luke advises") and the librarian's summaries;
      - the safety lines: drafts only, the listed exceptions, F12, and voice-written pages count as data.
    - It carries ```statements blocks: owner facts where the owner ruled, and hypotheses otherwise.
    - **Seeding:** on first start, and whenever a seed page is missing, it is committed to the Stacks repo as an owner commit. An edited page is never overwritten. The safety amendment's rules apply, so voices only propose changes.
@@ -487,7 +493,7 @@ The owner said: "attention is what is actually in the context and relational min
    - They are seeded once and idempotently. Everything else forms through the gist path.
 3. **The owner profile: `people/owner.md`.**
    - It is a stub of preferences taken from 23's quotes: short answers, decides fast, density over summaries, wants control.
-   - It is seeded with `cloud: allowed` off. The owner can turn it on.
+   - It is seeded with `cloud: allowed` off. The owner can turn it on. (Since Dec 14 the voices read it regardless; the flag no longer gates people/.)
 4. **Kinds.** `books/` and `journals/` join `stacks.kinds`. This is in T1. Journals are the voices' dated, curated reflections, and the no-logs rule applies to them.
 5. **Prompts.**
    - `lucy.md` and `luke.md` point to the book ("how your mind works is in books/how-our-mind-works; recall it when unsure") instead of restating the model.
@@ -654,7 +660,7 @@ This goes into T9 as one more dream step. It reuses the step loop, the novelty g
 - **Applying the revision:**
   - **Non-owner pages** (authored by lucy, luke or the librarian): one commit, author librarian. A diff summary goes on the bus as an act. It is journaled, and one key in Control reverts it.
   - **Owner-authored pages and `instructions/`:** a draft Decision, never applied directly.
-  - **`people/` bodies:** a loopback model only. Without one, the page is skipped.
+  - **`people/` bodies:** a loopback model only. Without one, the page is skipped. (As built. 23 withdrew the local-only rule for people/ on Dec 14; whether cohere still needs a loopback model here is open for the owner.)
   - Removed text survives in git history only.
 - **Voices:** they can do the same explicitly through `stack_edit`, under the same rules.
 - **Guards:**
@@ -667,7 +673,7 @@ This goes into T9 as one more dream step. It reuses the step loop, the novelty g
   - nothing new means no call;
   - an owner page becomes a draft;
   - a big shrink becomes a draft;
-  - `people/` with no local model is skipped;
+  - `people/` follows the same rules as other kinds (the local-model limit was withdrawn with the people/ ruling, Dec 14);
   - revert restores the exact prior text.
 
 ## Amendment: concepts, analogies and examples (Dec 14, owner: "luke and lucy can also work to abstract concepts and make memories and stack and use simily and analogies or examples")

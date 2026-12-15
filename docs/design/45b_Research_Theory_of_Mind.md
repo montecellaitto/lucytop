@@ -4,6 +4,8 @@ Research note, 2026-12-14. "verify" marks a source cited from memory and not re-
 
 **How this relates to the other papers:** 45b is the theory mapping. 31 is the overview paper, 32 the grammar of thought, 33 the mathematics (its §14 gives the formulas for the items below), 45a the parameter evidence, and 47 the complete account of how the mind works. Doc 23 wins over all of them.
 
+> **Superseded in part by 51 / 23 (Dec 14):** (1) surprise is now the centre of perception (51 mechanism 1), and anticipation becomes **forecasts** (mechanism 13), so gap 5 below is answered by design. (2) A voice wakes with **the wake packet** (the Laws, what woke it, "since your last turn", what waits on the owner, the pause state and the nearest few items), then retrieves or queries the rest itself; there are no fixed context slots. Inner speech never wakes a voice. (3) Strength becomes **accessibility**, and how sure becomes **confidence** (mechanism 4): remembered is not true. (4) **people/ is readable by the voices** (owner: "people pages are for luke and lucy to learn preferences"), and the voices' models of the owner and of each other live in Stacks `models/`; the ⚠ open in §3 gap 1 is settled. (5) Luke is "Luke · plans" and leads the work; the conversation with the owner works by consensus. (6) The Laws (48) come first.
+
 > **Adopted (owner, Dec 14; recorded in 23).**
 > - **All seven improvements in §3 are in Beta 2** (23: "put it all in 2", then "keep it all in 2", with the ETA of about 14¾ h accepted):
 >   1. explicit, owner-visible and correctable models of the owner and of the other voice, hypotheses only, with the librarian flagging mismatches;
@@ -69,7 +71,7 @@ These are the gaps that matter most in practice.
   - Keep these as hypotheses (never `may_act`), corrected by the owner, and shown in the Mind window.
   - Mismatches ("Luke assumes step 3 is done; Lucy's stream says it failed") are exactly what the librarian should flag.
 - **Cost:** small to code. It is a Stacks page type ("people") plus two working-set sections and a librarian check, and most of the plumbing exists.
-- ⚠ open: where these models live. 23 puts the theory of others in `people/` (the owner's profile), and `people/` is never sent to a cloud model, but the voices are cloud models and see only a people/ page's title and front matter (plan 42's people/ amendment). The design lead's Beta 2 brief names a separate `models/` kind (owner, lucy, luke; working preferences only; allowed to reach a cloud model). Neither 23 nor a plan settles this yet.
+- Settled (23, Dec 14): the voices' models of the owner and of each other live in the Stacks kind `models/` (`models/owner.md`, `models/lucy.md`, `models/luke.md`; dated hypotheses). `people/` pages are readable by the voices to learn preferences (was: never sent to a cloud model, title and front matter only); secrets stay masked and Law 4 holds.
 
 ### 2. A guard against sycophantic consensus
 - **Why:** Du et al. show debate *can* help. Later studies find agents switch from right to wrong answers to agree with peers (Wynn et al. 2025, "Talk Isn't Always Cheap"), find that inter-agent sycophancy collapses disagreement too early (Yao et al. 2025), and find unguided homogeneous debate inflating consensus to ~90% while accuracy falls below a single agent (arXiv 2605.00914). Lucy and Luke run on the same model family, which is the worst case. User-directed sycophancy is also documented (Sharma et al. 2023, verify), and here the owner is the user.
@@ -105,7 +107,7 @@ These are the gaps that matter most in practice.
 ### 5. Tie the librarian's ideas to prediction error (surprise)
 - **Why:** Predictive processing treats prediction error as the signal that drives updating and attention (Friston; Clark 2013, verify). LucyTop already has predictions (norms per job, anticipation) and a novelty gate, but ideas come from idle dreaming and reflection budgets, not from surprise.
 - **What to change:**
-  - When a reading falls far outside its norm, or anticipation misses, the librarian raises an **"unexpected"** item. It proposes an idea or hypothesis *about that*, and it feeds the workspace (gap 4).
+  - When a reading falls far outside its norm, or anticipation (now a forecast, 51) misses, the librarian raises an **"unexpected"** item. It proposes an idea or hypothesis *about that*, and it feeds the workspace (gap 4).
   - When nothing is surprising, it generates fewer ideas. That also saves tokens.
   - Each idea records the surprise that prompted it.
 - **Cost:** small. The norms and anticipation exist, so this is wiring and a priority rule.
@@ -144,7 +146,7 @@ Also worth noting, not ranked:
 - **Not a "bicameral mind" in Jaynes' sense.** Use it as a metaphor for the leader/actor relation. Don't claim the system models Jaynes' history, which most scholars reject.
 - **No "theory of mind" as a capability claim.** Claim "keeps an explicit, owner-correctable model of the owner's stated goals". LLM ToM results are brittle (Ullman 2023), and contested even where positive (Kosinski 2023; Strachan et al. 2024, verify).
 - **No "metacognition" in the human, felt sense.** Claim "monitoring and control in the Nelson & Narens sense": measured signals and bounded parameter changes.
-- **No "beliefs", "wants" or "remembers" as literal claims.** They are records with provenance. "Memory decays" means a strength score.
+- **No "beliefs", "wants" or "remembers" as literal claims.** They are records with provenance. "Memory decays" means an accessibility score (was strength; 51), never a change in confidence.
 - **Debate and consensus are not proof of correctness.** Agreement between two voices on the same model family is weak evidence.
 
 ## 5. Sources

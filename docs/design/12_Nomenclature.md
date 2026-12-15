@@ -3,6 +3,7 @@
 **Status:** Approved by owner Dec 11 2026 (Screen, Logs); other sections draft · **Updated Dec 13 for `23_Direction_Decisions.md`** (rows marked **(23)**; the section "Added Dec 13" holds the new words). **Updated Dec 14 for plan 36:** the Screen rows describe the rebuilt layout (Home grid, Lucy Control console); the replaced panes keep their keys as aliases.
 **Rule once approved:** code, docs, UI text and agent prompts use these words with these meanings. A word marked *avoid* is not used for that meaning.
 **Owner:** correct anything. Your word wins, and the code and docs get renamed to match.
+**Updated Dec 14 for 51 / 23:** Luke is "Luke · plans" and leads Lucy's work (was "the advisor"); a memory carries accessibility and confidence (was strength and maturity); the wake packet replaces the fixed turn context; the owner's forget erases; conversations form from meaning, time and people. New words are in "Added Dec 14 (doc 51)" below.
 
 ## Screen (owner-defined, Dec 11 2026)
 
@@ -51,7 +52,7 @@ The owner's live session finds its panes through these identifiers. The keys of 
 | Term | Meaning | Avoid |
 |---|---|---|
 | **Lucy** **(23)** | The operator AI: **execution and control.** One conversation, shown in the AI column of both Home (default there) and Lucy Control; F4 shows it. Uses LucyTop's MCP tools freely; its native shell/file tools ask per call. Played by Claude Code by default ("Lucy Claude" is that pairing). | "the agent". *(Before Dec 13: avoid "Lucy" alone, the Shiny app; the owner now names the operator Lucy.)* |
-| **Luke** **(23)** | The advisor AI: **management, advice and planning.** Long conversations, research, questions. Holds Lucy's tools (owner ruling, plan 36: heavy ones ask, never a command); hands execution to Lucy over the bus (`plan.handoff`). Default in the AI column of Lucy Control; F9 shows it. Replaces Lucy Claude (Control) (`CC`), whose slot and session machinery it reuses. | "Control Claude", "Lucy Claude (Control)" |
+| **Luke** **(23)** | The planning AI, titled "Luke · plans" (was "the advisor", "Luke · advises"): **planning, and leading Lucy's work** (23, Dec 14: in conversation with the owner the voices reach consensus; in the work Luke leads Lucy). Long conversations, research, questions. Holds Lucy's tools (owner ruling, plan 36: heavy ones ask, never a command); hands execution to Lucy over the bus (`plan.handoff`). Default in the AI column of Lucy Control; F9 shows it. Replaces Lucy Claude (Control) (`CC`), whose slot and session machinery it reuses. | "Control Claude", "Lucy Claude (Control)" |
 | **Meta Prompter** | *(Folded into **Command & Decisions** in plan 20, then into the console's **Decisions** section in plan 36; the old name is gone.)* | "prompt manager" |
 | **Draft** | A change Lucy proposed with `propose()` (kind prompt, setting or file), kept in `<data folder>/drafts/` until the commander applies or rejects it. Refused at apply if its target changed since (base hash). | "patch", "suggestion" |
 | **leaf (in Control)** | The Markdown viewer/editor `leaf`. **(23)** In the rebuilt Lucy Control it is an **always-visible pane** under the section list showing the selected item live (`--watch`), editable in place; `w` opens the item in a new terminal window. Saves of settings, prompts and configs go through `lucy_settings`. **Built (plan 36):** the leaf pane, key `leaf`, follows the selected row; `e` edits there, `w` opens a new terminal window. | |
@@ -128,11 +129,11 @@ The owner's live session finds its panes through these identifiers. The keys of 
 | **Library** | What the librarian knows about this machine: docs, chunks, vectors and the file map. Rebuildable. | `<data folder>/knowledge.sqlite3` | "vector DB", "knowledge base" |
 | **Recall** | Finding what the library and the memories hold, by meaning and keywords. | `recall()`, `--recall`, Lucy's `recall` tool | "search", "RAG" |
 | **Hard memory** | Knowledge true by its source (manuals, apps, settings, LucyTop's docs, the machine baseline); never decays. | `hard = 1` | |
-| **Soft memory** | Experience (file summaries, focuses, memories); decays with time unless used or pinned. | `hard = 0` | |
-| **Memory** | A short masked note in plain words, with strength and history; the owner's or a voice's record, or an approved proposal. | `memories` (state.sqlite3), `remember`/`pin`/`forget` | "fact" (a memory is not the machine's current truth) |
+| **Soft memory** | Experience (file summaries, focuses, memories); its accessibility fades with time unless use helps or it's pinned (51; was "decays" in strength). | `hard = 0` | |
+| **Memory** | A short masked note in plain words, with two numbers, accessibility and confidence (51; was strength and maturity), validity in time, lineage and history; the owner's or a voice's record, or an approved proposal. Remembered is not true. | `memories` (state.sqlite3), `remember`/`pin`/`forget` | "fact" (a memory is not the machine's current truth) |
 | **Dreaming** | Memory upkeep in small steps while the owner and the machine are idle: coalesce, fragment, archive, cap. | `knowledge/dream.py`, `dream.state` | "background job" |
 | **State of mind** | The graph of perceived things, episodes and memories, with each voice's activation over it. | `mind.sqlite3`, `--mind` | "knowledge graph" |
-| **Working memory** | A voice's top active part of the state of mind, given in every turn. | `mind.working_set`, `mind()` | "context window" |
+| **Working memory** | A voice's top active part of the state of mind; since 51 a voice wakes with the wake packet and grabs working memory with tools (was given in every turn). | `mind.working_set`, `mind()` | "context window" |
 | **Voice** | One of the control plane's two inner speakers: **Lucy** (pane C) and **Luke** (pane CC). | `lucy`, `luke` | "agent" for this meaning |
 | **Stream** (was Monologue) | The line-by-line notes each voice writes: one stream per voice (Lucy, Luke, the librarian) plus the owner's, all heard by all three; and one **focus** per task per voice. The old shared monologue was split into the voices' streams (Dec 14). | `note()`, `stream.<voice>`, `stream.owner`, `focus.<voice>` | "log", "monologue" |
 | **Focus** | A voice's own monologue for one task, open until "done" or idle. | `note(text, task=…)` | |
@@ -156,9 +157,27 @@ One name per thing (B46). Where an older word still shows on screen, the word on
 | **Search model** | The small model (about 90 MB) that lets search find things by meaning; downloaded only after your yes. | "MiniLM" on screen |
 | **First-time setup** | LucyTop reading this Mac once so search works (`init.all` inside). | "init", "init.all" on screen |
 
+## Added Dec 14 (doc 51, the mind's architecture)
+
+| Term | Meaning | Avoid |
+|---|---|---|
+| **The Laws** | The Laws of LucyTop (48): the rules every voice follows, first in every prompt; a lower law never overrides a higher one. | "rules" for a lesser list |
+| **Wake packet** | What a voice wakes with: the Laws, what woke it, "since your last turn", what waits on the owner, the pause state, and the nearest few items by meaning. It grabs or queries the rest with tools. Replaces the nine fixed context slots. | "context slots" |
+| **Accessibility** | How easily an item comes to mind: rises with use that helped, spread over time, and fades. | "strength" |
+| **Confidence** | How sure the mind is of an item: rises only with evidence or the owner's word, never with repetition. A derived item takes the lowest confidence of its sources. | "maturity" |
+| **Validity** | When a fact held: from when it was true until something newer replaced it. Closed out, never overwritten. | |
+| **Lineage** | What a summary or derived item was made from. | |
+| **Forget** | The owner's erase: the item, its vectors and every derived item that cites it; journal, bus and stream entries keep a tombstone with no content; Stacks text leaves the tree and its git history. | "archive" for this meaning |
+| **Conversation** | Lines grouped by meaning, nearness in time and who is in them. Splits easily; merges only on the owner's or Luke's word. Luke closes with `done:`/`open:` and sums up with `recap:`. | "thread table", "rounds" |
+| **Surprise** | A departure from a stream's own prediction; it decides what reaches attention and what may wake a voice. Repeated surprises habituate. | |
+| **Forecast** | A per-stream prediction with lead time (rhythm, trend). Replaces "anticipation". | "anticipation" |
+| **Outcome** | The readings before and after an act; the owner's Decisions and corrections are its labels. | |
+| **Habit** | A surprise answered well by the same act, again and again, approved once by the owner as a shortcut; it then runs without a voice, with the exact argv approved, and a step that can't be undone asks every time. | |
+| **Getting-smarter score** | Prediction error, surprises handled without a voice, false wakes and accepted proposals, shown in Control. | |
+
 ## Open questions for the owner
 1. Is **thing** the right word, or do you prefer entity, item, resource or object?
 2. ~~Should **Home** be called **Dashboard**?~~ Answered: Home is the window, Dashboard the center pane.
 3. **Reading** versus **sample**: the code still says `Samples`/`StoreSamples`. Rename the code to match?
 4. Any words you already use in your head that are missing here?
-5. **(23)** "Lucy" was avoided alone because of the separate Shiny app named Lucy. The operator is now Lucy (and the advisor Luke). Is the Shiny app clash a concern, or is it fine?
+5. **(23)** "Lucy" was avoided alone because of the separate Shiny app named Lucy. The operator is now Lucy (and the planner Luke, "Luke · plans"). Is the Shiny app clash a concern, or is it fine?

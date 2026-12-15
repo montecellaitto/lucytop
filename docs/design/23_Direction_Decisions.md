@@ -808,3 +808,4 @@ This is an owner-approved exception to "experience becomes a memory only through
   - "since your last turn" is part of the wake packet;
   - coalesce keeps its originals recallable;
   - anticipation becomes forecasts.
+- (design lead, Dec 14) people/ revisions follow the normal Stacks rules: the local-model limit is withdrawn along with the local-only rule.

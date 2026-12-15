@@ -45,7 +45,7 @@ The owner's goal is "a master control plane, one place where I can do everything
 ### 2.2 Lucy Control
 
 ```
-┌ Lucy Control ─ ⚖ 4 │ ⏸ F12 ───────────────────────────────────┬ Luke · advises (F9) ─ Lucy ┐
+┌ Lucy Control ─ ⚖ 4 │ ⏸ F12 ───────────────────────────────────┬ Luke · plans (F9) ─── Lucy ┐
 │ 0 Decisions  4 │ ● ✎ safe    draft prompt lazy_answer         │                            │
 │ 1 Running      │   ⬇ spends  pull qwen3:32b (19 GB)           │                            │
 │ 2 Activity     │   ▶ safe    command: brew upgrade tmux       │                            │
