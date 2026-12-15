@@ -21,6 +21,7 @@ wanted ones (knowledge/summaries.py), and a finished `file_summary` run's answer
 it embeds new memories (memory.index), hands each newly embedded soft item to memory.candidate() and, every
 DREAM_SECONDS, lets the Dreamer (knowledge/dream.py) dream, with its seams plugged in: chunk archiving (summaries.decay),
 re-summaries (summaries.ask) and the uncertain-belief cap over the state of mind (mind.Mind.cap_hypotheses)."""
+import fnmatch
 import json
 import os
 import shutil
@@ -51,7 +52,8 @@ STACK_TOPICS = ("stack.write", "stack.archive", "stack.revert", "stack.adopt")  
 # An archived memory's chunk vector joins the fast engine under its own kind, so memory.py never mistakes it for one.
 _NOT_ACTIVE_MEMORY = "NOT (c.kind='memory' AND COALESCE(json_extract(d.meta,'$.status'),'active')='active')"
 SNAPSHOT = "knowledge-vectors.npz"
-TOPICS = ("knowledge.reindex", "task.finished", "init.run", *STACK_TOPICS)   # init.run: an initialization recipe (knowledge/init.py)
+import lucytop.knowledge.experience as lucy_experience   # noqa: E402 (doc 51 step 1: what is experienced, indexed)
+TOPICS = ("knowledge.reindex", "task.finished", "init.run", *STACK_TOPICS, *lucy_experience.TOPICS)   # init.run: an initialization recipe (knowledge/init.py)
 SUMMARY_TASK = "file_summary"   # its answers are stored here (knowledge/summaries.py apply), never by the task runner
 CANDIDATES = 50                 # soft items handed to memory.candidate() per call at most
 MEMORY_SECONDS = 5.0            # between memory upkeeps (embed new memories, candidates) while idle
@@ -141,6 +143,7 @@ class Librarian:
         self._saved = self.monotonic()                        # when the snapshots were last saved (design 37 R3)
         self.stacks_due = None            # when the coalesced Stacks pass is due after a stack.* event (plan 42 T4a)
         self.stacks_checked = None        # when the idle stat-only check of the Stacks tree last ran (plan 42 T4b)
+        self.experience_due = None        # when the coalesced experience pass is due after a bus event (doc 51 step 1)
 
     # -- state store (main thread) -----------------------------------------------------------------------------------
     def _state(self):
@@ -398,14 +401,17 @@ class Librarian:
             return []
         vec = self.embedder.embed([lucy_recall.mask(text)])[0]
         with self.lock:
-            found = self.engine.search(vec, 3*k, {"archived": False})
+            # what is experienced (doc 51 step 1) is recalled, but never an association of the mind (that is step 5's)
+            found = self.engine.search(vec, 3*k, self.engine.mask({"archived": False}) &
+                                       ~self.engine.mask({"kinds": list(lucy_experience.KINDS)}))
         if not found:
             return []
         docs = {eid: s for eid, s in found if eid.startswith(lucy_recall.MEMORY)}   # memories: memory:<id> as is
         score = {eid.rsplit(":", 1)[0]: s for eid, s in found if not eid.startswith(lucy_recall.MEMORY)}
         db = lucy_recall.open_library(wait=.5) if score else None
         try:
-            for cid, doc in (db.execute(f"SELECT id, doc FROM chunks WHERE id IN ({','.join('?'*len(score))})", list(score))
+            for cid, doc in (db.execute(f"SELECT id, doc FROM chunks WHERE id IN ({','.join('?'*len(score))}) AND kind NOT IN "
+                                        f"({','.join('?'*len(lucy_experience.KINDS))})", [*score, *lucy_experience.KINDS])
                              if db is not None else ()):
                 docs[doc] = max(docs.get(doc, -1.0), score[cid])
         finally:
@@ -700,8 +706,9 @@ class Librarian:
         import lucytop.knowledge.memory as lucy_memory
         since = float(lucy_library.meta(kdb, "memory.candidates_at") or 0)
         rows = kdb.execute("SELECT c.doc, c.kind, c.text, c.at, d.ref, v.vec FROM chunks c JOIN docs d ON d.id=c.doc JOIN vecs v "
-                           "ON v.hash=c.hash AND v.model=? WHERE c.hard=0 AND c.archived=0 AND c.seq=0 AND c.at>? "
-                           "ORDER BY c.at LIMIT ?", (self.embedder.model, since, lucy_config.number("knowledge.memory_candidates", CANDIDATES))).fetchall()
+                           "ON v.hash=c.hash AND v.model=? WHERE c.hard=0 AND c.archived=0 AND c.seq=0 AND c.at>? AND d.source!=? "
+                           "ORDER BY c.at LIMIT ?", (self.embedder.model, since, lucy_experience.SOURCE,
+                                                      lucy_config.number("knowledge.memory_candidates", CANDIDATES))).fetchall()
         for doc, kind, text, at, ref, vec in rows:
             item = {"id": doc, "kind": kind, "text": text, "vec": np.frombuffer(vec, dtype=np.float32), "hard": False,
                     "at": at, "ref": ref}
@@ -760,6 +767,35 @@ class Librarian:
         is open, so a burst of writes is one pass."""
         if topic in STACK_TOPICS and self.stacks_due is None:
             self.stacks_due = self.monotonic()+max(0.0, float(lucy_config.number("stacks.index_coalesce_ms", 2000)))/1000
+
+    def experience_event(self, topic):
+        """A bus event naming new experience (experience.TOPICS) starts the coalescing window
+        (knowledge.experience.coalesce_ms) unless one is open: a burst of lines is one pass."""
+        if self.experience_due is None and any(fnmatch.fnmatchcase(str(topic or ""), p) for p in lucy_experience.TOPICS):
+            self.experience_due = self.monotonic()+max(0.0, float(lucy_experience.setting("coalesce_ms")))/1000
+
+    def experience_ready(self):
+        """True once when the window has passed (not while F12 pauses: the pass waits for the resume)."""
+        if self.experience_due is None or self.monotonic() < self.experience_due or self.paused():
+            return False
+        self.experience_due = None
+        return True
+
+    def experience(self, kdb, halt=None):
+        """One bounded pass of knowledge/experience.py on this thread (embedding outside any transaction), then the
+        engine synced; a pass that stopped at its batch limit makes the next one due at once. Not while paused or off."""
+        if not lucy_experience.setting("enabled") or self.paused():
+            return {"seen": 0, "stored": 0, "removed": 0, "more": False}
+        state = self._state()
+        if not lucy_experience.state_ok(state):
+            return {"seen": 0, "stored": 0, "removed": 0, "more": False}
+        emb = self.embedder if self.embedder not in (None, LOAD) else None
+        got = lucy_experience.pass_(kdb, state, emb, halt)
+        if (got["stored"] or got["removed"]) and self.engine is not None:
+            self.sync(kdb)
+        if got["more"]:
+            self.experience_due = self.monotonic()
+        return got
 
     def stacks_ready(self):
         """True once when the coalescing window has passed (not while F12 pauses: the pass waits for the resume)."""
@@ -1011,11 +1047,17 @@ class Librarian:
                         except Exception as exc:
                             self.report("init", exc)
                     self.stack_event(e.get("topic"))
+                    self.experience_event(e.get("topic"))
                     if e.get("topic") == "knowledge.reindex":
                         name = (e.get("payload") or {}).get("name") if isinstance(e.get("payload"), dict) else None
                         queue += [n for n in ([name] if name in ORDER else ORDER) if n not in queue]
                 if self.stacks_ready() and "stacks" not in queue:
                     queue.append("stacks")
+                if self.experience_ready():   # bounded (knowledge.experience.batch), between indexer steps
+                    try:
+                        self.experience(kdb, halt)
+                    except Exception as exc:
+                        self.report("experience", exc)
                 if not queue and not self.paused():
                     try:
                         if self.stacks_check(kdb, halt):

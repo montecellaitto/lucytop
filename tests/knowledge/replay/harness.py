@@ -16,6 +16,7 @@ from pathlib import Path
 
 import yaml
 
+import lucytop.core.config as lucy_config
 import lucytop.knowledge.indexers as lucy_indexers
 import lucytop.knowledge.librarian as lucy_librarian
 import lucytop.knowledge.library as lucy_library
@@ -118,8 +119,8 @@ class Replay:
         self.lib.focus(self.kdb)
         self.lib.memories(self.kdb)
         experience = getattr(self.lib, "experience", None)   # doc 51 step 1 (mechanism 3), when present
-        if experience is not None:
-            experience(self.kdb)
+        while experience is not None and experience(self.kdb).get("more"):
+            pass
         self.lib.sync(self.kdb)
         rows = self.state.execute("SELECT id, at, topic, source, payload FROM events WHERE id>? ORDER BY id",
                                   (self.seen_event,)).fetchall()
@@ -152,8 +153,11 @@ class Replay:
             else:
                 lucy_monologue.note(who, text, db=db, now=at)
         elif kind == "fact":
-            lucy_store.write(db, lucy_store.local_host(), rec["job"], [list(r) for r in rec["rows"]], 60, kind="state")
-            lucy_store.publish(db, f"state.changed.{rec['job']}", "collector", {"count": len(rec["rows"])})
+            metric = rec["job"] in (lucy_config.get("collector.metric") or ())   # as the collector writes it
+            lucy_store.write(db, lucy_store.local_host(), rec["job"], [list(r) for r in rec["rows"]], 60,
+                             kind="metric" if metric else "state")   # a state job publishes its state.changed.<job>
+            if metric:
+                lucy_store.publish(db, f"state.changed.{rec['job']}", "collector", {"count": len(rec["rows"])})
         elif kind == "summary":
             lucy_store.publish(db, "librarian.summary", "librarian", {"text": rec["text"], "parts": [], "events": 1})
         elif kind == "memory":
@@ -235,7 +239,7 @@ class Replay:
         packet, calls = "", None
         if wake:
             before = self._llm_calls()
-            packet = lucy_monologue.context(wake["voice"], wake["prompt"], wait=10, full=True)
+            packet = self.wake(wake["voice"], wake["prompt"])
             calls = self._llm_calls()-before
             out.update(voice=wake["voice"], packet_bytes=len(packet.encode()), packet=packet)
             low, found = packet.casefold(), self.recalled(wake["prompt"])
@@ -261,6 +265,18 @@ class Replay:
         self.results.append(out)
         return out
 
+    def wake(self, voice, prompt):
+        """The packet as the pane's hook gets it, every section whole, and the token sent back as the hook confirms
+        it (monologue.write_token), so the voice's "since your last turn" cursor moves as in real use."""
+        reply = lucy_recall.ask({"context": voice, "prompt": lucy_monologue.clean(prompt), "full": True,
+                                 "since": lucy_monologue.read_token(voice)}, 10)
+        got = reply.get("context") if isinstance(reply, dict) else None
+        if not isinstance(got, str) or not got.strip():
+            return lucy_monologue.NOTICE
+        if isinstance(reply.get("token"), str):
+            lucy_monologue.write_token(voice, reply["token"])
+        return got
+
     def recalled(self, prompt):
         """What one recall for the wake's cue returns (cloud view, as a voice's own recall; top
         10), as one casefolded text: the recall score's haystack. "" while down."""
@@ -281,6 +297,7 @@ class Replay:
                           ("memories", "SELECT COUNT(*) FROM memories WHERE text LIKE ?"),
                           ("actions", "SELECT COUNT(*) FROM actions WHERE title LIKE ? OR payload LIKE ?"),
                           ("collector", "SELECT COUNT(*) FROM history WHERE rows LIKE ?"),
+                          ("latest reading", "SELECT COUNT(*) FROM latest WHERE rows LIKE ?"),
                           ("events", "SELECT COUNT(*) FROM events WHERE payload LIKE ?")):
             try:
                 if self.state.execute(sql, (like,)*sql.count("?")).fetchone()[0]:

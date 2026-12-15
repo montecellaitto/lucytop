@@ -548,6 +548,17 @@
 "lucytop.yaml:knowledge.focus_importance": {"type": "float", "min": 0, "max": 1, "desc": "Importance of a closed focus monologue stored as a library doc", "apply": "live"}
 "lucytop.yaml:knowledge.focus_chunk_chars": {"type": "int", "min": 100, "max": 100000, "desc": "Characters per chunk of a closed focus", "apply": "live"}
 "lucytop.yaml:knowledge.focus_chunks": {"type": "int", "min": 1, "max": 1000, "desc": "Chunks of a closed focus kept", "apply": "live"}
+"lucytop.yaml:knowledge.experience.enabled": {"type": "bool", "desc": "Index what is experienced (lines, acts, episodes, collector changes) into the library, recalled by meaning", "apply": "live"}
+"lucytop.yaml:knowledge.experience.coalesce_ms": {"type": "int", "min": 0, "max": 600000, "desc": "Milliseconds after the first bus event naming new experience before a pass runs", "apply": "live"}
+"lucytop.yaml:knowledge.experience.batch": {"type": "int", "min": 1, "max": 5000, "desc": "Records one experience pass takes at most per kind", "apply": "live"}
+"lucytop.yaml:knowledge.experience.lines": {"type": "strlist", "max_length": 50, "desc": "Journal source:kind patterns that are conversation or stream lines", "apply": "live"}
+"lucytop.yaml:knowledge.experience.acts": {"type": "strlist", "max_length": 50, "desc": "Journal source:kind patterns that are acts", "apply": "live"}
+"lucytop.yaml:knowledge.experience.act_topics": {"type": "strlist", "max_length": 50, "desc": "Bus topics that are acts the journal does not echo (glob)", "apply": "live"}
+"lucytop.yaml:knowledge.experience.summary_topics": {"type": "strlist", "max_length": 10, "desc": "Bus topics whose text is the librarian's readable collector line", "apply": "live"}
+"lucytop.yaml:knowledge.experience.episode_rows": {"type": "int", "min": 1, "max": 10000, "desc": "Journal rows of one ended episode read for its item", "apply": "live"}
+"lucytop.yaml:knowledge.experience.importance": {"type": "float", "min": 0, "max": 1, "desc": "Importance of each experience item in recall's score", "apply": "live"}
+"lucytop.yaml:knowledge.experience.chunk_chars": {"type": "int", "min": 100, "max": 100000, "desc": "Characters per chunk of one experience item", "apply": "live"}
+"lucytop.yaml:knowledge.experience.chunks": {"type": "int", "min": 1, "max": 100, "desc": "Chunks of one experience item kept", "apply": "live"}
 "lucytop.yaml:knowledge.summary_archive_below": {"type": "float", "min": 0, "max": 1, "desc": "A file summary whose decayed weight falls under this share is archived", "apply": "live"}
 "lucytop.yaml:knowledge.summary_line_chars": {"type": "int", "min": 20, "max": 10000, "desc": "Characters kept of a file summary's what and purpose", "apply": "live"}
 "lucytop.yaml:knowledge.summary_point_chars": {"type": "int", "min": 20, "max": 10000, "desc": "Characters kept of each key point of a file summary", "apply": "live"}
