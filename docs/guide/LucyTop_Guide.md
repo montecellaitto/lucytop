@@ -2489,9 +2489,10 @@ delivered, see [the group chat](#the-mind-window-f10)). F12 stops every nudge an
 only for a surprise worth raising, said in words ("… reads 92, against a usual level of about 40"); what keeps
 happening fades. A trend toward an unusual level is only watched, never a wake, except a disk that will be full
 within `mind.full_days` (7 days): that wakes once ("the disk is filling up … full in about N days").
-After it wakes <!-- wake1 --> for one kind of surprise (a job, up or down), that kind stays quiet while it lasts; it
-wakes again only when it gets clearly larger or another kind comes up, and starts over once things are back to
-normal.
+After it wakes for one kind of surprise (a job, up or down), that kind stays quiet while it lasts; it
+wakes again only when it gets clearly larger (about twice as far from usual) or another kind comes up, and starts over
+once things are back to normal or it has become the new normal (a lasting change is accepted within about 7–18 hours).
+A drive or network that disappears counts on its own: another one disappearing still wakes them.
 
 ### Habits
 
@@ -2505,7 +2506,8 @@ comes, instead of waking a voice (never while F12 is on):
 - a step that deletes, kills, sends, spends or changes system settings asks you every time;
 - a command runs alone only when the whole command is a read-only check or a start/restart of a fixed shape
   (for example `launchctl kickstart -k <service>`, `brew services restart <name>`, `docker restart <name>`);
-  everything else asks. <!-- wake1 --> A habit may also restart one of your own user agents (`gui/<uid>`) directly;
+  everything else asks. A habit may also restart one of your own running user agents (`gui/<uid>`) directly, after the never-touch list
+  and a live re-check;
   stopping or starting a service, or anything for a system daemon, still asks.
 - a bad outcome (it failed, or you rejected, marked wrong or corrected it) withdraws the habit; it's kept, never
   deleted, and can be proposed again.
