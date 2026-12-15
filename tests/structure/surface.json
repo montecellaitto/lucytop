@@ -2703,17 +2703,6 @@
   "compose",
   "setting"
  ],
- "lucy_experience.py": [
-  "KINDS",
-  "SOURCE",
-  "TOPICS",
-  "classify",
-  "conf",
-  "pass_",
-  "setting",
-  "state_ok",
-  "who"
- ],
  "lucy_scroll.py": [
   "TRACKER",
   "Tracker",

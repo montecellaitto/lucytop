@@ -55,7 +55,6 @@ lucy_recall.py: src/lucytop/knowledge/recall.py  # new in plan 29 Task 7: recall
 lucy_mind.py: src/lucytop/knowledge/mind.py  # new in plan 29 Task 10: the state of mind (mind.sqlite3: perceptions, links, activation, working sets)
 lucy_monologue.py: src/lucytop/knowledge/monologue.py  # new in plan 29 Task 11: monologues, the working memory in every turn, the stream of consciousness
 lucy_digest.py: src/lucytop/knowledge/digest.py  # new in mind2: the librarian's readable collector lines for the Bus chat
-lucy_experience.py: src/lucytop/knowledge/experience.py  # new in doc 51 step 1: lines, acts, episodes and change batches as library items
 lucy_attention.py: src/lucytop/knowledge/attention.py  # new in plan 44 T1: the readable mind (attention, the owner's steering)
 lucy_chat.py: src/lucytop/plane/chat.py              # new in plan 44 T4b: the group chat (stream.owner, deliveries, consensus)
 lucy_selfmod.py: src/lucytop/knowledge/selfmod.py  # new in plan 35 Task 9: guarded self-modification (SCOPE in code, versions, checkpoints, freeze; I21)

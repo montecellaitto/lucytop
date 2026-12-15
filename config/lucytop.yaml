@@ -720,7 +720,7 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   spaces:                     # embedding spaces (design 38): the set of spaces and their runtimes are fixed in code (knowledge/spaces.py)
     fast: {batch_awake: 8, batch_idle: 32, query_prefix: ""}   # MiniLM on the CPU (knowledge.threads, max_tokens, chunk_tokens), always on; texts embedded per locked step while the owner works (<= 8: the engine lock ~70 ms) / under the dreaming gate; query_prefix: put before a recall query only (never a stored chunk), for an instruction-style embedder
     long: {enabled: false, idle_only: true, keep_alive: -1, query_wait: 0.05, max_tokens: 1024, batch_idle: 32, query_prefix: ""}   # nomic-embed-text (knowledge.ollama_model) over loopback ollama, on the GPU: off until a model Decision turns it on (enabled is repo-only); builds only while idle and when the GPU is free (no LLM loaded, or free memory >= models.free_mb_min); recall waits query_wait seconds for its query, then skips it (+long skipped)
-  route: {memory: fast, episode: fast, journal: fast, line: fast, act: fast, change: fast, statement: fast, file_summary: fast, project: fast, settings: fast, lucytop_doc: fast, manual: fast, man: fast}   # the space each kind lives in (fast or long; memories stay in fast for good); a change re-embeds that kind only after a model Decision and swaps when complete
+  route: {memory: fast, episode: fast, journal: fast, change: fast, statement: fast, file_summary: fast, project: fast, settings: fast, lucytop_doc: fast, manual: fast, man: fast}   # the space each kind lives in (fast or long; memories stay in fast for good); a change re-embeds that kind only after a model Decision and swaps when complete
   space_threads: 2            # threads that embed recall queries for the spaces outside this process (a slow one is skipped past its query_wait)
   idle_unload_s: 600          # seconds without an embedding before the model is unloaded (it loads again on the next use)
   max_mb: 2048                # knowledge.sqlite3 size cap (used pages plus the vector snapshots knowledge-vectors*.npz); over it the librarian evicts archived soft chunks, oldest first (hard chunks of present docs never)
@@ -774,7 +774,7 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   w_recency: 0.01             # weight of the recency boost of soft items (halved every half_life_days of the item's kind; hard items none)
   w_importance: 0.01          # weight of an item's importance (0..1) in recall's score
   archived_weight: 0.5        # an archived Stacks page's or memory's recall score is multiplied by this (0..1): kept and found, ranked down, never dropped
-  half_life_days: {default: 30, episode: 7, line: 14, act: 30, change: 7, memory: 60}   # recency half-life in days per item kind (default for the rest)
+  half_life_days: {default: 30, episode: 7, memory: 60}   # recency half-life in days per item kind (default for the rest)
   hit_chars: 600              # characters of a hit's text returned by recall
   rerank:                     # recall(rerank=True), plan 35 T2: Lucy's and Luke's own recall re-scored on the hits' stored vectors (no re-embedding; tasks and routing never ask for it)
     top: 30                   # hits re-scored at most (the best ones after fusion)
@@ -798,18 +798,7 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   focus_importance: 0.5       # importance (0..1) of a closed focus monologue stored as a library doc
   focus_chunk_chars: 1500     # characters per chunk of a closed focus
   focus_chunks: 8             # chunks of a closed focus kept
-  experience:                 # doc 51 step 1 (mechanism 3, knowledge/experience.py): what is experienced becomes library items (kinds line, act, episode, change), recalled by meaning; the exact records stay in the journal, episodes, changes and bus
-    enabled: true             # index them (off: no new items; those already in the library stay until their record goes)
-    coalesce_ms: 2000         # a pass runs this long after the first bus event that names new experience (journal.*, episode.ended, librarian.summary), never on a timer
-    batch: 64                 # records (journal rows, events, episodes, change rows) one pass takes at most per kind; a backlog goes on at the next pass
-    lines: ["user:finding", "lucy-claude:finding", "lucy-claude:reply", "librarian:finding", "task:finding", "lazy:request", "lazy:reply"]   # journal source:kind patterns that are conversation or stream lines (fnmatch)
-    acts: ["lucy-claude:action", "lucy-claude:command", "lucy-claude:approval", "lazy:command", "control:setting", "control:approval", "control:action"]   # journal source:kind patterns that are acts
-    act_topics: ["plan.handoff", "plan.result", "initiative.act", "stack.read", "stack.revert"]   # bus topics that are acts the journal does not echo (glob)
-    summary_topics: [librarian.summary]   # bus topics whose text is the librarian's readable collector line (a line)
-    episode_rows: 200         # journal rows of one ended episode read for its item
-    importance: 0.3           # importance (0..1) of each item in recall's score
-    chunk_chars: 1500         # characters per chunk of one item
-    chunks: 4                 # chunks of one item kept (a longer record is cut; the record itself is whole in the store)
+  experience_coalesce_ms: 2000   # doc 51 step 1: an experience pass (lines, acts, episodes, collector changes into the library as kinds line, act, episode, change; knowledge.embed_batch records per pass, chunked and weighted like a closed focus) runs this long after the first journal.*, episode.ended or librarian.summary event, never on a timer
   summary_archive_below: 0.25 # a file summary whose decayed weight falls under this share is archived
   summary_line_chars: 300     # characters kept of a file summary's what and purpose
   summary_point_chars: 200    # characters kept of each key point of a file summary
