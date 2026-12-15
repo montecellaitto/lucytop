@@ -313,6 +313,15 @@ def test_mind_window_three_panes(server, monkeypatch):
     _, again = mind_panes(t)
     assert {p: v[0] for p, v in again.items()} == pids                        # nothing restarted, nothing added
     assert "--mind-window" in t("list-keys", "-T", "root", "F10")
+    t("new-window", "-d", "-t", "main:", "-n", "Away", *fake("away"))
+    real = app._mind_window
+    def moved(heal_only=False):   # the owner presses F8 while F10's background heal runs
+        t("select-window", "-t", "main:Away")
+        return real(heal_only)
+    monkeypatch.setattr(app, "_mind_window", moved)
+    app.mind_window()
+    assert t.fmt("main", "#{window_name}") == "Away"                         # B2: the heal never steals the screen back
+    monkeypatch.setattr(app, "_mind_window", real)
     assert t("list-keys", "-T", "root", str(app.lucy_config.get("ui.pause_key")))   # F12 and ⏸ (the status line) everywhere
     t("kill-window", "-t", "main:Mind")                                         # an older window: three titled panes
     old = t("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "main:", "-n", "Mind", *fake("--mind-pane mind"))

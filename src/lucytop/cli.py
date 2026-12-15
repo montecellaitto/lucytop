@@ -673,13 +673,24 @@ def _locked(name,wait,fn):
         return fn()
 
 
+def _active_window():
+    """The session's current window id, or None when tmux can't say."""
+    try:
+        return main_call("display-message","-p","-t","main","#{window_id}") or None
+    except (RuntimeError,OSError,subprocess.SubprocessError):
+        return None
+
+
 def mind_window(select=True,heal_only=False):
     """Window main:Mind: one view (ui/mindwindow.py MindWindow: the voices' header over Attention, Thinking and
     Happening), serialized by mind.lock. Its pane is found by title; a dead one is respawned. heal_only: only an
-    existing window is repaired (restore_main); none is made. Returns {"window": pane}."""
+    existing window is repaired (restore_main); none is made. select: the Mind window is shown at the end, unless the
+    session moved to another window while it was built or healed (F10's background heal never undoes a later F8).
+    Returns {"window": pane}."""
     import lucytop.ui.mindwindow as lucy_mindwindow
+    shown=_active_window() if select else None
     found=_locked("mind.lock",lucy_config.get("ui.mind_window.lock_wait"),lambda: _mind_window(heal_only))
-    if found and select:
+    if found and select and _active_window()==shown:   # B2: never steal the screen from a window the owner moved to meanwhile (F10 then F8)
         main_call("select-window","-t","main:"+lucy_mindwindow.WINDOW)
     if found and not heal_only:
         bind_pause()
