@@ -501,6 +501,7 @@ class Replay:
         recalled = sum(r.get("recalled", 0) for r in self.results)
         return {"hits": hits, "items": total, "rate": round(hits/total, 3) if total else None, "recalled": recalled,
                 "hits_fold": sum(r.get("hits_fold", 0) for r in self.results),   # DP pack4: a line in a shown fold counts
+                "ideas": self._ideas(),   # the idea nodes the day ends with
                 "checks": {k: sum(c["result"] == k for c in checks) for k in ("pass", "fail", "n/a")},
                 "moments": self.results}
 
@@ -675,18 +676,20 @@ def _f12_stops(rp, c, m):
 
 
 def _associated(rp, c, m):
-    """Doc 51 mechanism 2: a learned edge (kind predicts) from a node about c["a"] to one about c["b"], and recall of
-    the b node spreads across it (recall_spread's push, read from the edge: at least mind.spread_min)."""
+    """Doc 51 mechanism 2: a learned edge (kind predicts) from a node about c["a"] to one about c["b"] grew from their
+    pairing on the day (weight above 0; when it opened, and recall_spread's push across it, are said: one pairing is
+    weak, spread after repeated pairings is the machine days')."""
     mdb, now = rp.loop.mind.db, rp.clock.t
     about = lambda n, t: t.casefold() in n.casefold()
-    rows = [(s, d, w, seen, f"{s} {ls or ''}", f"{d} {ld or ''}") for s, d, w, seen, ls, ld in mdb.execute(
-        "SELECT e.src, e.dst, e.weight, e.seen, a.label, b.label FROM edges e LEFT JOIN nodes a ON a.id=e.src "
+    rows = [(s, d, w, seen, f"{s} {ls or ''}", f"{d} {ld or ''}", vf) for s, d, w, seen, ls, ld, vf in mdb.execute(
+        "SELECT e.src, e.dst, e.weight, e.seen, a.label, b.label, e.valid_from FROM edges e LEFT JOIN nodes a ON a.id=e.src "
         "LEFT JOIN nodes b ON b.id=e.dst WHERE e.kind='predicts' AND e.valid_to IS NULL")]
     pair = [r for r in rows if about(r[4], c["a"]) and about(r[5], c["b"])]
     gain = float(lucy_mind.setting("recall_gain"))*float(lucy_mind.setting("spread_factor"))
-    spread = [(s, d, round(gain*lucy_mind.edge_decay(w, seen, now), 3)) for s, d, w, seen, _, _ in pair]
-    ok = any(p >= float(lucy_mind.setting("spread_min")) for _, _, p in spread)
-    return ok, f"{len(rows)} learned edges in the mind; {c['a']} -> {c['b']}: {spread or 'none'}"
+    grew = [(s, d, round(w, 4), time.strftime("%d %H:%M", time.localtime(vf)), round(gain*lucy_mind.edge_decay(w, seen, now), 3))
+            for s, d, w, seen, _, _, vf in pair]
+    return any(w > 0 for _, _, w, _, _ in grew), f"{len(rows)} learned edges in the mind; {c['a']} -> {c['b']} (weight, " \
+        f"opened, recall push against mind.spread_min {lucy_mind.setting('spread_min')}): {grew or 'none'}"
 
 
 def _same_drive(rp, c, m):

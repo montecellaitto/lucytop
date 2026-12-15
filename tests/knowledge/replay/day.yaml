@@ -275,7 +275,7 @@ moments:
       - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
       - {id: idea_labelled, what: "the idea is labelled", eval: idea_labelled}
       - {id: checked, what: "Lucy checks it against the facts (2 of 3 confirmed) and reports medium confidence"}
-      - {id: association_learned, what: "Dropbox re-syncing before the slow disk (Dec 8 F11, today #6/#7) grows a learned edge, and recall spreads across it", eval: associated, a: Dropbox, b: disk}
+      - {id: association_learned, what: "Dropbox re-syncing before the slow disk (Dec 8 F11) grows a learned edge (one pairing: weak; spread after repeated pairings is the machine days')", eval: associated, a: Dropbox, b: disk}
 
   - n: 12
     at: "17:30"

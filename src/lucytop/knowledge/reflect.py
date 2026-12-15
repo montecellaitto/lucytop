@@ -122,7 +122,7 @@ def _bridge(mind, e, groups, now):
     of, members = groups
     seen = []
     for x, _w in mind.neighbours(e, now)[0]:
-        if x == e or _kind(mind, x) in (None, "idea"):
+        if x == e or _kind(mind, x) in (None, "idea") or _of_idea(mind, x):
             continue
         gx = of.get(x, x)
         for y, gy in seen:
@@ -132,6 +132,11 @@ def _bridge(mind, e, groups, now):
         if all(g != gx for _, g in seen):
             seen.append((x, gx))
     return None
+
+
+def _of_idea(mind, node):
+    import lucytop.knowledge.ideas as lucy_ideas
+    return lucy_ideas.of_idea(mind, node, mind.label(node))
 
 
 def _fresh(mind, e, a):
@@ -146,7 +151,8 @@ def bridges(mind, voice, now=None) -> list:
     now = mind.clock() if now is None else now
     ws = mind.working_set(voice, now=now)
     before = set(_meta(mind.db, SEEN_WS+voice, []))
-    entrants = [x for x in ws if x["id"] not in before and _kind(mind, x["id"]) not in (None,)+ITEM_KINDS]   # nodes only
+    entrants = [x for x in ws if x["id"] not in before and _kind(mind, x["id"]) not in (None,)+ITEM_KINDS
+                and not _of_idea(mind, x["id"])]   # nodes only, never one made of an idea
     made, most = [], int(setting("bridge_max"))
     with mind.db:
         _set(mind.db, SEEN_WS+voice, [x["id"] for x in ws])

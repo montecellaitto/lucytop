@@ -47,6 +47,21 @@ def words(key, **values):
     return string.Template(str((setting("words") or {}).get(key) or "")).safe_substitute(values)
 
 
+MARK = "💡"   # an idea's line starts with it (ideas.words)
+
+
+def of_idea(mind, node=None, label=None, who=None):
+    """True when a thing is an idea or made of one, so no idea is built from it (doc 51): an idea node, an episode of
+    the librarian's stream, a line the librarian wrote (who), or a label quoting an idea."""
+    if (label and MARK in str(label)) or who == "librarian" or (isinstance(who, list) and "librarian" in who):
+        return True
+    row = mind.db.execute("SELECT kind, meta FROM nodes WHERE id=?", (node,)).fetchone() if node else None
+    try:
+        return bool(row) and (row[0] == "idea" or (row[0] == "episode" and json.loads(row[1] or "{}").get("source") == "librarian"))
+    except ValueError:
+        return False
+
+
 def _id(text, now):
     """An idea's id: its text and the local day, so "likely next: X" may be said again another day."""
     day = time.strftime("%Y-%m-%d", time.localtime(now))
@@ -145,7 +160,7 @@ class Ideas:
             except (TypeError, ValueError):
                 continue
             label = self._label(str(ref))
-            if label:
+            if label and not of_idea(self.mind, *label):
                 out.append(label)
         return out
 
@@ -183,6 +198,8 @@ class Ideas:
         if doc is None:
             return None   # not in the library: nothing to check it against, so nothing reaches a voice (fail closed)
         hit = {"id": ref, "kind": doc[2], "ref": doc[3], "meta": meta if isinstance(meta, dict) else {}}
+        if of_idea(self.mind, label=doc[0], who=hit["meta"].get("who")):
+            return None   # the librarian's own line (an idea): no idea is built from an idea
         if not lucy_recall.cloud_safe([hit]):
             return None   # the cloud boundary (recall(local=False)): a kept-local page or local-only doc never reaches a voice
         title = doc[0] or (row[0] if row else None)
@@ -200,7 +217,7 @@ class Ideas:
                                         "AND a.used=0 ORDER BY a.score DESC LIMIT 1", (voice,)).fetchall()
         except Exception:
             return []
-        return [(ref, label) for ref, label in rows]
+        return [(ref, label) for ref, label in rows if not of_idea(self.mind, ref, label)]
 
     # -- out ------------------------------------------------------------------------------------------------------
     def _write(self, text, cites, because, now):
@@ -208,8 +225,8 @@ class Ideas:
         text = mask(text)[:LABEL_CHARS]
         id = _id(text, now)
         db = self.mind.db
-        if not text or db.execute("SELECT 1 FROM nodes WHERE id=?", (id,)).fetchone():
-            return None   # said already today: never repeated
+        if not text or text.count(MARK) > 1 or db.execute("SELECT 1 FROM nodes WHERE id=?", (id,)).fetchone():
+            return None   # said already today: never repeated; quoting another idea: never
         if db.execute("SELECT 1 FROM nodes WHERE kind='idea' AND label=? AND json_extract(meta, '$.by')=? AND "
                       "json_extract(meta, '$.status')='contradicted' LIMIT 1", (text, BY)).fetchone():
             return None   # the owner called it wrong (W): never said again
