@@ -694,3 +694,17 @@ def test_habit_runs_only_what_the_owner_approved(calls, db, case):
     assert bool(chains.habits(db)) == (case != "changed")
     if case == "irreversible":
         assert actions.get(db, res.pending_action).kind == "command"
+
+
+@pytest.mark.parametrize("cmd, alone", [
+    ("find /tmp -mtime +30 -delete", False), ("tmutil deletelocalsnapshots /", False), ("docker system prune -af", False),
+    ("git clean -fdx", False), ("git reset --hard", False), ("diskutil eraseDisk APFS X disk4", False),
+    ("dd if=/dev/zero of=/dev/disk4", False), ("mv a b", False), ("cp a b", False), ("bash cleanup.sh", False),
+    ("python3 cleanup.py", False), ("python3 -c 'import os; os.remove(\"x\")'", False), ("open cleanup.command", False),
+    ("docker restart -t0 web", False), ("rm -rf /tmp/x", False),
+    ("/bin/df -h -l", True), ("ps -axo pid=,ppid=,%cpu=,%mem=,state=,comm=", True), ("launchctl kickstart -k gui/501/com.x", True),
+    ("brew services restart postgresql", True), ("docker start web", True), ("open -a Safari", True)])
+def test_habit_command_runs_alone_only_in_an_undoable_shape(cmd, alone):
+    """Doc 51 mechanism 12: a habit's command step runs without asking only as Lazy's read-only CHECKS or a listed
+    start/restart shape; every other command, interpreters and scripts included, asks the owner every time."""
+    assert chains.runs_alone("run_command", {"cmd": cmd}) is alone
