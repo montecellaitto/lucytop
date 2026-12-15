@@ -114,5 +114,6 @@ def test_ideas_on_the_fly(case, state, settings):
     lucy_monologue.note("lucy", "which volume is it, the disk or the backup?", db=state)
     run(105.0)   # within the window: coalesced, nothing yet
     assert len(ideas(loop.mind)) == count
-    run(121.0)   # the window passed: the line is heard (unless the hour's cap is spent)
-    assert (len(ideas(loop.mind)) == 1 if case == "cap" else count < len(ideas(loop.mind)) <= count+2) and not loop.ideas.heard
+    run(121.0)   # the window passed: the line is heard (unless the hour's cap is spent); its analogy was said today and
+    # no bridge goes through a line, so it may make nothing new
+    assert (len(ideas(loop.mind)) == 1 if case == "cap" else count <= len(ideas(loop.mind)) <= count+2) and not loop.ideas.heard

@@ -62,6 +62,9 @@ def of_idea(mind, node=None, label=None, who=None):
         return False
 
 
+LINES = ("line", "act", "episode")   # conversation: an analogy or a bridge never goes through one (doc 51)
+
+
 def _id(text, now):
     """An idea's id: its text and the local day, so "likely next: X" may be said again another day."""
     day = time.strftime("%Y-%m-%d", time.localtime(now))
@@ -160,7 +163,7 @@ class Ideas:
             except (TypeError, ValueError):
                 continue
             label = self._label(str(ref))
-            if label and not of_idea(self.mind, *label):
+            if label and not of_idea(self.mind, *label) and not (label[0] and str(label[0]).startswith("episode:")):
                 out.append(label)
         return out
 
@@ -198,8 +201,8 @@ class Ideas:
         if doc is None:
             return None   # not in the library: nothing to check it against, so nothing reaches a voice (fail closed)
         hit = {"id": ref, "kind": doc[2], "ref": doc[3], "meta": meta if isinstance(meta, dict) else {}}
-        if of_idea(self.mind, label=doc[0], who=hit["meta"].get("who")):
-            return None   # the librarian's own line (an idea): no idea is built from an idea
+        if of_idea(self.mind, label=doc[0], who=hit["meta"].get("who")) or doc[2] in LINES:
+            return None   # an idea, or a conversation line: an idea links what is perceived or known
         if not lucy_recall.cloud_safe([hit]):
             return None   # the cloud boundary (recall(local=False)): a kept-local page or local-only doc never reaches a voice
         title = doc[0] or (row[0] if row else None)

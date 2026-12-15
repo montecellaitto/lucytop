@@ -122,7 +122,7 @@ def _bridge(mind, e, groups, now):
     of, members = groups
     seen = []
     for x, _w in mind.neighbours(e, now)[0]:
-        if x == e or _kind(mind, x) in (None, "idea") or _of_idea(mind, x):
+        if x == e or _kind(mind, x) in (None, "idea", "episode") or _of_idea(mind, x):
             continue
         gx = of.get(x, x)
         for y, gy in seen:
@@ -151,8 +151,8 @@ def bridges(mind, voice, now=None) -> list:
     now = mind.clock() if now is None else now
     ws = mind.working_set(voice, now=now)
     before = set(_meta(mind.db, SEEN_WS+voice, []))
-    entrants = [x for x in ws if x["id"] not in before and _kind(mind, x["id"]) not in (None,)+ITEM_KINDS
-                and not _of_idea(mind, x["id"])]   # nodes only, never one made of an idea
+    entrants = [x for x in ws if x["id"] not in before and _kind(mind, x["id"]) not in (None, "episode")+ITEM_KINDS
+                and not _of_idea(mind, x["id"])]   # things only: never a conversation line, nor one made of an idea
     made, most = [], int(setting("bridge_max"))
     with mind.db:
         _set(mind.db, SEEN_WS+voice, [x["id"] for x in ws])

@@ -762,8 +762,8 @@ class Mind:
     def mentions(self, text, now=None, names=False):
         """Node ids a text mentions by rule: known pids and ports, paths, launchd-style service labels already
         perceived, LucyTop setting keys, and with names (an owner or voice stream line) the names of known things (an
-        entity's label, its part after the last " · ") as whole words, case-insensitive, over the NAMES newest.
-        Unresolved terms stay words."""
+        entity's label, its part after the last " · ") as written, case-sensitive, over the NAMES newest: a proper noun
+        or an identifier, so "a fresh backup" never names Volume · Backup. Unresolved terms stay words."""
         text = mask(text)
         found = []
 
@@ -786,10 +786,10 @@ class Mind:
             except (KeyError, TypeError):
                 continue
             found.append(self.node(f"setting:{key}", "entity", key, key, now, type="setting"))
-        words = f" {' '.join(re.findall(r'[\w.+-]+', text.casefold()))} "
+        words = f" {' '.join(re.findall(r'[\w.+-]+', text))} "
         for id, label in () if not names else self.db.execute("SELECT id, label FROM nodes WHERE kind='entity' AND json_extract(meta,'$.gone') "
                                          "IS NULL ORDER BY last_seen DESC LIMIT ?", (NAMES,)):
-            name = " ".join(re.findall(r"[\w.+-]+", str(label or "").split(" · ")[-1].casefold()))
+            name = " ".join(re.findall(r"[\w.+-]+", str(label or "").split(" · ")[-1]))
             if len(name) >= 3 and not name.replace(" ", "").isdigit() and f" {name} " in words:
                 found.append(id)
         return list(dict.fromkeys(found))
