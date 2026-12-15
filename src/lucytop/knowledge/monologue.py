@@ -24,7 +24,8 @@ Lucy and Luke are the control plane's two inner voices (pane C is `lucy`, pane C
   candidates see like any other experience.
 - **context(voice, prompt)** is what the journal hook (lucy/panes.py) gives Claude Code on every `UserPromptSubmit` and on
   `SessionStart` (startup, resume, compact): the librarian assembles it (build()) over its socket within
-  `knowledge.hook_wait`; when it does not answer the context is one line, NOTICE, and the prompt goes on.
+  `knowledge.hook_wait`; when it does not answer the hook builds the exact parts itself and the nearest by keywords
+  (the packet says finding by meaning is down); NOTICE only when even that fails, and the prompt goes on.
   build() is the **wake packet** (doc 51 principle 8, mechanism 9; it retired the nine fixed slots of design 26/44:
   working memory, focus, streams, anticipated, ideas, mind.now, since, pending, relevant pages), assembled, not
   accumulated, within `mind.context_bytes` (the Laws come first in every voice's system prompt, never here):
@@ -704,6 +705,19 @@ def _why(hit, state, now):
     return clean(" · ".join(parts), ITEM_LINE, False)
 
 
+OWNER_SELF = re.compile(r"\b(?:i|me|my|mine|myself)\b", re.IGNORECASE)
+
+
+def _woke_row(state, prompt, now):
+    """The journal id of the line that woke the voice: the newest row up to now whose text holds the prompt, or None."""
+    cue = " ".join(re.sub(r"^\s*\[[^\]]*\]", "", str(prompt)).split()).casefold()   # without a delivery head
+    try:
+        rows = state.execute("SELECT id, text FROM journal WHERE at<=? ORDER BY id DESC LIMIT 50", (now,)).fetchall()
+    except sqlite3.Error:
+        return None
+    return next((i for i, t in rows if cue and cue in " ".join(str(t or "").split()).casefold()), None)
+
+
 def _nearest(voice, prompt, search, now, state, marks):
     """The nearest few items in meaning to what woke the voice (doc 51 mechanisms 3, 6 and 9): one fused recall over
     raw items (the librarian's search, local view, near-duplicates folded into one with a count), diverse (at most context.packet.per_kind of one kind), at most
@@ -715,15 +729,17 @@ def _nearest(voice, prompt, search, now, state, marks):
     k = _packet_k()
     if not k or prompt is None or not prompt.strip():
         return [], [], False
+    query = clean(prompt, PROMPT_CHARS, lines=False)
+    if woken_by(prompt).startswith("the owner"):   # the owner's "me", "my", "I" is the owner the library speaks of
+        query = OWNER_SELF.sub("the owner", query)
     try:
-        got = (search or _search)(clean(prompt, PROMPT_CHARS, lines=False), 3*k)
+        got = (search or _search)(query, 3*k)
     except Exception:   # a search that failed or ran out of time: one short line, the turn goes on
         return [DOWN], [], True
     got = got if isinstance(got, dict) else {"hits": got}
-    cue = " ".join(prompt.split()).casefold()
+    woke = _woke_row(state, prompt, now)
     hits = [h for h in got.get("hits") or () if isinstance(h, dict) and isinstance(h.get("id"), str) and not _let_go(h, marks)
-            and not (h.get("journal") is not None and cue in " ".join(str(h.get("text") or "").split()).casefold()
-                     and len(str(h.get("text") or "")) <= len(cue)+40)]   # the line that woke the voice is in "woke"
+            and (woke is None or h.get("journal") != woke)]   # the line that woke the voice is in "woke"
     down = bool(got.get("down"))
     summaries = {}   # source id -> the summaries citing it (doc 51 principle 9: a summary points to its sources)
     for h in hits:
@@ -896,8 +912,12 @@ def _context(voice, prompt, wait, full):
                              "full": bool(full), "since": "" if full else read_token(voice)}, wait)
     got = reply.get("context") if isinstance(reply, dict) else None
     token = reply.get("token") if isinstance(reply, dict) and isinstance(reply.get("token"), str) else None
-    if not isinstance(got, str) or not got.strip():
-        return NOTICE, None
+    if not isinstance(got, str) or not got.strip():   # doc 51 principle 10: degrade and say so, never blank
+        try:   # the exact parts from state.sqlite3 here, nearest by keywords (recall's fallback, knowledge.fallback_wait)
+            got, token = build(voice, prompt, fresh=True), None
+            got = got if DOWN in got else got+"\n"+DOWN
+        except Exception:
+            return NOTICE, None
     budget = context_budget()
     if len(got.encode()) <= budget:
         return got, token
