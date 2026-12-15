@@ -107,6 +107,17 @@ def storage(label, value):
     return (x, 100.0) if "used" in re.findall(r"[a-z]+", str(label).lower()) and 0 <= x <= 100 else None
 
 
+def kind(stream, value, expected, lead=None, full=False, bound=None):
+    """The kind of a surprise (doc 51 mechanism 12: what a habit answers): its stream, the direction of the departure
+    (a full forecast's: toward its limit, bound), and whether it is a forecast (or a full forecast, against the real
+    limit), e.g. "changes:processes up"."""
+    try:
+        up = float(bound) > float(value) if full and bound is not None else float(value) >= float(expected)
+    except (TypeError, ValueError):
+        up = True
+    return f"{stream} {'up' if up else 'down'}{' full' if full else ' forecast' if lead is not None else ''}"
+
+
 def sigma(felt):
     """A felt surprise as 0..1 (felt / mind.surprise_raise, capped): the attention gain's breakthrough."""
     return min(1.0, max(0.0, float(felt)/max(1e-9, setting("surprise_raise"))))

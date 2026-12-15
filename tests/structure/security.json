@@ -1501,13 +1501,13 @@
     0.65,
     0.85
    ],
+   "mind.association_rate": [
+    0.05,
+    0.5
+   ],
    "mind.edge_half_life_days": [
     3,
     60
-   ],
-   "mind.eta": [
-    0.05,
-    0.3
    ],
    "mind.floor": [
     0.005,
@@ -1580,10 +1580,6 @@
    "mind.trend_rate": [
     0.05,
     0.5
-   ],
-   "mind.window_seconds": [
-    60,
-    600
    ],
    "mind.working_set": [
     20,
@@ -1698,8 +1694,8 @@
    "memory.thresholds.fast.merge_similarity": "thresholds",
    "memory.thresholds.fast.novel": "thresholds",
    "memory.thresholds.fast.novel_similarity": "thresholds",
+   "mind.association_rate": "fast",
    "mind.edge_half_life_days": "slow",
-   "mind.eta": "fast",
    "mind.floor": "fast",
    "mind.forecast_hours": "thresholds",
    "mind.gain": "fast",
@@ -1718,7 +1714,6 @@
    "mind.thresholds.fast.jump_similar": "thresholds",
    "mind.thresholds.fast.similar": "thresholds",
    "mind.trend_rate": "fast",
-   "mind.window_seconds": "fast",
    "mind.working_set": "fast"
   },
   "WATCH_DAYS": {
@@ -1743,8 +1738,8 @@
    "memory.thresholds.fast.merge_similarity": "near_duplicate_share",
    "memory.thresholds.fast.novel": "near_duplicate_share",
    "memory.thresholds.fast.novel_similarity": "near_duplicate_share",
+   "mind.association_rate": "anticipation_hit",
    "mind.edge_half_life_days": "anticipation_hit",
-   "mind.eta": "anticipation_hit",
    "mind.floor": "tick_p95_ms",
    "mind.forecast_hours": "working_set_hit",
    "mind.gain": "working_set_hit",
@@ -1763,7 +1758,6 @@
    "mind.thresholds.fast.jump_similar": "anticipation_hit",
    "mind.thresholds.fast.similar": "anticipation_hit",
    "mind.trend_rate": "working_set_hit",
-   "mind.window_seconds": "anticipation_hit",
    "mind.working_set": "anticipation_hit"
   },
   "PRIOR": {
@@ -1782,8 +1776,8 @@
    "memory.thresholds.fast.merge_similarity": 0.85,
    "memory.thresholds.fast.novel": 0.72,
    "memory.thresholds.fast.novel_similarity": 0.75,
+   "mind.association_rate": 0.2,
    "mind.edge_half_life_days": 7,
-   "mind.eta": 0.2,
    "mind.floor": 0.01,
    "mind.forecast_hours": 3,
    "mind.gain": 1.0,
@@ -1802,7 +1796,6 @@
    "mind.thresholds.fast.jump_similar": 0.7,
    "mind.thresholds.fast.similar": 0.75,
    "mind.trend_rate": 0.2,
-   "mind.window_seconds": 120,
    "mind.working_set": 40
   },
   "superseded": {
@@ -1837,6 +1830,22 @@
     ],
     "2026-12-14",
     "doc 51: maturity counters retired; confidence (memory.confidence_step)"
+   ],
+   "mind.eta": [
+    [
+     0.05,
+     0.3
+    ],
+    "2026-12-14",
+    "doc 51: mechanism 2, mind.association_rate (learned associations)"
+   ],
+   "mind.window_seconds": [
+    [
+     60,
+     600
+    ],
+    "2026-12-14",
+    "doc 51: mechanism 2, co-occurrence window retired (mind.association_rate)"
    ]
   }
  },
@@ -1851,6 +1860,88 @@
    "machine_md",
    "summary_build"
   ]
+ },
+ "habits": {
+  "STEP_HASH": {
+   "command": "5c1b12dd1b9275380238d74b1704157193337d8fc57ff2b78bfc7c94139d4297",
+   "tool": "af8e2d6ce76759577960c97a4620d01e8faf95040c6708adc75eb094e328d5fc"
+  },
+  "IRREVERSIBLE": {
+   "delete": [
+    "delete",
+    "erase",
+    "model_remove",
+    "purge",
+    "remove",
+    "rm",
+    "rmdir",
+    "shred",
+    "srm",
+    "trash",
+    "truncate",
+    "uninstall",
+    "unlink"
+   ],
+   "kill": [
+    "bootout",
+    "halt",
+    "kill",
+    "killall",
+    "pkill",
+    "reboot",
+    "server_stop",
+    "shutdown",
+    "stop",
+    "terminate"
+   ],
+   "send": [
+    "curl",
+    "mail",
+    "mailx",
+    "nc",
+    "osascript",
+    "post",
+    "publish",
+    "push",
+    "rsync",
+    "scp",
+    "send",
+    "sendmail",
+    "sftp",
+    "ssh",
+    "upload",
+    "wget"
+   ],
+   "spend": [
+    "buy",
+    "install",
+    "mas",
+    "model_pull",
+    "pay",
+    "pull",
+    "purchase",
+    "softwareupdate",
+    "spend"
+   ],
+   "system settings": [
+    "chmod",
+    "chown",
+    "csrutil",
+    "defaults",
+    "dscl",
+    "fdesetup",
+    "networksetup",
+    "nvram",
+    "pmset",
+    "profiles",
+    "scutil",
+    "setting",
+    "spctl",
+    "sudo",
+    "systemsetup",
+    "tccutil"
+   ]
+  }
  },
  "MODEL_VERBS": [
   "load",

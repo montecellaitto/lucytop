@@ -9,7 +9,8 @@
   from collector rows (facts `from` the collector: the latest reading wins), perceived through the `perceive` rules of
   config/data/narratives.yaml (grammar narrate_rows; no job, row shape or relation is named here: structural() and
   perceived() are read from those rules; a job without rules is one `entity:<job>:<row key>` per row), `mentions`
-  by rules, `co_occurs` (Hebbian `w += η(1-w)`), `similar` (the engine's top `mind.similar_k` ≥ `mind.similar`). `valid_to`
+  by rules (ids, never label matching), `predicts` (learned associations, doc 51 mechanism 2: associate()), `similar`
+  (the engine's top `mind.similar_k` ≥ `mind.similar`). `valid_to`
   is set only when the collector no longer sees a thing; the closed edge is kept, never deleted (until pruned for the
   cap). There is no belief revision: soft edges fade through pruning, facts through newer readings.
   `rel` and `text` are an edge's statement roles (design 32 §4): an optional relation and its plain narrative face.
@@ -18,10 +19,15 @@
   uncertain beliefs `hypothesis` (capped: thought.hypotheses.*, design 32 §16);
 - `activation(voice, node, a, t, tag)`: per voice (`lucy`, `luke`), decayed lazily `a·exp(-Δt/τ)` (`mind.tau_minutes`).
 
-ingest(event) turns bus events into perceptions, episodes, mentions and co-occurrences and seeds the voices: `lucy`
-from collector changes, executions (actions, task runs) and pane C turns; `luke` from the rest of the journal (pane CC
-turns, the owner's questions). tick() spreads each voice's new inputs 2 hops (`mind.hops`) over its top
-`mind.neighbours` open edges, damped by fan-out, stopping under `mind.spread_min`, never through `mind.stoplist` nodes.
+ingest(event) turns bus events into perceptions, episodes and mentions and seeds the voices: `lucy` from collector
+changes, executions (actions, task runs) and pane C turns; `luke` from the rest of the journal (pane CC turns, the
+owner's questions). Learned associations (doc 51 mechanism 2, §5 row 3.3; no co-occurrence window): when B is
+surprising (the loop's surprise on its stream) or B's act ends well (an action finished done), each A active before it
+(each voice's decayed activation: the trace) predicts B, A -predicts-> B moved toward 1 by
+`mind.association_rate` · σ(B) · a(A); an expected B (σ 0) teaches nothing, a bad outcome (rejected, failed) weakens
+the links to it. Spreading over them happens at recall time (on_recall: what a recalled node predicts joins the voice's
+activation, one hop). tick() spreads each voice's new inputs 2 hops (`mind.hops`) over its top `mind.neighbours` open
+edges but the learned ones, damped by fan-out, stopping under `mind.spread_min`, never through `mind.stoplist` nodes.
 working_set()/render() give a voice's top `mind.working_set` nodes with a one-line statement and pointers (memory and
 concept ids). share() publishes `mind.share {from, to, nodes, reason}`; the receiver injects at `mind.share_gain`, tagged
 with the sender (never a confirmation). Stage 4b (plan 35 T4, design 26 §4.7): tick(jumps=True) also lets a voice's
@@ -64,7 +70,8 @@ PRUNABLE = "COALESCE(status, '') NOT IN ('hypothesis', 'retired')"   # pruning n
 # Its weight fades like any soft edge's, but weight pruning never deletes it: the owner's set holds until the owner
 # changes it. Cheaper than re-asserting every membership on each links pass (no writes at all).
 OWNER_SET = "NOT (kind='mentions' AND rel='part_of' AND created_by='owner' AND status='fact' AND valid_to IS NULL)"
-SOFT = ("co_occurs", "similar", "mentions")   # soft statements: their weight fades (mind.edge_half_life_days) and they are pruned
+SOFT = ("predicts", "similar", "mentions", "co_occurs")   # soft statements: their weight fades (mind.edge_half_life_days) and
+# they are pruned; co_occurs: the retired co-occurrence links (doc 51 §5 row 3.3), left to fade
 KINDS = ("entity", "episode", "memory", "concept", "idea", "page")   # page: a Stacks page (plan 42 T4a), stack:<path>
 FIXED = "stack:"   # the source of an owner fact from a Stacks page's fixed text (Mind.fixed): pinned, hard, never closed by
 # a reading; a trusted collector fact that contradicts one opens one deduplicated Decision and changes nothing
@@ -90,7 +97,6 @@ _PORT = re.compile(r"(?:\bport\s+|(?<=[\w\]*]):)(\d{1,5})\b", re.I)
 _PATH = re.compile(r"(?<![\w/~])(~?/[\w.@+-]+(?:/[\w.@+-]+)+)")
 _LABEL = re.compile(r"\b((?:com|org|io|net|homebrew|application)\.[\w-]+(?:\.[\w-]+)+)\b")
 _KEY = re.compile(r"\b([a-z][a-z0-9_]*(?:\.[a-z0-9_*]+){1,4})\b")
-_WORD = re.compile(r"[\w.@+-]+")
 
 
 def _elide(text, most):
@@ -238,6 +244,11 @@ def edge_decay(weight, seen, now, half_life_days=None):
     return float(weight)*0.5**(age/(86400*float(days)))
 
 
+def _step(hebbian):
+    """A learning step: True is mind.association_rate (doc 51 mechanism 2), a number is itself."""
+    return float(setting("association_rate")) if hebbian is True else max(0.0, float(hebbian))
+
+
 def decayed(a, t, now, tau_minutes=None):
     """Activation a set at t, decayed to now by mind.tau_minutes (or tau_minutes: a trial replay's value)."""
     tau = setting("tau_minutes") if tau_minutes is None else tau_minutes
@@ -254,7 +265,6 @@ class Mind:
         self.publish = publish            # (topic, payload) -> id; default lucy_store.publish on the state store
         self.inputs = {v: {} for v in VOICES}   # voice -> {node: gain} injected since the last tick
         self.seen = {}                    # job -> collected_at of the last reading perceived
-        self.recent = []                  # [(at, node)] mentioned lately, for co_occurs within mind.window_seconds
         self.trajectory = {v: deque(maxlen=max(1, int(setting("trajectory")))) for v in VOICES}   # recent working sets
         self.jumps = {v: {} for v in VOICES}   # voice -> {dst: (src, cosine)}: jumps made, until used or mind.jumps_kept
         # () -> {(src, kind, dst)} an open plan, chain or Decision refers to (exempt from the cap): knowledge/facts.held
@@ -299,8 +309,9 @@ class Mind:
         return row[0] if row else id
 
     def edge(self, src, dst, kind, source, now=None, weight=1.0, confidence=1.0, created_by="collector", rel=None, hebbian=False,
-             status=None, test=None, **roles):
-        """Open (or strengthen) the edge src -kind-> dst. hebbian: weight += mind.eta·(1-weight) on an open one.
+             status=None, test=None, target=1.0, **roles):
+        """Open (or strengthen) the edge src -kind-> dst. hebbian (a learning step; True: mind.association_rate): weight
+        += step·(target - weight) on an open one, a new one starts at step·target (none for target 0).
         The edge is a statement (design 32): roles of, for_, in_, not_ go with it; what the collector perceives is a
         `fact` `from: collector`. status "hypothesis" (a voice's or the model's uncertain belief, created_by the voice):
         not kept under thought.hypotheses.min_conf, and the cap is checked on write (cap_hypotheses). A `fact` or
@@ -349,13 +360,15 @@ class Mind:
                 return True
             row = None   # contradicted and closed: the fact is stored as itself
         if row is not None:
-            if hebbian:   # decayed first, then strengthened: an old link starts again from what is left of it
-                eta, w = float(setting("eta")), edge_decay(row[1], row[2], now)
-                self.db.execute("UPDATE edges SET weight=?, seen=? WHERE rowid=?", (w+eta*(1-w), now, row[0]))
+            if hebbian:   # decayed first, then learned: an old link starts again from what is left of it
+                step, w = _step(hebbian), edge_decay(row[1], row[2], now)
+                self.db.execute("UPDATE edges SET weight=?, seen=? WHERE rowid=?", (min(1.0, max(0.0, w+step*(target-w))), now, row[0]))
             elif kind in SOFT:
                 self.db.execute("UPDATE edges SET weight=MAX(mind_decay(weight, seen, ?), ?), seen=? WHERE rowid=?",
                                 (now, weight, now, row[0]))
             return False
+        if hebbian and target <= 0:
+            return False   # a bad outcome weakens a link, never opens one
         if kind in SOFT and (self._degree(src) >= int(setting("degree_cap")) or self._degree(dst) >= int(setting("degree_cap"))):
             return False   # a hub's soft links stop at mind.degree_cap (design 37 R5); its old ones still strengthen
         rel = rel or (kind if kind in structural()+("mentions", "similar") else None)
@@ -363,7 +376,7 @@ class Mind:
                        conf=None if confidence == 1.0 else round(float(confidence), 3), test=test, **roles)
         self.db.execute("INSERT INTO edges(src, dst, kind, weight, source, confidence, valid_from, valid_to, created_by, rel, "
                         "text, seen, status, roles) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                        (src, dst, kind, float(setting("eta")) if hebbian else weight, source, confidence, now, None,
+                        (src, dst, kind, min(1.0, _step(hebbian)*target) if hebbian else weight, source, confidence, now, None,
                          created_by, rel, mask(st.text), now, status, mask(lucy_grammar.render(st))))
         if guess:
             self.cap_hypotheses(now)
@@ -693,7 +706,7 @@ class Mind:
     # -- mentions ----------------------------------------------------------------------------------------------------
     def mentions(self, text, now=None):
         """Node ids a text mentions by rule: known pids and ports, paths, launchd-style service labels already
-        perceived, LucyTop setting keys, and the labels of known entities. Unresolved terms stay words (no node)."""
+        perceived and LucyTop setting keys (doc 51 §5 row 3.3: never by matching labels). Unresolved terms stay words."""
         text = mask(text)
         found = []
 
@@ -716,32 +729,31 @@ class Mind:
             except (KeyError, TypeError):
                 continue
             found.append(self.node(f"setting:{key}", "entity", key, key, now, type="setting"))
-        words = [w.strip(".").casefold() for w in _WORD.findall(text)]
-        grams = {" ".join(words[i:i+n]) for n in (1, 2, 3) for i in range(len(words)-n+1)}
-        grams = [g for g in grams if len(g) >= 3]
-        for start in range(0, len(grams), 500):
-            part = grams[start:start+500]
-            marks = ",".join("?"*len(part))
-            found += [r[0] for r in self.db.execute(
-                f"SELECT id FROM nodes WHERE kind='entity' AND json_extract(meta,'$.gone') IS NULL AND (lower(label) IN ({marks}) "
-                f"OR lower(json_extract(meta,'$.name')) IN ({marks})) ORDER BY last_seen DESC LIMIT ?", part+part+[int(setting("cooccur_max"))])]
         return list(dict.fromkeys(found))
 
-    def cooccur(self, nodes, episode=None, now=None):
-        """Hebbian co_occurs among nodes seen together: the same episode, or within mind.window_seconds."""
+    def associate(self, nodes, sigma, now=None, target=1.0):
+        """Doc 51 mechanism 2: what was active before nodes predicted them. Each A among every voice's top
+        mind.neighbours active nodes (decayed, at least mind.spread_min; the nodes themselves left out) gets A -predicts->
+        B for each B, moved toward target by mind.association_rate · sigma · a(A): error-driven (sigma 0, an expected B,
+        teaches nothing; target 0, a bad outcome, weakens and opens nothing). Returns the links opened or moved."""
         now = self.clock() if now is None else now
-        window = float(setting("window_seconds"))
-        self.recent = [(t, n) for t, n in self.recent if now-t <= window]
-        together = list(dict.fromkeys(nodes))
-        if episode:
-            together += [r[0] for r in self.db.execute("SELECT dst FROM edges WHERE src=? AND kind='mentions' AND valid_to IS NULL "
-                                                       "ORDER BY valid_from DESC LIMIT ?", (episode, int(setting("cooccur_max"))))]
-        together += [n for _, n in reversed(self.recent)]
-        together = list(dict.fromkeys(together))[:int(setting("cooccur_max"))]
-        pairs = {tuple(sorted((a, b))) for a in dict.fromkeys(nodes) for b in together if a != b}
-        for src, dst in sorted(pairs):
-            self.edge(src, dst, "co_occurs", "mind", now, created_by="mind", hebbian=True)
-        self.recent += [(now, n) for n in dict.fromkeys(nodes)]
+        step = float(setting("association_rate"))*min(1.0, max(0.0, float(sigma or 0)))
+        nodes = list(dict.fromkeys(mask(n) for n in nodes))[:int(setting("max_inputs"))]
+        if step <= 0 or not nodes:
+            return 0
+        least, trace = float(setting("spread_min")), {}
+        for voice in VOICES:
+            for n, a in self._top(voice, int(setting("neighbours")), now):
+                if a >= least and a > 0 and n not in nodes:
+                    trace[n] = max(a, trace.get(n, 0.0))
+        moved = 0
+        with self.db:
+            for a_node, a in trace.items():
+                for b in nodes:
+                    before = self.db.execute("SELECT total_changes()").fetchone()[0]
+                    self.edge(a_node, b, "predicts", "mind", now, created_by="mind", hebbian=step*a, target=target)
+                    moved += self.db.execute("SELECT total_changes()").fetchone()[0] > before
+        return moved
 
     # -- events ------------------------------------------------------------------------------------------------------
     def ingest(self, event):
@@ -760,8 +772,6 @@ class Mind:
             appeared, gone = self.perceive(job, rows, at)
             touched = appeared+gone
             if touched and not payload.get("baseline"):
-                with self.db:
-                    self.cooccur(touched[:int(setting("cooccur_max"))], now=now)
                 import lucytop.plane.tasks as lucy_tasks   # doc 51: the reading's surprise σ (the loop's perception) scales its gain
                 self.inject("lucy", touched, lucy_tasks.surprise_gain(setting("gain"), event.get("surprise")))
             return touched
@@ -777,7 +787,8 @@ class Mind:
             text = " ".join(str(v) for v in payload.values())
             with self.db:
                 nodes = self.mentions(text, now)
-                self.cooccur(nodes, now=now)
+            if topic in ("action.finished", "action.rejected"):   # mechanism 2: an act's outcome teaches what preceded it
+                self.associate(nodes, 1.0, now, target=1.0 if payload.get("state") == "done" else 0.0)
             import lucytop.plane.tasks as lucy_tasks   # a gated run's surprise σ scales its gain (plan 46 T10a; none: mind.gain)
             self.inject("lucy", nodes, lucy_tasks.surprise_gain(setting("gain"), payload.get("surprise")))
             return nodes
@@ -827,7 +838,6 @@ class Mind:
                 nodes.append(self._memory(str(remembered), at))   # coalescing, fragmenting) with refs {"memory": id}
             if source == "lucy-claude" and isinstance(refs.get("statements"), list):   # a voice's note (knowledge/monologue.py)
                 nodes += self._statements(refs["statements"], voice, payload.get("id"), at)
-            self.cooccur(nodes, ep, at)
             if ep and self.db.execute("SELECT created FROM nodes WHERE id=?", (ep,)).fetchone()[0] == at:
                 self._similar(ep, text or "", at)
         if speaker == "owner" and refs.get("from") == "owner?":
@@ -926,14 +936,15 @@ class Mind:
         damp, cap = 1.0/math.log2(2+fan), int(setting("degree_cap"))
         return damp*(cap/fan)**float(setting("hub_damping")) if fan > cap > 0 else damp
 
-    def neighbours(self, node, now=None):
+    def neighbours(self, node, now=None, learned=True):
         """[(neighbour, weight)] over the top mind.neighbours open edges either way (soft weights decayed to now), and
-        the node's fan-out."""
+        the node's fan-out. learned=False leaves the learned associations out (they spread at recall time)."""
         now = self.clock() if now is None else now
         most = int(setting("neighbours"))
         rows = []
-        for sql in ("SELECT dst, weight, kind, seen FROM edges WHERE src=? AND valid_to IS NULL ORDER BY weight DESC LIMIT ?",
-                    "SELECT src, weight, kind, seen FROM edges WHERE dst=? AND valid_to IS NULL ORDER BY weight DESC LIMIT ?"):
+        only = "" if learned else " AND kind!='predicts'"
+        for sql in (f"SELECT dst, weight, kind, seen FROM edges WHERE src=? AND valid_to IS NULL{only} ORDER BY weight DESC LIMIT ?",
+                    f"SELECT src, weight, kind, seen FROM edges WHERE dst=? AND valid_to IS NULL{only} ORDER BY weight DESC LIMIT ?"):
             rows += [(n, edge_decay(w, t, now) if k in SOFT else float(w or 0))
                      for n, w, k, t in self.db.execute(sql, (node, 2*most))]
         rows.sort(key=lambda r: -r[1])
@@ -981,7 +992,7 @@ class Mind:
                     for src, amount in frontier.items():
                         if stopped(src):
                             continue
-                        near, fan = self.neighbours(src, now)
+                        near, fan = self.neighbours(src, now, learned=False)
                         damp = self.damping(fan)
                         for dst, weight in near:
                             push = amount*factor*float(weight or 0)*damp
@@ -1402,6 +1413,24 @@ class Mind:
             ids = [h["id"] for h in hits if self.db.execute("SELECT 1 FROM nodes WHERE id=?", (h["id"],)).fetchone()]
             if ids:
                 self.inject(agent, ids, float(setting("recall_gain")))
+                self.recall_spread(agent, ids)
+
+    def recall_spread(self, voice, ids, now=None):
+        """Doc 51 mechanism 2, spreading at recall time: what each recalled node predicts (its strongest mind.neighbours
+        open predicts links, decayed) joins the voice's activation at recall_gain · spread_factor · weight, one hop;
+        under mind.spread_min nothing. Returns {node: amount}."""
+        now = self.clock() if now is None else now
+        gain, least, got = float(setting("recall_gain"))*float(setting("spread_factor")), float(setting("spread_min")), {}
+        for src in ids:
+            for dst, w, seen in self.db.execute("SELECT dst, weight, seen FROM edges WHERE src=? AND kind='predicts' AND "
+                                                "valid_to IS NULL ORDER BY weight DESC LIMIT ?", (src, int(setting("neighbours")))):
+                push = gain*edge_decay(w, seen, now)
+                if push >= least and dst not in ids:
+                    got[dst] = max(push, got.get(dst, 0.0))
+        with self.db:
+            for dst, push in got.items():
+                self._raise(voice, dst, push, now, tag="recall")
+        return got
 
     # -- the graph (design 32 §14): read only ---------------------------------------------------------------------
     def graph(self, voice=None, around=None, hops=None, n=None, now=None):
@@ -1939,6 +1968,7 @@ class Loop(threading.Thread):
             node = f"job:{parts[1]}" if parts[0] in ("changes", "metric") and len(parts) > 1 else None
             if node and self.mind.db.execute("SELECT 1 FROM nodes WHERE id=?", (mask(node),)).fetchone():
                 gain = lucy_tasks.surprise_gain(setting("gain"), lucy_surprise.sigma(s.felt))
+                self.mind.associate([node], lucy_surprise.sigma(s.felt))   # mechanism 2: what was active predicted it
                 for voice in VOICES:
                     self.mind.inject(voice, [node], gain, tag="surprise")
         loud = [s for s in attended if s.felt >= lucy_surprise.setting("surprise_raise")]
@@ -1957,13 +1987,26 @@ class Loop(threading.Thread):
         else:   # mechanism 13: a forecast surprise, before the event
             why = lucy_ideas.words("forecast", stream=name, value=f"{s.value:.3g}", bound=f"{s.bound:.3g}",
                                    lead=_ago(s.lead))
+        kind = lucy_surprise.kind(s.stream, s.value, s.expected, s.lead, s.full, s.bound)   # a full forecast may trigger a habit too
+        habit = self._habit(kind) if s.raised else None   # mechanism 12: an approved habit answers it, no voice woken
         detail = {"stream": s.stream, "value": s.value, "expected": round(s.expected, 4), "z": s.z, "felt": s.felt,
-                  "wake": s.raised, **({"lead": s.lead, "bound": round(s.bound, 4), "full": s.full} if s.lead is not None else {})}
+                  "wake": s.raised and habit is None, "kind": kind, **({"habit": habit} if habit else {}),
+                  **({"lead": s.lead, "bound": round(s.bound, 4), "full": s.full} if s.lead is not None else {})}
         if self.ideas is not None:
             self.ideas.surprise(why, **detail)
         else:
             lucy_store.publish(self.mind.state(), "mind.surprise", "librarian", {"voice": None, "why": mask(why), **detail})
         return s
+
+    def _habit(self, kind):
+        """Doc 51 mechanism 12: the approved habit queued for this kind of surprise (llm/chains.py habit_run), or None
+        (none, F12, or an error: the surprise wakes as before)."""
+        import lucytop.llm.chains as lucy_chains
+        try:
+            return lucy_chains.habit_run(self.mind.state(), kind)
+        except Exception as exc:
+            print(f"mind habit: {mask(str(exc))[:200]}", file=sys.stderr, flush=True)
+            return None
 
     def _signals(self, began):
         """Plan 46 (knowledge/signals.py): the tick's duration (the tick_p95_ms guard), then the queued recalls and uses
