@@ -477,7 +477,7 @@ def test_views_ask_tmux_for_the_mouse_and_again_after_a_modal(monkeypatch):
     assert sent == []   # not a terminal (a test, a pipe): nothing written
 
 
-@pytest.mark.parametrize("size,guide", [((40, 160), True), ((40, 160), False), ((30, 110), True), ((14, 60), True)])
+@pytest.mark.parametrize("size,guide", [((40, 160), True), ((40, 160), False), ((30, 110), True), ((14, 60), True), ((29, 55), True)])   # (29, 55): Home in an 80x40 terminal (the AI column at ai_min)
 def test_click_map_is_exactly_what_looks_clickable(size, guide, monkeypatch):
     """B3/B14: click_map() is the truth, and it is exactly what is drawn as clickable: every ▸ title (its drawn span,
     title style) zooms its tile; the rest of a tile selects it; every button (the footer's, the first-steps strip's ✕)
@@ -508,6 +508,10 @@ def test_click_map_is_exactly_what_looks_clickable(size, guide, monkeypatch):
     for name in names - {n for n in names if size == (14, 60) and n not in [t for t, *_ in h.hits]}:
         assert any(a == "zoom:"+name for *_, a in regions) and any(a == "select:"+name for *_, a in regions)
     assert any(a == "key:h" for *_, a in regions) == guide           # the strip's ✕ hides it (h)
+    if guide and size[0] >= 20:   # the first-steps strip wraps, never cut: every step is there whole
+        strip = [t for t, st in rows[1:] if st == "yellow" or isinstance(st, list) and st[0][1] == "yellow"]
+        said = " ".join(" ".join(t.replace(str(lucy_config.get("ui.home.guide_button")), "").split()) for t in strip)
+        assert " ".join(str(lucy_config.get("ui.home.guide")).split()) == said and not said.endswith("…"), strip
     assert all(row != 0 for row, *_ in regions)                      # the header is plain
     if size[0] >= 10:   # the hint line over the footer names the selected tile, and is on no region
         assert rows[-2][0].strip().startswith(h.specs[0]["title"]) and not [r for r in regions if r[0] == size[0]-2]

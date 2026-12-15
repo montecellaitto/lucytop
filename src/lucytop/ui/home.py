@@ -731,9 +731,11 @@ class Home:
             text = (lucy_console.MARK+fit(lucy_console.question(self.confirm.text).removeprefix("⚠").strip(),
                                          max(0, w-len(lucy_console.MARK))))[:w]
             foot = (text, [(text, "yellow")], [])
-        strip = self._strip(w) if self.guide and not self.zoomed and not self.help and h >= 8 else None
         tip = self._tip(w) if foot is not None and h >= int(_setting("ui.home.hint_min_rows", 10) or 10) else None
         banner = self.paused and not self.zoomed and h >= 8   # what F12 paused and what still works (beta B33)
+        # the strip wraps, never cut: it grows past ui.home.guide_lines while the grid keeps its boxes (3 rows a tile row)
+        room = h-1-(foot is not None)-(tip is not None)-bool(banner)-3*self._grid_rows(w)
+        strip = self._strip(w, room) if self.guide and not self.zoomed and not self.help and h >= 8 else None
         body = h-1-(foot is not None)-(len(strip[3]) if strip is not None else 0)-(tip is not None)-bool(banner)
         extra = ()
         if banner:   # its own line under the header, above the first-steps strip
@@ -768,16 +770,17 @@ class Home:
         self._map = extra+self._map
         return out[:h]
 
-    def _strip(self, w):
+    def _strip(self, w, room=0):
         """The first-steps strip (B5, ui.home.guide): (text, pieces, (col0, col1, key name), lines); only its ✕ button
-        acts. It wraps at words (core/text.flow) to at most ui.home.guide_lines lines, the ✕ on the first."""
+        acts. It wraps at words (core/text.flow), the ✕ on the first: as many lines as it needs within room (the rows the
+        grid can spare), at least ui.home.guide_lines; cut with … only when even that is too few."""
         from lucytop.core.text import flow
         name = next((k for k, v in {**keys.table().get("common", {}), **keys.table().get("home", {})}.items() if v == "guide"), None)
         label = f" {_setting('ui.home.guide_button', '✕ hide')} "
         if not name or w < len(label)+8:
             return None
         lines = flow(str(_setting("ui.home.guide", "")), w-len(label)-2, lead=" ", hang=3,
-                     limit=int(_setting("ui.home.guide_lines", 3) or 3), more="…") or [""]
+                     limit=max(int(_setting("ui.home.guide_lines", 3) or 3), room), more="…") or [""]
         text = fit(lines[0], w-len(label)-1).ljust(w-len(label)-1)+" "
         return text+label, [(text, "yellow"), (label, "button")], (len(text), len(text)+len(label), name), lines
 
@@ -816,6 +819,12 @@ class Home:
             x += len(text)+1
         text = "".join(p for p, _ in pieces)
         return fit(text, w), pieces, buttons
+
+    def _grid_rows(self, w):
+        """The grid's tile rows at width w (as _grid lays them out)."""
+        n = len(self.specs)
+        cols = max(1, min(math.ceil(math.sqrt(n)), w//max(1, int(lucy_config.get("ui.home.min_tile_w"))))) if n else 1
+        return math.ceil(n/cols)
 
     def _grid(self, h, w):
         n = len(self.specs)

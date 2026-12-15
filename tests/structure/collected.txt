@@ -531,6 +531,7 @@ test_home::test_click_map_is_exactly_what_looks_clickable[size0-True]
 test_home::test_click_map_is_exactly_what_looks_clickable[size1-False]
 test_home::test_click_map_is_exactly_what_looks_clickable[size2-True]
 test_home::test_click_map_is_exactly_what_looks_clickable[size3-True]
+test_home::test_click_map_is_exactly_what_looks_clickable[size4-True]
 test_home::test_click_selects_tile_double_click_zooms
 test_home::test_compute_zoom_puts_top_cpu_first_only_when_asked[False]
 test_home::test_compute_zoom_puts_top_cpu_first_only_when_asked[True]

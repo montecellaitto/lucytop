@@ -382,7 +382,7 @@ ui:
     hint_fkey: " · {fkey} zooms it from anywhere"
     hint_min_rows: 10         # the hint line shows only when Home is at least this many rows tall
     guide: "First steps: ① Waiting for your yes in F8 Lucy Control › Decisions: the search model (about 90 MB, search by meaning). Already running, no yes needed: setup reads this Mac so search works by words ② F1 keys ③ F10 Lucy's mind"   # the first-start strip under Home's header (B5; B56: what runs without consent and what waits), wrapped at words to guide_lines; its ✕ button (or h) hides it, remembered in <data folder>/ui_state.json
-    guide_lines: 5
+    guide_lines: 5            # at least this many lines for the strip; it wraps, never cut, growing past this while the grid keeps 3 rows per tile row (cut with … only when there is no room)
     guide_button: "✕ h hide"
     empty_logs: "No log lines yet · the collector publishes the system log here and Lucy's log summary follows"   # the Logs tile before the first line
     buttons: {open: Zoom, dashboard: Dashboard, monitor: Monitor, inspect: Inspect, tree: Tree, find: Find, ask: Ask Lucy, window: ⧉ Pop out, help: Help, quit: Quit…}   # B40: quit asks ⚠ then detaches. The footer's buttons, verb -> label, in order; each shows the key ui.keys binds to the verb (F1 for help) and a click on it presses that key
