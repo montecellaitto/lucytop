@@ -299,7 +299,8 @@ def mind_extra_line(got):
 
 def signals_line(got):
     """The Signals row (plan 46 T4e): how many of the newest day's signals are off their targets, and the two read-only
-    measures (the voices' agreement rate and their confidence calibration error); — until there is a value."""
+    measures (the voices' agreement rate, their confidence calibration error and their models/ mismatch rate); — until
+    there is a value."""
     import lucytop.knowledge.signals as lucy_signals
     if not got or "error" in got:
         return f"Signals    {(got or {}).get('error') or 'checking…'}"
@@ -314,7 +315,7 @@ def signals_line(got):
         v = vals.get(name)
         return "—" if v is None else f"{v:g}"+(" ⚑" if off(name) else "")
     return (f"Signals    {sum(off(n) for n in vals)} of {len(vals)} off target · agreement {show('agreement_rate')}"
-            f" · calibration {show('confidence_calibration')}")
+            f" · calibration {show('confidence_calibration')} · models {show('model_mismatch')}")
 
 
 def norms_view():
