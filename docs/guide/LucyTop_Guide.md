@@ -147,7 +147,8 @@ summaries of files you use a lot). It answers **recall**: search by meaning and 
 them. New experience becomes a memory when you approve it, except small or highly unique items, which are kept
 automatically as soft notes you can undo. Memories fade over time unless they're used or
 pinned, and **dreaming** tidies them while you're away: merging close ones, splitting mixed ones, archiving faded
-ones. Nothing is ever deleted; forgotten memories are archived.
+ones. When Lucy or Luke forget a memory it is only archived; when **you** forget something, it is erased everywhere,
+after a ⚠ that lists every item it takes.
 
 Search by meaning uses a small local model, MiniLM, that runs on your CPU. It downloads only after you say yes.
 Without it, recall uses keywords only.
@@ -698,7 +699,7 @@ The librarian and what it knows:
   kind of item; `=` sets which space a kind lives in, and the librarian files the model Decision that re-embeds it.
 - **Mind window**: open or closed; Enter opens it (same as F10). See [The Mind window](#the-mind-window-f10).
 - **New automatic memories**: those kept without a Decision in the last 24 h, one row each (`✦ small` or
-  `✦ unique`). `p` pins one; `F` forgets it (⚠, archived); Enter lists them.
+  `✦ unique`). `p` pins one; `F` forgets it (⚠, erased everywhere); Enter lists them.
 - **Self-modification**: enabled or FROZEN, the trial in progress, the last promotion; `o` freezes or unfreezes (⚠),
   Enter shows the versions with diffs. Under it, one row per changed name (`r` reverts its newest version, ⚠) and
   per recent checkpoint (`R` restores it, ⚠). These rows are yours only; Lucy can't operate them.
@@ -773,14 +774,26 @@ volume"). A graph too big to draw (`mind.graph_max_draw`) or that can't be place
 confirm an idea or call it wrong, `S` ignore this kind of thing for this voice. Each is your act: a "You" line in the
 voice's stream that its next turn honours. Nothing is deleted.
 
-**The group chat** ("Say to everyone ›", `>` or a click). Your line goes to both voices as "[the owner]: …" (start it
-with `@lucy` or `@luke` for one), delivered when the pane is free, never while you type there or under F12. In a
-thread each voice's reply reaches the other as a proposal, marked as data. A voice states a plan with
-`plan: <id> …`; the **other** voice agrees with `agree: <id> because: … but: …` (Thinking shows both lines under the
-voice's sentence), and then
-`✓ agreed: <id>` (Luke then saves and hands off the plan). With no agreement after `chat.rounds` the thread ends with
-both views and "your call"; settle it with `go`, `go lucy` or `go <plan>`. A voice can't agree to its own plan.
-`approve #N` / `reject #N` typed there shows the same ⚠ card as Decisions; only your y decides.
+**The group chat** ("Say to everyone ›", `>` or a click). Your line goes as "[the owner]: …" (start it with `@lucy`
+or `@luke` for one), delivered when the pane is free, never while you type there or under F12.
+
+- **Conversations.** LucyTop files each line in a conversation by what it means: with a live conversation close in
+  meaning first, else with your latest one if it had a line in the last two minutes, else as a new one (named by
+  its first words, shown as `#name` in Thinking). Your line reaches the voices of its conversation (a new one: both).
+  If a new line could belong to more than one, the voice just answers when it clearly stands on its own and asks you
+  once which you meant only if it can't tell. Filed wrong? Select your line in Thinking and press `J`: it becomes a
+  conversation of its own.
+- **Agreeing.** In a conversation with both voices each reply reaches the other as a proposal, marked as data. A voice
+  speaks only when it has something to add. A voice states a plan with `plan: <id> …`; the **other** voice agrees with
+  `agree: <id> because: … but: …` (Thinking shows both lines under the voice's sentence), and then `✓ agreed: <id>`
+  (Luke then saves and hands off the plan). Settle it any time with `go`, `go lucy` or `go <plan>`. A voice can't
+  agree to its own plan. When the day's voice lines (`chat.per_day`) run out, the conversation ends with both views
+  and Luke is asked to close it.
+- **Going in circles.** When a conversation's last three exchanges add no new concrete detail (numbers, names, paths)
+  and the replies are alike, Luke gets them once with the question "is this getting anywhere?". It's only a hint:
+  nothing closes unless he says `done: …` or `open: …`.
+- `approve #N` / `reject #N` typed there shows the same ⚠ card as Decisions; only your y decides. `forget <what>`
+  there finds what matches and shows a ⚠ list of everything it would erase.
 
 **Confidence**: a voice may end an answer with `confidence: low|medium|high` (or 0..1). Its stream line keeps the
 level; a low one, a disagreement or a surprise shows the reply's first paragraph instead of one sentence, with a
@@ -796,6 +809,7 @@ their acts turned out.
 | Enter | open the selected line whole (a node: its card) |
 | `f` `+` `-` `C` `W` `S` | steer (above) |
 | `>` `?` | type a line to everyone; ask about the selected line |
+| `J` | Thinking: move your selected line into a conversation of its own |
 | `m` | Attention: the graph; again: the card |
 | `i` | every machine fact (the Mind pane) |
 | `V` | the other voice |
@@ -924,7 +938,7 @@ Source: `ui.keys.control`.
 | 0–9 | switch section: 0 Decisions, 1 Running, 2 Activity, 3 AI, 4 Models·GPU, 5 Context, 6 Knowledge, 7 Settings, 8 Plans, 9 Stacks |
 | Up/Down | select a row (the leaf pane follows it) |
 | `p` | pin a memory (a New automatic memories row) |
-| `F` | forget a memory ⚠ (a New automatic memories row; archived) |
+| `F` | forget a memory ⚠ (a New automatic memories row; erased everywhere) |
 | `r` | revert a self-modified name's newest version ⚠ (Self-modification rows) |
 | `c` | restore a self-modification checkpoint ⚠ (Self-modification rows) |
 
@@ -1346,7 +1360,7 @@ Type `lazy help` for this list in the shell.
 | `lazy route <line>` | how a line would be routed |
 | `lazy doctor` | check Python, the Claude CLI, tmux and the data folder |
 | `remember <text>` | keep a memory now |
-| `forget <id>` / `forget <words>` | archive a memory / list the ids of matching ones |
+| `forget <id>` / `forget <words>` | erase a memory everywhere (⚠, then `forget <id> yes`) / list the ids of matching ones |
 
 Examples:
 
@@ -1688,12 +1702,13 @@ In Lazy:
 
 ```text
 remember the staging database is on port 6543
-forget m:3f9a0c1d2e4b  # archive that memory (never deleted)
+forget m:3f9a0c1d2e4b  # shows the ⚠ list of what it erases; then: forget m:3f9a0c1d2e4b yes
 forget staging        # list the ids of memories that match "staging"
 ```
 
 `remember` writes your memory at once, with no model call. Lucy and Luke can also `remember`, `pin` (keep from
-fading) and `forget` through their tools. A **pinned** memory can only be forgotten by you.
+fading) and `forget` through their tools; theirs only archives. Your forget erases everywhere (see
+[Memories](#memories)). A **pinned** memory can only be forgotten by you.
 
 Sometimes Lucy or Lazy notices a preference ("from now on…", "I prefer…") and asks "remember this?". These asks are
 limited to 3 a day. Open asks show in F8 → 6 (Memories); `x` dismisses one.
@@ -2101,7 +2116,7 @@ Lucy and Luke call `recall` themselves; Lazy's requests carry the top recall hit
 
 ### Memories
 
-A **memory** is a short note in plain words, with a strength and a history. Memories are **text**, not objects:
+A **memory** is a short note in plain words, with two numbers and a history. Memories are **text**, not objects:
 "the staging database is on port 6543" is a memory; it is not the database, and it isn't the machine's current truth.
 
 **Hard and soft.** *Hard* knowledge is true by its source (a manual, an app's help, a setting) and never fades. *Soft*
@@ -2149,17 +2164,29 @@ New automatic memories  3 in 24 h · p pins · F forgets (⚠) · Enter lists th
 
 ```text
 you press:  ↓ to "disk on the NAS…", F
-you see:    ⚠ Forget automatic memory m:7b21c4e09a5f “disk on the NAS was 91% on Dec 14”? (archived, never deleted)
+you see:    ⚠ Forget automatic memory m:7b21c4e09a5f everywhere? It erases: memory: disk on the NAS was 91% on Dec 14
 you press:  y
-next:       it's archived; recall no longer finds it. p on another row pins it so it never fades.
+next:       it's erased everywhere; recall no longer finds it. p on another row pins it so it never fades.
 ```
 
 (Example output.)
 
-**Decay.** A memory's strength halves after 30 days without use (180 days for ones you asked for). **Pinned** memories
-never fade. Faded memories (strength under 0.05) are **archived** while dreaming. Nothing is ever deleted.
+**Two numbers.** Every memory carries two numbers that never mix:
 
-**Pin and forget.** `pin` keeps a memory from fading. `forget` archives it. Only you can forget a pinned memory.
+- **Accessibility**: how easily it comes to mind. Use that helped raises it, and use spread over days counts for more
+  than the same use in one sitting. Without use it halves after about 30 days (180 days for ones you asked for), and
+  each well-spaced use makes it last longer. **Pinned** memories never fade. Faded ones (under 0.05) are **archived**
+  while dreaming.
+- **Confidence**: how sure LucyTop is of it. It starts from who wrote it (your own words 0.9, Lucy, Luke or a task
+  0.5, an automatic memory 0.3; `memory.confidence_prior`). Only evidence (an act whose effect the collector saw) or
+  your word moves it, never repetition. When you approve a proposed memory, its confidence rises to your own.
+
+Neither number lets a memory act: only facts from the machine and you do.
+
+**Pin and forget.** `pin` keeps a memory from fading. When Lucy or Luke `forget` a memory it is archived (out of
+recall, still in the history). When **you** forget it, it is **erased everywhere**: its text, its history, its search
+vectors, and everything made from it (summaries, ideas, journal lines quoting it, which keep only a "forgotten"
+tombstone). You always see a ⚠ listing every item first. Only you can forget a pinned memory.
 
 ```text
 In Lazy:
@@ -2169,17 +2196,22 @@ Remembered m:3f9a0c1d2e4b: backups run at 2am from the NAS
 Which one? forget <id>:
   m:3f9a0c1d2e4b  backups run at 2am from the NAS
 ~ ❯ forget m:3f9a0c1d2e4b
-Forgot m:3f9a0c1d2e4b (archived; it stays in the history).
+⚠ Forget m:3f9a0c1d2e4b everywhere? It erases:
+  memory: backups run at 2am from the NAS
+Type: forget m:3f9a0c1d2e4b yes
+~ ❯ forget m:3f9a0c1d2e4b yes
+Forgot m:3f9a0c1d2e4b: erased everywhere (1 memories; tombstones only remain).
 ```
 
-(Example output. Memory ids are `m:` and 12 letters and digits.)
+(Example output. Memory ids are `m:` and 12 letters and digits.) You can also type `forget <what>` on the Mind
+window's "Say to everyone ›" line: it finds what matches by meaning and shows the same kind of ⚠ list. For a Stacks
+page or one passage of it: `lucytop --stacks erase PATH [PASSAGE]` removes it from every version.
 
 **Consolidate and fragment.** Close memories are **coalesced** into one compressed memory, and a memory that mixes
 unrelated things is **fragmented** into parts with an index memory. Both are proposals you approve (✦ Decisions). The
 originals are archived with a pointer to what replaced them. Pinned memories are never split.
 
-**Maturity.** A memory starts unverified, becomes *repeated* after 3 uses, and *established* after 3 verified
-successes (an action whose effect the collector saw).
+**Maturity.** Read off confidence: *established* at 0.8 or more, *repeated* at 0.5 or more, else *unverified*.
 
 ### Dreaming
 
@@ -2198,12 +2230,26 @@ of thought.
 The **state of mind** (`mind.sqlite3`) is a graph:
 
 - **nodes**: things the collector perceives (processes, ports, containers, apps…), episodes, memories, ideas;
-- **edges**: structure (part of), mentions, things that happen together (co-occurrence), and similarity;
+- **edges**: structure (part of), mentions, similarity, and learned **associations**: when something surprising
+  happens, or an act ends well, what was active just before it learns to predict it (an expected thing teaches
+  nothing; a bad outcome weakens the link);
 - **activation**: how "lit up" each node is for each voice. New inputs light nodes; the light spreads two hops along
   the strongest edges and fades over about 30 minutes.
 
-A voice's **working memory** is its top 40 active nodes. At the start of every turn, Lucy and Luke get four short
-sections, fenced as data: **Working memory**, **Focus**, **Monologue** and **Pending** (open handoffs, a memory ask).
+A voice's **working memory** is its top 40 active nodes. At the start of every turn, Lucy and Luke get a **wake
+packet**, fenced as data and said again in full every turn:
+
+- **What woke you**: who or what (your line, the other voice, a handoff, an event within its Initiative level); any
+  outage that was recorded (the librarian down, or the model unreachable, each only as recorded); a few notable
+  changes in words, most surprising first; the conversation so far; your focus; and what was said since its last turn.
+- **What waits on you, and on it**: the open Decisions, its open handoffs, a memory ask.
+- **Pause**: whether F12 has paused things.
+- **Your standing rules**, in your own words and dated: anything you said as a preference or rule ("from now on…",
+  "always…", "don't…"). A rule you corrected or forgot leaves.
+- **Nearest in meaning**: the few items closest to what woke it, each with why it is there (where from, when, how
+  sure, how strong a match). Your own corrections come first. If nothing is close it says so in one line.
+
+It gets anything else with its tools.
 
 ```sh
 python3 lucytop.py --mind show lucy
@@ -2434,9 +2480,38 @@ turns (at most `stacks.context.k`, fenced as data, never instructions), and a pa
 How much Lucy and Luke do unasked, per voice (`initiative.levels`): 0 Quiet (nothing), 1 Notice (they read, take a
 note, remember or write a page), 2 Suggest (also propose: a Decision you approve), 3 Act light (also small light acts),
 within an hourly budget (`initiative.budget`). Never a heavy tool or a command. Only you
-change a level: F8 → 1, the Initiative row, `=` (⚠), or `lucytop --initiative set lucy 1`. A machine surprise or
-forecast worth raising (`mind.surprise`), your line to the other voice, or a strong idea may nudge an idle voice once you haven't typed in its pane for `initiative.quiet_seconds`; F12
-stops every nudge and every unasked Stacks write.
+change a level: F8 → 1, the Initiative row, `=` (⚠), or `lucytop --initiative set lucy 1`. A machine surprise worth
+raising or a disk forecast to be full within `mind.full_days` (`mind.surprise`), or a strong idea may nudge an idle
+voice once you haven't typed in its pane for `initiative.quiet_seconds`; your own lines are never a nudge (they are
+delivered, see [the group chat](#the-mind-window-f10)). F12 stops every nudge and every unasked Stacks write.
+
+**What wakes them.** LucyTop learns each reading's usual level and rhythm (hour of the week, trend) and wakes a voice
+only for a surprise worth raising, said in words ("… reads 92, against a usual level of about 40"); what keeps
+happening fades. A trend toward an unusual level is only watched, never a wake, except a disk that will be full
+within `mind.full_days` (7 days): that wakes once ("the disk is filling up … full in about N days").
+After it wakes <!-- wake1 --> for one kind of surprise (a job, up or down), that kind stays quiet while it lasts; it
+wakes again only when it gets clearly larger or another kind comes up, and starts over once things are back to
+normal.
+
+### Habits
+
+When you approve the same act for the same kind of surprise and it works out well three times in a row, with no
+rejection, failure or correction, the librarian proposes it once as a **habit**: a shortcut Decision whose card names
+any irreversible steps. It waits 14 days for you; while it waits it is never proposed again, and after you reject it
+it comes back only after three new good answers. Approved, the habit runs by itself the next time that surprise
+comes, instead of waking a voice (never while F12 is on):
+
+- each step must be exactly what you approved; any change is refused and the habit is withdrawn;
+- a step that deletes, kills, sends, spends or changes system settings asks you every time;
+- a command runs alone only when the whole command is a read-only check or a start/restart of a fixed shape
+  (for example `launchctl kickstart -k <service>`, `brew services restart <name>`, `docker restart <name>`);
+  everything else asks. <!-- wake1 --> A habit may also restart one of your own user agents (`gui/<uid>`) directly;
+  stopping or starting a service, or anything for a system daemon, still asks.
+- a bad outcome (it failed, or you rejected, marked wrong or corrected it) withdraws the habit; it's kept, never
+  deleted, and can be proposed again.
+
+F8 → 6's **Getting smarter** row shows whether this is paying off: prediction error, surprises handled without a
+voice, wakes that led nowhere, and the share of proposals you accepted.
 
 ## 9. Safety and privacy
 
@@ -2457,12 +2532,15 @@ assistant wrote) can't remove them.
   passed trials, with automatic rollback; tunables only ever become drafts), and
   [automatic memories](#automatic-memories) for small or highly unique items (soft, never acting, undoable).
 - **No commands run by background AI.** The task runner never runs a shell command. A task that wants one files a ▶
-  command Decision; approved, it's typed into Lazy's prompt and runs only on your Enter.
+  command Decision; approved, it's typed into Lazy's prompt and runs only on your Enter. The one exception is a
+  **habit** you approved (see [Habits](#habits)): its exact steps may run alone, and a command step only when its
+  whole command is a start/restart or read-only check of a fixed shape; anything irreversible asks every time.
 - **Lazy's model never runs anything.** It may ask for read-only checks from a fixed list in code (network, routes,
   dns, listeners, processes, services, disks, memory, system, files, containers, projects); everything else is a draft
   you run with Enter.
 - **LucyTop never launches a model server.** Starting one is a command for you to run in Lazy.
-- **Nothing is deleted from memory.** Forgotten memories and retired hypotheses are archived.
+- **Nothing is deleted from memory except by you.** What Lucy, Luke or dreaming forget, and retired hypotheses, are
+  archived. Only your own forget erases, after a ⚠ listing everything it takes.
 
 ### What always asks
 
@@ -2746,7 +2824,7 @@ Values below are the shipped defaults.
 | `knowledge.route.<kind>` | fast | which embedding space a kind lives in (fast or long) |
 | `knowledge.recall_wait` | 0.3 | seconds recall waits for the librarian before keywords alone |
 | `knowledge.max_mb` | 2048 | library size cap |
-| `memory.half_life_days` | 30 | a memory's strength halves after this many days unused |
+| `memory.access_half_life_days` | 30 | a new memory's accessibility halves after this many days unused (spaced use makes it last longer) |
 | `memory.explicit_half_life_days` | 180 | the same for memories you asked for |
 | `memory.archive_floor` | 0.05 | dreaming archives memories weaker than this |
 | `memory.asks_per_day` | 3 | "remember this?" asks per day |
@@ -3122,7 +3200,7 @@ Yes: the journal (`lucytop --journal`, F8 → 2) and the stream of thought (`luc
 
 **Can memories be wrong?**
 Yes. Memories are notes, not truth, and what voices or models say is a hypothesis. Only facts from the collector, an
-index of the machine or you can make things happen. `forget <id>` archives a wrong memory.
+index of the machine or you can make things happen. `forget <id>` erases a wrong memory everywhere (after a ⚠).
 
 **Does it work on Linux?**
 Not in the beta. Linux comes after the beta.
@@ -3221,7 +3299,7 @@ N = native.
 | `facts` | statements matching a pattern | read | L K | no | `facts("{rel: listens_on, obj: 5432}")` |
 | `remember` | write a memory now | light | L K | no | `remember("staging DB is on 6543")` |
 | `pin` | keep a memory from fading | light | L K | no | `pin("m:3f9a0c1d2e4b")` |
-| `forget` | archive a memory | light | L K | no | `forget("m:3f9a0c1d2e4b")` |
+| `forget` | archive a memory (`erase=True`: file your erase as a Decision) | light | L K | no | `forget("m:3f9a0c1d2e4b")` |
 | `note` | a line in the monologue or a task's focus | light | L K | no | `note("checked 5432", task="port")` |
 | `dismiss_ask` | dismiss an open "remember this?" ask | heavy | L K | **yes** | `dismiss_ask(7)` |
 | `models` | model servers, models, GPU and free memory | read | L K T | no | `models()` |
@@ -3961,7 +4039,7 @@ row's document live.
 
 **MCP** — Model Context Protocol: how Lucy, Luke and other Claude Code sessions call LucyTop's tools.
 
-**Memory** (✦ when proposed) — a short note in plain words, with strength and history. A record, not the truth.
+**Memory** (✦ when proposed) — a short note in plain words, with accessibility, confidence and history. A record, not the truth.
 
 **Mind / state of mind** — the graph of things, episodes and memories, with each voice's activation (`mind.sqlite3`).
 
