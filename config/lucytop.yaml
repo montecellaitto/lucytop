@@ -715,7 +715,7 @@ context:                      # the turn hook's wake packet (doc 51 mechanism 9;
       steer: "the owner steered you: ${verb} ${item}"
       closed: "${who} closed the focus ${task}"
       events: "${n} events; most: ${top}"
-      ask: "(this could belong to ${list}: ask the owner once which)"
+      ask: "(this may continue one of these: ${list}. If it clearly stands on its own, just answer; ask the owner once which only if you can't tell)"
 knowledge:                    # the knowledge library (design 26): limits on what its indexers read and run; the never-read list and the tool list are in code (knowledge/guard.py)
   max_file_kb: 1024           # files larger than this many KB are never read (listed only)
   tool_timeout: 30            # seconds at most for one indexer tool call (man, mandoc, mdfind, mdls, brew, git); a caller may ask for less
