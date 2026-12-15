@@ -538,6 +538,45 @@ def read(path):
     return Page(meta, body, hashlib.sha256(data).hexdigest())
 
 
+_HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+_RANGE = re.compile(r"\s*(\d+)\s*(?:(-)\s*(\d*)\s*)?")
+
+
+def part(body, section="", lines=""):
+    """(text, label) of one portion of a page body (owner: "grab anything they need from the stack and any portion or
+    size"): the whole body ("whole"); a section, its heading (matched without its #s, case ignored) through the line
+    before the next heading of its level or above, headings inside ``` blocks not counted ("section:<heading>"); or a
+    line range "a-b" of the body, 1-based and inclusive, "a-" to the end, "a" one line ("lines:a-b"). Refused when the
+    section is not there, the range is not one, or both are given."""
+    body, section, lines = body or "", str(section or "").strip(), str(lines or "").strip()
+    if section and lines:
+        raise Refused("give a section or a line range, not both")
+    rows = body.split("\n")
+    if lines:
+        m = _RANGE.fullmatch(lines)
+        if not m or int(m.group(1)) < 1 or (m.group(3) and int(m.group(3)) < int(m.group(1))):
+            raise Refused('lines is a range of body lines: "a-b", "a-" or "a" (1-based)')
+        a = int(m.group(1))
+        b = int(m.group(3)) if m.group(3) else (len(rows) if m.group(2) else a)
+        return "\n".join(rows[a-1:b]), f"lines:{a}-{min(b, len(rows))}"
+    if not section:
+        return body, "whole"
+    want, start, level, fence = section.lstrip("#").strip().casefold(), None, 0, False
+    for i, row in enumerate(rows):
+        if row.lstrip().startswith("```"):
+            fence = not fence
+        m = None if fence else _HEADING.match(row)
+        if m is None:
+            continue
+        if start is None and m.group(2).casefold() == want:
+            start, level = i, len(m.group(1))
+        elif start is not None and len(m.group(1)) <= level:
+            return "\n".join(rows[start:i]).rstrip("\n"), f"section:{section}"
+    if start is None:
+        raise Refused(f"no section {section!r} on this page")
+    return "\n".join(rows[start:]).rstrip("\n"), f"section:{section}"
+
+
 def wikilinks(body):
     """The [[page]] references in a body, in order, each once."""
     out = []

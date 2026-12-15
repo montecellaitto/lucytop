@@ -1559,10 +1559,10 @@ def _quoted(text, most):
     return lucy_recall.quote(text, most)
 
 
-def _fenced(header, lines):
+def _fenced(header, lines, limit=None):
     import lucytop.knowledge.recall as lucy_recall
     import lucytop.llm.tools as lucy_tools
-    return lucy_tools.cap(lucy_recall.fence(header, lines))
+    return lucy_tools.cap(lucy_recall.fence(header, lines), limit)
 
 
 def _voice_statements(text, voice):
@@ -1945,27 +1945,60 @@ def _stack_write(voice, ref, write, why, topic="stack.write", **extra):
         return got, f" (warning: saved, but not journaled or published: {type(exc).__name__})"
 
 
-def stack_read(path: str) -> str:
-    """One Stacks page (path kind/slug): its front matter and body, quoted as data with its author, plus its sha (the
-    base for stack_edit). A page kept local (a kind outside stacks.cloud_kinds) shows its front matter only. Read-only."""
-    voice = _voice()
+def _read_limit(voice):
+    """The most bytes stack_read hands back: Lucy and Luke stacks.read.voice_bytes (0: no cap, owner Dec 14: "any
+    portion or size"); anyone else (a task, through current or dispatch) tasks.tool_result_bytes."""
+    if voice:
+        n = int(lucy_config.number("stacks.read.voice_bytes", 0))
+        return n if n > 0 else sys.maxsize
+    return int(lucy_config.get("tasks.tool_result_bytes"))
 
-    def work():
-        st = _stacks()
-        ref = _stack_ref(path)
+
+def stack_read(path: str | list[str], section: str = "", lines: str = "") -> str:
+    """Stacks pages (path kind/slug, or a list of them): each page's front matter and body, quoted as data with its
+    author, plus its sha (the base for stack_edit). section: one heading's part of each page (its heading through the
+    next heading of its level); lines: a body line range "a-b", "a-" or "a" (1-based). Lucy and Luke get the whole of
+    what they ask for, any size. A page kept local (a kind outside stacks.cloud_kinds) shows its front matter only.
+    Read-only; each page read is told to the librarian (stack.read)."""
+    voice = _voice()
+    act = _ACT.get() or {}
+    thread = (act.get("origin") or {}).get("thread") if isinstance(act.get("origin"), dict) else None
+    paths = [path] if isinstance(path, str) else list(path) if isinstance(path, (list, tuple)) else []
+    if not paths or not all(isinstance(p, str) for p in paths):
+        return "Error: path is a page (kind/slug) or a list of pages"
+    most = _read_limit(voice)
+
+    def one(st, ref):
         page = _stack_page(ref)
         if page is None:
             return f"Error: no page {ref}"
         hidden = _hidden(ref, page)
         import yaml
         yaml_lines = yaml.safe_dump(page.meta, sort_keys=False, allow_unicode=True, default_flow_style=False).splitlines()
-        most = int(lucy_config.get("knowledge.hit_chars"))*4
-        lines = [_quoted("\n".join(yaml_lines), most), f"sha {page.sha}"]
-        lines += ["(body kept local: this page never goes to a cloud model; add a note with stack_write)"] if hidden \
-            else [_quoted(page.body, int(lucy_config.get("tasks.tool_result_bytes")))]
-        if voice:
-            _stack_act(voice, "stack.read", ref, body=not hidden)   # --audit: a kept-local body never read
-        return _fenced(f"Stacks page {ref} ({ref.split('/')[0]}), written by {_by(page.meta)}", lines)
+        lines_ = [_quoted("\n".join(yaml_lines), most if voice else int(lucy_config.get("knowledge.hit_chars"))*4),
+                  f"sha {page.sha}"]
+        if hidden:
+            text, label = "", "front matter"
+            lines_ += ["(body kept local: this page never goes to a cloud model; add a note with stack_write)"]
+        else:
+            text, label = st.part(page.body, section, lines)
+            lines_ += [f"({label})"] if label != "whole" else []
+            lines_ += [_quoted(text, most)]
+        out = _fenced(f"Stacks page {ref} ({ref.split('/')[0]}), written by {_by(page.meta)}", lines_, most)
+        if voice:   # --audit: a kept-local body never read; the librarian counts the read as a use
+            pid = page.meta.get("id")
+            _stack_act(voice, "stack.read", ref, body=not hidden, part=label, bytes=len(text.encode()),
+                       **({"page_id": pid} if isinstance(pid, str) else {}),
+                       **({"thread": thread} if isinstance(thread, str) and thread else {}))
+        return out
+
+    def work():
+        st = _stacks()
+        refs = list(dict.fromkeys(_stack_ref(p) for p in paths))
+        if len(refs) == 1:
+            return one(st, refs[0])
+        import lucytop.llm.tools as lucy_tools
+        return lucy_tools.cap("\n\n".join(one(st, r) for r in refs), most)
     return _stack_run(work, "reading the page")
 
 
