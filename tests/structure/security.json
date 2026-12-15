@@ -1382,6 +1382,7 @@
    "stop_service",
    "tell",
    "terminate",
+   "unmark",
    "window",
    "wrong"
   ],

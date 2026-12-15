@@ -545,6 +545,7 @@ def _chat(db, key, entry, payload):
             lucy_chat.prompted(db, key, payload.get("prompt"), entry[1])
         else:
             lucy_chat.heard(db, key, "" if entry[1] == "(no reply text)" else entry[1])
+            lucy_chat.voice_mark(db, key, entry[1])   # rule: yes / corrected: <words> on the owner line that woke it
         db.execute("RELEASE chat")
     except Exception:
         db.execute("ROLLBACK TO chat")

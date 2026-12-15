@@ -225,6 +225,28 @@ def _corrected(kdb, doc):
     return len(marked)
 
 
+def _marked(kdb, mark):
+    """A voice's corrected: mark (plane/chat.voice_mark) links its own line to the owner's correction as _corrected does;
+    undone, the link goes and the line's confidence comes back."""
+    by = f"line:{mark.get('by')}"
+    for did, m in kdb.execute("SELECT id, meta FROM docs WHERE id IN (?, ?)", (f"line:{mark.get('line')}", f"act:{mark.get('line')}")).fetchall():
+        m = json.loads(m or "{}")
+        was = lucy_recall.corrections(m)
+        if mark.get("undone"):
+            if by not in was:
+                continue
+            m["corrected_by"] = [d for d in was if d != by]
+            if not m["corrected_by"]:
+                del m["corrected_by"]
+                m["conf"] = m.pop("conf_was", m.get("conf"))
+        elif by in was:
+            continue
+        else:
+            m.update(conf="corrected", corrected_by=was+[by], conf_was=m.get("conf_was", m.get("conf")))
+        with lucy_library.write(kdb):
+            kdb.execute("UPDATE docs SET meta=? WHERE id=?", (json.dumps(m, sort_keys=True), did))
+
+
 def _xp_event(row):
     id, at, topic, source, payload = row
     p = lucy_recall._loads(payload, {})
@@ -1029,6 +1051,13 @@ class Librarian:
                 continue   # an id or ref masking would change: never stored
             if item[0]["meta"].get("wrong"):
                 _corrected(kdb, item[0])
+        for _, _, _, _, _, _, refs in rows:   # a voice's corrected: mark, or the owner's undo of one (plane/chat.voice_mark)
+            refs = lucy_recall._loads(refs, {})
+            if refs.get("steer") == "unmark" and refs.get("item") is not None:
+                row = state.execute("SELECT refs FROM journal WHERE id=?", (refs["item"],)).fetchone()
+                refs = {"mark": {**(lucy_recall._loads(row[0], {}).get("mark") or {}), "undone": True}} if row else {}
+            if isinstance(refs.get("mark"), dict) and refs["mark"].get("kind") == "corrected":
+                _marked(kdb, refs["mark"])
         checked = kdb.execute("SELECT rowid, id, meta FROM docs WHERE source='experience' AND rowid>? ORDER BY rowid LIMIT ?",
                               (cur("checked"), most)).fetchall()   # a record gone (retention, forget): its item goes
         for _, doc, meta in checked:

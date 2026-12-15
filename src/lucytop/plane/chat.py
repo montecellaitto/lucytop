@@ -72,6 +72,7 @@ EVIDENCE = re.compile(r"\b(because|evidence):", re.I)
 RECAP = re.compile(r"^\s*recap:\s*\S", re.I)   # Luke's recap: a line like any other, relayed, never a close
 DONE = re.compile(r"^\s*(done|open):\s*(\S.*)$", re.I)   # Luke's final line closes the conversation: settled, or what's left
 MERGE = re.compile(r"^\s*merge:\s*#?([\w-]+)\s+(?:into\s+)?#?([\w-]+)\s*$", re.I)   # Luke's final line: the first joins the second
+VOICE_MARK = re.compile(r"^\s*(?:(rule):\s*yes|corrected:\s*(\S.*?))\s*$", re.I)   # a voice marks the owner's line: rule: yes / corrected: <words>
 ARROW = re.compile(r"^→ (\w+): ")   # an addressed owner line as the door writes it
 LOOP_ASKS = 3    # a conversation's last exchanges the loop check compares (_circles)
 NUMBER_WORDS = {"two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "half"}   # concrete as digits are
@@ -479,6 +480,70 @@ def say(text, door, *, tmux=None):
             for v in wake:
                 _queue(db, KEY[v], "owner", OWNER_HEAD+body, thread)
     return {"to": wake, "journal": entry, "thread": thread, "settled": None}
+
+
+def voice_mark(db, key, reply):
+    """The Stop hook's part (after heard()): the reply's last "rule: yes" or "corrected: <words>" line (VOICE_MARK), by the
+    hook's pane. Both point at the owner line that woke the voice (the newest addressed to it since its last turn, the
+    owner's own: never You?). rule: yes: its exact words join the standing rules (monologue._rules); it grants
+    nothing else. corrected: the voice's own earlier stream line within the conversation's horizon (same conversation
+    when both are tagged) holding those words is marked corrected by it (the librarian links it as _corrected does);
+    never an owner line, the other voice's or a reading. Each mark is a line in the voice's stream (refs mark) and a
+    chat.marked event; the owner undoes it (unmark). Returns the mark, or None (none or refused)."""
+    import lucytop.knowledge.monologue as lucy_monologue
+    voice = VOICE.get(key)
+    said = [m for m in map(VOICE_MARK.match, str(reply or "").splitlines()) if m]
+    if voice is None or not said:
+        return None
+    owner = next(((i, t, r) for i, t, r in ((i, t, json.loads(r)) for i, t, r in db.execute(
+        "SELECT id, text, refs FROM journal WHERE source='user' AND kind='finding' AND at>? AND json_valid(refs) AND "
+        "json_extract(refs,'$.monologue')='stream' AND json_extract(refs,'$.voice')=? ORDER BY id DESC LIMIT 20",
+        (lucy_handoff._last_end(db, key), OWNER))) if voice in (r.get("to") or ())), None)
+    if owner is None or owner[2].get("from") != OWNER:
+        return None
+    if said[-1].group(1):
+        got, text = {"kind": "rule", "line": owner[0]}, words("marked_rule", text=ARROW.sub("", owner[1]))
+    else:
+        wrong, th = _clean(said[-1].group(2), 120), (owner[2].get("thread") or {}).get("id")
+        target = next(((i, t) for i, t, r in ((i, t, json.loads(r)) for i, t, r in db.execute(
+            "SELECT id, text, refs FROM journal WHERE id<? AND at>=? AND kind='finding' AND json_valid(refs) AND "
+            "json_extract(refs,'$.monologue')='stream' AND json_extract(refs,'$.voice')=? AND json_extract(refs,'$.from') "
+            "IS NULL AND json_extract(refs,'$.mark') IS NULL ORDER BY id DESC LIMIT ?",
+            (owner[0], time.time()-_horizon(), voice, int(lucy_config.get("context.since.lines")))))
+            if wrong.casefold() in str(t).casefold() and (th is None or (r.get("thread") or {}).get("id") in (None, th))), None)
+        if target is None:
+            return None
+        got = {"kind": "corrected", "line": target[0], "by": owner[0], "words": wrong}
+        text = words("marked_corrected", text=_clean(target[1], 200), words=wrong)
+    lucy_monologue.note(voice, text, db=db, extra={"mark": got, "condensed": False})
+    got["journal"] = db.execute("SELECT MAX(id) FROM journal").fetchone()[0]
+    lucy_store.publish(db, "chat.marked", voice, {"voice": voice, **got}, commit=False)
+    return got
+
+
+def unmark(journal_id, door="mind"):
+    """U, the owner's undo of a voice's mark (VOICE_REFUSED unmark): the mark line says undone, a "You" line in the
+    voice's stream (steer unmark) and a chat.unmarked event; the librarian takes a corrected link back. Returns the
+    mark line's id, or None when it is not a live mark."""
+    if door not in DOORS or door == "pane" or in_voice_pane():
+        raise Refused("undoing a mark is the owner's act")
+    import lucytop.knowledge.monologue as lucy_monologue
+    with lucy_store.connect() as db:
+        with db:
+            row = db.execute("SELECT refs FROM journal WHERE id=?", (int(journal_id),)).fetchone()
+            refs = json.loads(row[0]) if row and row[0] else {}
+            got = refs.get("mark") if isinstance(refs, dict) else None
+            if not isinstance(got, dict) or refs.get("voice") not in VOICES or got.get("undone"):
+                return None
+            got["undone"] = True
+            db.execute("UPDATE journal SET refs=? WHERE id=?", (json.dumps(refs), int(journal_id)))
+            voice = refs["voice"]
+            lucy_journal.record_now(db, "user", "finding", words("unmarked", name=NAME[voice]), key=lucy_monologue.PANE_OF[voice],
+                                    refs={"voice": voice, "pane": lucy_monologue.PANE_OF[voice], "monologue": lucy_monologue.STREAM,
+                                          "from": OWNER, "steer": "unmark", "item": int(journal_id)})
+            lucy_store.publish(db, "chat.unmarked", OWNER, {"voice": voice, "by": door, "journal": int(journal_id), **got},
+                               commit=False)
+    return int(journal_id)
 
 
 def refile(journal_id, door="mind"):

@@ -2344,6 +2344,8 @@ class MindWindow(Feed):
             self.steer(verb)
         elif verb == "refile":
             self.refile()
+        elif verb == "unmark":
+            self.unmark()
         elif verb == "zoom":
             self.zoom = not self.zoom
         elif verb == "close":
@@ -2396,6 +2398,26 @@ class MindWindow(Feed):
             try:
                 n = lucy_chat.refile(jid, "mind")
                 feed.message = (lucy_chat.words("refiled", n=n) if n else none, not n)
+            except Exception as exc:
+                feed.message = (f"{type(exc).__name__}: {exc}", True)
+            feed.bump()
+        self.pool.submit(job)
+
+    def unmark(self):
+        """U: the owner undoes a voice's mark (rule: yes, corrected: …) on the selected Thinking line (plane/chat.unmark,
+        door mind; a voice never: VOICE_REFUSED), on the pool."""
+        feed, got = self.pane_feed(self.focus), self.selection()
+        jid = ((got or {}).get("item") or {}).get("journal")
+        none = str((setting("steer") or {}).get("unmark_none") or "")
+        if not jid:
+            feed.message = (none, True)
+            return
+
+        def job():
+            import lucytop.plane.chat as lucy_chat
+            try:
+                n = lucy_chat.unmark(jid, "mind")
+                feed.message = (lucy_chat.words("unmarked", name="the voice") if n else none, not n)
             except Exception as exc:
                 feed.message = (f"{type(exc).__name__}: {exc}", True)
             feed.bump()

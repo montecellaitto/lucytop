@@ -439,3 +439,37 @@ def test_loop_rates_on_minilm(case):
     print(f"all: loops {total[1][0]}/{total[1][1]}, useful {total[0][0]}/{total[0][1]}")
     # 25% hinted is accepted: Luke judges each hint and nothing closes on its own (DP, Dec 15)
     assert total[1][0] >= 0.8*total[1][1] and total[0][0] <= 0.25*total[0][1]
+
+
+@pytest.mark.parametrize("case", ["rule", "corrected", "rule_unsure", "rule_not_woke", "corrected_owner", "corrected_other",
+                                  "corrected_absent", "voice_undo"])
+def test_a_voice_marks_the_owner_line_that_woke_it(case, monkeypatch):
+    """A voice's "rule: yes" marks only the confirmed owner line that woke it (its exact words join the standing rules,
+    undone by the owner's U); "corrected: <words>" only the voice's own earlier line holding them; a voice never undoes."""
+    monkeypatch.setattr(chat, "_vectors", lambda texts: None)
+    with store.connect() as db:
+        lucy_monologue.note("lucy", "the library is about 212 GB", db=db)
+        lucy_monologue.note("luke", "the T7 is ExFAT", db=db)
+        db.commit()
+    said = chat.say("@luke from now on ask me first" if case == "rule_not_woke" else "@lucy it's 148 GB, not 212", "mind")
+    reply = {"corrected": "212 GB", "corrected_owner": "148 GB", "corrected_other": "ExFAT", "corrected_absent": "999"}
+    with store.connect() as db:
+        if case == "rule_unsure":
+            chat._owner_line(db, "→ Lucy: keep the wifi clear", ("lucy",), "pane", unsure=True)
+        got = chat.voice_mark(db, chat.KEY["lucy"], "noted.\n" + (f"corrected: {reply[case]}" if case in reply else "rule: yes"))
+        db.commit()
+        rules = [t for _, t in lucy_monologue._rules(db)]
+    if case not in ("rule", "corrected", "voice_undo"):
+        assert got is None and not any("148 GB" in t for t in rules)
+        return
+    assert got["kind"] == ("corrected" if case == "corrected" else "rule") and (case == "corrected" or got["line"] == said["journal"])
+    if case == "voice_undo":
+        monkeypatch.setenv("LUCY_PANE", "C")
+        with pytest.raises(chat.Refused):
+            chat.unmark(got["journal"])
+        return
+    if case == "rule":
+        assert any("it's 148 GB, not 212" in t for t in rules)
+    assert chat.unmark(got["journal"]) == got["journal"] and chat.unmark(got["journal"]) is None
+    with store.connect() as db:
+        assert not any("148 GB" in t for _, t in lucy_monologue._rules(db))

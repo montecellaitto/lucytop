@@ -1018,10 +1018,15 @@ def _rules(state, near=()):
     import lucytop.knowledge.recall as lucy_recall
     found = []
     try:
+        marked = {int(j) for (j,) in state.execute(   # a voice's live "rule: yes" on the owner's line (plane/chat.voice_mark)
+            "SELECT json_extract(refs,'$.mark.line') FROM journal WHERE kind='finding' AND json_valid(refs) AND "
+            "json_extract(refs,'$.mark.kind')='rule' AND json_extract(refs,'$.mark.undone') IS NULL ORDER BY id DESC LIMIT 500")
+            if j is not None}
         for jid, at, source, kind, text, refs in state.execute(
                 "SELECT id, at, source, kind, text, refs FROM journal WHERE source IN ('user', 'lazy') ORDER BY id DESC LIMIT 2000"):
             refs = lucy_recall._loads(refs, {})
-            if lucy_librarian._xp_kind(source, kind, text, refs) and rule(lucy_librarian._xp_who(source, kind, refs), text):
+            who = lucy_librarian._xp_who(source, kind, refs)
+            if lucy_librarian._xp_kind(source, kind, text, refs) and (rule(who, text) or (who == "owner" and jid in marked)):
                 found.append((f"line:{jid}", at, text))
         for mid, at, text in state.execute("SELECT id, created, text FROM memories WHERE status='active' AND explicit=1 "
                                            "ORDER BY created DESC LIMIT 500"):
