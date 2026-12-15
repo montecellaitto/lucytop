@@ -694,7 +694,14 @@ ideas:                        # ideas on the fly (plan 44 T4c, knowledge/ideas.p
     missed: "${voice}'s turn needed ${what}, which wasn't anticipated"
     forecast: "${stream} is ${value} and at this trend crosses ${bound} in about ${lead}"   # a forecast surprise (doc 51 mechanism 13)
     full: "the disk is filling up: ${stream} is at ${value} and at this trend is full in about ${lead}"   # a storage-space forecast against its real limit (mind.full_days)
-    breach: "${stream} was ${value}, usually about ${usual}"   # a machine surprise (doc 51 mechanism 1): its stream, value and prediction
+    breach: "${stream} reads ${value}, against a usual level of about ${usual}"   # a machine surprise (doc 51 mechanism 1): its reading and the usual level
+    breach_change: "${what}; ${usual}"   # a changes surprise: what changed, then how rare that is
+    change_changed: "${label} went from ${before} to ${after}"
+    change_added: "${label} appeared (${value})"
+    change_removed: "${label} is gone"
+    change_count: "${n} rows of ${job} came or went"
+    rarely: "${job} rarely change"
+    usually: "${job} usually change about ${n} rows a reading"
 context:                      # the turn hook's wake packet (doc 51 mechanism 9; knowledge/monologue.py build)
   packet:                     # the wake packet: what woke the voice, what waits on the owner, the pause, the nearest few items; then the voice's tools
     k: 5                      # nearest items in meaning to what woke the voice, at most (one fused recall over every kind; at most 20 in code)

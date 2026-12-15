@@ -440,10 +440,10 @@ def test_mind_loop_rewrites_views_on_thought_events(state, monkeypatch):
         loop.join(10)
 
 
-@pytest.mark.parametrize("case", ["why", "kept_local", "let_go", "diverse", "summary", "down", "unreadable_marks"])
+@pytest.mark.parametrize("case", ["why", "weak", "kept_local", "let_go", "diverse", "summary", "down", "unreadable_marks"])
 def test_wake_packet_nearest_items(case, state, settings):
     """doc 51 mechanisms 3, 6 and 9: the nearest items each say why they are there (source, when, how sure, calibrated
-    strength, old), in their original text; a kept-local item never shows its text or title; the owner's let-go items
+    strength on strong and fair only; none of either: one line says so), in their original text; a kept-local item never shows its text or title; the owner's let-go items
     stay out; at most context.packet.per_kind of a kind; a summary rides on its sources as a pointer; with finding by
     meaning down the packet says not found means not sure; unreadable steering marks: no items (fail closed)."""
     import lucytop.knowledge.attention as lucy_attention
@@ -462,6 +462,7 @@ def test_wake_packet_nearest_items(case, state, settings):
             "diverse": [hit(f"man:{i}", "manual") for i in range(5)]+[hit("ep:1", "episode")],
             "summary": [hit("sum:1", "summary", sources=["man:src"], text="zqsummary"), hit("man:src", "manual"),
                         hit("sum:2", "summary", sources=["man:far"], text="zqalone")],
+            "weak": [hit("man:w1", "manual", strength="weak"), hit("ep:2", "episode", strength="weak")],
             "down": [], "unreadable_marks": [hit("man:ls", "manual")]}[case]
     if case == "let_go":
         lucy_attention.steer("lucy", "let_go", "zqgone", db=state)
@@ -475,9 +476,12 @@ def test_wake_packet_nearest_items(case, state, settings):
     items = got.split("Nearest in meaning")[1]
     if case == "why":
         assert "owner, remembered" in items and "written by the owner" in items and "exact record" in items
-        assert "1 h ago" in items and "strong match" in items and "weak match" in items and "fair match" in items
+        assert "1 h ago" in items and "strong match" in items and "fair match" in items and "weak" not in items
+        assert lucy_monologue.NEAREST_ONLY not in items
         assert "keyword match only" in items and "old: re-check before acting" in items
         assert "the owner prefers port 8081 for the api" in items and len(placed) == 4
+    elif case == "weak":
+        assert lucy_monologue.NEAREST_ONLY in items and "weak" not in items and "man:w1" in items
     elif case == "kept_local":
         assert "zqsecret" not in got and "kept-local" in items and not placed
     elif case == "let_go":

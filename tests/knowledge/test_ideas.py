@@ -72,6 +72,9 @@ def test_ideas_on_the_fly(case, state, settings):
     elif case == "breach":   # one reading changed far more rows than the job's norm
         with loop.mind.db:
             loop.mind.node("norm:apps", "concept", "what is normal for apps", per_reading=1.0, every=60.0)
+        with state:   # what changed, in its own words (the surprise's sentence)
+            state.execute("INSERT INTO changes VALUES(?, 'apps', 1.0, 'changed', 'Volume · Data', '88% used', '92% used')",
+                          (store.local_host(),))
         loop.cycle([{"topic": "state.changed.apps", "payload": {"count": 40}, "at": 1.0}], 100.0)
     else:
         lucy_monologue.note("luke", "the disk is filling up again", db=state)
@@ -90,6 +93,7 @@ def test_ideas_on_the_fly(case, state, settings):
         assert status == "hypothesis" and not (roles and lucy_grammar.may_act(lucy_grammar.parse(roles)))   # never may_act
     if case in ("missed", "breach"):
         assert made[0][2]["because"].startswith(lucy_ideas.words("because_surprise", why=""))
+        assert case == "missed" or "from 88% used to 92% used" in made[0][2]["because"]
         return
     analogy = lucy_ideas.words("analogy", what="the disk cleanup notes")
     assert analogy in [m[1] for m in made] and made[0][2]["because"].startswith(lucy_ideas.words("because_heard", who="luke", line=""))

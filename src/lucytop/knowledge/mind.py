@@ -1836,6 +1836,30 @@ class Loop(threading.Thread):
         self._surprised(got)
         return got
 
+    RARE = 0.5   # a changes stream usually this few changes per reading, or fewer: it "rarely" changes
+
+    def _breach(self, s):
+        """A departure now in words (doc 51 mechanism 1), for every reader: a changes stream says what changed (the
+        job's newest changes rows, readers.change_detail) and then how rare that is; any other stream names its reading
+        and its usual level."""
+        import lucytop.knowledge.ideas as lucy_ideas
+        import lucytop.plane.readers as lucy_readers
+        kind, _, name = s.stream.partition(":")
+        if kind != "changes":
+            return lucy_ideas.words("breach", stream=name.replace(":", " ") or kind, value=f"{s.value:.3g}",
+                                    usual=f"{s.expected:.3g}")
+        rows = self.mind.state().execute(
+            "SELECT kind, label, before, after FROM changes WHERE host=? AND job=? AND at=(SELECT MAX(at) FROM changes "
+            "WHERE host=? AND job=?) LIMIT 3", (lucy_store.local_host(), name)*2).fetchall()
+        said = []
+        for k, label, before, after in rows:
+            detail = lucy_readers.change_detail({"kind": k, "before": before, "after": after})
+            old, _, new = detail.partition(" -> ")
+            said.append(lucy_ideas.words(f"change_{k}", label=label, before=old[:80], after=new[:80], value=detail[:80]))
+        what = "; ".join(said) or lucy_ideas.words("change_count", job=name, n=f"{s.value:.3g}")
+        usual = lucy_ideas.words("rarely" if s.expected <= self.RARE else "usually", job=name, n=f"{s.expected:.2g}")
+        return lucy_ideas.words("breach_change", what=what, usual=usual)
+
     def _churn(self):
         """{job: [(kind, label)]}: the labels added and removed since the last call (changes rows after the last seen,
         bounded; the first call starts from now)."""
@@ -2036,7 +2060,7 @@ class Loop(threading.Thread):
         self.raised_at = now
         name = s.stream.split(":", 1)[1] if ":" in s.stream else s.stream
         if s.lead is None:
-            why = lucy_ideas.words("breach", stream=name, value=f"{s.value:.3g}", usual=f"{s.expected:.3g}")
+            why = self._breach(s)
         elif s.full:   # mechanism 13 against the real limit: acted on before the event
             why = lucy_ideas.words("full", stream=name, value=f"{s.value:.3g}", lead=_ago(s.lead))
         else:   # mechanism 13: a forecast surprise, before the event

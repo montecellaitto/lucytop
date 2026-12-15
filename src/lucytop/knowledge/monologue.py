@@ -646,7 +646,8 @@ NOTHING = "nothing near enough in meaning; recall with other words if you need m
 WOKE_BY = (("[the owner]", "the owner, in the group chat"), ("[handoff #", "a handoff from the other voice"),
            ("[Lucy's proposal", "Lucy, answering in the group chat"), ("[Luke's proposal", "Luke, answering in the group chat"),
            ("[initiative]", "an event worth raising, within your Initiative level"), ("[LucyTop", "LucyTop"))
-STRENGTH_WORDS = {"strong": "strong match", "fair": "fair match", "weak": "weak match, may be unrelated",
+NEAREST_ONLY = "nothing close in meaning; these are the nearest"   # no item strong or fair: one line, not one per item
+STRENGTH_WORDS = {"strong": "strong match", "fair": "fair match", "weak": "",   # weak: no label (NEAREST_ONLY says it once)
                   "unmeasured": "match strength not measured yet", "keywords": "keyword match only"}
 
 
@@ -769,7 +770,7 @@ def _why(hit, state, now):
              f"{ago(now-at)} ago" if at else "undated", _sure(hit, state)]
     if hit.get("why") in ("link", "set"):
         parts.append(f"linked from {clean(hit.get('via') or '?', 120, False)}")
-    else:
+    elif STRENGTH_WORDS.get(hit.get("strength"), STRENGTH_WORDS["keywords"]):
         parts.append(STRENGTH_WORDS.get(hit.get("strength"), STRENGTH_WORDS["keywords"]))
     if hit.get("old"):
         parts.append("old: re-check before acting")
@@ -911,6 +912,8 @@ def _nearest(voice, prompt, search, now, state, marks):
         entries.append(DOWN)
     elif not entries:
         entries.append(NOTHING)
+    elif any(h.get("strength") == "weak" for h in picked) and not any(h.get("strength") in ("strong", "fair") for h in picked):
+        entries.insert(0, NEAREST_ONLY)
     return entries, placed, down
 
 
