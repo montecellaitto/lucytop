@@ -8,6 +8,7 @@ import time
 
 import pytest
 
+from tests.helpers import until
 import lucytop.core.config as lucy_config
 import lucytop.knowledge.init as lucy_init
 import lucytop.knowledge.librarian as lucy_librarian
@@ -18,15 +19,6 @@ import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as store
 
 INDEXERS = ("manuals", "apps", "settings", "lucytop", "filemap", "usage")
-
-
-def until(test, limit=20.0):
-    end = time.monotonic()+limit
-    while time.monotonic() < end:
-        if test():
-            return True
-        time.sleep(.05)
-    return False
 
 
 class Recorder:

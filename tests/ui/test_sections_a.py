@@ -1,9 +1,9 @@
 """Plan 36 Task 4a: Lucy Control sections 0-3 (Decisions, Running, Activity, AI) against the Section protocol."""
 import time
-from concurrent.futures import Future
 
 import pytest
 
+from tests.helpers import Inline
 import lucytop.core.config as lucy_config
 import lucytop.core.keys as keys
 import lucytop.plane.actions as lucy_actions
@@ -19,20 +19,6 @@ def fresh():
     lucy_config.reset()
     yield
     lucy_config.reset()
-
-
-class Inline:
-    """Runs jobs at once, so a test steps a section without threads."""
-    def submit(self, fn, *a):
-        f = Future()
-        try:
-            f.set_result(fn(*a))
-        except Exception as exc:
-            f.set_exception(exc)
-        return f
-
-    def shutdown(self, **kw):
-        pass
 
 
 def loaded(section):

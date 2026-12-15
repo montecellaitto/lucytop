@@ -3,11 +3,11 @@ import socket
 import stat
 import threading
 import time
-from concurrent.futures import Future
 from pathlib import Path
 
 import pytest
 
+from tests.helpers import until
 import lucytop.plane.bus as bus
 import lucytop.plane.store as lucy_store
 
@@ -30,15 +30,6 @@ def server():
 def pub(topic, payload=None, source="test"):
     with lucy_store.connect() as db:
         return lucy_store.publish(db, topic, source, payload or {})
-
-
-def until(check, timeout=3.0):
-    deadline = time.monotonic()+timeout
-    while time.monotonic() < deadline:
-        if check():
-            return True
-        time.sleep(.02)
-    return check()
 
 
 class Sink:
@@ -277,19 +268,6 @@ def test_collector_runs_bus_only_for_all_and_service(monkeypatch):
         calls.clear()
         collector.Collector("h", {}, scope).run(stop)
         assert calls == want, scope
-
-
-class Inline:
-    def submit(self, fn, *a):
-        f = Future()
-        try:
-            f.set_result(fn(*a))
-        except Exception as exc:
-            f.set_exception(exc)
-        return f
-
-    def shutdown(self, **kw):
-        pass
 
 
 @pytest.mark.slow

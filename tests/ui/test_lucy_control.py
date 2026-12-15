@@ -1,6 +1,4 @@
-import os
 import time
-from concurrent.futures import Future
 
 import pytest
 
@@ -21,25 +19,11 @@ def fresh():
     lucy_config.reset()
 
 
-class Inline:
-    """Runs jobs at once so a test can step the pane without threads."""
-    def submit(self, fn, *a):
-        f = Future()
-        try:
-            f.set_result(fn(*a))
-        except Exception as exc:
-            f.set_exception(exc)
-        return f
-
-    def shutdown(self, **kw):
-        pass
-
-
-def pane(kind):
-    c = ctl.Control(kind, pool=Inline(), which=lambda tool: None)
-    for _ in range(4):
-        c.tick()
-    return c
+@pytest.fixture(autouse=True)
+def outside_tmux(monkeypatch):
+    monkeypatch.delenv("TMUX_PANE", raising=False)
+    monkeypatch.delenv("VISUAL", raising=False)
+    monkeypatch.delenv("EDITOR", raising=False)
 
 
 def test_settings_lines():
@@ -122,83 +106,6 @@ def test_restore_refuses_redacted_version():
         ctl._restore("lazy_agent", {"text": "x [redacted]", "redacted": True})
 
 
-# ---- leaf in the pane (curses suspended; a fake leaf on a scratch PATH, never the real one)
-FAKE_LEAF = """#!{python}
-import json, os, sys, time
-plan = json.load(open(os.environ["FAKE_LEAF_PLAN"]))
-path = sys.argv[-1]
-def saves():
-    return len(open(plan["saves"]).read().splitlines()) if os.path.exists(plan["saves"]) else 0
-def await_save(n):   # until the pane's watcher has handed the n-th write of this run to on_save (bounded)
-    deadline = time.monotonic()+5
-    while saves() < start+n and time.monotonic() < deadline:
-        time.sleep(.005)
-start = saves()
-with open(plan["log"], "a") as f:
-    f.write(json.dumps({{"argv": sys.argv[1:], "mode": os.stat(path).st_mode & 0o777, "text": open(path).read()}})+"\\n")
-for n, text in enumerate(plan.get("writes", []), 1):
-    time.sleep(plan.get("pause", 0))
-    with open(path, "w") as f:
-        f.write(text)
-    await_save(n)   # each write is saved while leaf still runs, as when the user saves and keeps editing
-for kind, value in plan.get("steps", []):   # in-place saves as editors do them: truncate, then write
-    if kind == "sleep":
-        time.sleep(value)
-    elif kind == "await_save":
-        await_save(value)
-    else:
-        with open(path, "w" if kind == "write" else "a") as f:
-            f.write(value)
-time.sleep(plan.get("pause", 0))
-sys.exit(plan.get("code", 0))
-"""
-
-
-
-
-@pytest.fixture
-def leaf(monkeypatch, tmp_path):
-    """A fake leaf first on PATH; leaf.plan(...) sets what it does, leaf.runs() lists what it saw; curses calls are recorded."""
-    import json
-    import sys
-    folder = tmp_path/"bin"
-    folder.mkdir()
-    exe = folder/"leaf"
-    exe.write_text(FAKE_LEAF.format(python=sys.executable))
-    exe.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
-    log, plan_file, saves = tmp_path/"leaf.log", tmp_path/"plan.json", tmp_path/"saves.log"
-    curses_calls = []
-    for name in ("def_prog_mode", "endwin", "reset_prog_mode"):
-        monkeypatch.setattr(ctl.curses, name, lambda n=name: curses_calls.append(n), raising=False)
-    monkeypatch.setattr(lucy_config, "get", lambda key, _real=lucy_config.get: .02 if key == "ui.control.edit_watch" else _real(key))
-    real_run_leaf = ctl.run_leaf
-
-    def run_leaf(screen, path, editor, on_save, watch, mouse=None):
-        """ctl.run_leaf with each on_save call noted in saves.log as it starts, so the fake leaf waits on the
-        watcher's save (an event) instead of sleeping."""
-        if on_save is not None:
-            def on_save(text, _inner=on_save):
-                with open(saves, "a") as f:
-                    f.write("save\n")
-                return _inner(text)
-        return real_run_leaf(screen, path, editor, on_save, watch, mouse)
-    monkeypatch.setattr(ctl, "run_leaf", run_leaf)
-
-    class Leaf:
-        exe = str(folder/"leaf")
-        calls = curses_calls
-        def plan(self, writes=(), code=0, pause=0, steps=()):
-            plan_file.write_text(json.dumps({"log": str(log), "saves": str(saves), "writes": list(writes), "code": code, "pause": pause,
-                                             "steps": [list(x) for x in steps]}))
-        def runs(self):
-            return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
-    monkeypatch.setenv("FAKE_LEAF_PLAN", str(plan_file))
-    found = Leaf()
-    found.plan(pause=0)
-    return found
-
-
 def test_turn_on_off_success_marker(monkeypatch):
     """A successful on clears the collector.off marker; a successful off sets it."""
     import lucytop.plane.service as lucy_service
@@ -217,32 +124,7 @@ def base_text(name="lazy_agent"):
     return lucy_config.prompt_layers(name)["base"]
 
 
-
-
 import lucytop.plane.actions as lucy_actions
-
-
-
-
-def shown(c, height=30, width=140):
-    return "\n".join(t for t, s in c.render(height, width))
-
-
-def pick(c, match=lambda a: True, group=None):
-    c.sel = next(i for i, (g, a) in enumerate(c.items()) if (group is None or g == group) and match(a))
-
-
-def draft_action(d):
-    with lucy_store.connect() as db:
-        return next(a for a in lucy_actions.listing(db, states=None) if a.kind == "draft" and a.payload.get("draft") == d.id)
-
-
-
-
-
-
-QUESTION = ("Do you want to make this edit to lucy_runbook.md?\n❯ 1. Yes\n  2. No", "Pick one\n❯ 1. propose\n  2. skip")
-WAITING = ("Lucy is waiting for an answer — answer it there first", True)
 
 
 def test_save_text_drops_the_newline_an_editor_adds():
@@ -258,7 +140,6 @@ def test_save_text_drops_the_newline_an_editor_adds():
 
 # ---- Task 8: the summary spec, the store and Claude Code access
 import lucytop.plane.access as lucy_access
-
 
 
 def test_store_row_shows_budget():
@@ -387,12 +268,6 @@ def test_rows_fail_alone(monkeypatch):
 # ---- Task 10: Running rows (task runner, tasks, pause) and the AI view in Services & Tasks
 
 
-
-
-
-
-
-
 # ---- plan 34 Task 5: the interim Models·GPU row (Track R renders the section later)
 import lucytop.models.jobs as lucy_model_jobs
 import lucytop.plane.actions as lucy_actions
@@ -444,14 +319,6 @@ UP = {"up": True, "pid": 4711, "model": "all-MiniLM-L6-v2", "keyword_only": Fals
 def librarian(monkeypatch, status=None):
     """The librarian's socket status (bounded in production) replaced by a fixed answer."""
     monkeypatch.setattr(lucy_librarian, "status", lambda wait=None: dict(status) if status else {"up": False})
-
-
-
-
-def reload(c):
-    """A fresh read of the rows: one already in flight (after an action) is swapped in first, then a new one."""
-    for _ in range(2):
-        c.due = 0.0; c.tick(); c.tick()
 
 
 def library(docs=(), passes=None, access=()):

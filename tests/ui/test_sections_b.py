@@ -9,7 +9,8 @@ import lucytop.core.keys as keys
 import lucytop.lucy.settings as lucy_settings
 import lucytop.ui.sources as sources
 from lucytop.ui.sections import context, knowledge, models_gpu, plans, settings
-from tests.ui.test_sections_a import Inline, asked, loaded, text
+from tests.helpers import Inline
+from tests.ui.test_sections_a import asked, loaded, text
 
 
 @pytest.fixture(autouse=True)
