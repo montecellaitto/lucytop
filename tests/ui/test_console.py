@@ -14,7 +14,7 @@ import lucytop.ui.sections as sections
 from tests.ui.helpers import drive_view
 
 GOLDEN = Path(__file__).resolve().parents[1]/"fixtures"/"console"
-SIZES = {"full": (30, 120), "laptop": (24, 90), "narrow": (14, 48)}
+SIZES = {"full": (30, 120), "laptop": (24, 90), "narrow": (14, 48), "small": (10, 55)}
 NAMES = ["Decisions", "Running", "Activity", "AI", "Models·GPU", "Context", "Knowledge", "Settings", "Plans"]
 
 

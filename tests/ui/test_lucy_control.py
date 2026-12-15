@@ -400,3 +400,14 @@ def test_settings_rows_say_unit_range_and_keep_regex_and_json_behind_enter(find,
     assert rows and all(s in rows[0] for s in shows) and not any(h in rows[0] for h in hides)
     assert all(len(r) <= 60 for r in ctl.settings_lines(entries, 60, ""))
     assert hides == [] or any(h in ctl.setting_detail(entry, "") for h in ("^(yes", "Wi-Fi"))
+
+
+@pytest.mark.parametrize("width", [41, 113])   # Decisions' body in an 80x24 and a 200x50 terminal
+def test_decision_title_shows_whole(width):
+    """b2 item 2: a decision's title is never cut: the columns give way first, then it wraps onto its own lines."""
+    import lucytop.plane.actions as lucy_actions
+    title = "Initialize: download MiniLM (about 90 MB) for search by meaning; macOS may ask for network access " * 2
+    a = lucy_actions.Action(1, "model", title, "spends", "init", {}, "h"*16, None, 0.0, 1e12, "proposed", None, None, None, None)
+    got = [t for t, _, i in ctl.meta_lines({"open": [a]}, width, now=10.0, icons={}, soon=0) if i == 0]
+    assert all(len(t) <= width for t in got) and " ".join(" ".join(got).split()).count("MiniLM") == 2
+    assert "spends" in got[0]

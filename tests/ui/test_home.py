@@ -512,7 +512,9 @@ def test_click_map_is_exactly_what_looks_clickable(size, guide, monkeypatch):
     if guide and size[1] != 60:   # the first-steps strip wraps, never cut: every step is there whole (it wins over boxes)
         strip = [t for t, st in rows[1:] if st == "yellow" or isinstance(st, list) and st[0][1] == "yellow"]
         said = " ".join(" ".join(t.replace(str(lucy_config.get("ui.home.guide_button")), "").split()) for t in strip)
-        assert " ".join(str(lucy_config.get("ui.home.guide")).split()) == said and not said.endswith("…"), strip
+        short = size == (13, 55)   # 80x24: the compact strip, at most 2 lines, so the tiles keep their rows (b2 item 2)
+        assert " ".join(str(lucy_config.get("ui.home.guide_short" if short else "ui.home.guide")).split()) == said and \
+            not said.endswith("…") and (len(strip) <= 2 or not short), strip
         assert (h.layout_cols == 1) == (size == (13, 55))   # 80x24: no room for boxes beside it, the tiles list one per line
     assert all(row != 0 for row, *_ in regions)                      # the header is plain
     if size[0] >= 10:   # the hint line over the footer names the selected tile, and is on no region

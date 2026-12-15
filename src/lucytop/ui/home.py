@@ -769,6 +769,8 @@ class Home:
             return None
         lines = flow(str(lucy_config.get("ui.home.guide", "")), w-len(label)-2, lead=" ", hang=3,
                      limit=max(int(lucy_config.get("ui.home.guide_lines", 3) or 3), room), more="…") or [""]
+        if len(lines) > room//2 and lucy_config.get("ui.home.guide_short"):   # a short pane keeps its tiles (b2 item 2)
+            lines = flow(str(lucy_config.get("ui.home.guide_short")), w-len(label)-2, lead=" ", hang=3, limit=2, more="…") or [""]
         text = fit(lines[0], w-len(label)-1).ljust(w-len(label)-1)+" "
         return text+label, [(text, "yellow"), (label, "button")], (len(text), len(text)+len(label), name), lines
 

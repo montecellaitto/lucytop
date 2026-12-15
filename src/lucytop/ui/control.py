@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import textwrap
 import threading
 import time
 from datetime import datetime
@@ -655,11 +656,25 @@ def decision_row(a,width,now,icons,soon,stale=None,new=False,selected=False):
     base="select" if selected else "norm"
     head=("▶ " if selected else "  ")
     kind=f" {icons.get(a.kind,'?')} {a.kind:<9} "
-    risk=max(len(r) for r in lucy_actions.RISKS)
-    room=max(1,width-len(head)-len(mark)-len(kind)-risk-max(len(tail),TAIL)-4)   # risk words and tails line up
-    title=lucy_layout.fit(" ".join(str(a.title).split()),room).ljust(room)   # verbatim: what is approved is what runs
-    pieces=[(head,base),(mark,tone),(kind+title+"  ",base),(a.risk,RISK_STYLE.get(a.risk,base)),(" "*(risk-len(a.risk)+2),base),(tail,tail_tone)]
-    return "".join(p for p,_ in pieces),pieces
+    words=" ".join(str(a.title).split())   # verbatim and whole (b2 item 2): what is approved is what runs
+    lead=len(head)+len(mark)+len(kind)
+    # the title gives way last: the columns' alignment, then the age, then the risk word; past that it wraps whole
+    for risk,shown in ((max(len(r) for r in lucy_actions.RISKS),max(len(tail),TAIL)),(len(a.risk),len(tail)),(len(a.risk),0),(0,0)):
+        if len(words)<=width-lead-(risk+2 if risk else 0)-(shown+2 if shown else 0):
+            break
+    else:
+        risk,shown=max(len(r) for r in lucy_actions.RISKS),max(len(tail),TAIL)
+    room=max(0,width-lead-(risk+2 if risk else 0)-(shown+2 if shown else 0))
+    more=[]
+    if len(words)>room:   # wrapped: the first piece beside the kind (none when too narrow), the rest indented below
+        first=textwrap.wrap(words,room,break_long_words=False)[:1] if room>=8 else []
+        first=first if first and len(first[0])<=room and words.startswith(first[0]) else []
+        rest=words[len(first[0]):].strip() if first else words
+        more=textwrap.wrap(rest,max(1,width-4),break_long_words=True)
+        words=first[0] if first else ""
+    title=words.ljust(room)
+    pieces=[(head,base),(mark,tone),(kind+title+"  ",base)]+([(a.risk,RISK_STYLE.get(a.risk,base)),(" "*(risk-len(a.risk)+2),base)] if risk else [])+([(tail,tail_tone)] if shown else [])
+    return "".join(p for p,_ in pieces),pieces,["    "+m for m in more]
 
 
 def meta_lines(data,width,selected=0,now=None,looked=(),icons=None,soon=None):
@@ -676,8 +691,8 @@ def meta_lines(data,width,selected=0,now=None,looked=(),icons=None,soon=None):
             if not any(g=="open" for g,_ in items):
                 out.append((lucy_layout.fit(lucy_help.empty("decisions_open","(nothing waiting on you)"),width),"dim",None))
             out.append(("Recent","head",None))
-        text,pieces=decision_row(a,width,now,icons,soon,stale.get(a.id),a.state=="proposed" and a.id not in looked,i==selected)
-        out.append((text,pieces,i))
+        text,pieces,more=decision_row(a,width,now,icons,soon,stale.get(a.id),a.state=="proposed" and a.id not in looked,i==selected)
+        out+=[(text,pieces,i)]+[(m,"select" if i==selected else "norm",i) for m in more]   # a wrapped title's lines (the console's _continues)
     if not any(g=="open" for g,_ in items) and not any(g=="recent" for g,_ in items):
         out.append((lucy_layout.fit(lucy_help.empty("decisions_open","(nothing waiting on you)"),width),"dim",None))
     if not any(g=="recent" for g,_ in items):

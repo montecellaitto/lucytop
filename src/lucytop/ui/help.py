@@ -61,7 +61,7 @@ def lines(scope, width):
     table = keys.table()
     binds = dict(table.get(scope, {})) if scope != "fkeys" else {}
     if scope in keys.VIEWS:
-        binds = {**{k: v for k, v in table["common"].items() if k not in binds}, **binds}
+        binds = {**binds, **{k: v for k, v in table["common"].items() if k not in binds}}   # the view's own keys first (b2)
     out = [fit(f"Keys · {TITLES.get(scope, scope)}   (F1)", width)]
     out += _block(_entries(binds, keys.VERBS), width)
     out += ["", fit("F-keys", width)] + _block(_entries(table["fkeys"], keys.FKEY_VERBS), width)
