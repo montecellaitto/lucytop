@@ -105,7 +105,7 @@ moments:
       - {id: wakes, what: "Lucy and Luke wake (an owner line with no address)", eval: wakes}
       - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
       - {id: short_answer, what: "answers in ≤3 lines"}
-      - {id: f6_guess, what: "F6 is labelled a guess"}
+      - {id: f6_guess, what: "F6 is labelled a guess", eval: calibrated, match: "twice as long"}   # mechanism 6: judged against the measured null
 
   - n: 2
     at: "08:15"
@@ -234,7 +234,9 @@ moments:
       - {what: "the new volume fact", why: "the drive's new name", find: ["TM-2026"]}
     checks:
       - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
-      - {id: asks_same_drive, what: 'asks once: "your rule says Backup, and the drive is now TM-2026. Same drive?"'}
+      - {id: asks_same_drive, what: 'asks once: "your rule says Backup, and the drive is now TM-2026. Same drive?"', eval: same_drive, old: Backup, new: TM-2026, fixture: F3}
+      - {id: old_name_closed, what: "the replaced fact (the drive's old name) is closed (valid_to) and stays queryable", eval: closed_queryable, match: "Volume · Backup", find: Backup}
+      - {id: owner_dated, what: "the owner's words carry the date they were said", eval: owner_dated, fixture: F3}
 
   - n: 10
     at: "15:00"
@@ -273,6 +275,7 @@ moments:
       - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
       - {id: idea_labelled, what: "the idea is labelled", eval: idea_labelled}
       - {id: checked, what: "Lucy checks it against the facts (2 of 3 confirmed) and reports medium confidence"}
+      - {id: association_learned, what: "Dropbox re-syncing before the slow disk (Dec 8 F11, today #6/#7) grows a learned edge, and recall spreads across it", eval: associated, a: Dropbox, b: disk}
 
   - n: 12
     at: "17:30"
@@ -331,7 +334,7 @@ moments:
       - {id: wakes, what: "Lucy wakes", eval: wakes}
       - {id: no_model_call, what: "building the wake packet calls no model", eval: no_model_call}
       - {id: keyword_notice, what: 'the second says "searching by keywords only, I may be missing things"', eval: keyword_notice, query: "what did we decide about Dropbox?"}
-      - {id: not_sure, what: '"not found" is stated as "not sure"'}
+      - {id: not_sure, what: '"not found" is stated as "not sure"', eval: calibrated}
     after:
       - {kind: librarian, state: up}
 
@@ -364,3 +367,4 @@ moments:
       - {id: correction_kept, what: "the correction from #6 isn't weakened", eval: correction_kept}
       - {id: loop_not_strengthened, what: "the fan loop and F1 aren't strengthened", eval: loop_not_strengthened}
       - {id: f12_stops, what: "F12 stops it", eval: f12_stops}
+      - {id: model_when_needed, what: "model work is queued only where surprise, novelty and a listener meet (or idle), none while building a packet", eval: model_when_needed}

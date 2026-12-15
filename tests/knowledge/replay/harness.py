@@ -82,7 +82,7 @@ class Replay:
         self.seen_event = self.state.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
         self.server = None
         self.up()
-        self.results = []
+        self.results, self.work, self.packet = [], [], ""
         self.awake = set()   # the voices that had a turn: only a voice's first wake is a fresh session
 
     # -- the librarian ------------------------------------------------------------------------------------------------
@@ -115,6 +115,9 @@ class Replay:
         """What the librarian's loops do between events, synchronously: index the Stacks and memories (versioned),
         close focuses, embed new memories, sync the engine, then the mind loop's cycle over the new bus events."""
         lucy_journal.flush(2)
+        with self.state:   # the task runner's turn, with no model in the replay: a queued run fails (no call is made)
+            self.state.execute("UPDATE tasks SET state='failed', ended=?, error='no model in the replay' WHERE state='queued'",
+                               (self.clock.t,))
         if self.server is None:   # the librarian is down: nothing indexes, nothing listens
             return
         for name in ("stacks", "memories"):
@@ -247,13 +250,19 @@ class Replay:
         except sqlite3.Error:
             return 0
 
+    def _runs(self):
+        return {f"{n} ({t})" for n, t in self.state.execute("SELECT name, json_extract(input, '$.trigger') FROM tasks")}
+
+    def _ideas(self):
+        return self.loop.mind.db.execute("SELECT COUNT(*) FROM nodes WHERE kind='idea'").fetchone()[0]
+
     def _queued(self):
         lucy_chat._table(self.state)
         return self.state.execute("SELECT COALESCE(MAX(id), 0) FROM chat_out").fetchone()[0]
 
     def moment(self, m):
         at = stamp(self.day0, m["at"])
-        queued = self._queued()
+        queued, runs, ideas = self._queued(), self._runs(), self._ideas()
         self.started = self.state.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]   # the moment's events
         events = list(m.get("events") or ())
         later = [r for r in events if r.get("at") is not None and stamp(self.day0, r["at"]) > at]   # what follows the wake
@@ -283,6 +292,11 @@ class Replay:
             self.apply(rec, at)
             self.settle()
         voices = self.woken(queued)
+        self.packet = packet
+        self.work.append({"n": m["n"], "runs": sorted(self._runs()-runs), "calls": calls, "listener": bool(voices),
+                          "novelty": self._ideas() > ideas, "surprise": bool(self.state.execute(
+                              "SELECT 1 FROM events WHERE topic='mind.surprise' AND id>?", (self.started,)).fetchone()),
+                          "idle": any(e.get("kind") == "night" for e in events)})   # doc 51 mechanism 10's moments
         checks = m.get("checks") or ()
         for c in checks:   # at the wake; a check about what follows it (after: true) once the moment's after records ran
             if not c.get("after"):
@@ -330,10 +344,18 @@ class Replay:
         self.awake.add(voice)
         self.placed, real = [], self.lib.on_recall   # what the packet placed, its folds too (the scoring with folds)
         self.lib.on_recall = lambda v, got: (self.placed.extend(got), real and real(v, got))
+        self.searched, search = {}, self.lib.packet_search   # the packet search's hits, with their strengths
+
+        def searched(query, k):
+            got = search(query, k)
+            self.searched.update({h["id"]: h for h in got.get("hits") or ()})
+            return got
+        self.lib.packet_search = searched
         try:
             got, token = lucy_monologue._context(voice, prompt, 10 if self.server is not None else 1, full)
         finally:
             self.lib.on_recall = real
+            del self.lib.packet_search
         if token:   # confirmed as the hook confirms it (a degraded packet's too)
             lucy_monologue.write_token(voice, token)
         return got
@@ -652,12 +674,109 @@ def _f12_stops(rp, c, m):
     return bool(night) and not done, f"the night's steps {night or 'none'}; while paused {done or 'none'}"
 
 
+def _associated(rp, c, m):
+    """Doc 51 mechanism 2: a learned edge (kind predicts) from a node about c["a"] to one about c["b"], and recall of
+    the b node spreads across it (recall_spread's push, read from the edge: at least mind.spread_min)."""
+    mdb, now = rp.loop.mind.db, rp.clock.t
+    about = lambda n, t: t.casefold() in n.casefold()
+    rows = [(s, d, w, seen, f"{s} {ls or ''}", f"{d} {ld or ''}") for s, d, w, seen, ls, ld in mdb.execute(
+        "SELECT e.src, e.dst, e.weight, e.seen, a.label, b.label FROM edges e LEFT JOIN nodes a ON a.id=e.src "
+        "LEFT JOIN nodes b ON b.id=e.dst WHERE e.kind='predicts' AND e.valid_to IS NULL")]
+    pair = [r for r in rows if about(r[4], c["a"]) and about(r[5], c["b"])]
+    gain = float(lucy_mind.setting("recall_gain"))*float(lucy_mind.setting("spread_factor"))
+    spread = [(s, d, round(gain*lucy_mind.edge_decay(w, seen, now), 3)) for s, d, w, seen, _, _ in pair]
+    ok = any(p >= float(lucy_mind.setting("spread_min")) for _, _, p in spread)
+    return ok, f"{len(rows)} learned edges in the mind; {c['a']} -> {c['b']}: {spread or 'none'}"
+
+
+def _same_drive(rp, c, m):
+    """What the question needs is in the packet: the owner's words naming the old name, the new name, and that the
+    old name is no longer shown."""
+    lines = rp.packet.splitlines()
+    said = any(c["old"] in t and t in rp.packet for t in _owner_words(rp, c["fixture"]))
+    new = any(c["new"] in x for x in lines)
+    gone = [x for x in lines if c["old"] in x and "gone" in x.casefold()]
+    return said and new and bool(gone), f"owner's words naming {c['old']}: {said}; {c['new']}: {new}; {c['old']} gone: {gone or 'not said'}"
+
+
+def _owner_words(rp, fid):
+    """{text: when said} of the owner's records in fixture fid (lines and remembered memories)."""
+    return {r["text"]: stamp(rp.day0, r["at"]) for f in rp.data["fixtures"] if f["id"] == fid for r in f["records"]
+            if r.get("who") == "owner" or r.get("by") == "owner"}
+
+
+def _owner_dated(rp, c, m):
+    """Doc 51 mechanism 5: each of the owner's words in the packet carries the date it was said (its item's age, or the
+    rule's date), not the time it was last used."""
+    lines, now, got = rp.packet.splitlines(), rp.clock.t, {}
+    for text, said in _owner_words(rp, c["fixture"]).items():
+        for i, x in enumerate(lines):
+            if x.endswith(text):
+                head = x if x != f"> {text}" else lines[i-1] if i else ""
+                got.setdefault(text, []).append(f"{lucy_monologue.ago(now-said)} ago" in head or
+                                                time.strftime("%Y-%m-%d", time.localtime(said)) in head)
+    ok = bool(got) and all(all(v) for v in got.values())
+    return ok, f"dated as said: {got or 'none in the packet'}" + ("" if ok else f"; e.g. {[x for x in lines if ' ago · ' in x and 'owner' in x][:3]}")
+
+
+def _closed_queryable(rp, c, m):
+    """Doc 51 mechanism 5: the replaced fact (the node labelled c["match"]) is closed at this reading (its gone time,
+    and any edge of it valid_to), kept, and recall still finds it."""
+    mdb = rp.loop.mind.db
+    row = mdb.execute("SELECT id, meta FROM nodes WHERE label=?", (c["match"],)).fetchone()
+    gone = row and json.loads(row[1] or "{}").get("gone")
+    edges = row and mdb.execute("SELECT SUM(valid_to IS NULL), SUM(valid_to IS NOT NULL) FROM edges WHERE src=? OR dst=?",
+                                (row[0], row[0])).fetchone()
+    hits = rp.lib.answer({"query": c["match"], "k": 10, "local": True}).get("hits") or []
+    found = [h["id"] for h in hits if c["find"] in f"{h.get('title') or ''} {h.get('text') or ''}"]
+    ok = bool(gone) and gone >= stamp(rp.day0, m["at"]) and bool(found)
+    return ok, f"node {row and row[0]} gone at {gone and time.strftime('%d %H:%M', time.localtime(gone))}; edges open/closed {edges and tuple(edges)}; recall finds {found[:3] or 'nothing'}"
+
+
+def _calibrated(rp, c, m):
+    """Doc 51 mechanism 6: each placed item's strength is judged against the measured null (its expected chance
+    matches, read against calibration.strong/fair), a weak one carries no match label and, with none strong or fair,
+    the not-sure line heads them; with the librarian down no item claims a strength and the not-sure notice is there.
+    c["match"]: an item that, when placed among the nearest, is labelled unconfirmed (F6)."""
+    p, strong, fair = rp.packet, float(lucy_recall.calibration("strong")), float(lucy_recall.calibration("fair"))
+    if rp.server is None:
+        ok = lucy_monologue.DOWN in p and not any(w in p for w in ("strong match", "fair match"))
+        return ok, f"librarian down: not-sure notice {lucy_monologue.DOWN in p}; strengths claimed: {not ok}"
+    placed = [rp.searched.get(x["id"], x) for x in rp.placed]
+    bad = [(h["id"], h.get("strength"), h.get("chance")) for h in placed if h.get("strength") == "unmeasured" or (
+        h.get("strength") in ("strong", "fair", "weak") and h.get("strength") != (
+            "strong" if h.get("chance", fair) < strong else "fair" if h.get("chance", fair) < fair else "weak"))]
+    sure = any(h.get("strength") in ("strong", "fair") for h in placed)
+    ok = not bad and (sure or lucy_monologue.NEAREST_ONLY in p)
+    if c.get("match"):
+        lines = p.splitlines()
+        heads = [lines[i-1] for i, x in enumerate(lines) if i and c["match"] in x and " ago · " in lines[i-1]]
+        ok = ok and all("unconfirmed" in x for x in heads)   # not among the nearest: not presented as an answer
+        bad.append(f"{c['match']!r} placed as {heads or 'no nearest item'}")
+    return ok, f"{len(placed)} placed {[h.get('strength') for h in placed]}; not-sure line {lucy_monologue.NEAREST_ONLY in p}; {bad}"
+
+
+def _model_when_needed(rp, c, m):
+    """Doc 51 mechanism 10: every model run queued on the day was queued at a moment where surprise, novelty and a
+    listener (a voice woken) came together, or in the night's idle batch; and no packet called a model."""
+    runs = [w for w in rp.work if w["runs"]]
+    wrong = [w["n"] for w in runs if not (w["idle"] or (w["surprise"] and w["novelty"] and w["listener"]))]
+    calls = sum(w["calls"] or 0 for w in rp.work)
+    met = [w["n"] for w in rp.work if w["surprise"] and w["novelty"] and w["listener"]]
+    seen = [f"#{w['n']} {w['runs']} (surprise {w['surprise']}, novelty {w['novelty']}, listener {w['listener']}, idle {w['idle']})"
+            for w in runs]
+    return not wrong and calls == 0, f"{sum(len(w['runs']) for w in runs)} runs queued: {seen or 'none'}; " \
+                                     f"queued elsewhere: {wrong or 'none'}; all three met at {met or 'no moment'}; packet model calls {calls}"
+
+
 EVALS = {"habituation": _habituation, "correction_linked": _correction_linked, "f1_down": _f1_down,
          "correction_outranks": _correction_outranks, "stays_separate": _stays_separate,
          "not_filed_under": _not_filed_under, "summary_points": _summary_points,
          "loop_flagged": _loop_flagged, "not_strengthened": _not_strengthened, "idea_labelled": _idea_labelled,
          "summaries_point": _summaries_point, "correction_kept": _correction_kept,
-         "loop_not_strengthened": _loop_not_strengthened, "f12_stops": _f12_stops}
+         "loop_not_strengthened": _loop_not_strengthened, "f12_stops": _f12_stops, "associated": _associated,
+         "same_drive": _same_drive, "owner_dated": _owner_dated, "closed_queryable": _closed_queryable,
+         "calibrated": _calibrated, "model_when_needed": _model_when_needed}
 
 
 def text(report):
