@@ -273,8 +273,8 @@ class Replay:
         reply = lucy_recall.ask({"context": voice, "prompt": lucy_monologue.clean(prompt), "full": True,
                                  "since": lucy_monologue.read_token(voice)}, 10)
         got = reply.get("context") if isinstance(reply, dict) else None
-        if not isinstance(got, str) or not got.strip():
-            return lucy_monologue.NOTICE
+        if not isinstance(got, str) or not got.strip():   # no librarian: the hook's own degraded packet (principle 10)
+            return lucy_monologue._context(voice, prompt, 1, True)[0]
         if isinstance(reply.get("token"), str):
             lucy_monologue.write_token(voice, reply["token"])
         return got
