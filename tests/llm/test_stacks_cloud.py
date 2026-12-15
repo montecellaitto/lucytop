@@ -138,7 +138,7 @@ def test_recipe_drops_excluded_kinds_for_cloud_profile(source, fake_server, sett
             out = "\n".join(line for f in ("memories", "journal") for line in lucy_summary._source_lines(
                 state, lucy_store.local_host(), {"from": f, "max_rows": 50, "since": ""}, time.time())[0])
         elif source == "context":
-            out = lucy_monologue.build("lucy")
+            out = lucy_monologue.build("lucy", "zqfamily")   # doc 51: the wake packet's nearest items for the cue
         elif source.startswith("pane_"):   # read_pane on the Mind window's panes, rendered off-screen
             out = lucy_mcp.read_pane(source[len("pane_"):], 200)+lucy_mcp.decisions("all")
         elif source == "window":   # the window's documents: views/mind.md and views/thoughts.md

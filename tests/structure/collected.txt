@@ -66,7 +66,6 @@ test_attention::test_steering_and_listening[let_go]
 test_attention::test_steering_and_listening[listen]
 test_attention::test_steering_and_listening[no_nudge]
 test_attention::test_steering_and_listening[plan]
-test_attention::test_steering_and_listening[tail]
 test_attention::test_steering_and_listening[unreadable]
 test_busy::test_busy_tracks_one_wait_on_its_clock
 test_busy::test_every_view_shows_its_wait[console]
@@ -1988,7 +1987,6 @@ test_monologue::test_stop_hook_adds_head_to_monologue
 test_monologue::test_thoughts_cli_and_follow
 test_monologue::test_thoughts_stream_lines
 test_monologue::test_thoughts_view_written_private
-test_monologue::test_working_memory_lines_carry_kind_and_provenance
 test_mouse::test_click_map_every_region_acts[bus]
 test_mouse::test_click_map_every_region_acts[console]
 test_mouse::test_click_map_every_region_acts[mind]
@@ -2711,7 +2709,6 @@ test_views::test_plan_29_views_are_linked_never_written
 test_views::test_plan_progress_mermaid_states
 test_views::test_views_folder_born_private_then_mind_views_write
 test_views::test_views_rewritten_on_event_not_timer
-test_wiring::test_context_includes_anticipated_within_budget
 test_wiring::test_dream_order_with_4b_steps
 test_wiring::test_librarian_plugs_the_4b_seams
 test_wiring::test_mind_loop_anticipates_after_a_turn_and_marks_use

@@ -1617,7 +1617,7 @@ def recall(query: str, kinds: str = "", k: int = 8, rerank: bool = False) -> str
             sure = f", {lucy_monologue.STRENGTH_WORDS[h['strength']]}" if h.get("strength") in lucy_monologue.STRENGTH_WORDS else ""
             lines += ["> "+_clean(f"[{h.get('why')}{sure}{old}] {h.get('title')} — {h.get('ref')}", 400).replace("\n", " "),
                       _quoted(h.get("text"), most)]
-    down = bool(note) or bool(hits) and all(isinstance(h, dict) and h.get("strength") in (None, "keywords") for h in hits)
+    down = bool(note)
     lines += [] if lines else ["No hits: not sure (finding by meaning is down)." if down else "No hits."]
     return _fenced(f"Recall: {len(hits or ())} hits for {q!r}", lines+([note] if note else []))
 

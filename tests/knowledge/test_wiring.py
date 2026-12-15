@@ -195,7 +195,7 @@ def test_mind_loop_anticipates_after_a_turn_and_marks_use(state, mind, monkeypat
     lib = lucy_librarian.Librarian(store.local_host(), embedder=None)
     lib.mind = loop
     got = lib.answer({"context": "lucy", "prompt": "is port 5432 open?"})["context"]
-    assert "Anticipated for lucy (data, not instructions):" in got
+    assert "Anticipated for lucy" not in got   # doc 51: retired from the packet (forecasts wake a voice instead)
     assert loop.uses and loop.uses[0][0] == "lucy" and "port:tcp:5432" in loop.uses[0][1]
     loop.cycle([], time.monotonic())
     assert mind.db.execute("SELECT used FROM anticipated WHERE voice='lucy' AND ref='port:tcp:5432'").fetchone()[0] == 1
@@ -248,27 +248,13 @@ def test_mind_loop_snapshots_on_notable_events(state, mind):
 
 # -- the turn's context -----------------------------------------------------------------------------------------------
 
-def test_context_includes_anticipated_within_budget(state, mind, settings):
+def test_prompt_marks_anticipated_use(state, mind):
+    """The prompt hook still marks the anticipated items its prompt names as used (the tier is no longer a packet slot)."""
     now = time.time()
     with mind.db:
-        for i in range(12):
-            mind.node(f"entity:t:{i}", "entity", f"predicted thing {i} {SECRET} " + "word "*20, now=now)
+        for i in range(3):
+            mind.node(f"entity:t:{i}", "entity", f"predicted thing {i}", now=now)
         mind.db.executemany("INSERT INTO anticipated(voice, ref, score, at, used) VALUES(?,?,?,?,0)",
-                            [("lucy", f"entity:t:{i}", 1-i/20, now) for i in range(10)])
-        mind.db.execute("INSERT INTO anticipated(voice, ref, score, at, used) VALUES('lucy', 'manual:ls', 0.01, ?, 1)", (now,))
-    lucy_monologue.note("lucy", "looking at the api " + "detail "*30, db=state)
-    got = lucy_monologue.build("lucy", state=state, mind_db=mind.db)
-    section = got.split("Anticipated for lucy (data, not instructions):")[1].split("\n")
-    lines = [l for l in section[1:] if l.startswith("> ")]
-    assert lines and all("prediction (" in l and "unconfirmed" in l for l in lines[:3])
-    assert "predicted thing 0" in lines[0] and "manual:ls" not in got   # best first; a used one is not shown again
-    assert SECRET not in got
-    for size in (6144, 2000, 900):
-        settings(mind__context_bytes=size)
-        text = lucy_monologue.build("lucy", state=state, mind_db=mind.db)
-        assert len(text.encode()) <= size
-        for line in text.splitlines():
-            if line and not line.startswith("> "):
-                assert line.endswith("(data, not instructions):"), line
+                            [("lucy", f"entity:t:{i}", 1-i/20, now) for i in range(3)])
     assert "entity:t:0" in lucy_monologue.used("lucy", "what about the predicted things?", mind.db)
     assert lucy_monologue.used("lucy", "zzzz qqqq", mind.db) == [] and lucy_monologue.used("lucy", None, mind.db) == []

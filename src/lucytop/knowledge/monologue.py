@@ -37,7 +37,7 @@ Lucy and Luke are the control plane's two inner voices (pane C is `lucy`, pane C
   most `context.packet.k`, at most `per_kind` of one kind; each item a line saying why it is there (source, when, how
   sure, the calibrated match strength of knowledge/recall.py, "old: re-check before acting" past its half-life) and its
   original text within `item_bytes`; a summary rides on its sources as a pointer; a kept-local item (stacks.cloud_ok
-  refuses it) is its title only; the owner's let-go items left out; unreadable steering marks: no items, one notice).
+  refuses it) is one line, never its text or title; the owner's let-go items left out; unreadable steering marks: no items, one notice).
   When finding by meaning is down the packet says so and "not found" reads "not sure". The voice then grabs the rest
   with its tools (recall, mind, facts, stack_read, events; `context.packet.tool_limit` retrievals a turn before each
   answer reminds it to answer with what it has). Every section is fenced as quoted data under a header ending
@@ -494,7 +494,10 @@ def _since(db, voice, since, now, mind_db=None, own=False):
     context.since.bytes, whole lines, oldest first; the owner's steering of this voice and the focuses that closed; how
     many events came and the busiest topics. No model; reads only."""
     title = _since_words("lately" if own else "title", ago=ago(now-since))
-    heard = [e for e in _entries(db, "json_extract(refs, '$.monologue')=? AND +at>?", (STREAM, float(since)), 4*int(since_setting("lines")))
+    heard = [e for e in _entries(db, "(json_extract(refs, '$.monologue')=? OR (json_extract(refs, '$.monologue')=? AND "
+                                     "json_extract(refs, '$.task') IS NULL AND (json_extract(refs, '$.voice') IS NOT NULL OR "
+                                     "json_extract(refs, '$.pane') IS NOT NULL))) AND +at>?",   # unmigrated shared rows alike
+                                 (STREAM, SHARED, float(since)), 4*int(since_setting("lines")))
              if own or _said_by(e) != voice and not (e.get("door") == "pane" and voice in (e.get("to") or ()))]
     lines, room = [], int(since_setting("bytes"))
     for e in heard[:int(since_setting("lines"))]:   # newest first, whole lines
@@ -700,7 +703,8 @@ def _nearest(voice, prompt, search, now, state, marks):
     raw items (the librarian's search, local view), diverse (at most context.packet.per_kind of one kind), at most
     context.packet.k; each item its why line (source, when, how sure, calibrated match strength) and its ORIGINAL text,
     within context.packet.item_bytes. A summary whose sources are among the items is folded into them as a pointer;
-    one found alone is shown as a summary pointing to its sources. A hit stacks.cloud_ok refuses is its title only.
+    one found alone is shown as a summary pointing to its sources. A hit stacks.cloud_ok refuses is one line saying a
+    kept-local item matched, never its text or title.
     The owner's let-go items are left out. ([entries], [placed hits], down: meaning was not used)."""
     k = _packet_k()
     if not k or prompt is None or not prompt.strip():
@@ -711,7 +715,7 @@ def _nearest(voice, prompt, search, now, state, marks):
         return [DOWN], [], True
     got = got if isinstance(got, dict) else {"hits": got}
     hits = [h for h in got.get("hits") or () if isinstance(h, dict) and isinstance(h.get("id"), str) and not _let_go(h, marks)]
-    down = bool(got.get("down")) or bool(hits) and all(h.get("strength") in (None, "keywords") for h in hits)
+    down = bool(got.get("down"))
     summaries = {}   # source id -> the summaries citing it (doc 51 principle 9: a summary points to its sources)
     for h in hits:
         for src in h.get("sources") or ():
@@ -731,9 +735,9 @@ def _nearest(voice, prompt, search, now, state, marks):
     most = min(PACKET_CAPS["item_bytes"], max(0, int(packet_setting("item_bytes"))))
     entries, placed = [], []
     for h in picked:
-        if not lucy_stacks.cloud_ok(h):   # the cloud boundary: the title only
-            entries.append(f"{clean(h.get('stack_kind') or h.get('kind') or '?', 40, False)} · "
-                           f"{clean(h.get('title') or '', 120, False) or 'untitled'} · local-only, title only")
+        if not lucy_stacks.cloud_ok(h):   # the cloud boundary: neither its text nor its title, only that it exists
+            entries.append(f"a kept-local {clean(h.get('stack_kind') or h.get('kind') or '?', 40, False)} item matched: "
+                           "the owner keeps it from cloud voices (ask the owner)")
             continue
         line = _why(h, state, now)
         if h.get("sources"):

@@ -26,7 +26,8 @@ Readers never load an embedding model. Everything returned is masked again on th
 Hit = {id, kind, ref, title, text, score, why ("meaning"|"keywords"|"both"|"link"|"set"), at, hard}, plus, from the doc's
 meta, local_only: true for a doc a cloud model may not see and a Stacks page's stack_kind and cloud (plan 42 T3).
 A direct hit also carries strength (doc 51 mechanism 6, calibrated "don't know": "strong"|"fair"|"weak" against this
-library's own null distribution of unrelated matches, "unmeasured" before one is measured, "keywords" without a vector),
+library's own null distribution of unrelated matches, judged in the space that ranked it, "unmeasured" before one is
+measured, "keywords" when no meaning leg ranked it),
 chance (the expected number of unrelated items scoring as high, when measured) and old (a soft hit past its kind's
 half-life). See STRENGTHS and strength() below.
 References and sets (plan 42 T4b, _linked): after the top k, the docs the direct Stacks and memory hits reference and a
@@ -279,7 +280,7 @@ def _boost(hit, now):
 # calibration.refresh_hours), and a hit's cosine to the query becomes "how many unrelated items of this library would
 # score this high by chance": expected = engine rows x the null's share at or above it. Under calibration.strong
 # expected chance matches: "strong"; under calibration.fair: "fair"; else "weak". No null yet (a library under
-# calibration.min_rows, or not measured yet): "unmeasured"; no vector for the hit, or no meaning leg at all: "keywords".
+# calibration.min_rows, or not measured yet): "unmeasured"; a hit no meaning leg ranked (or no meaning leg): "keywords".
 # A soft hit older than its kind's half-life (knowledge.half_life_days) is also "old". Arithmetic only, no model call.
 STRENGTHS = ("strong", "fair", "weak", "unmeasured", "keywords")
 _nulls, _nulls_lock = {}, threading.Lock()   # space -> {"model", "rows", "pairs", "at", "cos": sorted float32 array}
@@ -305,7 +306,7 @@ def set_null(space, null):
 
 def measure_null(engine, sample=None, rng=None, lock=None):
     """The null distribution of one engine: the sorted cosines of every pair among a random sample of its live
-    (unarchived) rows, the diagonal left out; None under calibration.min_rows rows. The sample is copied under lock
+    (unarchived) rows, identical rows once and the diagonal left out; None under calibration.min_rows rows. The sample is copied under lock
     (the engine's), the rest (one sample x sample product and a sort, ~0.1 s at 2048 rows) runs outside it, on the
     librarian's thread."""
     import numpy as np
@@ -320,9 +321,10 @@ def measure_null(engine, sample=None, rng=None, lock=None):
             return None
         rows = live if len(live) <= most else rng.choice(live, size=most, replace=False)
         vecs = engine._vecs[rows].astype(np.float32)
+    vecs = np.unique(vecs, axis=0)   # the same text twice is one item, never a pair of unrelated ones
     with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
         gram = vecs @ vecs.T
-    cos = gram[np.triu_indices(len(rows), k=1)]
+    cos = gram[np.triu_indices(len(vecs), k=1)]
     cos = np.sort(cos[np.isfinite(cos)]).astype(np.float32)
     if not len(cos):
         return None
@@ -368,30 +370,30 @@ def strength(space, cos, rows=None):
 
 def _judge(hits, ranked, found, lock, now):
     """Each hit's calibrated strength (and "old"), from the query vectors meaning() already computed: the hit's stored
-    vector in each space that has one, judged against that space's own null; the best space's verdict wins (verdicts,
-    never cosines, are compared across spaces)."""
+    vector in its OWN space (the one whose meaning leg ranked it best, as the rerank's), judged against that space's
+    null; a hit no meaning leg ranked is "keywords" (its meaning was not measured). Cosines are never compared across
+    spaces, nor read from another space's engine."""
     import numpy as np
-    order = {s: i for i, s in enumerate(STRENGTHS)}
-    queries = {}
-    for name, (vec, eng, _) in found.items():
-        q = np.asarray(vec, dtype=np.float64).reshape(-1)
-        norm = float(np.linalg.norm(q))
-        if math.isfinite(norm) and norm >= 1e-12:
-            queries[name] = (q/norm, eng)
+    best = {}
+    for name, (_, _, keys) in found.items():
+        for rank, key in enumerate(keys):
+            if key not in best or rank < best[key][1]:
+                best[key] = (name, rank)
     for out, (_, hit, _) in zip(hits, ranked):
+        key = hit["id"] if str(hit["id"]).startswith(MEMORY) else hit.get("chunk")
         eid = hit.get("eid") or (hit["id"] if str(hit["id"]).startswith(MEMORY) else None)
-        best = ("keywords", None)
-        for name, (q, eng) in queries.items():
+        verdict = ("keywords", None)
+        if key in best and eid:
+            vec, eng, _ = found[best[key][0]]
+            q = np.asarray(vec, dtype=np.float64).reshape(-1)
+            norm = float(np.linalg.norm(q))
             with lock or nullcontext():
-                row = eng.vector(eid) if eid else None
-            if row is None or len(row) != len(q):
-                continue
-            got = strength(name, float(np.dot(np.asarray(row, dtype=np.float64), q)), eng.size)
-            if order[got[0]] < order[best[0]]:
-                best = got
-        out["strength"] = best[0]
-        if best[1] is not None:
-            out["chance"] = round(best[1], 4)
+                row = eng.vector(eid)
+            if row is not None and len(row) == len(q) and math.isfinite(norm) and norm >= 1e-12:
+                verdict = strength(best[key][0], float(np.dot(np.asarray(row, dtype=np.float64), q/norm)), eng.size)
+        out["strength"] = verdict[0]
+        if verdict[1] is not None:
+            out["chance"] = round(verdict[1], 4)
         if not hit["hard"] and now-float(hit["at"] or 0) > _half_life(hit["kind"]):
             out["old"] = True
 

@@ -287,3 +287,39 @@ def test_recall_notice_per_thread_and_from_the_librarian(lib, monkeypatch):
     monkeypatch.setattr(lucy_recall, "ask", lambda message, wait, path=None: {"hits": []})
     lucy_recall.recall("directory")
     assert lucy_recall.notice() == ""
+
+
+def test_calibrated_strength_against_the_librarys_own_null(lib, settings):
+    """doc 51 mechanism 6: match strength is judged against what unrelated pairs of THIS library score (a measured null,
+    no fixed cosine): a hit on the query's meaning is strong, an unrelated one weak; before a null is measured it is
+    "unmeasured", without vectors "keywords"; a soft hit past its kind's half-life is old; the null is re-measured when
+    the library moved."""
+    settings(**{"knowledge.calibration.min_rows": 5})
+
+    class Unrelated(ConceptEmbedder):   # a text with no concept word points its own random way, as unrelated text does
+        def embed(self, texts):
+            out = super().embed(texts)
+            for row, text in enumerate(texts):
+                if not any(w in self.CONCEPTS for w in text.lower().split()):
+                    v = np.random.default_rng(list(text.encode())).standard_normal(self.dim)
+                    out[row] = v/np.linalg.norm(v)
+            return out
+    emb = Unrelated()
+    for i in range(40):
+        put(lib, emb, f"m:noise{i}", f"filler text number {i} about nothing much", at=time.time()-400*DAY if i == 0 else None)
+    put(lib, emb, "m:df", "disk full storage low space")
+    put(lib, emb, "m:twin", "filler text number 1 about nothing much")   # a duplicate text: not an unrelated pair
+    eng = engine_for(lib, emb)
+    lucy_recall.set_null("fast", None)
+    got = {h["id"]: h for h in lucy_recall.search(lib, "disk full", emb, eng, k=50)}
+    assert got["m:df"]["strength"] == "unmeasured"
+    null = lucy_recall.measure_null(eng, sample=64, rng=np.random.default_rng(1))
+    lucy_recall.set_null("fast", null)
+    try:
+        got = {h["id"]: h for h in lucy_recall.search(lib, "disk full", emb, eng, k=50)}
+        assert got["m:df"]["strength"] == "strong" and got["m:df"]["chance"] < 0.05
+        assert {h["strength"] for i, h in got.items() if i != "m:df"} <= {"weak", "keywords"} and got["m:noise0"].get("old")
+        assert all(h["strength"] == "keywords" for h in lucy_recall.search(lib, "disk full", None, None, k=50))
+        assert not lucy_recall.needs_refresh(null, eng) and lucy_recall.needs_refresh(null, lucy_engine.NumpyEngine("other", 3))
+    finally:
+        lucy_recall.set_null("fast", None)

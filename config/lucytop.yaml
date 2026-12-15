@@ -676,8 +676,6 @@ ideas:                        # ideas on the fly (plan 44 T4c, knowledge/ideas.p
   min_similar: 0.45           # least cosine for an analogy
   breach_factor: 5            # a norm breach (a surprise): one reading changes more than this many times the job's usual rows per reading
   breach_min_rows: 5          # ... and at least this many rows
-  context_hours: 6            # ideas this new go into a turn's Ideas section
-  context_max: 4              # most ideas in a turn's Ideas section
   words:                      # repo only: what the ideas say (${...}: the values)
     surprise: "💡 not what I expected: ${what}"
     analogy: "💡 this links to ${what}"

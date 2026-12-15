@@ -683,7 +683,6 @@ def _big_mind(mind, nodes=100_000, hub_edges=150_000):
 @pytest.mark.serial
 def test_hub_damped_and_working_bounded_at_100k(mind, state, settings):
     import lucytop.core.config as lucy_config
-    import lucytop.knowledge.monologue as lucy_monologue
     now = _big_mind(mind)
     steps = [0]
 
@@ -696,10 +695,10 @@ def test_hub_damped_and_working_bounded_at_100k(mind, state, settings):
             return got, time.monotonic()-began, steps[0]
         finally:
             mind.db.set_progress_handler(None, 0)
-    lines, took, with_hub = counted(lambda: lucy_monologue._working("lucy", mind.db, "label 5", now, state))
+    lines, took, with_hub = counted(lambda: mind.render("lucy", 65536, now=now))   # the mind tool's read (doc 51: no longer a slot)
     assert lines and took < float(lucy_config.get("knowledge.hook_wait"))
     mind.db.execute("DELETE FROM activation WHERE node='n0'")
-    _, _, without = counted(lambda: lucy_monologue._working("lucy", mind.db, "label 5", now, state))
+    _, _, without = counted(lambda: mind.render("lucy", 65536, now=now))   # the mind tool's read (doc 51: no longer a slot)
     assert with_hub < 3*without+2000, (with_hub, without)          # the hub's 150k edges are never all read
     near, fan = mind.neighbours("n0", now)
     assert len(near) <= int(lucy_config.get("mind.neighbours")) and fan >= 150_000
