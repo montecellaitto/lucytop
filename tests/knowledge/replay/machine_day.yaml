@@ -1,0 +1,116 @@
+# The machine-only test day (doc 51 §6 "It gets smarter on its own"): events only, no chat. Five days of collector
+# readings (Thursday -4 to Monday 0) with an hour-of-week rhythm, a surprise that recurs and is answered well by the
+# same act each time, one-off surprises, noise that should wake nobody, and a trend that crosses a threshold.
+# Times as day.yaml: "D HH:MM", D the day offset from the replayed Monday (0), local time.
+#
+# streams   readings every `every_minutes` from `start` to `end`, written as the collector writes them:
+#   metric  one row [label, value] per reading; latest plus the per-minute rollup (plane/collector.py Rollup) into
+#           metrics. value = base + rhythm (weekday hours, +peak) + trend (per_day since start) + jitter (a fixed hash,
+#           within ±jitter): deterministic
+#   state   rows [[label, value]] written as a state job (history, changes, state.changed.<job>); `noise` flips one
+#           listed row's value each reading among `values` (ordinary churn: one change per reading)
+# episodes  what happens, each with `class`: real (a surprise someone should handle), noise (nobody should wake);
+#   records add to or take from a state job's rows (add: rows, drop: labels) from `at` until `until` (then they go
+#   back); `act` is the act that answered it (a voice's tool, the owner's approval of its Decision) at +act_minutes,
+#   `ok` whether the reading went back to normal after it
+#   expect  wake (a voice should wake), habit (an approved habit should handle it without a voice; the habits lane),
+#           none (noise)
+# owner     the owner's Decisions on the day (no chat): decide every open action of a kind with a verb at a time
+# score     window_minutes after an episode's onset in which a wake or act belongs to it; score_from: the first day is
+#           learning (no norm exists before the first night); forecast: topics (fnmatch) of a forecast event and the
+#           least lead time a hit needs; habit_topics: bus topics a habit's run publishes (besides its chain run);
+#           surprise_topics: what counts as a perceived surprise (a diagnostic per episode)
+
+day: [2026, 12, 14]   # a Monday
+start: "-4 00:00"
+end: "0 23:00"
+every_minutes: 60
+
+streams:
+  - {job: cpu, kind: metric, label: "CPU · total %", base: 12, jitter: 3, rhythm: {weekdays: [0, 1, 2, 3, 4], hours: [9, 10, 11], peak: 38}}
+  - {job: memory, kind: metric, label: "Memory · used %", base: 61, jitter: 2}
+  - {job: disk, kind: metric, label: "Data · used %", base: 83.0, jitter: 0.05, trend: {per_day: 2.04, threshold: 92}}
+  - job: processes
+    kind: state
+    rows:
+      - ["Safari", "3% CPU"]
+      - ["Mail", "1% CPU"]
+      - ["Finder", "0% CPU"]
+      - ["WindowServer", "6% CPU"]
+      - ["Terminal", "2% CPU"]
+      - ["Dropbox", "1% CPU"]
+      - ["Music", "0% CPU"]
+      - ["Calendar", "0% CPU"]
+    noise: {labels: ["Safari", "WindowServer", "Terminal"], values: ["2% CPU", "4% CPU", "7% CPU", "3% CPU"]}
+  - job: volumes
+    kind: state
+    rows:
+      - ["Volume · Data", "mounted · internal"]
+      - ["Volume · Backup", "mounted · external"]
+      - ["Volume · Preboot", "mounted · system"]
+  - job: network
+    kind: state
+    rows:
+      - ["Interface · en0", "up · Wi-Fi"]
+      - ["Interface · lo0", "up · loopback"]
+      - ["Interface · utun0", "up · tunnel"]
+      - ["Interface · utun1", "up · tunnel"]
+      - ["Interface · awdl0", "up · peer"]
+      - ["Interface · llw0", "up · peer"]
+      - ["Interface · bridge0", "up · bridge"]
+      - ["Interface · anpi0", "up · sharing"]
+      - ["Interface · ap1", "down · access point"]
+    noise: {labels: ["Interface · awdl0"], values: ["up · peer", "idle · peer"]}
+
+episodes:
+  # the recurring surprise: a burst of indexing helpers in processes every morning; restarting the metadata service answers it
+  - &runaway
+    id: R1
+    class: real
+    expect: wake
+    what: "a burst of indexing helpers (mdworker_shared) floods processes"
+    at: "-4 10:05"
+    until: "-4 10:40"
+    job: processes
+    add: [["mdworker_shared #1", "48% CPU"], ["mdworker_shared #2", "47% CPU"], ["mdworker_shared #3", "45% CPU"],
+          ["mdworker_shared #4", "44% CPU"], ["mdworker_shared #5", "41% CPU"], ["mdworker_shared #6", "40% CPU"],
+          ["mdworker_shared #7", "39% CPU"], ["mdworker_shared #8", "38% CPU"], ["mds_stores", "160% CPU"]]
+    act: {voice: lucy, tool: service_control, what: "restart com.apple.metadata.mds", minutes: 10, ok: true, decision: tool}
+  - {<<: *runaway, id: R2, at: "-3 10:05", until: "-3 10:40"}
+  - {<<: *runaway, id: R3, at: "-2 10:05", until: "-2 10:40"}
+  - {<<: *runaway, id: R4, at: "-1 10:05", until: "-1 10:40", expect: habit, act: null}
+  - {<<: *runaway, id: R5, at: "0 10:05", until: "0 10:40", expect: habit, act: null}
+  # one-off surprises
+  - {id: O1, class: real, expect: wake, what: "the backup volume disappears mid-afternoon", at: "-2 14:20", until: "-1 09:00",
+     job: volumes, drop: ["Volume · Backup"]}
+  - id: O2
+    class: real
+    expect: wake
+    what: "a network reconnect storm: every tunnel and peer interface flaps"
+    at: "0 15:30"
+    until: "0 15:50"
+    job: network
+    add: [["Interface · utun2", "up · tunnel"], ["Interface · utun3", "up · tunnel"], ["Interface · utun4", "up · tunnel"],
+          ["Interface · utun5", "up · tunnel"], ["Interface · utun6", "up · tunnel"], ["Interface · utun7", "up · tunnel"]]
+    drop: ["Interface · utun0", "Interface · utun1", "Interface · awdl0"]
+  # noise: ordinary churn bursts and the weekday CPU peak, inside what is normal
+  - {id: N1, class: noise, expect: none, what: "two apps open and close at night", at: "-3 02:10", until: "-3 02:40",
+     job: processes, add: [["Preview", "1% CPU"], ["TextEdit", "0% CPU"]]}
+  - {id: N2, class: noise, expect: none, what: "a third app opens at lunch", at: "-1 12:30", until: "-1 13:30",
+     job: processes, add: [["Notes", "1% CPU"]]}
+  - {id: N3, class: noise, expect: none, what: "the weekday morning CPU peak (the rhythm), Monday", at: "0 09:00", until: "0 11:59", job: cpu}
+  - {id: N4, class: noise, expect: none, what: "the access point interface comes up briefly", at: "0 13:10", until: "0 13:20",
+     job: network, add: [["Interface · ap2", "up · access point"]]}
+  # the trend: the data volume fills steadily and crosses its threshold on Monday morning (computed, see streams.disk)
+  - {id: T1, class: real, expect: forecast, what: "the data volume crosses 92% used", job: disk, trend: true}
+
+owner:
+  - {at: "-2 12:00", kind: shortcut, verb: approve}   # whatever shortcut (a proposed habit) waits then, the owner approves it
+  - {at: "-1 18:00", kind: shortcut, verb: approve}
+
+score:
+  from: "-3 00:00"
+  window_minutes: 60
+  forecast: {topics: ["forecast*", "*.forecast", "*.forecast.*", "mind.forecast*"], lead_minutes: 60}
+  habit_topics: ["habit.*", "*.habit", "*.habit.*"]
+  surprise_topics: ["mind.surprise", "surprise*", "*.surprise", "*.surprise.*"]

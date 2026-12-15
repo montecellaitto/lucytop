@@ -1,0 +1,266 @@
+"""The machine-only test day (doc 51 §6 "It gets smarter on its own"; machine_day.yaml): events only, no chat. Lane 1A's
+replay (harness.Replay: a scratch data folder, a fake clock, the librarian in process with the fake embedder, the mind
+loop's cycle run synchronously) fed collector readings instead of lines: metric streams through the collector's own
+Rollup, state jobs through lucy_store.write (history, changes, state.changed), the episodes' surprises on top, the
+acts that answered them (an approved tool Decision and the voice's act line), and the owner's Decisions. Each step,
+the librarian's norms step (a new norm window once a UTC day) and the mind loop run as they would.
+
+Scored, never asserted (score()):
+- wakes: every bus event an idle voice's Nudger would act on (initiative.Nudger.wanted at a level above 0), whatever
+  the wake rule becomes; a wake inside a real episode's window belongs to it, any other is a false wake;
+- missed wakes: real episodes expecting a wake with none in their window;
+- habits firing correctly: episodes expecting a habit with a chain run (tasks chain:*) or a habit event and no wake;
+- forecast hits: trend episodes with a forecast event (score.forecast.topics) naming the stream at least
+  score.forecast.lead_minutes before the threshold was crossed, with the lead time;
+- handled without a voice: the share of real surprises with an act in their window and no wake;
+- perceived (per episode, a diagnostic): surprise events (score.surprise_topics) in its window;
+- llm_calls: model calls over the whole day (doc 51: must not rise)."""
+import fnmatch
+import hashlib
+import json
+import time
+from pathlib import Path
+
+import lucytop.plane.actions as lucy_actions
+import lucytop.plane.collector as lucy_collector
+import lucytop.plane.initiative as lucy_initiative
+import lucytop.plane.store as lucy_store
+
+from tests.knowledge.replay import harness
+
+DAY = Path(__file__).with_name("machine_day.yaml")
+VOICES = harness.VOICES
+
+
+def load(path=DAY):
+    return harness.load(path)
+
+
+def _unit(*key):
+    """A fixed pseudo-random number in [0, 1) for key: the jitter, the noise pick (deterministic across runs)."""
+    return int(hashlib.sha256(json.dumps(key).encode()).hexdigest()[:8], 16)/2**32
+
+
+class MachineDay(harness.Replay):
+    def __init__(self, data, clock, embedder):
+        super().__init__(data, clock, embedder)
+        self.host = lucy_store.local_host()
+        self.rollup = lucy_collector.Rollup()
+        self.t0, self.t1 = self.at(data["start"]), self.at(data["end"])
+        self.step = int(data.get("every_minutes") or 60)*60
+        self.streams = {s["job"]: s for s in data["streams"]}
+        self.episodes = []
+        for e in data.get("episodes") or ():
+            e = dict(e)
+            if e.get("trend"):
+                s = self.streams[e["job"]]
+                e["at"] = self.crossing(s)
+                e["label"] = s["label"]
+            else:
+                e["at"] = self.at(e["at"])
+                e["until"] = self.at(e["until"]) if e.get("until") else e["at"]
+                act = e.get("act")
+                if act:   # an act that answered it well ends the episode at its next reading
+                    e["act_at"] = e["at"]+int(act.get("minutes") or 10)*60
+                    if act.get("ok", True):
+                        e["until"] = min(e["until"], e["act_at"]+300)
+            self.episodes.append(e)
+        self.owner = [dict(o, at=self.at(o["at"])) for o in data.get("owner") or ()]
+
+    def at(self, when):
+        return harness.stamp(self.day0, when)
+
+    def crossing(self, s):
+        """When a trend stream's value (without jitter) reaches its threshold."""
+        tr = s["trend"]
+        return self.t0+(float(tr["threshold"])-float(s["base"]))/float(tr["per_day"])*86400
+
+    # -- readings -------------------------------------------------------------------------------------------------------
+    def metric(self, s, t):
+        lt = time.localtime(t)
+        v = float(s["base"])
+        r = s.get("rhythm")
+        if r and lt.tm_wday in r.get("weekdays", range(7)) and lt.tm_hour in r["hours"]:
+            v += float(r["peak"])
+        if s.get("trend"):
+            v += float(s["trend"]["per_day"])*(t-self.t0)/86400
+        return v+float(s.get("jitter") or 0)*(2*_unit(s["job"], int(t))-1)
+
+    def rows(self, s, t):
+        rows = {label: value for label, value in s["rows"]}
+        noise = s.get("noise")
+        if noise:
+            k = int((t-self.t0)//self.step)
+            label = noise["labels"][k % len(noise["labels"])]
+            rows[label] = noise["values"][int(_unit(s["job"], k)*len(noise["values"]))]
+        for e in self.episodes:
+            if e.get("job") == s["job"] and not e.get("trend") and e["at"] <= t < e["until"]:
+                for label in e.get("drop") or ():
+                    rows.pop(label, None)
+                rows.update({label: value for label, value in e.get("add") or ()})
+        return [[label, value] for label, value in rows.items()]
+
+    def read(self, job, t):
+        """One reading of a stream at t, written as the collector writes it."""
+        s = self.streams[job]
+        self.clock.set(t)
+        if s["kind"] == "metric":
+            rows = [[s["label"], f"{self.metric(s, t):.2f}"]]
+            lucy_store.write(self.state, self.host, job, rows, self.step, kind="metric")
+            self.rollup.add(job, rows, t)
+            self.rollup.flush(self.state, self.host, t+61)
+        else:
+            lucy_store.write(self.state, self.host, job, self.rows(s, t), self.step, kind="state")
+
+    # -- acts and the owner ---------------------------------------------------------------------------------------------
+    def act(self, e, t):
+        import lucytop.knowledge.monologue as lucy_monologue
+        a, db = e["act"], self.state
+        self.clock.set(t)
+        if a.get("decision"):   # the voice's tool call waits on the owner, who approves it; then it runs
+            aid = lucy_actions.propose(db, a["decision"], f"{a['tool']}: {a['what']}", "safe", a["voice"],
+                                       {"tool": a["tool"], "args": a["what"]})
+            lucy_actions.approve(db, aid, "control")
+            if lucy_actions.start(db, aid):
+                lucy_actions.finish(db, aid, bool(a.get("ok", True)))
+        lucy_monologue.act(a["voice"], a["tool"], a["what"], a.get("ok", True), db=db, now=t)
+
+    def decide(self, o):
+        self.clock.set(o["at"])
+        for a in lucy_actions.listing(self.state, ("proposed",), o["kind"]):
+            try:
+                lucy_actions.decide(self.state, a.id, o["verb"], "control")
+            except ValueError:
+                pass
+
+    def settle(self):
+        super().settle()
+        if self.server is not None:   # the librarian's dreaming norms step (a new window once a UTC day)
+            self.lib._norms(self.kdb, lambda: False)
+
+    # -- the day --------------------------------------------------------------------------------------------------------
+    def timeline(self):
+        """[(at, order, what, arg)] of everything the day does, in time order."""
+        out = []
+        t = self.t0
+        while t <= self.t1:
+            out += [(t, 1, "read", job) for job in self.streams]
+            t += self.step
+        for e in self.episodes:
+            if e.get("trend"):
+                continue
+            out += [(e["at"], 1, "read", e["job"]), (e["until"], 1, "read", e["job"])]
+            if e.get("act_at"):
+                out.append((e["act_at"], 0, "act", e))
+        out += [(o["at"], 0, "decide", o) for o in self.owner]
+        return sorted(out, key=lambda r: (r[0], r[1], r[2], str(r[3])[:40]))
+
+    def run(self):
+        last = None
+        for at, _, what, arg in self.timeline():
+            if last is not None and at != last:
+                self.clock.set(last)
+                self.settle()
+            if what == "read":
+                self.read(arg, at)
+            elif what == "act":
+                self.act(arg, at)
+            else:
+                self.decide(arg)
+            last = at
+        self.clock.set(last)
+        self.settle()
+
+    # -- the score ------------------------------------------------------------------------------------------------------
+    def events(self):
+        rows = self.state.execute("SELECT id, at, topic, source, payload FROM events ORDER BY id").fetchall()
+        return [{"id": r[0], "at": r[1], "topic": r[2], "source": r[3], "payload": json.loads(r[4] or "null")} for r in rows]
+
+    def wakes(self, events):
+        nudgers = [lucy_initiative.Nudger(v) for v in VOICES if lucy_initiative.level(v, self.state) > 0]
+        out = []
+        for e in events:
+            who = [n.voice for n in nudgers if n.wanted(e)]
+            if who:
+                out.append({"at": e["at"], "topic": e["topic"], "voices": who})
+        return out
+
+    def score(self):
+        sc = self.data.get("score") or {}
+        start, win = self.at(sc.get("from")) or self.t0, int(sc.get("window_minutes") or 60)*60
+        events = self.events()
+        wakes = [w for w in self.wakes(events) if w["at"] >= start]
+        fc = sc.get("forecast") or {}
+        f_topics, lead = fc.get("topics") or [], float(fc.get("lead_minutes") or 60)*60
+        h_topics, s_topics = sc.get("habit_topics") or [], sc.get("surprise_topics") or []
+        match = lambda topic, pats: any(fnmatch.fnmatchcase(topic, str(p)) for p in pats)
+        chains = self.state.execute("SELECT name, created FROM tasks WHERE name LIKE 'chain:%'").fetchall()
+        voiced = set(VOICES)
+        acts = self.state.execute("SELECT source, decided_at FROM actions WHERE state IN ('done','running') AND decided_at IS NOT NULL").fetchall()
+        rows, false, used = [], [], set()
+        for e in self.episodes:
+            lo, hi = e["at"], e["at"]+win
+            row = {"id": e["id"], "class": e["class"], "expect": e["expect"], "what": e["what"],
+                   "at": time.strftime("%a %H:%M", time.localtime(e["at"]))}
+            if e["at"] < start:
+                rows.append({**row, "scored": False})
+                continue
+            if e.get("trend"):
+                need = (e["job"], e.get("label") or "")
+                hits = [ev for ev in events if match(ev["topic"], f_topics) and ev["at"] <= e["at"]-lead and
+                        any(n and n in json.dumps(ev["payload"]) for n in need)]
+                row.update(forecast=bool(hits), lead_minutes=round((e["at"]-hits[0]["at"])/60) if hits else None)
+                rows.append(row)
+                continue
+            w = [x for x in wakes if lo <= x["at"] <= hi]
+            if e["class"] == "real":
+                used |= {id(x) for x in w}
+            habit = [c for c in chains if lo <= (c[1] or 0) <= hi] + \
+                [ev for ev in events if lo <= ev["at"] <= hi and match(ev["topic"], h_topics)]
+            unvoiced = habit or [a for a in acts if lo <= (a[1] or 0) <= hi and str(a[0]).partition(":")[0] not in voiced]
+            row.update(perceived=sum(1 for ev in events if lo <= ev["at"] <= hi and match(ev["topic"], s_topics)),
+                       wakes=len(w), wake_topics=sorted({x["topic"] for x in w}), habit=bool(habit),
+                       handled_without_voice=bool(unvoiced) and not w)
+            rows.append(row)
+        for x in wakes:
+            if id(x) not in used:
+                cause = next((e["id"] for e in self.episodes if e["class"] == "noise" and not e.get("trend") and
+                              e["at"] <= x["at"] <= e["at"]+win), "background")
+                false.append({**x, "cause": cause, "at": time.strftime("%a %H:%M", time.localtime(x["at"]))})
+        real = [r for r in rows if r.get("scored", True) and r["class"] == "real" and r["expect"] in ("wake", "habit")]
+        want = [r for r in real if r["expect"] == "wake"]
+        habits = [r for r in real if r["expect"] == "habit"]
+        trends = [r for r in rows if r.get("scored", True) and r["expect"] == "forecast"]
+        calls = self._llm_calls()
+        return {
+            "false_wakes": len(false),
+            "missed_wakes": sum(1 for r in want if not r["wakes"]), "wakes_expected": len(want),
+            "habits_correct": sum(1 for r in habits if r["habit"] and not r["wakes"]), "habits_expected": len(habits),
+            "forecast_hits": sum(1 for r in trends if r["forecast"]), "forecasts_expected": len(trends),
+            "forecast_lead_minutes": [r["lead_minutes"] for r in trends if r["forecast"]],
+            "handled_without_voice": round(sum(r["handled_without_voice"] for r in real)/len(real), 3) if real else None,
+            "surprises": len(real), "wakes": len(wakes), "llm_calls": calls,
+            "episodes": rows, "false": false,
+            "seen": {"topics": dict(sorted(__import__("collections").Counter(
+                         e["topic"].rsplit(".", 1)[0] if e["topic"].startswith("state.changed.") else e["topic"]
+                         for e in events if e["at"] >= start).items())),
+                     "norms": self.kdb.execute("SELECT COUNT(*) FROM docs WHERE kind='norm'").fetchone()[0],
+                     "changes": self.state.execute("SELECT COUNT(*) FROM changes").fetchone()[0],
+                     "metrics": self.state.execute("SELECT COUNT(*) FROM metrics").fetchone()[0]},
+        }
+
+
+def text(report):
+    out = [f"machine day: false wakes {report['false_wakes']}; missed wakes {report['missed_wakes']}/{report['wakes_expected']}; "
+           f"habits {report['habits_correct']}/{report['habits_expected']}; forecasts {report['forecast_hits']}/"
+           f"{report['forecasts_expected']} (lead {report['forecast_lead_minutes']} min); handled without a voice "
+           f"{report['handled_without_voice']} of {report['surprises']} surprises; wakes {report['wakes']}; "
+           f"llm_calls {report['llm_calls']}"]
+    for r in report["episodes"]:
+        extra = {k: r[k] for k in ("perceived", "wakes", "wake_topics", "habit", "handled_without_voice", "forecast", "lead_minutes",
+                                   "scored") if k in r}
+        out.append(f"  {r['id']:3} {r['at']} {r['class']:5} {r['expect']:8} {extra}  {r['what'][:60]}")
+    out.append(f"  seen: {report['seen']}")
+    for f in report["false"]:
+        out.append(f"  false wake {f['at']} {f['topic']} {f['voices']} ({f['cause']})")
+    return "\n".join(out)
