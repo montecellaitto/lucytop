@@ -53,7 +53,10 @@ class Activity(sources.Base):
             # B65: no raw session ids or hashes here (Enter shows the session whole); insider words in plain words
             out.append(sources.pick(f"── {when}  {lucy_plain.words(first['source'])} · {len(items)} entr{'y' if len(items) == 1 else 'ies'}",
                                     key == sel, w, "head"))
-            labelled = [{**item, "source": lucy_plain.words(item["source"])} for item in items]   # labels only: what ran stays verbatim
+            import lucytop.knowledge.attention as lucy_attention   # B65: no raw memory id or pid in a row (Enter: whole)
+            labelled = [{**item, "source": lucy_plain.words(item["source"]),   # labels only: what ran stays verbatim
+                         "text": item["text"] if item["kind"] in ("command", "output") else lucy_attention.plain_text(item["text"])}
+                        for item in items]
             for line in lucy_journal.format_timeline(labelled, data["now"])[1:]:
                 out.append((lucy_layout.fit("    "+lucy_store.mask_text(line)[0], w), "norm"))
         return out

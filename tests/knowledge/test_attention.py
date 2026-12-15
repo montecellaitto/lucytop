@@ -104,6 +104,18 @@ def test_kind_and_trend_table(id, kind, meta, minutes, internals, where, glyph, 
         assert entry["label"] == entry["text"] == "Luke replied: tidy the logs"
 
 
+@pytest.mark.parametrize("text, whole, shown", [
+    ("com.apple.taskgated-helper runs pid 65938.", "com.apple.taskgated-helper", "com.apple.taskgated-helper"),  # a fact
+    ("svc is_a service · svc runs pid 12", "svc", "svc is_a service"),                       # its other facts stay
+    ("remembered m:90d6a3bedc76: State of mind of lucy", None, "State of mind of lucy"),       # an Activity row (B65)
+    ("Python lucytop.py (pid 70798) exited", None, "Python lucytop.py exited"),
+])
+def test_rows_never_show_a_raw_id_or_pid(text, whole, shown):
+    """The Mind window's In mind and Activity's rows say records and facts without a raw memory id or a pid (one
+    helper, display only; Enter and the wake packet keep the record whole)."""
+    assert lucy_attention.plain_text(text, whole) == shown
+
+
 @pytest.mark.parametrize("nodes, internals, shown", [
     ([("episode:task|a", "task action: llm memory_judge claude/default in=10194B out=0B 29ms failed")], False, []),  # an LLM call record
     ([("entity:applications:x", "Python  lucytop.py  PID 70798")], False, []),                        # a process entity by label

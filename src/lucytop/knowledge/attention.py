@@ -94,6 +94,19 @@ def words(source, voice, **record):
 
 
 RAW_ID = re.compile(r"\b(?:remembered )?m:[0-9a-f]{8,}\b:?")   # a memory's id inside a journal record
+PID = re.compile(r"\s*\(?\b(?:runs )?pid \d+\)?", re.I)   # a process id named in a sentence ("… runs pid 65938.")
+
+
+def plain_text(text, whole=None):
+    """What the Mind window and Activity show for a record or a node's facts (display only: the record, the packet and
+    Enter keep it whole): a raw memory id left out; a fact naming a pid left out of "a · b", and when that was all, the
+    thing's own name (`whole`), else the sentence without its pid."""
+    text = str(text or "")
+    out = RAW_ID.sub("", text).strip() or text
+    if PID.search(out):
+        kept = [part for part in out.split(" · ") if not PID.search(part)]
+        out = " · ".join(kept) if kept else whole or PID.sub("", out).strip() or out
+    return out
 
 
 def episode_text(node_id, label):
@@ -107,7 +120,7 @@ def episode_text(node_id, label):
     if not got:
         return label
     source, kind, text = got.groups()
-    text = RAW_ID.sub("", text).strip() or text   # a record's raw memory id ("remembered m:02f2…: …") is never said
+    text = plain_text(text)   # a record's raw memory id ("remembered m:02f2…: …") or a pid is never said
     parts = str(node_id or "").removeprefix("episode:").split("|")
     if source == "user":
         said = words("attention.episode.owner", "", text=text)
@@ -432,7 +445,7 @@ def attention(voice, include_internals=False, *, state=None, mind_db=None, now=N
             a, t = acts.get(i["id"]) or (None, None)
             label = episode_text(i["id"], i["label"]) if kind == "episode" else i["label"]
             entry = {"id": i["id"], "kind": kind, "glyph": glyph(kind), "trend": trend(a, t, now), "label": label,
-                     "text": label if kind == "episode" else i["line"] or i["label"], "kept": bool(i.get("kept")), "routine": routine(i["id"], kind, meta, voice)}
+                     "text": label if kind == "episode" else plain_text(i["line"] or i["label"], i["label"]), "kept": bool(i.get("kept")), "routine": routine(i["id"], kind, meta, voice)}
             if kind == "hypothesis":
                 s, c = _evidence(mind_db, i["id"])
                 ideas.append({"id": i["id"], "glyph": entry["glyph"], "trend": entry["trend"],
