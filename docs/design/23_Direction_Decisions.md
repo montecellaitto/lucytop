@@ -793,3 +793,10 @@ This is an owner-approved exception to "experience becomes a memory only through
   - Stacks text is removed from the tree and from git history (fixed argv, behind ⚠, owner only).
   - I8 becomes "nothing is deleted except by the owner's forget", plus a new invariant: after a forget, nothing of it remains.
   - The selfmod pins that doc 51 retires are recorded as superseded, and the new tunables are pinned.
+- (owner, Dec 14) **The learning loop goes into doc 51 and Beta 2:**
+  - outcomes: before and after readings per act, with Decisions and corrections as labels;
+  - habits: a repeated, well-answered surprise becomes a chain the owner approves once, which then runs without a voice;
+  - forecasts: rhythms and trends, acted on before the event;
+  - a getting-smarter score.
+
+  The build order is surprise and learning first, then memory and the wake packet, then conversations.

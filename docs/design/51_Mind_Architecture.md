@@ -37,9 +37,10 @@ Every principle below holds only within the Laws of LucyTop, which come first.
    It can retrieve or query more, within a sensible limit. What wakes a voice: the owner; the other voice speaking to it; or a surprise worth raising, within its Initiative level.
 9. **The librarian watches the mind:** what is found, what is missing, what is surprising, and what keeps repeating. It sums related things up as a thought that points to its sources, never replacing them. It offers ideas and never directs.
 10. **It knows when it doesn't know.** A weak or old match is shown as such. When finding by meaning is down, it says so, and "not found" means "not sure".
+11. **It learns from what it does, and what it does well becomes habit.** Every act is checked against what happened next. A surprise that keeps being answered well becomes a habit the owner approves once; after that it runs without a voice. It learns the machine's rhythms well enough to prepare before things happen. It knows whether it is getting smarter.
 
-## 3. How it works: ten mechanisms
-Nine of the ten are arithmetic on the local embedder (MiniLM) and numpy, costing microseconds to milliseconds per event.
+## 3. How it works: fourteen mechanisms
+Thirteen of the fourteen are arithmetic on the local embedder (MiniLM) and numpy, costing microseconds to milliseconds per event.
 
 | # | Mechanism | Serves |
 |---|---|---|
@@ -53,6 +54,10 @@ Nine of the ten are arithmetic on the local embedder (MiniLM) and numpy, costing
 | 8 | **Lineage:** every summary or derived item records what it was made from, so the owner's forget can erase everything that came from the item | 4 |
 | 9 | **The wake packet:** the Laws, what woke the voice, what waits on the owner, the pause state, and the nearest few items; then tools with a limit | 8 |
 | 10 | **A language model only for language and planning:** called when surprise, novelty and someone to talk to come together, or in idle batches; a small local model when possible | purpose |
+| 11 | **Outcomes:** for every act, the readings before and after; the owner's Decisions and corrections are the labels; associations and accessibility learn from them | 3, 4, 11 |
+| 12 | **Habits:** a surprise answered well by the same act, again and again, is proposed as a shortcut (an approved chain); once the owner approves it, it runs without a voice when that surprise recurs, its outcome is checked, and it's withdrawn if outcomes turn bad | 11, Law 1 |
+| 13 | **Forecasts:** per-stream rhythms (hour of week, trend) predict what comes next with lead time; a forecast surprise can wake a voice or trigger a habit before the event | 1, 11 |
+| 14 | **Getting smarter, measured:** prediction error falling, the share of surprises handled without a voice rising, false wakes falling, proposals accepted; shown in Control | 11, the owner can read how it thinks |
 
 **What the evidence says:**
 - Memory systems save cost, not accuracy.
@@ -95,12 +100,14 @@ The mind indexes all of these by meaning; it never replaces them.
 | 9 settings | Many thresholds go: they become measured from the owner's own data, or are tuned. |
 
 ## 6. First steps, and how we'll know
-**Order: the cheapest change with the most effect first.**
-1. Embed conversation lines, stream lines, episodes and acts, and hand the voice the nearest few at wake (the wake packet). This is the change the review found matters most.
-2. Two numbers per item, and lineage, plus the owner's forget as erase.
-3. Surprise-gated perception as the source of waking.
-4. Conversations from meaning, time and people, replacing the paused thread work.
-5. Learned associations, replacing co-occurrence.
+**Order** (owner: surprise and learning first; everything in this release):
+1. Surprise-gated perception (mechanism 1), with forecasts (13).
+2. Outcomes (11), and the getting-smarter score (14).
+3. Habits (12).
+4. Everything findable by meaning, plus the wake packet (2, 3, 9), with calibrated "don't know" (6).
+5. Two numbers, validity, lineage and forget-erase (4, 5, 8).
+6. Learned associations (2), from outcomes.
+7. Conversations from meaning, time and people (7).
 
 **Done right** (at each step): the step's tests pass; nothing at the owner's doors changes; it costs no more model calls than before.
 
@@ -110,6 +117,7 @@ The mind indexes all of these by meaning; it never replaces them.
 - **Conversations stay coherent:** the owner rarely has to say which conversation they meant.
 - **The owner can read how it thinks:** every remembered item can say why it is there (lineage, use, confidence).
 - **It works like a person in real time:** voices react to real machine surprises, not only to chat.
+- **It gets smarter on its own:** over two weeks, prediction error falls, and the share of surprises handled by habits without a voice rises. A machine-only test day (events, no chat) scores it.
 
 **Raise with the owner at once:**
 - a voice acts on something remembered but not true;
@@ -120,4 +128,5 @@ The mind indexes all of these by meaning; it never replaces them.
 
 ## 7. The owner's answers
 1. **Conversations:** yes. They group by meaning, nearness in time and who is in them, split easily, and merge only when the owner or Luke says so.
-2. **Timing:** "everything in this release": all five steps go into Beta 2, before the tag.
+2. **Timing:** "everything in this release": all of it goes into Beta 2, before the tag.
+3. **The learning loop** (outcomes, habits, forecasts, the getting-smarter score) is added, after an outside review found 51 was still mostly memory for the chat voices. Surprise and learning are built first.
