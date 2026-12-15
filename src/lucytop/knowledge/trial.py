@@ -885,7 +885,7 @@ def status(db=None) -> dict:
 
 # Replay for numbers (plan 46 T2, design 45 §3) ----------------------------------------------------------------------------
 # An offline, deterministic paired replay: the same logged window is replayed with the base and the candidate value of
-# one tunable through the model's own pure computation (mind.decayed, mind.edge_decay, memory.strength, memory._raised,
+# one tunable through the model's own pure computation (mind.decayed, mind.edge_decay, memory.accessibility, memory._raised,
 # each called with the value as an override), and both are scored per item on the tunable's signal. No model, no judge;
 # nothing live changes and no store is written. A window row is one logged item: {"age": seconds from when its value was
 # set (activation, edge weight, strength) to when it was next needed or looked at, "used": 1 when it was needed then,
@@ -919,9 +919,9 @@ def _predict_models():
         "mind.tau_minutes": ("need_fit", lambda v, r: lucy_mind.decayed(r["a"], 0.0, r["age"], tau_minutes=v)),
         "mind.edge_half_life_days": ("need_fit", lambda v, r: lucy_mind.edge_decay(r["a"], 0.0, r["age"], half_life_days=v)),
         "mind.floor": ("keep_fit", lambda v, r: float(lucy_mind.decayed(r["a"], 0.0, r["age"]) >= v)),
-        "memory.half_life_days": ("need_fit", lambda v, r: strength(_need(r), EPOCH+r["age"], half_life_days=v)),
-        "memory.reinforce": ("need_fit", lambda v, r: strength({**_need(r), "strength": lucy_memory._raised(r["a"], step=v)},
-                                                               EPOCH+r["age"])),
+        "memory.access_half_life_days": ("need_fit", lambda v, r: strength(_need(r), EPOCH+r["age"], half_life_days=v)),
+        "memory.access_gain": ("need_fit", lambda v, r: strength({**_need(r), "strength": lucy_memory._raised(r["a"], step=v)},
+                                                                 EPOCH+r["age"])),
         "memory.archive_floor": ("keep_fit", lambda v, r: float(strength(_need(r), EPOCH+r["age"]) >= v)),
         # recall's recency (knowledge/recall.py _boost): halved every knowledge.half_life_days.<kind> days of age
         **{f"knowledge.half_life_days.{kind}": ("need_fit", lambda v, r: r["a"]*math.exp(-r["age"]*math.log(2)/max(1.0, v*DAY)))

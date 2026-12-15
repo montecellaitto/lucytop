@@ -187,14 +187,15 @@ def test_rejected_proposal_writes_nothing(db, engine, fake_embedder, gateway, no
 def test_similar_item_reinforces(db, engine, fake_embedder):
     mid = memory.remember(BASE)
     with db:
-        db.execute("UPDATE memories SET strength=0.5 WHERE id=?", (mid,))
+        db.execute("UPDATE memories SET strength=0.5, last_used=? WHERE id=?", (time.time()-3*3600, mid))   # spaced use
     memory.index(db, engine, fake_embedder)
     for i in range(3):
         item(engine, fake_embedder, f"s{i}", variant(i))
     it = item(engine, fake_embedder, "j9", variant(7))
     assert memory.candidate(it, db=db, engine=engine) == "reinforced"
     row = memory.get(db, mid)
-    assert row["uses"] == 1 and row["strength"] > 0.5 and "journal:j9" in row["sources"]
+    assert row["uses"] == 1 and row["strength"] > memory.accessibility({**row, "strength": 0.5, "last_used": time.time()-3*3600}) \
+        and "journal:j9" in row["sources"]
     assert not runs(db, "memory_propose")
 
 
@@ -346,59 +347,74 @@ def test_memory_actions_only_at_owner_doors_never_through_lucy(db):
     assert db.execute("SELECT text FROM memories").fetchone()[0] == "model-written text"
 
 
-# Plan 35 T1: maturity promotion (design 26 §7 item 7, design 33 §F.2 and I16) ------------------------------------------
+# Doc 51 mechanism 4: two numbers per memory (accessibility, confidence) replace strength and the maturity counters -----
 
-def test_promote_repeated_then_established(db, engine, fake_embedder, settings):
-    settings(**{"memory.repeat_uses": 2, "memory.established_successes": 2})
-    mid = memory.remember(BASE)
-    assert memory.get(db, mid)["maturity"] == "unverified"
-    memory.reinforce(db, mid, "journal:1")
-    assert memory.get(db, mid)["maturity"] == "unverified"
-    assert memory.succeed(mid, True, db=db) == "unverified"   # a success alone never skips repeated
-    memory.reinforce(db, mid, "journal:2")
-    assert memory.get(db, mid)["maturity"] == "repeated"      # repeat_uses reinforcements
-    assert memory.succeed(mid, False, db=db) == "repeated"    # a failure counts, never promotes
-    assert memory.succeed(mid, True, db=db) == "established"  # established_successes verified successes
+def test_promote_repeated_then_established(db):
+    """Confidence starts at its writer's prior and moves only with evidence (succeed) or the owner's word (remember,
+    pin); repetition and use never move it, they move accessibility."""
+    prior = lucy_config.get("memory.confidence_prior")
+    mid = memory.remember(BASE, source="lucy")
+    assert memory.confidence(memory.get(db, mid)) == prior["voice"]
+    for k in range(5):   # repeated, spaced use: accessible, never surer
+        memory.reinforce(db, mid, f"journal:{k}", now=time.time()+k*3*86400)
+        memory.use(db, mid, now=time.time()+k*3*86400+1)
     row = memory.get(db, mid)
-    assert (row["uses"], row["successes"], row["failures"], row["maturity"]) == (2, 2, 1, "established")
-    assert memory.promote({"maturity": "unverified", "uses": 5, "successes": 5}) == "established"
-    assert memory.promote({"maturity": None, "uses": 0, "successes": 0}) == "unverified"
+    assert memory.confidence(row) == prior["voice"] and row["uses"] == 10 and row["half_life"] > lucy_config.get("memory.access_half_life_days")
+    up = memory.succeed(mid, True, db=db)
+    assert memory.confidence(memory.get(db, mid)) > prior["voice"] and up == memory.maturity_of(memory.get(db, mid)["confidence"])
+    memory.succeed(mid, False, db=db)
+    memory.succeed(mid, False, db=db)
+    assert memory.confidence(memory.get(db, mid)) < prior["voice"]   # evidence lowers it too
+    memory.pin(mid, db=db, source="owner")                           # the owner's word
+    assert memory.confidence(memory.get(db, mid)) == prior["owner"]
+    owner = memory.remember("the owner says the NAS is called Ark", source="owner")
+    row = memory.get(db, owner)
+    assert memory.confidence(row) == prior["owner"] and row["hints"]["said"]   # the owner's words carry their date
     assert memory.succeed("nope", True, db=db) is None
     memory.forget(mid)
-    assert memory.succeed(mid, True, db=db) is None and memory.get(db, mid)["successes"] == 2   # archived: untouched
+    assert memory.succeed(mid, True, db=db) is None   # archived: untouched
 
 
-def test_verified_effect_counts_a_success(db, engine, fake_embedder, settings):
+@pytest.mark.parametrize("gap_hours,spaced", [(0, False), (72, True)])
+def test_accessibility_rises_with_spaced_use(db, gap_hours, spaced):
+    """A use right after the last adds almost nothing (massed); a spaced one adds and lengthens the half-life. Between
+    uses accessibility only decays."""
+    t0 = time.time()
+    mid = memory.remember(BASE, source="lucy", now=t0)
+    with db:
+        db.execute("UPDATE memories SET strength=0.5 WHERE id=?", (mid,))
+    before = memory.get(db, mid)
+    at = t0+gap_hours*3600
+    was = memory.accessibility(before, at)
+    got = memory.use(db, mid, now=at)
+    after = memory.get(db, mid)
+    assert (got-was > 0.05) == spaced and (after["half_life"] > before["half_life"]) == spaced
+    later = [memory.accessibility(after, at+d*86400) for d in (0, 1, 30)]
+    assert later == sorted(later, reverse=True)
+
+
+def test_verified_effect_counts_a_success(db, engine, fake_embedder):
     """An action item that reinforces a memory and whose effect the collector saw (a change on something it mentions,
-    within memory.effect_window) is a verified success of that memory."""
-    settings(**{"memory.repeat_uses": 1, "memory.established_successes": 1})
-    mid = memory.remember(BASE)
+    within memory.effect_window) is evidence: a verified success raises the memory's confidence."""
+    mid = memory.remember(BASE, source="lucy")
     memory.index(db, engine, fake_embedder)
+    was = memory.confidence(memory.get(db, mid))
     now = time.time()
     with db:
         db.execute("INSERT INTO changes(job, at, label, after) VALUES('system_jobs', ?, 'nginx', 'restarted')", (now+5,))
     it = item(engine, fake_embedder, "a1", variant(1), at=now, action=True)
     assert memory.candidate(it, db=db, engine=engine, now=now) == "reinforced"
     row = memory.get(db, mid)
-    assert (row["uses"], row["successes"], row["maturity"]) == (1, 1, "established")
+    assert (row["uses"], row["successes"]) == (1, 1) and memory.confidence(row) > was
     it = item(engine, fake_embedder, "a2", variant(2), at=now+10_000, action=True)   # no change after it: no success
     assert memory.candidate(it, db=db, engine=engine, now=now+10_000) == "reinforced"
-    assert memory.get(db, mid)["successes"] == 1
+    assert memory.get(db, mid)["successes"] == 1 and memory.confidence(memory.get(db, mid)) == memory.confidence(row)
 
 
-def test_promote_never_demotes(db, settings):
-    settings(**{"memory.repeat_uses": 1, "memory.established_successes": 1})
-    mid = memory.remember(BASE)
-    with db:
-        db.execute("UPDATE memories SET maturity='established' WHERE id=?", (mid,))
-    assert memory.promote(memory.get(db, mid)) == "established"
-    settings(**{"memory.repeat_uses": 100, "memory.established_successes": 100})   # thresholds raised later
-    memory.reinforce(db, mid, "journal:1")
-    assert memory.succeed(mid, False, db=db) == "established"
-    assert memory.get(db, mid)["maturity"] == "established"
-    with db:
-        db.execute("UPDATE memories SET maturity='repeated', uses=0 WHERE id=?", (mid,))
-    assert memory.promote(memory.get(db, mid)) == "repeated"
+def test_promote_never_demotes():
+    """The old read paths' maturity is read off confidence (the counters are retired): repetition never promotes."""
+    for conf, level in [(0.95, "established"), (0.8, "established"), (0.6, "repeated"), (0.2, "unverified")]:
+        assert memory.promote({"confidence": conf, "hard": 0, "sources": "[]", "uses": 99}) == level == memory.maturity_of(conf)
 
 
 # Automatic memories (owner: "make small memories or highly unique memories automatic"; "no cap on memories") ----------
@@ -421,7 +437,7 @@ def test_auto_small_kept_without_decision(db, engine, fake_embedder):
     (row,) = memory.listing(db)
     assert row["sources"] == ["auto", "journal:j1"] and row["hints"]["auto"] == "small" and row["history"][0]["op"] == "auto"
     assert row["pinned"] == 0 and row["explicit"] == 0 and row["hard"] == 0
-    assert row["half_life"] == lucy_config.get("memory.half_life_days")             # decays like any memory
+    assert row["half_life"] == lucy_config.get("memory.access_half_life_days")      # decays like any memory
     assert row["text"].startswith("the owner moved the photo library") and SECRET not in json.dumps(row)
     assert not runs(db, "memory_propose") and not proposals(db)
     assert db.execute("SELECT COUNT(*) FROM events WHERE topic='memory.novel'").fetchone()[0] == 0

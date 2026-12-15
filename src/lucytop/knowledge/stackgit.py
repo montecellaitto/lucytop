@@ -15,7 +15,11 @@ The boundaries here are in code (security list; pinned in tests/structure/securi
 - One fcntl lock per repo (in the data folder), waited for at most stacks.lock_wait: a caller that cannot get it is
   refused, never blocked.
 - git missing or unusable (ruling 8): stacks.versioned() refuses every author but the owner before the disk is
-  touched; the owner's writes continue unversioned (commit() returns None); status() gives the reason for Control."""
+  touched; the owner's writes continue unversioned (commit() returns None); status() gives the reason for Control.
+- The owner's forget (doc 51 ruling (a)) is the only history rewrite: erase() removes a page, or one passage of it, from
+  the tree AND from every commit, through the ERASE verbs of ARGV only (plumbing on a private temporary index, the
+  rewritten commits keeping their authors, dates and messages), then expires the reflog and prunes the old objects. Only
+  an owner door (erase.DOORS) calls it, after a ⚠ naming what it erases; never a voice."""
 import fcntl
 import hashlib
 import os
@@ -53,9 +57,27 @@ ARGV = MappingProxyType({
     "checkout": ("checkout", "-q", "{rev}", "--", "{path}"),
     "cat-file": ("cat-file", "blob", "{rev}:{path}"),
     "config": ("config", "--file", ".git/config", "--no-includes", "--name-only", "--list"),   # the repo's own names
+    # doc 51 ruling (a), the owner's forget: the only history rewrite (erase()); add-only, pinned in security.json
+    "rev-list": ("rev-list", "--reverse", "--topo-order", "HEAD", "--", "{paths}"),
+    "commit-meta": ("cat-file", "commit", "{rev}"),
+    "ls-tree": ("ls-tree", "-r", "-z", "--full-tree", "{rev}"),
+    "read-tree": ("read-tree", "{rev}"),
+    "rm-cached": ("rm", "--cached", "-q", "--ignore-unmatch", "--", "{paths}"),
+    "hash-object": ("hash-object", "-w", "--stdin"),
+    "update-index": ("update-index", "--add", "--cacheinfo", "{mode},{blob},{path}"),
+    "write-tree": ("write-tree",),
+    "commit-tree": ("commit-tree", "{tree}", "{parents}", "-F", "-"),
+    "update-ref": ("update-ref", "refs/heads/main", "{rev}"),
+    "reflog-expire": ("reflog", "expire", "--expire=now", "--expire-unreachable=now", "--all"),
+    "prune": ("gc", "--prune=now", "-q"),
 })
+ERASE = ("rev-list", "commit-meta", "ls-tree", "read-tree", "rm-cached", "hash-object", "update-index", "write-tree",
+         "commit-tree", "update-ref", "reflog-expire", "prune")   # the verbs only erase() runs
 ENV = ("PATH", "HOME", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_DIR", "GIT_WORK_TREE", "GIT_TERMINAL_PROMPT",
        "LC_ALL", "GIT_LITERAL_PATHSPECS")
+ERASE_ENV = (   # erase() only: a private temporary index, and a rewritten commit's own author and committer
+       "GIT_INDEX_FILE", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE", "GIT_COMMITTER_NAME",
+       "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_DATE")
 UNKNOWN = "unknown"   # commit()'s answer when the commit was made but its id could not be read
 REV = re.compile(r"[0-9a-f]{7,40}")
 ODD = ("*", "?", "[", "]", "\\", "\0", "\n", "\r")   # never in a path git sees (with GIT_LITERAL_PATHSPECS as well)
@@ -117,8 +139,8 @@ def argv(verb, **values):
     any other placeholder is replaced inside its word. A list, for subprocess.run(shell=False)."""
     out = list(PREFIX)
     for word in ARGV[verb]:
-        if word == "{paths}":
-            out.extend(values.get("paths") or ())
+        if word in ("{paths}", "{parents}"):   # one word per value (parents: "-p <sha>" pairs)
+            out.extend(values.get(word[1:-1]) or ())
         else:
             out.append(word.format(**values) if "{" in word else word)
     return out
@@ -145,7 +167,8 @@ def _env(root, read_only=False):
             **({"GIT_OPTIONAL_LOCKS": "0"} if read_only else {})}   # a read never refreshes the index
 
 
-def _run(root, verb, ok=(0,), read_only=False, **values):
+def _run(root, verb, ok=(0,), read_only=False, env=None, input=None, **values):
+    """One ARGV line; env: ERASE_ENV names (erase() only); input: bytes on stdin (else none)."""
     exe = _git()
     if not exe:
         raise Refused("git is missing (install the Xcode command line tools)")
@@ -153,8 +176,13 @@ def _run(root, verb, ok=(0,), read_only=False, **values):
     words[0] = exe
     started = time.time()
     try:
-        got = subprocess.run(words, shell=False, cwd=str(root), env=_env(root, read_only), capture_output=True, text=True,
-                             timeout=timeout(), stdin=subprocess.DEVNULL)
+        extra = {k: str(v) for k, v in (env or {}).items() if k in ERASE_ENV}
+        got = subprocess.run(words, shell=False, cwd=str(root), env={**_env(root, read_only), **extra}, capture_output=True,
+                             timeout=timeout(), **({"input": input} if input is not None else {"stdin": subprocess.DEVNULL}))
+        if isinstance(got.stdout, bytes):   # bytes again: .encode(..., "surrogateescape")
+            got.stdout = got.stdout.decode("utf-8", errors="surrogateescape")
+        if isinstance(got.stderr, bytes):
+            got.stderr = got.stderr.decode("utf-8", errors="replace")
     except subprocess.TimeoutExpired:
         if not read_only:   # a read never made an index.lock to clean
             _stale_lock(root, started)
@@ -426,3 +454,121 @@ def revert(path, rev, *, by):
     except OSError:
         pass
     return made
+
+
+# The owner's forget: the only history rewrite (doc 51 ruling (a)) ----------------------------------------------------
+
+def _variants(rel, names):
+    """The page rel and its archived copies (archive/<kind>/<slug>.md, archive/<kind>/<slug> (n).md) among names."""
+    stem = rel[:-3] if rel.endswith(".md") else rel
+    arch = f"{lucy_stacks.ARCHIVE}/{stem}"
+    return [n for n in names if n == rel or n == arch+".md" or (n.startswith(arch+" (") and n.endswith(").md"))]
+
+
+def _tree(root, rev):
+    """{path: (mode, blob)} of commit rev's files."""
+    out = {}
+    for entry in _run(root, "ls-tree", rev=rev).stdout.split("\0"):
+        head, _, path = entry.partition("\t")
+        bits = head.split()
+        if path and len(bits) == 3 and bits[1] == "blob":
+            out[path] = (bits[0], bits[2])
+    return out
+
+
+def _meta(root, rev):
+    """(parents, author env, message) of commit rev, read with cat-file commit (its raw header)."""
+    text = _run(root, "commit-meta", rev=rev).stdout
+    head, _, message = text.partition("\n\n")
+    parents, env = [], {}
+    for line in head.splitlines():
+        key, _, value = line.partition(" ")
+        if key == "parent":
+            parents.append(value.strip())
+        elif key in ("author", "committer"):
+            name, _, rest = value.partition(" <")
+            email, _, when = rest.partition("> ")
+            who = "AUTHOR" if key == "author" else "COMMITTER"
+            env.update({f"GIT_{who}_NAME": name, f"GIT_{who}_EMAIL": email, f"GIT_{who}_DATE": "@"+when.strip()})
+    return parents, env, message
+
+
+def _cut(text, passages):
+    for p in passages:
+        text = text.replace(p, "")
+    return text
+
+
+def erase(rel, *, by, passages=(), root=None):
+    """The owner's forget of a Stacks page (passages empty: the page and its archived copies) or of passages in it:
+    removed from the tree AND from every commit that held them (the rewritten commits keep their authors, dates and
+    messages; a whole page's path in a message becomes "(forgotten)"), then the reflog expired and the old objects
+    pruned, so no commit, blob or reflog entry of it remains. Only an owner door (knowledge/erase.DOORS) erases.
+    Returns {"commits": rewritten, "paths": [paths erased or cut]}; nothing rewritten when no commit held it."""
+    import lucytop.knowledge.erase as lucy_erase
+    if by not in lucy_erase.DOORS:
+        raise Refused(f"erasing Stacks history is the owner's (from {', '.join(lucy_erase.DOORS)}), not {by!r}'s")
+    root = Path(root or lucy_stacks.folder())
+    rel = _rel(root, rel)
+    passages = [p for p in (lucy_store.mask_text(str(x))[0] for x in passages or ()) if p.strip()]
+    reason = status()
+    if reason:
+        raise Refused(reason)
+    home = lucy_config.private_folder(lucy_config.data_dir()/"stacks-git-home")
+    index = home/f"erase-{os.getpid()}.index"
+    with lucy_stacks.locked(root), locked(root):
+        _ensure(root)
+        names = {p for p in _files(root)}
+        touched = _variants(rel, names)
+        for name in touched:   # the tree first: the page gone, or its passages cut
+            path = root/name
+            if passages:
+                data = path.read_bytes().decode("utf-8", "surrogateescape")
+                path.write_bytes(_cut(data, passages).encode("utf-8", "surrogateescape"))
+            else:
+                path.unlink()
+        stem = rel[:-3] if rel.endswith(".md") else rel
+        arch = f"{lucy_stacks.ARCHIVE}/{stem}"
+        try:   # every commit from the first that held the page (or its archived copies) on
+            hist = [c for c in _run(root, "rev-list", paths=[rel, arch+".md"]).stdout.split() if REV.fullmatch(c)]
+            every = [c for c in _run(root, "rev-list", paths=[]).stdout.split() if REV.fullmatch(c)]
+        except Refused:
+            hist, every = [], []
+        archived = any(n.startswith(arch+" (") for n in names)
+        first = every.index(hist[0]) if hist else (0 if archived and every else None)
+        mapped, done, paths = {}, 0, set(touched)
+        if first is not None:
+            try:
+                for old in every[first:]:
+                    parents, env, message = _meta(root, old)
+                    tree = _tree(root, old)
+                    mine = _variants(rel, tree)
+                    _run(root, "read-tree", env={"GIT_INDEX_FILE": index}, rev=old)
+                    if mine and not passages:
+                        _run(root, "rm-cached", env={"GIT_INDEX_FILE": index}, paths=mine)
+                    for name in mine if passages else ():
+                        mode, blob = tree[name]
+                        data = _run(root, "cat-file", rev=old, path=name).stdout
+                        cut = _cut(data, passages)
+                        if cut != data:
+                            new = _run(root, "hash-object", input=cut.encode("utf-8", "surrogateescape")).stdout.strip()
+                            _run(root, "update-index", env={"GIT_INDEX_FILE": index}, mode=mode, blob=new, path=name)
+                    paths |= set(mine)
+                    made = _run(root, "write-tree", env={"GIT_INDEX_FILE": index}).stdout.strip()
+                    if not passages:
+                        for name in sorted(set(mine) | {rel}, key=len, reverse=True):
+                            message = message.replace(name[:-3] if name.endswith(".md") else name, "(forgotten)")
+                    words = [w for p in parents for w in ("-p", mapped.get(p, p))]
+                    mapped[old] = _run(root, "commit-tree", env=env, input=message.encode("utf-8", "surrogateescape"),
+                                       tree=made, parents=words).stdout.strip()
+                    done += 1
+                if mapped:
+                    _run(root, "update-ref", rev=mapped[every[-1]])
+                    _run(root, "read-tree", rev="HEAD")   # the real index follows the rewritten head
+                    _run(root, "reflog-expire")
+                    for stale in ("ORIG_HEAD", "FETCH_HEAD"):
+                        (root/".git"/stale).unlink(missing_ok=True)
+                    _run(root, "prune")
+            finally:
+                index.unlink(missing_ok=True)
+    return {"commits": done, "paths": sorted(paths)}

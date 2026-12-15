@@ -34,6 +34,7 @@ import lucytop.core.config as lucy_config
 import lucytop.core.text as lucy_layout
 import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.knowledge.library as lucy_library
+import lucytop.knowledge.lineage as lucy_lineage
 import lucytop.knowledge.memory as lucy_memory
 import lucytop.knowledge.mind as lucy_mind
 import lucytop.knowledge.monologue as lucy_monologue
@@ -115,6 +116,7 @@ class World:
                                    similar=self.similar)
         self.kdb = lucy_library.connect(self.root/"knowledge.sqlite3")
         self.items, self.journal_seen, self.synced, self.touched = 0, 0, False, set()
+        self.vouched, self.erased = set(), set()   # I16: memories the owner or evidence spoke for; I8: the owner erased
 
     def close(self):
         for db in (self.mind.db, self.db, self.kdb):
@@ -232,6 +234,7 @@ class World:
         r = self.memories()[mid]
         was = lucy_memory.strength(r, self.t)
         got = lucy_memory.pin(mid, db=self.db, now=self.t)
+        self.vouched.add(mid)   # the owner's word may raise its confidence (I16)
         assert lucy_memory.strength(self.memories()[mid], self.t+1000*DAY) == (was if got else lucy_memory.strength(r, self.t))
         return got
 
@@ -245,13 +248,11 @@ class World:
         return True
 
     def experience(self, mid, uses, successes, failures, maturity):
-        """Test-only state: counters and maturity as experience would leave them (the code has no success path yet);
-        maturity only ever rises."""
-        row = self.db.execute("SELECT maturity FROM memories WHERE id=?", (mid,)).fetchone()
-        mat = max(MATURITY.index(row[0]) if row[0] in MATURITY else 0, MATURITY.index(maturity))
+        """Test-only state: counters as experience would leave them (doc 51: they no longer move maturity, which is read
+        off confidence; maturity is ignored here)."""
         with self.db:
-            self.db.execute("UPDATE memories SET uses=uses+?, successes=successes+?, failures=failures+?, maturity=? "
-                            "WHERE id=?", (uses, successes, failures, MATURITY[mat], mid))
+            self.db.execute("UPDATE memories SET uses=uses+?, successes=successes+?, failures=failures+? WHERE id=?",
+                            (uses, successes, failures, mid))
 
     def make_hard(self, mid):
         """Test-only state: a hard memory (memory.py only writes soft ones; hard items are the baseline's)."""
@@ -270,14 +271,16 @@ class World:
         event("coalesce done")
         self.synced = False
         got, members = self.memories()[new], [rows[i] for i in dict.fromkeys(ids)]
-        # I15: counters conserved, maturity the maximum
+        # I15: counters conserved, accessibility the maximum, confidence the minimum (doc 51: a derived item is no surer
+        # than its weakest source), lineage to every member; the members stay as they were, recallable
         for key in ("uses", "successes", "failures"):
             assert got[key] == sum(int(m[key] or 0) for m in members), key
-        assert got["maturity"] == max((m["maturity"] for m in members), key=MATURITY.index)
+        assert lucy_memory.confidence(got) == min(lucy_memory.confidence(m) for m in members)
         assert why is None and got["strength"] == max(lucy_memory.strength(m, self.t) for m in members)
-        for m in members:   # pinned members stay active; the others are superseded by the new memory
+        assert set(lucy_lineage.sources(self.db, "memory:"+new)) == {"memory:"+m["id"] for m in members}
+        for m in members:
             now = self.memories()[m["id"]]
-            assert (now["status"], now["supersedes"]) == (("active", None) if m["pinned"] else ("superseded", new))
+            assert (now["status"], now["supersedes"]) == (m["status"], m["supersedes"])
         return new
 
     def cluster(self, pick):
@@ -602,17 +605,20 @@ class History:
     """What earlier steps saw, for the invariants over time (I8, I16)."""
 
     def __init__(self):
-        self.memories, self.edges, self.links, self.maturity = set(), set(), set(), {}
+        self.memories, self.edges, self.links, self.maturity, self.confidence = set(), set(), set(), {}, {}
 
 
 def check_8(w, h):
-    """I8: nothing is deleted: memory ids and statement ids only grow; a link is kept, or moved by coalesce/fragment
-    to the resolution of its ends (contraction, §5.3), or dropped only as a self-loop."""
+    """I8: nothing is deleted except by the owner's forget (doc 51): memory ids and statement ids only grow (the erased
+    ones aside); a link is kept, or moved by coalesce/fragment to the resolution of its ends (contraction, §5.3), or
+    dropped only as a self-loop or with an erased end."""
     mems, edges = set(w.ids()), {e["n"] for e in w.edges()}
-    assert h.memories <= mems, h.memories-mems
-    assert h.edges <= edges, h.edges-edges
+    assert h.memories-w.erased <= mems, h.memories-w.erased-mems
+    assert h.edges <= edges or w.erased, h.edges-edges
     now = {(l["src"], l["dst"], l["kind"]) for l in w.links()}
     for src, dst, kind in h.links:
+        if src in w.erased or dst in w.erased:
+            continue
         a, b = w.res(src), w.res(dst)
         assert (src, dst, kind) in now or (a, b, kind) in now or a == b, (src, dst, kind)
     h.memories, h.edges, h.links = mems, edges, now
@@ -690,11 +696,15 @@ def check_14(w):
 
 
 def check_16(w, h):
-    """I16: a memory's maturity never decreases."""
+    """I16 (doc 51 mechanism 4): a memory's confidence moves only with evidence (succeed) or the owner's word (pin, the
+    owner's remember), never with repetition, use or time; its maturity is read off it."""
     for mid, r in w.memories().items():
-        level = MATURITY.index(r["maturity"])
-        assert level >= h.maturity.get(mid, 0), (mid, r["maturity"])
-        h.maturity[mid] = level
+        c = lucy_memory.confidence(r)
+        assert 0.0 <= c <= 1.0 and r["maturity"] == lucy_memory.maturity_of(c), (mid, c, r["maturity"])
+        if mid in h.confidence and mid not in w.vouched:
+            assert c == h.confidence[mid], (mid, h.confidence[mid], c)
+        h.confidence[mid] = c
+    w.vouched.clear()
 
 
 def _strings(value):
@@ -745,7 +755,7 @@ def check_auto(w):
         history, sources = r["history"] or [], r["sources"] or []
         assert history and history[0]["op"] == "auto" and sources[0] == "auto", r
         if not r["pinned"]:
-            assert r["half_life"] == lucy_config.get("memory.half_life_days"), r
+            assert r["half_life"] >= lucy_config.get("memory.access_half_life_days"), r   # spaced use only lengthens it
         for line in hints.get("statements") or ():
             assert not lucy_grammar.may_act(lucy_grammar.parse(line)), line
 
@@ -1500,17 +1510,19 @@ OPS["succeed"] = st.tuples(st.just("succeed"), pick, st.booleans())
 
 
 def _world_succeed(self, mid, ok):
-    """T1 succeed(m, ok): one more success or failure and promote; a memory that is not active is refused with nothing
-    written; maturity never falls (I16) and rises only by the promotion rule."""
+    """T1 succeed(m, ok): one more success or failure, the evidence that moves confidence (doc 51): up with a success,
+    down with a failure; a memory that is not active is refused with nothing written."""
     before, rows = self.memories()[mid], self.memory_rows()
     got = lucy_memory.succeed(mid, ok, db=self.db)
     if before["status"] != "active":
         assert got is None and self.memory_rows() == rows
         return None
+    self.vouched.add(mid)
     after = self.memories()[mid]
     key = "successes" if ok else "failures"
     assert after[key] == int(before[key] or 0)+1 and got == after["maturity"] == lucy_memory.promote(after)
-    assert MATURITY.index(after["maturity"]) >= MATURITY.index(before["maturity"] or "unverified")
+    was, now = lucy_memory.confidence(before), lucy_memory.confidence(after)
+    assert (now >= was) if ok else (now <= was), (ok, was, now)
     event(f"succeed -> {got}")
     return got
 
@@ -1537,7 +1549,7 @@ KnowledgeMachine.succeed = rule(op=OPS["succeed"])(_rule_succeed)
 @bounded(20)
 @given(ops("remember", "reinforce", "experience", "coalesce", "candidate", "fragment", "succeed", min_size=3, max_size=16))
 def test_inv_16_maturity_monotone_with_succeed(seq):
-    with World(memory__merge_min=2, memory__repeat_uses=1, memory__established_successes=1) as w:   # promotions happen
+    with World(memory__merge_min=2, memory__confidence_step=0.4) as w:   # promotions happen
         run(w, seq, check_16)
 
 
@@ -2720,3 +2732,76 @@ def test_inv_22_stacks_never_deleted_every_change_a_commit(seq):
             _apply_k22(w, op)
             check_22(w)
 # --- end K22 (plan 42 T11) ---
+
+
+# Doc 51 step 2, ruling (a): the owner's forget erases. I-forget: after it, no text, id, vector or derived item of what
+# was forgotten remains in any store (state, mind, library, vectors); the journal keeps a content-free tombstone ----------
+import lucytop.knowledge.erase as lucy_erase   # noqa: E402
+
+OPS["erase"] = st.tuples(st.just("erase"), pick)
+OPS["derive"] = st.tuples(st.just("derive"), st.lists(pick, min_size=1, max_size=3), text_i)
+
+
+def _world_derive(self, picks, i):
+    """A summary memory made from some memories (lineage), as dreaming or a gist would make one."""
+    every = self.ids()
+    if not every:
+        return None
+    sources = ["memory:"+at(every, p) for p in picks]
+    mid = lucy_memory.remember(f"summary {i}: "+TEXTS[i][:20], "episode", False, "auto", db=self.db, now=self.t)
+    with self.db:
+        lucy_lineage.record(self.db, "memory:"+mid, sources, self.t)
+    return mid
+
+
+def _world_erase(self, mid):
+    """The owner's forget of one memory at an owner door, in process (this world's stores and engine)."""
+    p = lucy_erase.erase([mid], by="lazy", db=self.db, mind_db=self.mind.db, library_db=self.kdb, engines=[self.engine],
+                         now=self.t)
+    self.erased |= set(p["memories"])
+    self.synced = False
+    check_forget(self, [n for n in p["needles"] if len(n) >= lucy_erase.MIN_NEEDLE], p["memories"])
+    event(f"erase {len(p['memories'])}")
+    return p
+
+
+World.derive, World.erase = _world_derive, _world_erase
+_k1_apply = apply
+
+
+def apply(w, op):   # noqa: F811 (the doc 51 operations, then the earlier ones)
+    name, *a = op
+    if name == "derive":
+        return w.derive(*a)
+    if name == "erase":
+        every = w.ids()
+        return w.erase(at(every, a[0])) if every else None
+    return _k1_apply(w, op)
+
+
+TOMBSTONE = __import__("re").compile(r'forgotten #\S+|"forgotten": "[^"]*"')
+
+
+def check_forget(w, texts, erased):
+    """I-forget, right after an erase: no erased memory id or text in any row of state (the KEEP tables' exact records
+    hold no memory text), mind and library, and no engine row for it; a derived item citing it is gone too."""
+    needles = list(dict.fromkeys(texts))+["memory:"+m for m in erased]+list(erased)
+    for name, db in (("state", w.db), ("mind", w.mind.db), ("library", w.kdb)):
+        for (table,) in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' "
+                                   "AND name NOT LIKE 'fts_%'").fetchall():
+            for row in db.execute(f'SELECT * FROM "{table}"'):
+                text = TOMBSTONE.sub("", " ".join(str(x) for x in row))   # the tombstone names the id, nothing else
+                assert not [n for n in needles if n in text], (name, table, [n for n in needles if n in text][:2], text[:200])
+    assert not set(erased) & set(w.ids())
+    assert not ({"memory:"+m for m in erased} & set(w.engine.ids()))
+    left = lucy_lineage.derived(w.db, ["memory:"+m for m in erased])
+    assert not [r for r in left if r.startswith("memory:") and r[len("memory:"):] in w.ids()], left
+
+
+@bounded(15)
+@given(ops("remember", "derive", "link", "coalesce", "fragment", "index", "journal", "note", "erase", "forget", "pin",
+           min_size=4, max_size=14))
+def test_inv_forget_leaves_nothing(seq):
+    with World(memory__merge_min=2) as w:
+        w.library()
+        run(w, [("remember", 3, False, "owner"), ("derive", [0], 4), ("erase", 0)]+seq, check_8)   # erase checks I-forget

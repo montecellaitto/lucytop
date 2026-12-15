@@ -46,19 +46,29 @@ TUNABLES = MappingProxyType({
     "memory.thresholds.fast.novel_similarity": (0.65, 0.85), "memory.thresholds.fast.novel": (0.62, 0.82),
     "memory.thresholds.fast.join": (0.7, 0.9), "memory.thresholds.fast.merge_similarity": (0.8, 0.95),
     "memory.thresholds.fast.fragment_split": (0.45, 0.7),
-    "memory.reinforce": (0.1, 0.4), "memory.archive_floor": (0.02, 0.1), "memory.link_discount": (0.3, 0.7),
+    "memory.archive_floor": (0.02, 0.1), "memory.link_discount": (0.3, 0.7),
     "mind.thresholds.fast.similar": (0.65, 0.85), "mind.thresholds.fast.jump_similar": (0.6, 0.85),
     "mind.eta": (0.05, 0.3), "mind.gain": (0.6, 1.0), "mind.share_gain": (0.1, 0.5), "mind.recall_gain": (0.3, 0.7),
     "mind.spread_factor": (0.3, 0.6), "mind.spread_min": (0.02, 0.1), "mind.floor": (0.005, 0.02),
     "mind.tau_minutes": (10, 120), "mind.working_set": (20, 60), "mind.edge_half_life_days": (3, 60),
-    "mind.window_seconds": (60, 600), "memory.half_life_days": (14, 120),
-    "memory.repeat_uses": (2, 5), "memory.established_successes": (2, 5),
+    "mind.window_seconds": (60, 600),
+    # doc 51 step 2 (Dec 14, ruling (b)): the two numbers. Accessibility's decay and spaced gain, and the step evidence
+    # moves confidence by; they replace memory.reinforce, memory.half_life_days and the maturity counts (SUPERSEDED)
+    "memory.access_half_life_days": (14, 120), "memory.access_gain": (0.1, 0.4), "memory.access_spacing_hours": (1, 48),
+    "memory.access_growth": (0.3, 2.0), "memory.confidence_step": (0.1, 0.4),
     # doc 51 mechanism 1 (ruling b): surprise and habituation (knowledge/surprise.py)
     "mind.surprise_rate": (0.01, 0.2), "mind.surprise_floor": (0.25, 2.0), "mind.surprise_attend": (1.0, 2.0),
     "mind.surprise_raise": (2.0, 6.0), "mind.habituation_rate": (0.2, 0.8), "mind.habituation_minutes": (10, 240),
     # doc 51 mechanism 13: forecasts (the rhythm and trend of each stream's prediction)
     "mind.rhythm_rate": (0.02, 0.3), "mind.trend_rate": (0.05, 0.5), "mind.forecast_hours": (0.5, 24),
     **KNOWLEDGE})
+# Retired pins (ruling (b), doc 51 step 2, 2026-12-14): name -> (its old code range, when, why). Never in TUNABLES again;
+# recorded in tests/structure/security.json so the list only grows by this record.
+SUPERSEDED = MappingProxyType({
+    "memory.reinforce": ((0.1, 0.4), "2026-12-14", "doc 51: memory.access_gain (accessibility rises by spaced use)"),
+    "memory.half_life_days": ((14, 120), "2026-12-14", "doc 51: memory.access_half_life_days (accessibility decay)"),
+    "memory.repeat_uses": ((2, 5), "2026-12-14", "doc 51: maturity counters retired; confidence (memory.confidence_step)"),
+    "memory.established_successes": ((2, 5), "2026-12-14", "doc 51: maturity counters retired; confidence (memory.confidence_step)")})
 # Pacing class of each tunable (45 §3, 45a §2.3): how long an effect needs before it can show. fast: gains, spread,
 # attention fade; thresholds: cosines, link_discount; slow: forgetting, stability, archive floor, maturity, gist.
 CLASS = MappingProxyType({**{n: "thresholds" for n in TUNABLES if ".thresholds." in n}, "memory.link_discount": "thresholds",
@@ -69,9 +79,9 @@ CLASS = MappingProxyType({**{n: "thresholds" for n in TUNABLES if ".thresholds."
                           **{n: "fast" for n in ("mind.eta", "mind.gain", "mind.share_gain", "mind.recall_gain",
                                                  "mind.spread_factor", "mind.spread_min", "mind.floor", "mind.tau_minutes",
                                                  "mind.working_set", "mind.window_seconds")},
-                          **{n: "slow" for n in ("memory.reinforce", "memory.archive_floor", "mind.edge_half_life_days",
-                                                 "memory.half_life_days", "memory.repeat_uses",
-                                                 "memory.established_successes", *KNOWLEDGE)}})
+                          **{n: "slow" for n in ("memory.access_gain", "memory.archive_floor", "mind.edge_half_life_days",
+                                                 "memory.access_half_life_days", "memory.access_spacing_hours",
+                                                 "memory.access_growth", "memory.confidence_step", *KNOWLEDGE)}})
 # How long an effect needs to show, per class (45a §2.3). Never a pace (changes are paced by evidence,
 # selfmod.tune.min_samples): only the cap of a watch whose signal cannot be read, so a dead signal never holds it
 # forever.
@@ -83,14 +93,15 @@ COUNT_RANGE_MAX = 10
 SIGNAL = MappingProxyType({
     **{n: "near_duplicate_share" for n in ("memory.thresholds.fast.novel_similarity", "memory.thresholds.fast.novel",
                                            "memory.thresholds.fast.join", "memory.thresholds.fast.merge_similarity")},
-    "memory.thresholds.fast.fragment_split": "recall_usefulness", "memory.reinforce": "reuse",
+    "memory.thresholds.fast.fragment_split": "recall_usefulness", "memory.access_gain": "reuse",
+    "memory.access_spacing_hours": "reuse", "memory.access_growth": "resurrection",
     "memory.archive_floor": "resurrection", "memory.link_discount": "recall_usefulness",
     **{n: "anticipation_hit" for n in ("mind.thresholds.fast.similar", "mind.thresholds.fast.jump_similar", "mind.eta",
                                        "mind.spread_factor", "mind.spread_min", "mind.working_set",
                                        "mind.edge_half_life_days", "mind.window_seconds")},
     "mind.gain": "working_set_hit", "mind.share_gain": "working_set_hit", "mind.recall_gain": "recall_usefulness",
-    "mind.floor": "tick_p95_ms", "mind.tau_minutes": "working_set_hit", "memory.half_life_days": "resurrection",
-    "memory.repeat_uses": "established_contradictions", "memory.established_successes": "established_contradictions",
+    "mind.floor": "tick_p95_ms", "mind.tau_minutes": "working_set_hit", "memory.access_half_life_days": "resurrection",
+    "memory.confidence_step": "established_contradictions",
     **{n: "working_set_hit" for n in ("mind.surprise_rate", "mind.surprise_floor", "mind.surprise_attend",
                                       "mind.surprise_raise", "mind.habituation_rate", "mind.habituation_minutes",
                                       "mind.rhythm_rate", "mind.trend_rate", "mind.forecast_hours")},
@@ -101,12 +112,13 @@ SIGNAL = MappingProxyType({
 PRIOR = MappingProxyType({
     "memory.thresholds.fast.novel_similarity": 0.75, "memory.thresholds.fast.novel": 0.72,
     "memory.thresholds.fast.join": 0.8, "memory.thresholds.fast.merge_similarity": 0.85,
-    "memory.thresholds.fast.fragment_split": 0.6, "memory.reinforce": 0.2, "memory.archive_floor": 0.05,
+    "memory.thresholds.fast.fragment_split": 0.6, "memory.access_gain": 0.2, "memory.archive_floor": 0.05,
     "memory.link_discount": 0.5, "mind.thresholds.fast.similar": 0.75, "mind.thresholds.fast.jump_similar": 0.7,
     "mind.eta": 0.2, "mind.gain": 1.0, "mind.share_gain": 0.3, "mind.recall_gain": 0.5, "mind.spread_factor": 0.5,
     "mind.spread_min": 0.05, "mind.floor": 0.01, "mind.tau_minutes": 30, "mind.working_set": 40,
-    "mind.edge_half_life_days": 7, "mind.window_seconds": 120, "memory.half_life_days": 30, "memory.repeat_uses": 3,
-    "memory.established_successes": 3, "knowledge.half_life_days.default": 30, "knowledge.half_life_days.memory": 60,
+    "mind.edge_half_life_days": 7, "mind.window_seconds": 120, "memory.access_half_life_days": 30,
+    "memory.access_spacing_hours": 12, "memory.access_growth": 1.0, "memory.confidence_step": 0.2,
+    "knowledge.half_life_days.default": 30, "knowledge.half_life_days.memory": 60,
     "knowledge.half_life_days.episode": 7,
     "mind.surprise_rate": 0.05, "mind.surprise_floor": 1.0, "mind.surprise_attend": 1.2816, "mind.surprise_raise": 3.0,
     "mind.habituation_rate": 0.5, "mind.habituation_minutes": 60, "mind.rhythm_rate": 0.1, "mind.trend_rate": 0.2,

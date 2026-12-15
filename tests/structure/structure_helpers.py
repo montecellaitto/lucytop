@@ -149,10 +149,16 @@ def security():
                                   "CLASS": dict(sorted(selfmod.CLASS.items())), "WATCH_DAYS": dict(selfmod.WATCH_DAYS),
                                   "COUNT_RANGE_MAX": selfmod.COUNT_RANGE_MAX, "SIGNAL": dict(sorted(selfmod.SIGNAL.items())),
                                   # plan 46 T4: the research prior each tunable moves toward (45a §2)
-                                  "PRIOR": dict(sorted(selfmod.PRIOR.items()))},
+                                  "PRIOR": dict(sorted(selfmod.PRIOR.items())),
+                                  # doc 51 step 2 (ruling (b)): retired pins, each with its old range, date and why
+                                  "superseded": {k: [list(r), when, why] for k, (r, when, why) in sorted(selfmod.SUPERSEDED.items())}},
             # pre-beta security pass: constants that bound what init, approved model actions, MCP keys and embedders may do
             "init": {"TARGETS": list(load("lucy_init.py").TARGETS), "JOBS": sorted(load("lucy_init.py").JOBS)},
             "MODEL_VERBS": list(load("lucy_actions.py").MODEL_VERBS),
+            "LUCY_REFUSED": list(load("lucy_actions.py").LUCY_REFUSED),   # doc 51: kinds a voice never decides (erase among them)
+            "OWNER_KINDS": list(load("lucy_actions.py").OWNER),
+            # doc 51 step 2 ruling (a): only these owner doors erase; state tables an erase leaves to their own rules
+            "knowledge.erase": {"DOORS": list(load("lucy_erase.py").DOORS), "KEEP": list(load("lucy_erase.py").KEEP)},
             "LUCY_REFUSED_DRAFTS": list(load("lucy_actions.py").LUCY_REFUSED_DRAFTS),   # plan 42 T5: stack drafts, Control only
             "mcp_keys": {"SEQUENCE": mcp.SEQUENCE.pattern, "GUARDED": sorted(mcp.GUARDED)},
             "embedding": {"SPACES": dict(load("lucy_spaces.py").SPACES), "RUNTIMES": list(load("lucy_embed.py").RUNTIMES)},
@@ -186,12 +192,12 @@ def security():
             # among them), the Mind line's decision verbs (never --say, never a voice) and the delivery heads the
             # pane hook writes as unsure (You?) when unmarked
             "group_chat": {"STREAM_DOORS": list(load("lucy_chat.py").DOORS), "DECIDE_DOORS": list(load("lucy_actions.py").DOORS),
-                           "DECIDE": load("lucy_chat.py").DECIDE.pattern, "DELIVERY_HEADS": list(load("lucy_chat.py").DELIVERY_HEADS),
+                           "DECIDE": load("lucy_chat.py").DECIDE.pattern, "FORGET": load("lucy_chat.py").FORGET.pattern, "DELIVERY_HEADS": list(load("lucy_chat.py").DELIVERY_HEADS),
                            "RELAY_BUDGET": load("lucy_chat.py").RELAY_BUDGET}}
 
 
 def _stacks_git(git):
-    return {"PREFIX": list(git.PREFIX), "ARGV": {k: list(v) for k, v in git.ARGV.items()}, "ENV": list(git.ENV),
+    return {"PREFIX": list(git.PREFIX), "ARGV": {k: list(v) for k, v in git.ARGV.items()}, "ENV": list(git.ENV), "ERASE_ENV": list(git.ERASE_ENV),
             "REV": git.REV.pattern, "ODD": list(git.ODD), "UNSAFE_CONFIG": git.UNSAFE_CONFIG.pattern}
 
 

@@ -7,7 +7,7 @@ Routes:
   ask    Lazy answers or investigates (natural language)
   write  Lazy drafts a command into the buffer for review and editing
   unsure ask the Claude classifier (the previous behavior)
-  memory `remember <text>` / `forget <id>`: the owner's own memory acts, kept locally (memory() below; no model);
+  memory `remember <text>` / `forget <id>` (then `forget <id> yes`: erased everywhere): the owner's own memory acts, kept locally (memory() below; no model);
          only a fresh request: within a conversation such a line is a reply to it
 
 Explicit prefixes always win:
@@ -119,8 +119,9 @@ def decide(line, kind="", cwd=".", conversation=False, check_syntax=True):
 
 
 def memory(line):
-    """The owner's `remember <text>` (a memory written at once, source owner) or `forget <id>` (archived, never
-    deleted; words instead of an id list the active memories that mention them). The message to show."""
+    """The owner's `remember <text>` (a memory written at once, source owner) or `forget <id>` (doc 51 ruling (a): the ⚠
+    naming what it erases, then `forget <id> yes` erases it everywhere, knowledge/erase.py, door lazy; words instead of
+    an id list the active memories that mention them). The message to show."""
     try:
         import lucytop.knowledge.memory as lucy_memory
     except ImportError as exc:   # never a crash in Lazy: memories are off, and why
@@ -136,12 +137,19 @@ def memory(line):
         except ValueError as exc:
             return f"Not remembered: {exc}"
         return f"Remembered {mid}: {lucy_store.mask_text(rest)[0]}"
-    if MEMORY_ID.fullmatch(rest):
+    words = rest.split()
+    if words and MEMORY_ID.fullmatch(words[0]) and (len(words) == 1 or words[1:] == ["yes"]):
+        import lucytop.knowledge.erase as lucy_erase   # doc 51 ruling (a): the owner's forget erases, after its ⚠
         try:
-            changed = lucy_memory.forget(rest)
+            if len(words) == 1:
+                said = lucy_erase.describe(lucy_erase.plan([words[0]]))
+                return f"⚠ Forget {words[0]} everywhere? This {said}. Type: forget {words[0]} yes"
+            got = lucy_erase.erase([words[0]], by="lazy")
         except ValueError:
-            return f"No memory {rest}."
-        return f"Forgot {rest} (archived; it stays in the history)." if changed else f"{rest} is not active: nothing changed."
+            return f"No memory {words[0]}."
+        except lucy_erase.Refused as exc:
+            return f"Not forgotten: {exc}"
+        return f"Forgot {words[0]}: erased everywhere ({len(got['memories'])} memories; tombstones only remain)."
     want = rest.casefold()
     with lucy_store.connect() as db:
         hits = [r for r in lucy_memory.listing(db, "active", lucy_config.number("memory.page", lucy_memory.PAGE)) if want in str(r["text"]).casefold()][:MATCHES]

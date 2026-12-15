@@ -1130,6 +1130,11 @@ class Mind:
             if jump is not None:
                 self.ingest({"topic": "mind.jump", "payload": {"voice": voice, "src": jump[0], "dst": ref, "score": jump[1]},
                              "at": now})
+        mids = [r[len("memory:"):] for r in refs if r.startswith("memory:m:")]
+        if mids:   # doc 51: a memory a turn used is a use that helped: its accessibility rises by spaced use (never its confidence)
+            import lucytop.knowledge.memory as lucy_memory
+            for mid in mids:
+                lucy_memory.use(self.state(), mid, now)
         return hit
 
     def anticipation_rate(self, voice=None):

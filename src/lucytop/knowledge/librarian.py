@@ -329,6 +329,8 @@ class Librarian:
             self.calibrate(kdb)
         except Exception as exc:
             self.report("calibration", exc)
+        import lucytop.knowledge.erase as lucy_erase   # doc 51: an erase owed from before (no librarian then) is done now
+        lucy_erase.pending(self)
 
     def _snapshot(self, space, model, dim):
         """A space's engine from its snapshot (another model or a damaged file: an empty one, rebuilt by sync)."""
@@ -600,6 +602,9 @@ class Librarian:
             if refs and self.mind is not None:   # what this turn uses of the voice's mind (mark_used on the mind loop)
                 self.mind.used(voice, refs)
             return {"context": got, "token": token}
+        if "erase" in message:   # doc 51 ruling (a): the library and vectors part of an owner's erase, named by its job
+            import lucytop.knowledge.erase as lucy_erase   # (state meta, written by the owner door): nothing else erases here
+            return lucy_erase.serve(self, str(message["erase"]))
         if "similar" in message:   # the task runner's novelty gate (plan 35 correction 10): fast-space vectors, bounded
             return lucy_recall.vectors(message["similar"], self.embedder if self.engine is not None else None)
         touched = set()

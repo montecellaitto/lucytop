@@ -490,9 +490,11 @@ def _forecast_hits(state, since, now):
 
 
 def _contradictions(state, since, now):
-    """Established active memories: the share contradicted (a contradicts link to one) within contradiction_days."""
-    ids = [r[0] for r in state.execute("SELECT id FROM memories WHERE status='active' AND maturity='established' LIMIT ?",
-                                       (SCAN,))]
+    """Confident active memories (doc 51: confidence at least memory.confidence_established; before doc 51, maturity
+    established): the share contradicted (a contradicts link to one) within contradiction_days."""
+    ids = [r[0] for r in state.execute("SELECT id FROM memories WHERE status='active' AND (COALESCE(confidence, -1)>=? OR "
+                                       "(confidence IS NULL AND maturity='established')) LIMIT ?",
+                                       (float(lucy_config.get("memory.confidence_established")), SCAN))]
     if not ids:
         return None, 0
     hit = state.execute(f"SELECT COUNT(DISTINCT dst) FROM memory_links WHERE kind='contradicts' AND at>=? AND "
