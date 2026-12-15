@@ -150,13 +150,13 @@ def _xp_local(text, refs):
         {k: refs.get(k) for k in ("source", "page", "sources", "local_only", "hints")})
 
 
-def _xp_item(kind, id, ref, who, at, conf, text, local, **meta):
+def _xp_item(kind, id, ref, who, at, conf, text, local, importance=None, **meta):
     """(doc, chunks) of one item: who, when (the record's exact time) and how sure in meta and title, the raw text."""
     size, most = lucy_config.number("knowledge.focus_chunk_chars", FOCUS_CHUNK), lucy_config.number("knowledge.focus_chunks", FOCUS_CHUNKS)
     text = str(text or "")
     title = f"{kind} · {who if isinstance(who, str) else ', '.join(who)} · {time.strftime('%Y-%m-%d %H:%M', time.localtime(at))} · {conf}"
     return ({"id": id, "kind": kind, "source": "experience", "ref": ref, "hard": False, "at": at, "title": title,
-             "importance": lucy_config.number("knowledge.focus_importance", 0.5),
+             "importance": lucy_config.number("knowledge.focus_importance", 0.5) if importance is None else importance,
              "meta": {"who": who, "at": at, "conf": conf, **meta, **({"local_only": True} if local else {})}},
             [text[i:i+size] for i in range(0, min(len(text), size*most), size)])
 
@@ -180,7 +180,12 @@ def _xp_journal(row):
         return None
     who, act = _xp_who(source, kind, refs), refs.get("act") if isinstance(refs.get("act"), dict) else {}
     conf = ("ok" if act.get("ok") else "failed") if act else str(refs.get("confidence") or {"owner": "owner", "owner?": "unsure who"}.get(who, "unconfirmed"))
+    import lucytop.knowledge.memory as lucy_memory
+    import lucytop.knowledge.outcomes as lucy_outcomes
+    stays = who == "owner" and (lucy_memory._matches(str(text), "ask_patterns") or lucy_memory._matches(str(text), "correct_patterns")
+                                or (lucy_outcomes._label_of(row[:4]+row[5:7]) or ("",))[0] == "corrected")
     return _xp_item(item, f"{item}:{id}", f"journal {id}", who, at, conf, text, _xp_local(text, refs), journal=id,
+                    importance=1.0 if stays else None,   # principle 4: the owner's rules and corrections stay
                     **({"episode": episode} if episode else {}))
 
 

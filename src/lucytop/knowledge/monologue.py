@@ -705,7 +705,7 @@ def _why(hit, state, now):
     return clean(" · ".join(parts), ITEM_LINE, False)
 
 
-OWNER_SELF = re.compile(r"\b(?:i|me|my|mine|myself)\b", re.IGNORECASE)
+OWNER_SELF = re.compile(r"\b(?:me|my|mine|myself)\b", re.IGNORECASE)   # the owner as the object: about themselves
 
 
 def _woke_row(state, prompt, now):
@@ -730,7 +730,8 @@ def _nearest(voice, prompt, search, now, state, marks):
     if not k or prompt is None or not prompt.strip():
         return [], [], False
     query = clean(prompt, PROMPT_CHARS, lines=False)
-    if woken_by(prompt).startswith("the owner"):   # the owner's "me", "my", "I" is the owner the library speaks of
+    about_owner = woken_by(prompt).startswith("the owner") and bool(OWNER_SELF.search(query))
+    if about_owner:   # the owner's "me", "my", "I" is the owner the library speaks of
         query = OWNER_SELF.sub("the owner", query)
     try:
         got = (search or _search)(query, 3*k)
@@ -740,6 +741,8 @@ def _nearest(voice, prompt, search, now, state, marks):
     woke = _woke_row(state, prompt, now)
     hits = [h for h in got.get("hits") or () if isinstance(h, dict) and isinstance(h.get("id"), str) and not _let_go(h, marks)
             and (woke is None or h.get("journal") != woke)]   # the line that woke the voice is in "woke"
+    if about_owner:   # principle 4: asked about themselves, the owner's own words and memories come first
+        hits.sort(key=lambda h: {"stays": 0, True: 1}.get(h.get("owner"), 2))
     down = bool(got.get("down"))
     summaries = {}   # source id -> the summaries citing it (doc 51 principle 9: a summary points to its sources)
     for h in hits:

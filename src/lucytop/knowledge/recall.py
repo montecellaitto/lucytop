@@ -255,6 +255,8 @@ def _chunks(db, ids):
                 who = meta["who"]
                 found[cid]["who"] = who if isinstance(who, str) else ", ".join(str(w) for w in who)
             found[cid].update({k: meta[k] for k in ("conf", "journal", "episode") if isinstance(meta.get(k), (str, int))})
+            if meta.get("who") == "owner" or meta.get("by") == "owner":
+                found[cid]["owner"] = True   # the owner said or wrote it (provenance)
             if isinstance(meta.get("lines"), list):
                 found[cid]["lines"] = len(meta["lines"])
             found[cid]["local_only"] = not lucy_stacks.cloud_ok({**found[cid], "meta": meta})
@@ -276,7 +278,9 @@ def _half_life(kind):
 
 def _boost(hit, now):
     extra = float(setting("w_importance"))*max(0.0, min(1.0, hit["importance"]))
-    if not hit["hard"]:
+    if hit.get("owner"):   # doc 51 principle 4: the owner's words never lose to a voice's line on recency alone
+        extra += float(setting("w_recency"))
+    elif not hit["hard"]:
         extra += float(setting("w_recency"))*math.exp(-max(0.0, now-float(hit["at"] or 0))*math.log(2)/max(1.0, _half_life(hit["kind"])))
     return extra
 
@@ -456,6 +460,8 @@ def _out(hit, score, why):
         out["sources"] = [mask(x) for x in hit["sources"]]   # a summary points to its sources, never replaces them
     out.update({k: mask(hit[k]) for k in ("who", "conf") if isinstance(hit.get(k), str)})   # an experience item's
     out.update({k: hit[k] for k in ("journal", "episode", "lines", "also") if isinstance(hit.get(k), (int, str))})
+    if hit.get("owner"):   # the owner said or wrote it; "stays" when it is a rule, a correction or their own memory
+        out["owner"] = "stays" if float(hit.get("importance") or 0) >= 1.0 or hit["kind"] in ("memory", lucy_stacks.HIT_KIND) else True
     return out
 
 
@@ -748,11 +754,12 @@ def _memories(keys):
     try:
         found = {}
         ids = [k[len(MEMORY):] for k in keys]
-        for r in db.execute(f"SELECT id, form, text, created, last_used, hard, status, hints, sources FROM memories WHERE "
+        for r in db.execute(f"SELECT id, form, text, created, last_used, hard, status, hints, sources, explicit FROM memories WHERE "
                             f"id IN ({','.join('?'*len(ids))})", ids):
             found[MEMORY+r["id"]] = {"id": MEMORY+r["id"], "kind": "memory", "ref": r["id"], "title": r["form"] or "",
                                      "text": r["text"] or "", "at": r["last_used"] or r["created"] or 0, "hard": bool(r["hard"]),
-                                     "importance": 0.0, "archived": False, "cite": MEMORY+r["id"],
+                                     "importance": 1.0 if r["explicit"] else 0.0, "archived": False, "cite": MEMORY+r["id"],
+                                     **({"owner": True} if r["explicit"] else {}),   # the owner's own memory
                                      **({"status": ARCHIVED} if r["status"] != "active" else {}),
                                      **({"hidden": True} if memory_hidden(r["status"], r["hints"]) else {}),
                                      **({"local_only": True} if not lucy_stacks.cloud_ok(
