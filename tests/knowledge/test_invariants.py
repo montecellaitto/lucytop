@@ -376,9 +376,9 @@ class World:
         calls = []
         real_near = self.mind.neighbours
 
-        def near(node, now=None):
+        def near(node, now=None, learned=True):
             calls.append(node)
-            return real_near(node, now)
+            return real_near(node, now, learned=learned)
         with mock.patch.object(self.mind, "_raise", counted), mock.patch.object(self.mind, "neighbours", near):
             self.mind.tick(self.t)
         assert hops <= 2
@@ -1595,9 +1595,9 @@ def _world_tick_jumps(self):
         count[voice] += 1
         return real(voice, *a, **k)
 
-    def near(node, now=None):
+    def near(node, now=None, learned=True):
         calls.append(node)
-        return real_near(node, now)
+        return real_near(node, now, learned=learned)
     before = {v: dict(self.mind.jumps[v]) for v in VOICES}
     with mock.patch.object(self.mind, "_raise", counted), mock.patch.object(self.mind, "neighbours", near):
         self.mind.tick(self.t, jumps=True)
@@ -1617,9 +1617,9 @@ def _world_anticipate(self, voice):
               self.node_ids())
     calls, real_near = [], self.mind.neighbours
 
-    def near(node, now=None):
+    def near(node, now=None, learned=True):
         calls.append(node)
-        return real_near(node, now)
+        return real_near(node, now, learned=learned)
     with mock.patch.object(self.mind, "neighbours", near):
         refs = self.mind.anticipate(voice, now=self.t)
     assert (self.statements(), self.memory_rows(), self.mind.db.execute("SELECT * FROM activation ORDER BY voice, node").fetchall(),
