@@ -3,12 +3,15 @@
 # same act each time, one-off surprises, noise that should wake nobody, and a trend that crosses a threshold.
 # Times as day.yaml: "D HH:MM", D the day offset from the replayed Monday (0), local time.
 #
-# streams   readings every `every_minutes` from `start` to `end`, written as the collector writes them:
-#   metric  one row [label, value] per reading; latest plus the per-minute rollup (plane/collector.py Rollup) into
-#           metrics. value = base + rhythm (weekday hours, +peak) + trend (per_day since start) + jitter (a fixed hash,
-#           within ±jitter): deterministic
+# streams   readings every `every_minutes` from `start` to `end`, written as the collector writes them (every_seconds the
+#           job's real interval, intervals.jobs):
+#   metric  rows [[label, value]]: latest, plus with `rolled` the per-minute rollup (plane/collector.py Rollup) into
+#           metrics; `programs` adds a process list's "Program <pid>" rows (count long-running, churn short-lived)
 #   state   rows [[label, value]] written as a state job (history, changes, state.changed.<job>); `noise` flips one
-#           listed row's value each reading among `values` (ordinary churn: one change per reading)
+#           listed row's value every noise.every_minutes among `values` (ordinary churn)
+#   values  "{level}" = base + rhythm (weekday hours, +peak) + trend (per_day since start) + jitter (a fixed hash per
+#           row and minute, within ±jitter): deterministic; "{percent}", {used}/{free}/{size}/{system} (GiB) from it;
+#           a label "X#2" is a second row labelled X (as the collector repeats labels)
 # episodes  what happens, each with `class`: real (a surprise someone should handle), noise (nobody should wake);
 #   records add to or take from a state job's rows (add: rows, drop: labels) from `at` until `until` (then they go
 #   back); `act` is the act that answered it (a voice's tool, the owner's approval of its Decision) at +act_minutes,
@@ -24,13 +27,59 @@
 day: [2026, 12, 14]   # a Monday
 start: "-4 00:00"
 end: "0 23:00"
-every_minutes: 60
+every_minutes: 1      # one reading per stream per minute: a rolled metric job's per-minute rollup (production), a
+                      # state or latest-only job's reading (its own cadence, every_seconds, adds nothing between)
 
+# The streams carry what the collector really writes (tests/knowledge/replay/real_shapes.yaml, captured from jobs/):
+# the same jobs, labels, units and value forms; test_machine_day checks every label here has a counterpart there.
 streams:
-  - {job: cpu, kind: metric, label: "CPU · total %", base: 12, jitter: 3, rhythm: {weekdays: [0, 1, 2, 3, 4], hours: [9, 10, 11], peak: 38}}
-  - {job: memory, kind: metric, label: "Memory · used %", base: 61, jitter: 2}
-  - job: storage   # as jobs/metrics.py storage writes it (a state job; Disk used df's whole-number %, each volume's GiB)
+  - job: cpu
+    kind: metric
+    rolled: true
+    every_seconds: 2
+    base: 12
+    jitter: 3
+    rhythm: {weekdays: [0, 1, 2, 3, 4], hours: [9, 10, 11], peak: 38}
+    rows: [["CPU", "{level}"], ["Load 1/5/15", "2.10  2.05  2.00"], ["Core 0", "{level}"], ["Core 1", "{level}"],
+           ["Core 2", "{level}"], ["Core 3", "{level}"], ["Core 4", "{level}"], ["Core 5", "{level}"], ["Core 6", "{level}"],
+           ["Core 7", "{level}"], ["Core 8", "{level}"], ["Core 9", "{level}"], ["Core 10", "{level}"], ["Core 11", "{level}"],
+           ["Core 12", "{level}"], ["Core 13", "{level}"]]
+  - job: memory
+    kind: metric
+    rolled: true
+    every_seconds: 2
+    base: 61
+    jitter: 2
+    rows: [["RAM estimate", "{level}"], ["Active+wired+zip", "29.3 GiB / 48.0 GiB"], ["Compressed", "9.7 GiB"],
+           ["Active", "16.1 GiB"], ["Wired", "4.7 GiB"], ["Inactive", "16.1 GiB"], ["Free RAM", "767.5 MiB"],
+           ["Swap used", "8.0 GiB"], ["Swap", "total = 9.0 GiB  used = 8.0 GiB  free = 994.4 MiB  (encrypted)"]]
+  - job: gpu
+    kind: metric
+    rolled: true
+    every_seconds: 2
+    rows: [["GPU", 0.0], ["Renderer", 0.0], ["Tiler", 0.0], ["GPU memory in use", "1.24 GiB"],
+           ["GPU memory allocated", "5.38 GiB"], ["Wired limit", "default"]]
+  - job: activity
+    kind: metric
+    rolled: true
+    every_seconds: 3
+    base: 0.6
+    jitter: 0.5
+    rows: [["I/O disk0", "{level:.2f} · 46.77 · 2227 · 0"], ["I/O disk4", "0.00 · 0.00 · 0 · 0"]]
+  - job: workloads   # a latest-only metric job: one row per process, so a burst of processes is new labels
+    kind: metric
+    rolled: false
+    every_seconds: 5
+    programs: {count: 60, churn: 10, life_minutes: 2}   # churn: ~9-16 processes came and went a minute on the
+    # captured Mac (ps -axo pid, 60 s apart, idle); the real count (~1100) only scales the reading, not its churn
+    rows: [["Processes", "0"], ["Top CPU", "37.8% WindowServer · _windowserver · PID 971"],
+           ["Top CPU#2", "6.1% Safari · owner · PID 2301"], ["Top CPU#3", "2.2% Terminal · owner · PID 2210"],
+           ["Top RAM", "1.7% Safari · owner · PID 2301"], ["Processes by user", "owner · 210"],
+           ["Processes by user#2", "root · 95"], ["User jobs", "313"], ["Nonzero exits", "205"], ["TCP owners", "14"],
+           ["UDP sockets", "60"], ["TCP by user", "owner · 14 listening processes"]]
+  - job: storage   # as jobs/metrics.py storage writes it (a state job; its gauges volatile: no change, no history)
     kind: state
+    every_seconds: 15
     label: Data
     base: 83.0
     jitter: 0.05
@@ -41,51 +90,62 @@ streams:
       - ["Disk used", "{percent}"]
       - ["/", "{system:.1f} used · {free:.1f} free · {size:.1f} GiB total"]
       - ["Data", "{used:.1f} used · {free:.1f} free · {size:.1f} GiB total"]
-  - job: processes
-    kind: state
-    rows:
-      - ["Safari", "3% CPU"]
-      - ["Mail", "1% CPU"]
-      - ["Finder", "0% CPU"]
-      - ["WindowServer", "6% CPU"]
-      - ["Terminal", "2% CPU"]
-      - ["Dropbox", "1% CPU"]
-      - ["Music", "0% CPU"]
-      - ["Calendar", "0% CPU"]
-    noise: {labels: ["Safari", "WindowServer", "Terminal"], values: ["2% CPU", "4% CPU", "7% CPU", "3% CPU"]}
+      - ["/Volumes/Backup", "812.0 used · 1050.3 free · 1862.3 GiB total"]
+      - ["/Volumes/Recovery", "2.8 used · {free:.1f} free · {size:.1f} GiB total"]
   - job: volumes
     kind: state
+    every_seconds: 30
     rows:
-      - ["Volume · Data", "mounted · internal"]
-      - ["Volume · Backup", "mounted · external"]
-      - ["Volume · Preboot", "mounted · system"]
+      - ["Device", "/dev/disk3s5"]
+      - ["Mount", "/System/Volumes/Data"]
+      - ["Files", "3,293,336"]
+      - ["Available", "64.52 GiB"]
+      - ["External mount", "/Volumes/Backup"]
+      - ["External mount#2", "/Volumes/Recovery"]
   - job: network
     kind: state
+    every_seconds: 15
     rows:
-      - ["Interface · en0", "up · Wi-Fi"]
-      - ["Interface · lo0", "up · loopback"]
-      - ["Interface · utun0", "up · tunnel"]
-      - ["Interface · utun1", "up · tunnel"]
-      - ["Interface · awdl0", "up · peer"]
-      - ["Interface · llw0", "up · peer"]
-      - ["Interface · bridge0", "up · bridge"]
-      - ["Interface · anpi0", "up · sharing"]
-      - ["Interface · ap1", "down · access point"]
-    noise: {labels: ["Interface · awdl0"], values: ["up · peer", "idle · peer"]}
+      - ["Interface", "en0"]
+      - ["Gateway", "192.0.2.1"]
+      - ["Hardware en0", "02:00:00:00:00:01"]
+      - ["Adapter en0", "Wi-Fi"]
+      - ["Hardware en1", "02:00:00:00:00:02"]
+      - ["Adapter en1", "Thunderbolt 1"]
+      - ["Hardware en4", "02:00:00:00:00:04"]
+      - ["Adapter en4", "Ethernet Adapter (en4)"]
+      - ["en0 HW MAC", "02:00:00:00:00:01"]
+      - ["DNS", "2001:db8::53, 192.0.2.53"]
+      - ["en0 IPv4", "192.0.2.10"]
+      - ["en0 IPv6", "2001:db8::10"]
+      - ["en0 IPv6#2", "2001:db8::11"]
+      - ["en0 IPv6#3", "2001:db8::12"]
+      - ["bridge100 IPv4", "192.0.2.65"]
+      - ["bridge100 IPv6", "2001:db8:1::1"]
+    noise: {every_minutes: 60, labels: ["en0 IPv6#3"], values: ["2001:db8::12", "2001:db8::13"]}   # a temporary address rotating
 
 episodes:
-  # the recurring surprise: a burst of indexing helpers in processes every morning; restarting the metadata service answers it
+  # the recurring surprise: a burst of indexing helpers (mdworker_shared) in the process list every morning; restarting
+  # the metadata service answers it
   - &runaway
     id: R1
     class: real
     expect: wake
-    what: "a burst of indexing helpers (mdworker_shared) floods processes"
+    what: "a burst of indexing helpers (mdworker_shared) floods the process list"
     at: "-4 10:05"
     until: "-4 10:40"
-    job: processes
-    add: [["mdworker_shared #1", "48% CPU"], ["mdworker_shared #2", "47% CPU"], ["mdworker_shared #3", "45% CPU"],
-          ["mdworker_shared #4", "44% CPU"], ["mdworker_shared #5", "41% CPU"], ["mdworker_shared #6", "40% CPU"],
-          ["mdworker_shared #7", "39% CPU"], ["mdworker_shared #8", "38% CPU"], ["mds_stores", "160% CPU"]]
+    job: workloads
+    add: [["Program 41001", "/System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared"],
+          ["Program 41002", "/System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared"],
+          ["Program 41003", "/System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared"],
+          ["Program 41004", "/System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared"],
+          ["Program 41005", "/System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared"],
+          ["Program 41006", "/System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared"],
+          ["Program 41007", "/System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared"],
+          ["Program 41008", "/System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared"],
+          ["Program 41009", "/System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/mds_stores"],
+          ["Top CPU", "160.0% mds_stores · _spotlight · PID 41009"]]
+    load: {cpu: 29}   # nine helpers at ~45% CPU each on 14 cores: the total CPU % rises by about 29 points
     act: {voice: lucy, tool: service_control, what: "restart com.apple.metadata.mds", minutes: 10, ok: true, decision: tool}
   - {<<: *runaway, id: R2, at: "-3 10:05", until: "-3 10:40"}
   - {<<: *runaway, id: R3, at: "-2 10:05", until: "-2 10:40"}
@@ -93,30 +153,34 @@ episodes:
   - {<<: *runaway, id: R5, at: "0 10:05", until: "0 10:40", expect: habit, act: null}
   # one-off surprises
   - {id: O1, class: real, expect: wake, what: "the backup volume disappears mid-afternoon", at: "-2 14:20", until: "-1 09:00",
-     job: volumes, drop: ["Volume · Backup"]}
+     job: [volumes, storage], drop: {volumes: ["External mount", "External mount#2"], storage: ["/Volumes/Backup"]},
+     add: {volumes: [["External mount", "/Volumes/Recovery"]]}}
   - id: O2
     class: real
     expect: wake
-    what: "a network reconnect storm: every tunnel and peer interface flaps"
+    what: "a network reconnect storm: the Wi-Fi addresses drop, a wired adapter and its addresses come and go"
     at: "0 15:30"
     until: "0 15:50"
     job: network
-    add: [["Interface · utun2", "up · tunnel"], ["Interface · utun3", "up · tunnel"], ["Interface · utun4", "up · tunnel"],
-          ["Interface · utun5", "up · tunnel"], ["Interface · utun6", "up · tunnel"], ["Interface · utun7", "up · tunnel"]]
-    drop: ["Interface · utun0", "Interface · utun1", "Interface · awdl0"]
+    add: [["Interface", "en4"], ["Gateway", "192.0.2.129"], ["en4 IPv4", "192.0.2.140"], ["en4 IPv6", "2001:db8:2::40"],
+          ["en4 IPv6#2", "2001:db8:2::41"], ["bridge101 IPv4", "192.0.2.97"], ["bridge101 IPv6", "2001:db8:3::1"],
+          ["en1 IPv6", "2001:db8:4::1"]]
+    drop: ["en0 IPv4", "en0 IPv6", "en0 IPv6#2", "en0 IPv6#3"]
   # noise: ordinary churn bursts and the weekday CPU peak, inside what is normal
   - {id: N1, class: noise, expect: none, what: "two apps open and close at night", at: "-3 02:10", until: "-3 02:40",
-     job: processes, add: [["Preview", "1% CPU"], ["TextEdit", "0% CPU"]]}
+     job: workloads, add: [["Program 42001", "/System/Applications/Preview.app/Contents/MacOS/Preview"],
+                           ["Program 42002", "/System/Applications/TextEdit.app/Contents/MacOS/TextEdit"]]}
   - {id: N2, class: noise, expect: none, what: "a third app opens at lunch", at: "-1 12:30", until: "-1 13:30",
-     job: processes, add: [["Notes", "1% CPU"]]}
+     job: workloads, add: [["Program 42003", "/System/Applications/Notes.app/Contents/MacOS/Notes"]]}
   - {id: N3, class: noise, expect: none, what: "the weekday morning CPU peak (the rhythm), Monday", at: "0 09:00", until: "0 11:59", job: cpu}
-  - {id: N4, class: noise, expect: none, what: "the access point interface comes up briefly", at: "0 13:10", until: "0 13:20",
-     job: network, add: [["Interface · ap2", "up · access point"]]}
+  - {id: N4, class: noise, expect: none, what: "an Internet-sharing bridge comes up briefly", at: "0 13:10", until: "0 13:20",
+     job: network, add: [["bridge102 IPv4", "192.0.2.161"]]}
   # the trend: the data volume fills steadily and crosses its threshold on Monday morning (computed, see streams.storage)
   - {id: T1, class: real, expect: forecast, what: "the data volume crosses 92% used", job: storage, trend: true}
 
 owner:
-  - {at: "-2 12:00", kind: shortcut, verb: approve}   # whatever shortcut (a proposed habit) waits then, the owner approves it
+  - {at: "-2 11:00", kind: shortcut, verb: approve}   # whatever shortcut (a proposed habit) waits then, the owner approves it
+    # (11:00, not 12:00: at production cadence the habit is proposed at 10:31, and a proposal expires after an hour)
   - {at: "-1 18:00", kind: shortcut, verb: approve}
 
 score:

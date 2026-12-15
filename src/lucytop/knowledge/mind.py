@@ -642,9 +642,9 @@ class Mind:
                 if mask(id) not in before:
                     appeared.append(mask(id))
                 self.node(id, "entity", label, ref, at, **{**meta, "jobs": jobs})
-            gone = []
+            gone, shown = [], {mask(i) for i in found}   # masked once (a reading of many rows: not once per row)
             for id, meta in before.items():   # a thing is gone when no job that showed it shows it any more
-                if id in {mask(i) for i in found}:
+                if id in shown:
                     continue
                 meta["jobs"] = [j for j in meta.get("jobs") or [] if j != job]
                 if not meta["jobs"]:
@@ -1562,6 +1562,7 @@ class Mind:
         return dropped
 
 
+SPACE_KEY = "perception.space"   # mind meta: the storage-space streams' hourly means, kept across a restart
 METRIC_ROWS = 2000   # metrics rows one perception step reads at most (doc 51 mechanism 1)
 
 
@@ -1591,6 +1592,8 @@ class Loop(threading.Thread):
         self.metric_row, self.metric_minute = None, 0   # the metrics rows perceived so far (rowid, minute)
         self.change_row = None             # gone:<job>: the changes rows seen
         self.space_seen = {}               # {job: collected_at} of the storage-space readings perceived
+        self.space_kept = None             # the hour the storage-space streams were last kept (mind meta SPACE_KEY)
+        self.label_seen = {}               # {job: (collected_at, labels)} of the latest-only jobs' readings perceived
         self.raised_at = None              # wall time of the last machine surprise raised (at most one per RAISE_SECONDS)
 
     def recalled(self, agent, hits):
@@ -1758,6 +1761,7 @@ class Loop(threading.Thread):
                 self._step("resync", self.mind.resync, [j for j in perceived() if j in (lucy_config.get("collector.metric") or [])])
             self._step("metrics", self._metrics)
             self._step("space", self._space)
+            self._step("labels", self._labels)
             began = time.monotonic()
             self._step("tick", self.mind.tick)
             self._signals(began)
@@ -1850,22 +1854,33 @@ class Loop(threading.Thread):
     def _gone(self, job, rows, at):
         """One reading of gone:<job> (doc 51 mechanism 1): how many stable labels vanished, a label being stable when it
         was there (since its last added row, else since the job's first history row) for at least WARMUP of the job's
-        reading intervals (latest). A rare-event stream, warm from the first such loss (its stability is that many
+        reading intervals (latest) and an hour (surprise.LEVEL_SECONDS: at a cadence of seconds, five readings is no
+        stability). A rare-event stream, warm from the first such loss (its stability is that many
         readings without one): a stable label vanishing surprises whatever the row count (the backup volume gone); a
-        label that came and went is churn, not counted. A state job's unchanged reading publishes nothing, so this
+        label that came and went is churn, not counted, nor a repeated label's row that changed value. A state job's unchanged reading publishes nothing, so this
         is measured in time, not in events."""
         import lucytop.knowledge.surprise as lucy_surprise
         removed = [label for kind, label in rows if kind == "removed"]
+        replaced = {}   # a repeated label is keyed by its value (store._identity): a row of it that changed value is
+        for kind, label in rows:   # one removed and one added in the same reading, a change, not a loss
+            if kind == "added":
+                base = label.partition(lucy_store.FIELD_SEP)[0]
+                replaced[base] = replaced.get(base, 0)+1
         gone, key = 0, "gone:"+job
         if removed:
             state, host = self.mind.state(), lucy_store.local_host()
             every = (state.execute("SELECT expires_at-collected_at FROM latest WHERE host=? AND job=?", (host, job)).fetchone() or [None])[0]
             first = state.execute("SELECT MIN(at) FROM history WHERE host=? AND job=?", (host, job)).fetchone()[0]
             for label in removed:
+                base = label.partition(lucy_store.FIELD_SEP)[0]
+                if replaced.get(base):
+                    replaced[base] -= 1
+                    continue
                 came = state.execute("SELECT MAX(at) FROM changes WHERE host=? AND job=? AND label=? AND kind='added' AND at<?",
                                      (host, job, label, at)).fetchone()[0]
                 start = came if came is not None else first
-                gone += bool(every and every > 0 and start is not None and at-start >= lucy_surprise.WARMUP*every)
+                gone += bool(every and every > 0 and start is not None and
+                             at-start >= max(lucy_surprise.WARMUP*every, lucy_surprise.LEVEL_SECONDS))
         if gone and not self.perception.known(key):
             self.perception.prior(key, 0.0, 0.0, rare=True, rhythmic=False)
         return self.perception.observe(key, gone, at, rare=True, rhythmic=False) if self.perception.known(key) else None
@@ -1919,7 +1934,8 @@ class Loop(threading.Thread):
                     pass
             if band and not self.perception.known(key):
                 self.perception.prior(key, *band)
-            one = self.perception.observe(key, avg, (int(minute)+1)*60.0)
+            one = self.perception.observe(key, avg, (int(minute)+.5)*60.0)   # the minute's mean is at its middle
+            # (its hour's rhythm bucket, not the next one's)
             if band:
                 self.perception.norm(key, *band)   # the forecast's fixed bound (mechanism 13), renewed with each window
             if one is not None:
@@ -1933,6 +1949,13 @@ class Loop(threading.Thread):
         (doc 51 mechanism 13 against the real limit). Free wins over percent within a job (the finer signal)."""
         import lucytop.knowledge.surprise as lucy_surprise
         state, got = self.mind.state(), []
+        if self.space_kept is None:   # a restart: the hourly means kept, not FULL_POINTS hours of waiting again
+            row = self.mind.db.execute("SELECT value FROM meta WHERE key=?", (SPACE_KEY,)).fetchone()
+            try:
+                self.perception.restore(json.loads(row[0]) if row else None)
+            except (TypeError, ValueError):
+                pass
+            self.space_kept = int(self.mind.clock()//3600)
         for job, at, rows in state.execute("SELECT job, collected_at, rows FROM latest WHERE host=? AND error IS NULL AND "
                                            "(rows LIKE '%free%' OR rows LIKE '%used%') LIMIT ?",
                                            (lucy_store.local_host(), METRIC_ROWS)).fetchall():
@@ -1952,6 +1975,36 @@ class Loop(threading.Thread):
                     one = self.perception.level(f"space:{job}:{label}", f[0], float(at), f[1])
                     if one is not None:
                         got.append(one)
+        hour = int(self.mind.clock()//3600)
+        if got or hour != self.space_kept:   # kept once an hour, and with each forecast (its pending state)
+            self.space_kept = hour
+            with self.mind.db:
+                self.mind.db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (SPACE_KEY, json.dumps(self.perception.spaces())))
+        self._surprised(got)
+        return got
+
+    def _labels(self):
+        """Doc 51 mechanism 1 for the jobs kept only as their newest reading (collector.metric: no changes rows, e.g.
+        workloads' row per process): the labels that came or went since the last reading seen, observed as
+        changes:<job> like a state job's changes, so a burst of new processes surprises whatever the job's size."""
+        jobs = [str(j) for j in lucy_config.get("collector.metric") or []]
+        if not jobs:
+            return []
+        state, got = self.mind.state(), []
+        for job, at, rows in state.execute(f"SELECT job, collected_at, rows FROM latest WHERE host=? AND error IS NULL AND "
+                                           f"job IN ({','.join('?'*len(jobs))})", (lucy_store.local_host(), *jobs)).fetchall():
+            seen = self.label_seen.get(job)
+            if at is None or (seen and seen[0] == at):
+                continue
+            try:
+                labels = set(lucy_store.row_keys(json.loads(rows)))
+            except (TypeError, ValueError):
+                continue
+            self.label_seen[job] = (at, labels)
+            if seen is not None:
+                one = self.perception.observe("changes:"+job, len(labels ^ seen[1]), float(at), rhythmic=False)
+                if one is not None:
+                    got.append(one)
         self._surprised(got)
         return got
 

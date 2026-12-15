@@ -34,3 +34,28 @@ def test_machine_day_scores(tmp_path, settings, monkeypatch, capsys):
         with capsys.disabled():
             print("\n"+shown)
     assert report["surprises"] > 0 and len(report["episodes"]) == len(data["episodes"])   # it ran; the score is reported, never asserted
+
+
+def form(label):
+    """A label's form in tests/knowledge/replay/real_shapes.yaml: a repeat (#N) dropped, digits as N, a volume's name
+    as the capture masked it."""
+    import re
+    label = re.sub(r"(?<!System)/Volumes/[^ ·]+", "/Volumes/External", re.sub(r"#\d+$", "", str(label)))
+    return re.sub(r"-?\d+", "N", label)
+
+
+def test_machine_day_labels_are_real():
+    """Every row label the day writes (streams and episodes) has a counterpart in the captured real shapes of its
+    job(s), so the day never again tests labels no collector job writes."""
+    shapes = machine.harness.load(machine.DAY.with_name("real_shapes.yaml"))["jobs"]
+    real = lambda jobs: {form(r[0]) for job in jobs for r in (shapes.get(job) or {}).get("rows") or ()}
+    data = machine.load()
+    written = [([s["job"]], r[0]) for s in data["streams"] for r in s.get("rows") or ()]
+    written += [([s["job"]], "Program 1") for s in data["streams"] if s.get("programs")]
+    for e in data["episodes"]:
+        jobs = e["job"] if isinstance(e.get("job"), list) else [e.get("job")]
+        for key in ("add", "drop"):
+            got = e.get(key) or ()
+            for job, items in (got.items() if isinstance(got, dict) else [(None, got)]):
+                written += [([job] if job else jobs, item[0] if key == "add" else item) for item in items]
+    assert not sorted({(str(jobs), label) for jobs, label in written if form(label) not in real(jobs)})

@@ -20,6 +20,7 @@ import fnmatch
 import hashlib
 import json
 import math
+import re
 import time
 from pathlib import Path
 
@@ -43,6 +44,17 @@ def _unit(*key):
     return int(hashlib.sha256(json.dumps(key).encode()).hexdigest()[:8], 16)/2**32
 
 
+def _poisson(u, mean):
+    """The Poisson(mean) count at quantile u (deterministic for a fixed u)."""
+    k, p = 0, math.exp(-mean)
+    total = p
+    while total < u and k < 10*mean+10:
+        k += 1
+        p *= mean/k
+        total += p
+    return k
+
+
 class MachineDay(harness.Replay):
     def __init__(self, data, clock, embedder):
         super().__init__(data, clock, embedder)
@@ -59,6 +71,7 @@ class MachineDay(harness.Replay):
                 e["at"] = self.crossing(s)
                 e["label"] = s["label"]
             else:
+                e["jobs"] = e["job"] if isinstance(e.get("job"), list) else [e["job"]] if e.get("job") else []
                 e["at"] = self.at(e["at"])
                 e["until"] = self.at(e["until"]) if e.get("until") else e["at"]
                 act = e.get("act")
@@ -78,52 +91,74 @@ class MachineDay(harness.Replay):
         return self.t0+(float(tr["threshold"])-float(s["base"]))/float(tr["per_day"])*86400
 
     # -- readings -------------------------------------------------------------------------------------------------------
-    def metric(self, s, t):
+    def metric(self, s, t, label=""):
+        """A stream's level at t (base, weekday rhythm, trend, an episode's load on it, jitter fixed per row and
+        minute)."""
         lt = time.localtime(t)
-        v = float(s["base"])
+        v = float(s["base"])+sum(float((e.get("load") or {}).get(s["job"]) or 0) for e in self.episodes
+                                  if e.get("load") and e["at"] <= t < e["until"])
         r = s.get("rhythm")
         if r and lt.tm_wday in r.get("weekdays", range(7)) and lt.tm_hour in r["hours"]:
             v += float(r["peak"])
         if s.get("trend"):
             v += float(s["trend"]["per_day"])*(t-self.t0)/86400
-        return v+float(s.get("jitter") or 0)*(2*_unit(s["job"], int(t))-1)
+        return v+float(s.get("jitter") or 0)*(2*_unit(s["job"], label, int(t))-1)
+
+    def programs(self, s, t):
+        """A process list's rows as workloads writes them ("Program <pid>": path): `count` long-running ones, and
+        per minute a Poisson number (mean churn, drawn by a fixed hash) of short-lived ones living life_minutes."""
+        p, m = s["programs"], int(t//60)
+        rows = {f"Program {100+i}": f"/usr/libexec/agent{i}" for i in range(int(p["count"]))}
+        for k in range(m-int(p["life_minutes"])+1, m+1):
+            for j in range(_poisson(_unit(s["job"], "churn", k), float(p["churn"]))):
+                rows[f"Program {50000+k % 10000*10+j}"] = "/usr/bin/helper"
+        return rows
 
     def rows(self, s, t):
-        rows = {label: self.fill(s, value, t) for label, value in s["rows"]}
+        rows = {label: self.fill(s, label, value, t) for label, value in s.get("rows") or ()}
+        if s.get("programs"):
+            rows.update(self.programs(s, t))
         noise = s.get("noise")
         if noise:
-            k = int((t-self.t0)//self.step)
+            k = int((t-self.t0)//(int(noise.get("every_minutes") or 60)*60))
             label = noise["labels"][k % len(noise["labels"])]
             rows[label] = noise["values"][int(_unit(s["job"], k)*len(noise["values"]))]
         for e in self.episodes:
-            if e.get("job") == s["job"] and not e.get("trend") and e["at"] <= t < e["until"]:
-                for label in e.get("drop") or ():
+            if s["job"] in e.get("jobs", ()) and e["at"] <= t < e["until"]:
+                pick = lambda got: got.get(s["job"]) or () if isinstance(got, dict) else got or ()   # per job, or all
+                for label in pick(e.get("drop")):
                     rows.pop(label, None)
-                rows.update({label: value for label, value in e.get("add") or ()})
-        return [[label, value] for label, value in rows.items()]
+                rows.update({label: value for label, value in pick(e.get("add"))})
+        if s.get("programs") and "Processes" in rows:
+            rows["Processes"] = str(sum(1 for k in rows if k.startswith("Program ")))
+        return [[re.sub(r"#\d+$", "", label), value] for label, value in rows.items()]   # a repeated label as written
 
-    def fill(self, s, value, t):
-        """A state row's value; a stream with a level (base, trend: a volume filling, as jobs/metrics.py storage
-        writes it) fills {percent} (df's whole-number capacity, rounded up, a number) and the GiB of {used}, {free},
-        {size} (size_gib, {system} GiB of it another volume's) into its values."""
-        if "base" not in s or not isinstance(value, str):
+    def fill(self, s, label, value, t):
+        """A row's value; {level} is the stream's level at t (a number), {percent} df's whole-number capacity of it
+        (rounded up, a number), and {used}, {free}, {size}, {system} its GiB (size_gib, system_gib) in a text."""
+        if "base" not in s or not isinstance(value, str) or "{" not in value:
             return value
-        level, size, system = self.metric(s, t), float(s["size_gib"]), float(s.get("system_gib") or 0)
+        if value == "{level}":   # a gauge of its own (a core): its own jitter
+            return round(self.metric(s, t, label), 2)
+        level = self.metric(s, t)   # one level the row's values derive from (volumes of one container: one free space)
         if value == "{percent}":
             return float(math.ceil(level))
-        return value.format(used=size*level/100-system, free=size*(1-level/100), size=size, system=system)
+        size, system = float(s.get("size_gib") or 0), float(s.get("system_gib") or 0)
+        return value.format(level=level, used=size*level/100-system, free=size*(1-level/100), size=size, system=system)
 
     def read(self, job, t):
-        """One reading of a stream at t, written as the collector writes it."""
+        """One reading of a stream at t, written as the collector writes it: a metric job its latest (and, rolled,
+        the per-minute rollup into metrics), a state job its reading (history, changes, state.changed)."""
         s = self.streams[job]
         self.clock.set(t)
+        rows, every = self.rows(s, t), float(s.get("every_seconds") or self.step)
         if s["kind"] == "metric":
-            rows = [[s["label"], f"{self.metric(s, t):.2f}"]]
-            lucy_store.write(self.state, self.host, job, rows, self.step, kind="metric")
-            self.rollup.add(job, rows, t)
-            self.rollup.flush(self.state, self.host, t+61)
+            lucy_store.write(self.state, self.host, job, rows, every, kind="metric")
+            if s.get("rolled"):
+                self.rollup.add(job, rows, t)
+                self.rollup.flush(self.state, self.host, t+61)
         else:
-            lucy_store.write(self.state, self.host, job, self.rows(s, t), self.step, kind="state")
+            lucy_store.write(self.state, self.host, job, rows, every, kind="state")
 
     # -- acts and the owner ---------------------------------------------------------------------------------------------
     def act(self, e, t):
@@ -174,7 +209,7 @@ class MachineDay(harness.Replay):
         for e in self.episodes:
             if e.get("trend"):
                 continue
-            out += [(e["at"], 1, "read", e["job"]), (e["until"], 1, "read", e["job"])]
+            out += [(at, 1, "read", job) for at in (e["at"], e["until"]) if (at-self.t0) % self.step for job in e["jobs"]]
             if e.get("act_at"):
                 out.append((e["act_at"], 0, "act", e))
         out += [(o["at"], 0, "decide", o) for o in self.owner]

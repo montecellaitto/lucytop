@@ -693,7 +693,7 @@ ideas:                        # ideas on the fly (plan 44 T4c, knowledge/ideas.p
     because_heard: "${who} said: ${line}"
     missed: "${voice}'s turn needed ${what}, which wasn't anticipated"
     forecast: "${stream} is ${value} and at this trend crosses ${bound} in about ${lead}"   # a forecast surprise (doc 51 mechanism 13)
-    full: "${stream} is ${value} and at this trend is full in about ${lead}"   # a storage-space forecast against its real limit (mind.full_days)
+    full: "the disk is filling up: ${stream} is at ${value} and at this trend is full in about ${lead}"   # a storage-space forecast against its real limit (mind.full_days)
     breach: "${stream} was ${value}, usually about ${usual}"   # a machine surprise (doc 51 mechanism 1): its stream, value and prediction
 context:                      # the turn hook's wake packet (doc 51 mechanism 9; knowledge/monologue.py build)
   packet:                     # the wake packet: what woke the voice, what waits on the owner, the pause, the nearest few items; then the voice's tools

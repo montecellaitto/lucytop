@@ -152,11 +152,17 @@ def _words(text):
 
 
 def jobs_for(db, what, at, norm_jobs=(), host=None):
-    """The jobs an act reads (see the module doc): named or touched by its text, or a norm job that changed just
-    before it; those that changed first, then by words matched."""
+    """The jobs an act reads (see the module doc): named or touched by its text, or a norm job that changed (or any job
+    whose machine surprise was raised) just before it; those that changed first, then by words matched."""
     host, words, since = host or lucy_store.local_host(), _words(what), at-float(setting("window_seconds"))
     changed = {job for (job,) in db.execute("SELECT DISTINCT job FROM changes WHERE host=? AND at>? AND at<=? LIMIT ?",
                                             (host, since, at, BATCH))}
+    # a machine surprise raised in that window names its job: a metric job writes no changes rows, its surprise
+    # (bus mind.surprise, stream metric:<job>:<label>, changes:<job>, ...) is how it changed
+    surprised = {str(stream).split(":")[1] for (stream,) in db.execute(
+        "SELECT json_extract(payload, '$.stream') FROM events WHERE topic='mind.surprise' AND at>? AND at<=? AND "
+        "json_extract(payload, '$.wake')=1 LIMIT ?", (since, at, BATCH)) if ":" in str(stream)}
+    changed |= surprised
     found = {}
     if words:
         texts = db.execute("SELECT job, rows FROM latest WHERE host=?", (host,)).fetchall() + db.execute(
@@ -165,7 +171,7 @@ def jobs_for(db, what, at, norm_jobs=(), host=None):
             text = str(text or "").casefold()
             found[job] = found.get(job, set()) | {w for w in words if w in text}
     score = {j: len(w) for j, w in found.items() if w}
-    score.update({j: score.get(j, 0) for j in changed & set(norm_jobs)})
+    score.update({j: score.get(j, 0) for j in changed & (set(norm_jobs) | surprised)})
     return sorted(score, key=lambda j: (j not in changed, -score[j], j))[:int(setting("max_jobs"))]
 
 

@@ -1,0 +1,104 @@
+# The real collector jobs' row shapes (jobs/metrics.py, jobs/storage.py activity), captured once on macOS 27.2.1 with a scratch HOME
+# (read-only system commands), one example row per label form (digits as N); masked: no MAC, IP, user or volume names.
+# kind/rolled/every_seconds: as config/lucytop.yaml collector.metric, history.rollup, intervals.jobs. counts: how many rows of a form one reading held.
+jobs:
+  cpu:
+    kind: metric
+    rolled: true
+    every_seconds: 2
+    counts: {"Core N": 14}
+    rows:
+      - ["CPU", 31.14]
+      - ["Load 1/5/15", "25.67  17.71  24.41"]
+      - ["Core 0", 44.0]
+  memory:
+    kind: metric
+    rolled: true
+    every_seconds: 2
+    rows:
+      - ["RAM estimate", 63.56]
+      - ["Active+wired+zip", "30.5 GiB / 48.0 GiB"]
+      - ["Compressed", "9.7 GiB"]
+      - ["Active", "16.1 GiB"]
+      - ["Wired", "4.7 GiB"]
+      - ["Inactive", "16.1 GiB"]
+      - ["Free RAM", "767.5 MiB"]
+      - ["Swap used", "8.0 GiB"]
+      - ["Swap", "total = 9.0 GiB  used = 8.0 GiB  free = 994.4 MiB  (encrypted)"]
+  gpu:
+    kind: metric
+    rolled: true
+    every_seconds: 2
+    rows:
+      - ["GPU", 0.0]
+      - ["Renderer", 0.0]
+      - ["Tiler", 0.0]
+      - ["GPU memory in use", "1.24 GiB"]
+      - ["GPU memory allocated", "5.38 GiB"]
+      - ["Wired limit", "default"]
+  activity:
+    kind: metric
+    rolled: true
+    every_seconds: 3
+    counts: {"I/O diskN": 3}
+    rows:
+      - ["I/O disk0", "0.54 · 46.77 · 2227 · 0"]
+  workloads:
+    kind: metric
+    rolled: false
+    every_seconds: 5
+    counts: {"Program N": 1142, "Top CPU": 3, "Top RAM": 3, "Processes by user": 45, "User inactive": 291, "Last exit N": 205, "User N": 313, "TCP N": 14}
+    rows:
+      - ["Program 1", "/sbin/launchd"]
+      - ["Processes", "1142"]
+      - ["Top CPU", "99.1% Python · owner · PID 70013"]
+      - ["Top RAM", "1.7% com.apple.Virtualization.VirtualMachine · owner · PID 76823"]
+      - ["Processes by user", "owner · 828"]
+      - ["User inactive", "com.example.agent"]
+      - ["User jobs", "313"]
+      - ["Nonzero exits", "205"]
+      - ["Last exit -9", "com.example.agent"]
+      - ["User 31525", "com.example.agent"]
+      - ["TCP owners", "14"]
+      - ["UDP sockets", "60"]
+      - ["TCP by user", "owner · 14 listening processes"]
+      - ["TCP 998", "2.1.346 · owner · 192.0.2.1:56321"]
+  storage:
+    kind: state
+    rolled: false
+    every_seconds: 15
+    rows:
+      - ["Disk used", 85.0]
+      - ["/", "18.0 used · 64.5 free · 460.4 GiB total"]
+      - ["Data", "346.7 used · 64.5 free · 460.4 GiB total"]
+      - ["/Volumes/External", "0.9 used · 2.9 free · 3.8 GiB total"]
+      - ["/Volumes/External", "0.7 used · 0.3 free · 1.0 GiB total"]
+      - ["/Volumes/External", "2.8 used · 64.5 free · 460.4 GiB total"]
+  volumes:
+    kind: state
+    rolled: false
+    every_seconds: 30
+    counts: {"External mount": 3}
+    rows:
+      - ["Device", "/dev/disk3s5"]
+      - ["Mount", "/System/Volumes/Data"]
+      - ["Files", "3,293,336"]
+      - ["Available", "64.52 GiB"]
+      - ["External mount", "/Volumes/External"]
+  network:
+    kind: state
+    rolled: false
+    every_seconds: 15
+    counts: {"Hardware enN": 7, "Adapter enN": 7, "Hardware anpiN": 3, "Adapter anpiN": 3, "Hardware vmenetN": 2, "enN IPvN": 4, "bridgeN IPvN": 4}
+    rows:
+      - ["Interface", "en0"]
+      - ["Gateway", "192.0.2.1"]
+      - ["Hardware en0", "02:00:00:00:00:01"]
+      - ["Adapter en0", "Wi-Fi"]
+      - ["Hardware anpi0", "02:00:00:00:00:01"]
+      - ["Adapter anpi0", "USB NCM"]
+      - ["Hardware vmenet0", "02:00:00:00:00:01"]
+      - ["en0 HW MAC", "02:00:00:00:00:01"]
+      - ["DNS", "2001:db8::1, 2001:db8::1, 192.0.2.1, 192.0.2.1"]
+      - ["en0 IPv4", "192.0.2.1"]
+      - ["bridge100 IPv4", "192.0.2.1"]

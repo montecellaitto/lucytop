@@ -58,6 +58,8 @@ Z_MAX = 100.0              # a rare-event stream that never moved, moving: as su
 FULL_WINDOW = 24           # hourly means a full forecast's trend is fitted over: a day, so the daily cycle of use averages out
 FULL_POINTS = 6            # the fewest hourly means it is fitted from: df's whole-number percent steps one point in hours,
                            # so fewer give a slope of 0 or a step's (a guess); six hours of a filling volume show steps
+LEVEL_SECONDS = 3600       # a level stream's surprise_rate is per this much time (the rhythm's bucket), not per reading
+MAX_SPACES = 64            # storage-space streams kept across a restart (mind meta), the newest
 FORECAST_MAX = 4.0         # a forecast is felt at most this many times surprise_raise (a crossing very soon)
 PINS = ("surprise_rate", "surprise_floor", "surprise_attend", "surprise_raise", "habituation_rate", "habituation_minutes",
         "rhythm_rate", "trend_rate", "forecast_hours")
@@ -115,6 +117,8 @@ def kind(stream, value, expected, lead=None, full=False, bound=None):
         up = float(bound) > float(value) if full and bound is not None else float(value) >= float(expected)
     except (TypeError, ValueError):
         up = True
+    if stream.startswith("metric:"):   # a job's gauges move together (a CPU's cores): one kind for the job
+        stream = ":".join(stream.split(":")[:2])
     return f"{stream} {'up' if up else 'down'}{' full' if full else ' forecast' if lead is not None else ''}"
 
 
@@ -145,7 +149,7 @@ class Surprise(NamedTuple):
 
 class _Stream:
     __slots__ = ("mean", "var", "n", "habit", "wakes", "off", "offn", "offv", "stage", "last", "slope", "svar", "sn",
-                 "fhabit", "pending", "norm", "rare", "rhythmic", "limit", "fpend", "hours")
+                 "fhabit", "pending", "norm", "rare", "rhythmic", "limit", "fpend", "hours", "dvar")
 
     def __init__(self, mean=0.0, var=0.0, n=0, wakes=True):
         self.mean, self.var, self.n, self.habit, self.wakes = float(mean), max(0.0, float(var)), int(n), None, wakes
@@ -155,6 +159,7 @@ class _Stream:
         self.rhythmic = True   # a level with a daily and weekly rhythm (a metric); a count of events has none
         self.limit, self.fpend = None, None   # a storage-space stream's real limit; its pending full forecast (sign, made, deadline)
         self.hours = None   # its hourly means [[hour, sum, count]], the last FULL_WINDOW (made on first use)
+        self.dvar = 0.0     # a level's spread from one reading to the next (the recent level's prediction, _recent)
         self.stage = None   # this hour's departures (absolute hour, bucket, sum, count), folded in when the hour ends
         self.last, self.slope, self.svar, self.sn = None, 0.0, 0.0, 0   # the trend: last (x, at), slope/s, its spread
         self.fhabit, self.pending = None, None   # a forecast's habituation; the pending forecast (bound, sign, made, deadline)
@@ -216,6 +221,25 @@ class Perception:
             s.hours.append([hour, float(x), 1])
         return self._full(key, s, float(x), float(at))
 
+    def spaces(self):
+        """{key: {hours, pending}} of the storage-space streams, to keep across a restart (the store keeps no history
+        of a volatile gauge): at most MAX_SPACES, the newest."""
+        out = {k: {"hours": [list(h) for h in s.hours], "pending": s.fpend, "limit": s.limit}
+               for k, s in self.streams.items() if s.hours}
+        return dict(list(out.items())[-MAX_SPACES:])
+
+    def restore(self, kept):
+        """The storage-space streams spaces() kept (a restart): their hourly means and pending forecast, so a full
+        forecast neither waits FULL_POINTS hours again nor wakes twice for one pending forecast."""
+        for key, got in list((kept or {}).items())[-MAX_SPACES:]:
+            try:
+                hours = [[int(h), float(t), int(n)] for h, t, n in got["hours"]][-FULL_WINDOW:]
+                s = self.streams.get(key) or self._put(key, _Stream(hours[-1][1]/hours[-1][2], 0.0, 0, True))
+                s.hours, s.limit = deque(hours, maxlen=FULL_WINDOW), float(got["limit"])
+                s.fpend = tuple(float(v) for v in got["pending"]) if got.get("pending") else None
+            except (KeyError, TypeError, ValueError, IndexError, ZeroDivisionError):
+                continue
+
     @staticmethod
     def _fit(s):
         """The least-squares line over the stream's hourly means: (slope per second, its standard error, the fitted
@@ -265,6 +289,7 @@ class Perception:
         bucket = hour_of_week(at)
         off, rvar = s.rhythm(bucket) if s.rhythmic else (0.0, 0.0)
         pred = s.mean+off
+        recent = self._recent(s, x, bucket, off, rvar, floor, raise_, rate) if s.rhythmic and not s.rare else None
         if s.n < WARMUP:   # warming: learn fast (a running mean at first), score nothing
             a = max(rate, 1.0/(s.n+1))
             d = x-s.mean
@@ -276,10 +301,16 @@ class Perception:
         sd = math.sqrt(s.var+rvar+floor*floor*(abs(pred) if s.rare else max(abs(pred), 1.0)))
         dev = x-pred
         z = (0.0 if dev <= 0 else Z_MAX if sd <= 0 else min(Z_MAX, dev/sd)) if s.rare else abs(dev)/sd
+        seen, expected = dev, pred
+        if recent is not None and recent[0] > z:   # moving away from the normal faster than it explains: the jump
+            z, seen, expected = recent   # from the recent level is the surprise (a peak's sudden step at a cadence of minutes)
         attend = setting("surprise_attend")
-        felt = self._habituate(s, "habit", z, 1 if dev > 0 else -1, at) if z >= attend else z
-        out = Surprise(key, x, pred, round(z, 4), round(felt, 4), s.wakes)
+        felt = self._habituate(s, "habit", z, 1 if seen > 0 else -1, at) if z >= attend else z
+        out = Surprise(key, x, expected, round(z, 4), round(felt, 4), s.wakes)
         d = max(-raise_*sd, min(raise_*sd, dev)) if sd > 0 else dev   # clipped: a spike nudges the prediction, never wrecks it
+        if s.rhythmic and s.last is not None:   # a level's normal moves over hours whatever its cadence: surprise_rate
+            rate = min(rate, 1-(1-rate)**(max(0.0, at-s.last[1])/LEVEL_SECONDS))   # per hour (a per-minute stream
+            # would otherwise absorb a peak within the hour, and its rhythm never learn it)
         s.mean += rate*d
         s.var = (1-rate)*(s.var+rate*d*d)
         s.n += 1
@@ -287,6 +318,26 @@ class Perception:
         if z < attend:   # nothing surprising now: is the trend heading for it?
             out = self._forecast(key, s, x, at, pred, sd) or out
         return out
+
+    def _recent(self, s, x, bucket, off, rvar, floor, raise_, rate):
+        """A level's prediction from its recent level (the last reading, moved by the rhythm between): (z, departure,
+        prediction) when the reading moves away from the normal (mean + rhythm), else None; learns the spread from one
+        reading to the next (dvar, per reading). A return toward the normal is never this surprise."""
+        if s.last is None:
+            return None
+        last, lat = s.last
+        lbucket = hour_of_week(lat)
+        loff, lrvar = s.rhythm(lbucket) if lbucket != bucket else (off, -rvar)
+        pred = last+off-loff
+        sd = math.sqrt(max(0.0, s.dvar+rvar+lrvar)+floor*floor*max(abs(pred), 1.0))
+        dev = x-pred
+        d = max(-raise_*sd, min(raise_*sd, dev))
+        s.dvar = (1-rate)*(s.dvar+rate*d*d)
+        known = lambda b: s.offn is not None and s.offn[b] >= RHYTHM_MIN   # the rhythm is the normal a jump is judged
+        # against once it knows this hour of the week; a younger one only widens the expectation (a weekday's peak
+        # learned by the hour of day never makes a weekend burst read as normal, and its end as a fall)
+        away = abs(x-s.mean-(off if known(bucket) else 0)) > abs(last-s.mean-(loff if known(lbucket) else 0))
+        return (abs(dev)/sd, dev, pred) if away and sd > 0 else None
 
     def _full(self, key, s, x, at):
         """A storage-space stream's forecast against its real limit, from the least-squares line over its hourly means
