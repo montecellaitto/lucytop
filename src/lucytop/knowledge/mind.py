@@ -1612,7 +1612,9 @@ class Loop(threading.Thread):
             if old is None:
                 changed = True
                 continue
-            entered, left = [now[i] for i in now if i not in old][:10], [old[i] for i in old if i not in now][:10]
+            gone = [i for i in old if i not in now]   # a node erased since (the owner's forget) is never named again
+            gone = [i for i in gone if self.mind.db.execute("SELECT 1 FROM nodes WHERE id=?", (i,)).fetchone()]
+            entered, left = [now[i] for i in now if i not in old][:10], [old[i] for i in gone][:10]
             if entered or left:
                 lucy_store.publish(self.mind.state(), "mind.working_set", voice, {"voice": voice, "entered": entered, "left": left})
                 changed = True

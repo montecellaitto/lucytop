@@ -236,8 +236,14 @@ def _columns(db):
     return out
 
 
+def _escaped(needles):
+    """needles and their JSON-escaped forms (a payload stores "→" as \\u2192, a quote as \\")."""
+    return list(dict.fromkeys([*needles, *(json.dumps(n)[1:-1] for n in needles)]))
+
+
 def _matching(db, table, cols, needles, count=False):
-    """Rowids (or their count) of table rows where one of cols holds one of needles."""
+    """Rowids (or their count) of table rows where one of cols holds one of needles (or its JSON form)."""
+    needles = _escaped(needles)
     found = set()
     for col in cols:
         for batch in _batches(needles):
@@ -248,7 +254,7 @@ def _matching(db, table, cols, needles, count=False):
 def _scrub_state(db, needles, target, by, now):
     """Tombstone every column of state rows (KEEP aside) holding a needle. Returns {table: rows}."""
     stone, stone_json = tombstone(target, by, now), json.dumps({"forgotten": target, "by": by, "at": round(now, 3)})
-    counts = {}
+    needles, counts = _escaped(needles), {}
     for table, cols in _columns(db):
         for col in cols:
             for batch in _batches(needles):
@@ -267,6 +273,7 @@ def _scrub_state(db, needles, target, by, now):
 def _scrub_meta(db, needles, erased):
     """State meta: erased ids out of the memory clusters; other values holding a needle lose those keys or entries."""
     import lucytop.knowledge.memory as lucy_memory
+    needles = _escaped(needles)
     for key, value in db.execute("SELECT key, value FROM meta").fetchall():
         if key.startswith(lucy_memory.CLUSTER):
             c = lucy_memory._loads(value, None)
@@ -312,7 +319,7 @@ def _mind(p, now, db=None):
             for table in tables:
                 cols = [r[1] for r in db.execute(f"SELECT * FROM pragma_table_info('{table}')") if (r[2] or "").upper() in ("TEXT", "")]
                 for col in cols:
-                    for batch in _batches(p["needles"]):
+                    for batch in _batches(_escaped(p["needles"])):
                         if table == "nodes":
                             gone = [r[0] for r in db.execute(f"SELECT id FROM nodes WHERE {_like_any(col, batch)}", batch)]
                             for g in _batches(gone):
@@ -586,6 +593,9 @@ def find(what, k=FIND_K) -> dict:
                 items.append(mid)
         lines = [t for (t,) in db.execute("SELECT text FROM journal WHERE instr(lower(text), ?) > 0 ORDER BY id DESC "
                                           "LIMIT ?", (first, FIND_ROWS)) if says(want, t) and "forgotten #" not in t]
+        for (payload,) in db.execute("SELECT payload FROM events WHERE instr(lower(payload), ?) > 0 ORDER BY id DESC "
+                                     "LIMIT ?", (first, FIND_ROWS)):   # bus events: the texts in them that say it
+            lines += [t for t in _strings(payload) if says(want, t) and "forgotten #" not in t]
         items = [m for m in dict.fromkeys(items) if db.execute("SELECT 1 FROM memories WHERE id=?", (m,)).fetchone()]
     chunks = []
     try:   # the library's items (experience: lines, acts, episodes), read only
@@ -611,6 +621,23 @@ def find(what, k=FIND_K) -> dict:
             out["passages"][rel] = cut
     out["items"] = items
     out["said"] = list(dict.fromkeys(lines+chunks))
+    return out
+
+
+def _strings(payload):
+    """The string values of a JSON payload (nested), else the payload itself."""
+    try:
+        stack, out = [json.loads(payload)], []
+    except (TypeError, ValueError):
+        return [str(payload or "")]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, str):
+            out.append(x)
+        elif isinstance(x, dict):
+            stack += list(x.values())
+        elif isinstance(x, list):
+            stack += x
     return out
 
 
