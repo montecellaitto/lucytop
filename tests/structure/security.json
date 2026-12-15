@@ -1941,7 +1941,52 @@
     "systemsetup",
     "tccutil"
    ]
-  }
+  },
+  "UNDOABLE": [
+   [
+    "launchctl",
+    "kickstart",
+    "<arg>"
+   ],
+   [
+    "launchctl",
+    "kickstart",
+    "-k",
+    "<arg>"
+   ],
+   [
+    "brew",
+    "services",
+    "start",
+    "<arg>"
+   ],
+   [
+    "brew",
+    "services",
+    "restart",
+    "<arg>"
+   ],
+   [
+    "docker",
+    "start",
+    "<arg>"
+   ],
+   [
+    "docker",
+    "restart",
+    "<arg>"
+   ],
+   [
+    "open",
+    "-a",
+    "<arg>"
+   ],
+   [
+    "open",
+    "-b",
+    "<arg>"
+   ]
+  ]
  },
  "MODEL_VERBS": [
   "load",

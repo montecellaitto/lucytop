@@ -20,7 +20,9 @@ recurs (habit_run: run chain:<name>, meta habit; never while F12 pauses) and run
 tool step must be exactly what the owner approved (step_hash: tool and args, a command's as its argv): any change is
 refused and withdraws the habit (it needs re-approval). A step above the role's grades runs alone, a command step as its
 exact argv (shell-free, bounded), unless it is irreversible (IRREVERSIBLE: delete, kill, send, spend, system settings):
-then it asks the owner every time, as any chain step does. A bad outcome withdraws it (withdraw: kept, never deleted)."""
+then it asks the owner every time, as any chain step does; a command step runs alone only when its whole argv
+has an undoable shape (undoable: Lazy's read-only CHECKS, UNDOABLE start/restart verbs), so interpreters, scripts and
+everything else ask every time. A bad outcome withdraws it (withdraw: kept, never deleted)."""
 import difflib
 import hashlib
 import json
@@ -74,6 +76,15 @@ IRREVERSIBLE = MappingProxyType({
     "system settings": ("sudo", "defaults", "systemsetup", "networksetup", "pmset", "scutil", "nvram", "csrutil", "spctl",
                         "dscl", "tccutil", "fdesetup", "profiles", "chmod", "chown", "setting"),
 })
+# Doc 51 mechanism 12 (design partner, Dec 14): the only command shapes an approved habit runs without asking, besides
+# Lazy's read-only CHECKS (lazy/terminal.py, reused): start and restart verbs, each with exactly one non-option
+# argument (ARG). Every other command, interpreters and script files included, asks every time. Pinned in
+# tests/structure/security.json; argv[0] is compared by its base name.
+ARG = "<arg>"
+UNDOABLE = (("launchctl", "kickstart", ARG), ("launchctl", "kickstart", "-k", ARG),
+            ("brew", "services", "start", ARG), ("brew", "services", "restart", ARG),
+            ("docker", "start", ARG), ("docker", "restart", ARG),
+            ("open", "-a", ARG), ("open", "-b", ARG))
 HABIT_CHANGED = "changed since the owner approved the habit: refused, it needs re-approval"
 NUMBER = re.compile(r"\s*-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?\s*")
 
@@ -940,7 +951,7 @@ class _Run:
             if self.habit is not None and self.habit["steps"].get(_path(where)) != step_hash(name, args):
                 withdraw(self.db, self.chain.name, f"step {_path(where)} {name} {HABIT_CHANGED}")
                 raise _Halt("failed", f"{name}: {HABIT_CHANGED}", where)
-            if self.habit is not None and t.grade not in DIRECT[role] and not irreversible(name, args):
+            if self.habit is not None and t.grade not in DIRECT[role] and runs_alone(name, args):
                 out = self.alone(name, args, t.grade, where)
             elif t.grade not in DIRECT[role]:
                 aid = self.ask(name, args, t.grade, where)
@@ -1257,6 +1268,29 @@ def irreversible(tool, args) -> list:
     """The irreversible verbs (IRREVERSIBLE) a step names by its tool or a word of its args: it asks every time."""
     words = set(re.split(r"[^\w.@-]+", f"{tool} {json.dumps(args, default=str)}".casefold()))   # /bin/rm -> bin, rm
     return [verb for verb, names in IRREVERSIBLE.items() if words & set(names)]
+
+
+def undoable(argv) -> bool:
+    """True only when a command's whole argv has one of the undoable shapes: Lazy's read-only CHECKS or UNDOABLE."""
+    import os
+    import lucytop.lazy.terminal as lazy_terminal
+    if not argv:
+        return False
+    head = (os.path.basename(argv[0]), *argv[1:])
+    shapes = [(os.path.basename(c[0]), *c[1:]) for c in lazy_terminal.CHECKS.values()]+list(UNDOABLE)
+    return any(len(shape) == len(head) and all(want == got or (want == ARG and got and not got.startswith("-"))
+                                               for want, got in zip(shape, head)) for shape in shapes)
+
+
+def runs_alone(tool, args) -> bool:
+    """An approved habit's step above its role's grades runs without asking only when it names no irreversible verb
+    and, for a command, its argv is undoable(); anything else asks the owner every time (Law 1)."""
+    if irreversible(tool, args):
+        return False
+    t = _tools.CATALOG.get(tool)
+    if t is not None and t.grade == "command":
+        return undoable(_argv(args.get("cmd") if isinstance(args, dict) else args))
+    return True
 
 
 def _argv_run(argv, seconds):
