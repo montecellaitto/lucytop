@@ -671,11 +671,9 @@ ideas:                        # ideas on the fly (plan 44 T4c, knowledge/ideas.p
   window_seconds: 20          # lines heard within this coalesce into one run; a line after a quiet spell runs at once
   per_window: 2               # most ideas one run makes
   per_hour: 12                # most ideas in any hour (counted from the mind's idea nodes)
-  strong_cites: 2             # an idea citing at least this many things is strong: one idea.strong bus event (an Initiative event, initiative.events)
+  strong_cites: 2             # an idea citing at least this many things is strong: one idea.strong bus event (an Initiative event, initiative.TOPICS)
   analogies: 3                # nearest docs and memories asked of the fast space for the heard lines
   min_similar: 0.45           # least cosine for an analogy
-  breach_factor: 5            # a norm breach (a surprise): one reading changes more than this many times the job's usual rows per reading
-  breach_min_rows: 5          # ... and at least this many rows
   context_hours: 6            # ideas this new go into a turn's Ideas section
   context_max: 4              # most ideas in a turn's Ideas section
   words:                      # repo only: what the ideas say (${...}: the values)
@@ -687,7 +685,8 @@ ideas:                        # ideas on the fly (plan 44 T4c, knowledge/ideas.p
     because_surprise: "surprise: ${why}"
     because_heard: "${who} said: ${line}"
     missed: "${voice}'s turn needed ${what}, which wasn't anticipated"
-    breach: "${job} changed ${count} rows in one reading (usually about ${usual})"
+    forecast: "${stream} is ${value} and at this trend crosses ${bound} in about ${lead}"   # a forecast surprise (doc 51 mechanism 13)
+    breach: "${stream} was ${value}, usually about ${usual}"   # a machine surprise (doc 51 mechanism 1): its stream, value and prediction
 context:                      # the turn hook's context beyond the mind's sections (plan 44 T4c)
   since:                      # "Since your last turn" (two clocks, ToM 7): a per-voice cursor kept by the librarian, advanced when the pane's hook got the context
     lines: 12                 # newest stream lines heard since the voice's last turn (the owner, the other voice, the librarian's ideas)
@@ -899,6 +898,15 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   spread_factor: 0.5          # share of a node's input passed along an edge of weight 1 (then damped by 1/log2(2 + fan-out))
   spread_min: 0.05            # spreading stops below this much activation
   tau_minutes: 30             # activation decays as exp(-minutes / tau_minutes)
+  surprise_rate: 0.05         # doc 51 mechanism 1 (knowledge/surprise.py): how fast each stream's running prediction (a weighted mean and variance of its own past) follows new readings; selfmod pin 0.01-0.2
+  surprise_floor: 1.0         # the least spread a prediction assumes, floor * sqrt(max(|mean|, 1)) (Poisson-like), so a stream that never moved is not infinitely surprised by one row; pin 0.25-2
+  surprise_attend: 1.2816     # a departure of at least this many of the stream's own standard deviations reaches attention (an activation boost); also the novelty gate's "outside the norm" (1.2816 = outside p10-p90); pin 1-2
+  surprise_raise: 3.0         # ... at least this many (after habituation) is worth raising: an idea and, on a machine stream, mind.surprise with wake (Initiative's machine event); pin 2-6
+  habituation_rate: 0.5       # a repeated surprise of the same pattern raises its own expected level by this share of the gap, so it fades; a change of pattern dishabituates; pin 0.2-0.8
+  habituation_minutes: 60     # half-life of that expected level (a habituated surprise is felt again after a quiet spell); pin 10-240
+  rhythm_rate: 0.1            # doc 51 mechanism 13 (forecasts): how fast each stream's hour-of-week offset (its daily and weekly rhythm) learns, so a regular cycle is expected; pin 0.02-0.3
+  trend_rate: 0.2             # how fast each stream's trend (slope per second) follows; a consistent trend that crosses the surprise bound within forecast_hours is a forecast surprise; pin 0.05-0.5
+  forecast_hours: 3           # how far ahead a trend is forecast: a crossing within this raises (and may wake a voice) before the event; pin 0.5-24
   floor: 0.01                 # activations decayed below this are dropped at the next tick
   stoplist: []                # node ids or labels spreading never passes through (hubs that would light everything up)
   degree_cap: 500             # open soft links (co_occurs, similar, mentions) a node may have; at the cap no new soft link is made to it (its old ones still strengthen and fade); a node with more open edges than this is a hub (design 37 R5)
@@ -932,7 +940,7 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
     expand_on: "\\b(disagree|don't agree|not convinced|on the contrary|instead|surpris\\w*|unexpected\\w*|didn't expect)\\b"   # regex (case-insensitive): a reply matching it is expanded (its first paragraph); low confidence expands too
     act_tools: [Bash, Edit, Write, MultiEdit, NotebookEdit]   # native tools whose done outcome is written back to the stream (a failure always is)
     why_chars: 160            # longest failure reason kept
-    surprise_seconds: 300     # plan 44 T5: a reply ending a turn within this of the librarian's surprise for that voice (bus mind.surprise: a missed anticipation, or a norm breach for both) is expanded too
+    surprise_seconds: 300     # plan 44 T5: a reply ending a turn within this of the librarian's surprise for that voice (bus mind.surprise: a missed anticipation, or a machine surprise for both) is expanded too
   focus_tail: 15              # newest entries of the open task's focus monologue in each turn
   monologue_tail: 12          # newest entries of all three streams in each turn, interleaved by time (each as written: a voice's line is one condensed sentence unless it was expanded, mind.inner; everyone listens)
   monologue_min_each: 3       # ...plus each speaker's own newest this many, so a quiet voice's recent lines are never crowded out (0 = none)
@@ -1120,7 +1128,6 @@ stacks:                       # Stacks (design 41, plan 42; knowledge/stacks.py)
     pages: 400                # page rows listed at most, all kinds together (/ finds among them); the rest say "+N more"
 initiative:                   # Initiative (design 41 §3, plan 42; plane/initiative.py): how much the voices do unasked. Owner-only: the levels change only through the owner's doors, never a voice, a task or selfmod; the gate table, the hard caps (initiative.CAPS), MAX_LEVEL 3 and the quiet-time floor are in code
   levels: {lucy: 2, luke: 2}  # per voice: 0 Quiet · 1 Notice · 2 Suggest · 3 Act light (Luke: his catalog's light tools only)
-  events: [task.finished, plan.result, service.action, memory.novel, store.evicted, models.pull, stream.owner, idea.strong]   # bus topics (fnmatch) that may nudge an idle voice; no timer; level 0 never nudges; stream.owner nudges only a voice the owner's line was not addressed to (never a You? line); idea.strong is an idea with at least ideas.strong_cites citations
   quiet_seconds: 120          # a nudge goes only when the owner has not typed in that voice's pane for this long; never below the floor in code (30 s)
   typing_seconds: 30          # a turn mark LucyTop set but whose own line (MARK + nonce) has not begun a turn yet outlives other prompts this long, so they stay gated; clamped to 5..300 in code
   budget:                     # config can lower these, never exceed initiative.CAPS

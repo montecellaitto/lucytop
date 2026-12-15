@@ -23,7 +23,8 @@ journal says unchanged, llm_calls gets outcome `skipped: not novel` (no budget).
 keyword-only one, or any error, and the run is called as before. Demand runs (the owner's) are never gated.
 Surprise as well as novelty (design 45a §3 #4, plan 46 T10a): an item close to a recent one still counts as new when
 an identity field changed (gate.identity: a key of the item, or `<name> <value>` in its text, "the same line, a
-different port") or a numeric field lies outside its job's norm p10–p90 (gate.norm names the item's job; the norm is
+different port") or a numeric field departs from its job's norm past mind.surprise_attend sd (doc 51's measured scale;
+at its default, outside p10–p90; gate.norm names the item's job; the norm is
 knowledge/norms.py's baselines, read once a day off the runner's thread). A run is never skipped past gate.max_skips
 consecutive skips (at most GATE_MAX_SKIPS) nor when the task made no real call in GATE_CALL_EVERY. A run that passes
 carries its surprise σ (0..1) on task.finished; surprise_gain(base, σ) is the attention gain for it.
@@ -433,8 +434,10 @@ def _identity(conf, item, text):
 
 
 def _outside(conf, item, norms):
-    """True when a numeric field of a dict item lies outside its job's norm p10–p90 (gate.norm names the key holding
-    the job; a {label, value} item is read as that label). norms() -> {job: {label: {p10, p90, ...}}}."""
+    """True when a numeric field of a dict item departs from its job's norm by more than mind.surprise_attend sd of its
+    p10–p90 band (knowledge/surprise.py outside; at its default, outside p10–p90) (gate.norm names the key holding the
+    job; a {label, value} item is read as that label). norms() -> {job: {label: {p10, p90, ...}}}."""
+    import lucytop.knowledge.surprise as lucy_surprise
     key = str(conf.get("norm") or "")
     if not key or not isinstance(item, dict) or not isinstance(item.get(key), str):
         return False
@@ -446,7 +449,7 @@ def _outside(conf, item, norms):
         m = metrics.get(label)
         if isinstance(m, dict) and isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
             try:
-                if not float(m["p10"]) <= v <= float(m["p90"]):
+                if lucy_surprise.outside(v, m["p10"], m["p90"]):   # doc 51: the measured scale, mind.surprise_attend sd
                     return True
             except (KeyError, TypeError, ValueError):
                 continue
