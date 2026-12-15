@@ -505,19 +505,27 @@ def _dot(a, b):
 
 def conversation_place(line, vec, convs, cur, vecs):
     """(conversation id or None, candidate ids) for line ({at, who owner|lucy|luke, to: addressed voices}; vec its unit
-    vector or None): the live conversations (no line for mind.focus_idle_hours: over; closed: over) within
-    mind.split_radius (cosine distance) of one of their lines (an owner line any, a voice's only one it is in), most
-    alike first, and the one it continues: the speaker's latest conversation (for an owner line only unaddressed or
-    addressed to exactly its voices). None: a new conversation (a group splits easily)."""
+    vector or None), among the live conversations (no line for mind.focus_idle_hours: over; closed: over):
+    1. those within mind.split_radius (cosine distance) of one of their lines (an owner line any, a voice's only one it
+       is in) win, most alike first;
+    2. else the speaker's latest one while it is fresh (its last line within journal.episode_gap_seconds; for an owner
+       line only unaddressed or addressed to exactly its voices);
+    3. else None, a new conversation (a group splits easily), with every live one the line's people are in as
+       candidates, so the voice can ask once which it meant."""
     radius, horizon = float(setting("split_radius")), float(setting("focus_idle_hours"))*3600
-    live = {c["id"]: c for c in convs.values() if not c["closed"] and line["at"]-c["last"] <= horizon}
+    live = {c["id"]: c for c in sorted(convs.values(), key=lambda c: -c["last"])
+            if not c["closed"] and line["at"]-c["last"] <= horizon}
     near = sorted(((max(_dot(vec, vecs[j]) for j in c["lines"]), c["id"]) for c in live.values()
                    if vec is not None and (line["who"] == OWNER_VOICE or line["who"] in c["people"])), reverse=True)
     near = [cid for s, cid in near if s >= 1-radius]
+    if near:
+        return near[0], near
     c = live.get(cur.get(line["who"]))
-    cont = c["id"] if c is not None and (line["who"] != OWNER_VOICE or not line["to"] or set(line["to"]) == c["people"]) else None
-    cands = near+([cont] if cont is not None and cont not in near else [])
-    return (cont if cont is not None else near[0] if near else None), cands
+    if c is not None and line["at"]-c["last"] <= float(lucy_config.get("journal.episode_gap_seconds")) and \
+            (line["who"] != OWNER_VOICE or not line["to"] or set(line["to"]) == c["people"]):
+        return c["id"], [c["id"]]
+    return None, [cid for cid, c in live.items() if (line["who"] in c["people"] if line["who"] != OWNER_VOICE
+                                                     else not line["to"] or set(line["to"]) & c["people"])]
 
 
 def _join(line, cid, convs, cur, i):

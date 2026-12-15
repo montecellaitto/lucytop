@@ -294,7 +294,8 @@ def _vectors(texts):
 
 def file_line(body, to, now=None):
     """Where the owner's new line goes (say(), outside any write, bounded by knowledge.recall_wait): {conv, cands,
-    lines} (conv None: a new conversation). Down, slow, empty or an error: None, a new conversation (fail open)."""
+    lines, own} (conv None: a new conversation; own: the owner's latest conversation). Down, slow, empty or an error:
+    None, a new conversation (fail open)."""
     now = time.time() if now is None else now
     try:
         with lucy_store.connect() as db:
@@ -307,7 +308,7 @@ def file_line(body, to, now=None):
         convs, cur = _group(lines, vecs[:-1], said)
         line = {"id": None, "at": now, "who": OWNER, "to": list(to) if len(to) == 1 else [], "text": body}
         cid, cands = _place(line, vecs[-1], convs, cur, vecs)
-        return {"conv": convs.get(cid), "cands": [convs[c] for c in cands], "lines": lines}
+        return {"conv": convs.get(cid), "cands": [convs[c] for c in cands], "lines": lines, "own": cur.get(OWNER)}
     except Exception:
         return None
 
@@ -442,7 +443,9 @@ def say(text, door, *, tmux=None):
     at = time.time()   # when the owner said it: filing takes a moment, the line keeps its time
     filed = file_line(body, to, at) or {}   # bounded, outside any write; None: a new conversation
     conv = filed.get("conv")
-    wake = list(to) if len(to) == 1 else [v for v in VOICES if v in conv["people"]] or list(VOICES) if conv else list(VOICES)
+    asks = [c for c in filed.get("cands") or () if c["id"] == filed.get("own")] if conv is None and len(filed.get("cands") or ()) > 1 else []
+    wake = list(to) if len(to) == 1 else [v for v in VOICES if v in (conv or (asks or [{}])[0]).get("people", ())] or list(VOICES)
+    # a new line that could belong to several live ones: the voices of the owner's latest one ask once (else both)
     ask = [{"topic": c["topic"], "last": _clean(filed["lines"][c["lines"][-1]]["text"], 300)}
            for c in filed.get("cands") or ()] if len(filed.get("cands") or ()) > 1 else None
     with lucy_store.connect() as db:
