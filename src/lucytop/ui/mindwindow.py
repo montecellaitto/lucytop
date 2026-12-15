@@ -379,10 +379,11 @@ class Feed:
         mark = self.busy.text()   # B10: past ui.busy.notice_ms a spinner, what it reads and the time
         tail += f"  {mark}" if mark else ""
         text, error = self.message
+        head = fit(" "+self.head(), max(1, w-len(tail)))+tail   # the head gives way first: HELD and the busy mark stay whole
         if text and self.input is None:   # said on the title line: the footer keeps its key hints to click
-            out = [(fit(" "+self.head()+tail+" · "+text, w), "red" if error else "head")]
+            out = [(fit(head+" · "+text, w), "red" if error else "head")]
         else:
-            out = [(fit(" "+self.head()+tail, w), "head")]
+            out = [(fit(head, w), "head")]
         body, regions = max(0, h-2), []
         self.body_rows = body
         if self.help:
