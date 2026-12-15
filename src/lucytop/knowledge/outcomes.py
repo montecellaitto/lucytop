@@ -152,6 +152,24 @@ def _words(text):
     return {w for w in re.split(r"[^0-9a-z_]+", str(text).casefold()) if len(w) >= MIN_WORD and not w.isdigit()}
 
 
+def _open(db, at):
+    """The jobs of the episodes open at `at` (DP ruling (b): a habit learns from an episode, not a wake): each kind's
+    newest raised surprise that opened an episode (mind.surprise woken or handed to a habit, payload episode) before it,
+    its episode not closed since (bus
+    mind.episode, the mind loop's Loop._episodes), however long ago it was raised; a raise suppressed because its kind
+    was open is that episode."""
+    newest = {}
+    for kind, stream, when in db.execute(
+            "SELECT json_extract(payload, '$.kind'), json_extract(payload, '$.stream'), at FROM events WHERE "
+            "topic='mind.surprise' AND at<=? AND json_extract(payload, '$.episode')=1 AND (json_extract(payload, '$.wake')=1 "
+            "OR json_extract(payload, '$.habit') IS NOT NULL) ORDER BY id DESC LIMIT ?", (at, BATCH)):
+        if kind and kind not in newest and ":" in str(stream):
+            newest[kind] = (str(stream).split(":")[1], when)
+    return {job for kind, (job, when) in newest.items() if not db.execute(
+        "SELECT 1 FROM events WHERE topic='mind.episode' AND json_extract(payload, '$.kind')=? AND at>? AND at<=? LIMIT 1",
+        (kind, when, at)).fetchone()}
+
+
 def jobs_for(db, what, at, norm_jobs=(), host=None):
     """The jobs an act reads (see the module doc): named or touched by its text, or a norm job that changed (or any job
     whose machine surprise was raised) just before it; those that changed first, then by words matched."""
@@ -163,6 +181,7 @@ def jobs_for(db, what, at, norm_jobs=(), host=None):
     surprised = {str(stream).split(":")[1] for (stream,) in db.execute(
         "SELECT json_extract(payload, '$.stream') FROM events WHERE topic='mind.surprise' AND at>? AND at<=? AND "
         "json_extract(payload, '$.wake')=1 LIMIT ?", (since, at, BATCH)) if ":" in str(stream)}
+    surprised |= _open(db, at)
     changed |= surprised
     found = {}
     if words:
@@ -331,10 +350,18 @@ def _step_of(db, action):
     if row is None:
         return None
     kind, source, p = row[0], str(row[1] or "").partition(":")[0], _json(row[2])
+    source = "lucy" if source == "lucy-claude" else source   # ui/services.py files a voice's request as its journal source
     if isinstance(p.get("tool"), str) and kind in ("tool", "command"):
         tool, args = p["tool"], p.get("args") if p.get("args") is not None else {}
-    elif kind == "service" and isinstance(p.get("service"), dict):
-        tool, args = "service_control", {k: p["service"].get(k) for k in ("label", "domain", "action")}
+    elif kind == "service":   # ui/services.py's request, as propose files it (flat) or nested under "service"
+        import lucytop.ui.services as lucy_services
+        try:
+            label, domain, action, _ = lucy_services._service(p)
+        except ValueError:
+            return None
+        if lucy_services.untouchable(label) is not None:   # the never-touch list: never a habit's step
+            return None
+        tool, args = "service_control", {"label": label, "domain": domain, "action": action}
     else:
         return None
     t = lucy_tools.CATALOG.get(tool)
@@ -365,11 +392,16 @@ def habits(db, now=None):
         "ORDER BY at DESC LIMIT ?", (since, BATCH))]
     if not surprises:
         return out
+    ends = [(at, _json(p).get("kind")) for at, p in db.execute(
+        "SELECT at, payload FROM events WHERE topic='mind.episode' AND at>=? ORDER BY at DESC LIMIT ?", (since, BATCH))]
+    still = lambda t, p, at: p.get("episode") and not any(k == p.get("kind") and t < c <= at for c, k in ends)   # its
+    # episode (one the mind tracks: payload episode) open at the act
     answers = {}
     for at, ref, jobs, ok, label in db.execute(
             "SELECT at, ref, jobs, ok, label FROM outcomes WHERE kind='action' AND state=? AND at>=? AND ref LIKE 'action:%' "
             "ORDER BY at DESC LIMIT ?", (CLOSED, since, BATCH)).fetchall():
-        p = next((p for t, p in surprises if at-window <= t <= at), None)   # the newest raised surprise just before it
+        p = next((p for t, p in surprises if at-window <= t <= at), None) or next(   # the newest raised surprise just
+            (p for t, p in surprises if t <= at and still(t, p, at)), None)   # before it, else the open episode it acts in
         stream = str((p or {}).get("stream") or "")
         if p is None or (stream.startswith(("changes:", "metric:")) and stream.split(":")[1] not in json.loads(jobs or "[]")):
             continue

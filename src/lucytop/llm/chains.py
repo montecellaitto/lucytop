@@ -22,7 +22,11 @@ refused and withdraws the habit (it needs re-approval). A step above the role's 
 exact argv (shell-free, bounded), unless it is irreversible (IRREVERSIBLE: delete, kill, send, spend, system settings):
 then it asks the owner every time, as any chain step does; a command step runs alone only when its whole argv
 has an undoable shape (undoable: Lazy's read-only CHECKS, UNDOABLE start/restart verbs), so interpreters, scripts and
-everything else ask every time. A bad outcome withdraws it (withdraw: kept, never deleted)."""
+everything else ask every time. A service_control step runs alone only as SERVICE_ALONE (DP, day 2 P2): a restart (the
+fixed launchctl kickstart -k) of one of your own agents (gui/<uid>) the never-touch list allows and that the live
+re-check finds running or loaded, through ui/services.py act(); a stop, a start, any system daemon or a failed
+re-check asks (a Decision; a daemon's sudo line stays the owner's). A bad outcome withdraws it (withdraw: kept, never
+deleted)."""
 import difflib
 import hashlib
 import json
@@ -85,6 +89,7 @@ UNDOABLE = (("launchctl", "kickstart", ARG), ("launchctl", "kickstart", "-k", AR
             ("brew", "services", "start", ARG), ("brew", "services", "restart", ARG),
             ("docker", "start", ARG), ("docker", "restart", ARG),
             ("open", "-a", ARG), ("open", "-b", ARG))
+SERVICE_ALONE = {"action": "restart", "domain": "gui"}   # the only service_control a habit runs without asking
 HABIT_CHANGED = "changed since the owner approved the habit: refused, it needs re-approval"
 NUMBER = re.compile(r"\s*-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?\s*")
 
@@ -951,8 +956,10 @@ class _Run:
             if self.habit is not None and self.habit["steps"].get(_path(where)) != step_hash(name, args):
                 withdraw(self.db, self.chain.name, f"step {_path(where)} {name} {HABIT_CHANGED}")
                 raise _Halt("failed", f"{name}: {HABIT_CHANGED}", where)
-            if self.habit is not None and t.grade not in DIRECT[role] and runs_alone(name, args):
-                out = self.alone(name, args, t.grade, where)
+            out = self.alone(name, args, t.grade, where) if (
+                self.habit is not None and t.grade not in DIRECT[role] and runs_alone(name, args)) else None
+            if out is not None:
+                pass
             elif t.grade not in DIRECT[role]:
                 aid = self.ask(name, args, t.grade, where)
                 self.note(where, "approval", f"tool {name} waits on decision #{aid}")
@@ -973,6 +980,10 @@ class _Run:
         if grade == "command":
             out = _argv_run(_argv((args or {}).get("cmd") if isinstance(args, dict) else args),
                             max(1.0, self.most_seconds-self.elapsed()))
+        elif name == "service_control":
+            out = _restart(args)
+            if out is None:   # the live re-check failed: asked, as any other service act
+                return None
         else:
             out = _tools.dispatch(name, args, role=self.chain.role)
         self.limits(where)
@@ -1289,13 +1300,35 @@ def undoable(argv) -> bool:
 
 def runs_alone(tool, args) -> bool:
     """An approved habit's step above its role's grades runs without asking only when it names no irreversible verb
-    and, for a command, its argv is undoable(); anything else asks the owner every time (Law 1)."""
+    and, for a command, its argv is undoable(), for service_control only as SERVICE_ALONE on a label the never-touch
+    list allows (its live re-check follows, _restart); anything else asks the owner every time (Law 1)."""
     if irreversible(tool, args):
         return False
+    if tool == "service_control":
+        import lucytop.ui.services as lucy_services
+        a = args if isinstance(args, dict) else {}
+        return (a.get("action") == SERVICE_ALONE["action"] and lucy_services.domain_kind(a.get("domain")) == SERVICE_ALONE["domain"]
+                and lucy_services.refusal(a.get("label"), a.get("domain"), a.get("action")) is None)
     t = _tools.CATALOG.get(tool)
     if t is not None and t.grade == "command":
         return undoable(_argv(args.get("cmd") if isinstance(args, dict) else args))
     return True
+
+
+def _restart(args):
+    """A habit's restart of your own agent (SERVICE_ALONE): the live re-check (running or loaded), then ui/services.py
+    act() (re-checked again, the fixed launchctl kickstart -k, journaled, service.action). None when the re-check fails
+    (nothing ran: the step asks); else the act's outcome, "Error: ..." when it failed."""
+    import lucytop.ui.services as lucy_services
+    label, domain = args.get("label"), args.get("domain")
+    try:
+        state, _ = lucy_services.live_state(label, domain)
+    except lucy_services.Unknown:
+        return None
+    if state not in lucy_services.NEEDS["restart"]:
+        return None
+    got = lucy_services.act(label, domain, "restart", state, by="habit")
+    return got.text if got.ok else "Error: "+got.text
 
 
 def _argv_run(argv, seconds):

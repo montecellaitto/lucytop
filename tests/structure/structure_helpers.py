@@ -160,7 +160,9 @@ def security():
                                      "tool": load("lucy_chains.py").step_hash("snapshot", {"section": "disk"})},
                        "IRREVERSIBLE": {k: sorted(v) for k, v in load("lucy_chains.py").IRREVERSIBLE.items()},
                        # the only command shapes a habit runs alone (besides Lazy's CHECKS, pinned above)
-                       "UNDOABLE": [list(x) for x in load("lucy_chains.py").UNDOABLE]},
+                       "UNDOABLE": [list(x) for x in load("lucy_chains.py").UNDOABLE],
+                       # the only service_control a habit runs alone: a restart of your own agent (re-checked live)
+                       "SERVICE_ALONE": dict(load("lucy_chains.py").SERVICE_ALONE)},
             "MODEL_VERBS": list(load("lucy_actions.py").MODEL_VERBS),
             "LUCY_REFUSED": list(load("lucy_actions.py").LUCY_REFUSED),   # doc 51: kinds a voice never decides (erase among them)
             "OWNER_KINDS": list(load("lucy_actions.py").OWNER),

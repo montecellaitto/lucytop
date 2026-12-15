@@ -103,3 +103,18 @@ def test_the_owners_corrections_label_the_last_act(clock, refs, text, label):
     [o] = lucy_outcomes.read(db, act="service_control")
     assert o["label"] == label and (o["label_by"] == "owner") == (label is not None)
     db.close()
+
+
+@pytest.mark.parametrize("closed, linked", [(False, True), (True, False)])
+def test_an_act_in_an_open_episode_reads_its_kind(clock, closed, linked):
+    """DP ruling (b): a habit learns from episodes, not wakes. An act while its kind's episode is open (raised long
+    before, its later raises suppressed) reads that job; after the episode closed (bus mind.episode) it does not."""
+    db = lucy_store.open_db()
+    clock[0] = T0-7200   # raised two hours before the act: far outside the window
+    lucy_store.publish(db, "mind.surprise", "librarian", {"stream": "metric:cpu:CPU", "kind": "metric:cpu up", "wake": True,
+                                                        "episode": True})
+    if closed:
+        clock[0] = T0-3600
+        lucy_store.publish(db, "mind.episode", "librarian", {"kind": "metric:cpu up", "closed": True})
+    assert ("cpu" in lucy_outcomes.jobs_for(db, "unload the model", T0)) is linked
+    db.close()

@@ -1994,7 +1994,11 @@
     "-b",
     "<arg>"
    ]
-  ]
+  ],
+  "SERVICE_ALONE": {
+   "action": "restart",
+   "domain": "gui"
+  }
  },
  "MODEL_VERBS": [
   "load",

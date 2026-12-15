@@ -325,7 +325,8 @@ NEVER_TOUCH = ("launchd", "com.apple.launchd", "com.apple.xpc.launchd", "com.app
                "com.apple.runningboardd", "com.apple.mDNSResponder", "com.apple.UserEventAgent-System",
                "com.apple.UserEventAgent-Aqua", "com.apple.UserEventAgent-LoginWindow")
 LABEL_RULE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,254}")
-SOURCES = {"control": "control", "dashboard": "dashboard", "lucy": "lucy-claude"}   # door -> journal source
+SOURCES = {"control": "control", "dashboard": "dashboard", "lucy": "lucy-claude", "habit": "librarian"}   # door -> journal
+# source (habit: an approved habit's restart, llm/chains.py SERVICE_ALONE)
 
 
 class Outcome(NamedTuple):

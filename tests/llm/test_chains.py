@@ -726,6 +726,55 @@ def test_habit_proposal_waits_and_returns_only_on_new_answers(calls, db, case):
             assert answer() == 1
 
 
+@pytest.mark.parametrize("label, habit", [("com.example.agent", True), ("com.apple.metadata.mds", False)])
+def test_a_never_touch_service_never_becomes_a_habit(calls, db, label, habit):
+    """Day 1's R answer (DP): good answers by restarting your own agent become a habit; the same answers on a
+    never-touch service (ui/services.NEVER_TOUCH) never do, however often."""
+    import lucytop.knowledge.outcomes as lucy_outcomes
+    import lucytop.ui.services as lucy_services
+    lucy_outcomes.ensure(db)
+    lucy_store.publish(db, "mind.surprise", "librarian", {"stream": "metric:cpu:CPU", "kind": "metric:cpu up", "wake": True})
+    for i in range(lucy_outcomes.REPEATS):
+        aid = actions.propose(db, "service", f"restart {label}", "spends", lucy_services.SOURCES["lucy"],
+                              {"label": label, "domain": lucy_services.user_domain(), "action": "restart", "expected": "running"})
+        with db:
+            db.execute("INSERT INTO outcomes(at, kind, act, ref, ok, jobs, state, label) VALUES(?, 'action', 'service', ?, "
+                       "1, '[\"cpu\"]', 'closed', 'approved')", (time.time(), f"action:{aid}"))
+    assert lucy_outcomes.habits(db, time.time()+60)["proposed"] == int(habit)
+
+
+@pytest.mark.parametrize("action, domain, label, alone", [
+    ("restart", "gui", "com.example.syncagent", True),
+    ("stop", "gui", "com.example.syncagent", False), ("start", "gui", "com.example.syncagent", False),
+    ("restart", "system", "com.example.syncagent", False), ("restart", "gui", "com.apple.WindowServer", False),
+    ("restart", "gui", "com.example.gone", False)])   # the live re-check fails: not there
+def test_habit_restarts_only_your_running_agent(calls, db, monkeypatch, action, domain, label, alone):
+    """Day 2 P2 (DP): an approved habit's service_control runs ui/services act() alone only as a restart (launchctl
+    kickstart -k) of your own agent the never-touch list allows and the live re-check finds; a stop, a start, a system
+    daemon, a never-touch label or a failed re-check asks (a Decision), nothing run."""
+    import types
+    import lucytop.ui.services as lucy_services
+    ran = []
+
+    def launchctl(argv):
+        ran.append(list(argv))
+        gone = argv[1] == "print" and label == "com.example.gone"
+        return types.SimpleNamespace(returncode=113 if gone else 0, stdout="\tpid = 42\n", stderr="")
+    monkeypatch.setattr(lucy_services, "_run", launchctl)
+    domain = lucy_services.user_domain() if domain == "gui" else domain
+    args = {"label": label, "domain": domain, "action": action}
+    text = yaml.safe_dump({"name": "habit_svc", "purpose": "p", "role": "lucy", "inputs": {},
+                           "steps": [{"tool": "service_control", "args": args}]})
+    kind = "metric:cpu up"
+    actions.decide(db, chains.propose(db, text, "w", source="librarian", habit={"kind": kind, "irreversible": []}),
+                   "approve", "control")
+    assert chains.habit_run(db, kind) == "habit_svc"
+    (r,) = tasks.runs(db, "chain:habit_svc")
+    res = chains.run(chains.approved(db, "habit_svc"), {}, r["id"], db=db)
+    assert res.status == ("done" if alone else "waiting")
+    assert any(a[1] == "kickstart" for a in ran) is alone and not [n for n, _ in calls]
+
+
 @pytest.mark.parametrize("cmd, alone", [
     ("find /tmp -mtime +30 -delete", False), ("tmutil deletelocalsnapshots /", False), ("docker system prune -af", False),
     ("git clean -fdx", False), ("git reset --hard", False), ("diskutil eraseDisk APFS X disk4", False),
