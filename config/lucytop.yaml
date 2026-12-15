@@ -671,6 +671,7 @@ ideas:                        # ideas on the fly (plan 44 T4c, knowledge/ideas.p
   window_seconds: 20          # lines heard within this coalesce into one run; a line after a quiet spell runs at once
   per_window: 2               # most ideas one run makes
   per_hour: 12                # most ideas in any hour (counted from the mind's idea nodes)
+  strong_cites: 2             # an idea citing at least this many things is strong: one idea.strong bus event (an Initiative event, initiative.events)
   analogies: 3                # nearest docs and memories asked of the fast space for the heard lines
   min_similar: 0.45           # least cosine for an analogy
   breach_factor: 5            # a norm breach (a surprise): one reading changes more than this many times the job's usual rows per reading
@@ -1117,7 +1118,7 @@ stacks:                       # Stacks (design 41, plan 42; knowledge/stacks.py)
     pages: 400                # page rows listed at most, all kinds together (/ finds among them); the rest say "+N more"
 initiative:                   # Initiative (design 41 §3, plan 42; plane/initiative.py): how much the voices do unasked. Owner-only: the levels change only through the owner's doors, never a voice, a task or selfmod; the gate table, the hard caps (initiative.CAPS), MAX_LEVEL 3 and the quiet-time floor are in code
   levels: {lucy: 2, luke: 2}  # per voice: 0 Quiet · 1 Notice · 2 Suggest · 3 Act light (Luke: his catalog's light tools only)
-  events: [task.finished, plan.result, service.action, memory.novel, store.evicted, models.pull]   # bus topics (fnmatch) that may nudge an idle voice; no timer; level 0 never nudges
+  events: [task.finished, plan.result, service.action, memory.novel, store.evicted, models.pull, stream.owner, idea.strong]   # bus topics (fnmatch) that may nudge an idle voice; no timer; level 0 never nudges; stream.owner nudges only a voice the owner's line was not addressed to (never a You? line); idea.strong is an idea with at least ideas.strong_cites citations
   quiet_seconds: 120          # a nudge goes only when the owner has not typed in that voice's pane for this long; never below the floor in code (30 s)
   typing_seconds: 30          # a turn mark LucyTop set but whose own line (MARK + nonce) has not begun a turn yet outlives other prompts this long, so they stay gated; clamped to 5..300 in code
   budget:                     # config can lower these, never exceed initiative.CAPS

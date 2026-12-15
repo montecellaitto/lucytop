@@ -235,4 +235,9 @@ class Ideas:
         self.mind.listen("librarian", [id])   # everyone hears it: both voices' activation, so Attention lists it
         lucy_monologue.note("librarian", f"{text} ({words('because', why=because)})" if because else text,
                             writer="librarian", db=self.mind.state(), now=now)
+        if len(cites) >= int(setting("strong_cites")):   # 42x44: a strong idea is an Initiative event (initiative.events)
+            try:
+                lucy_store.publish(self.mind.state(), "idea.strong", BY, {"id": id, "text": text, "cites": len(cites)})
+            except Exception:
+                pass
         return id, text, because

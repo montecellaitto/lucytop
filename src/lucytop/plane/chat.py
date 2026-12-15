@@ -52,7 +52,9 @@ AGREE = re.compile(r"^\s*agree:\s*"+PLAN_ID+r"\b(.*)$", re.I)
 EVIDENCE = re.compile(r"\b(because|evidence):", re.I)
 OWNER_HEAD = "[the owner]: "
 # How a delivered line starts: a prompt starting so with no fresh mark is unsure (You?), never the owner's own words
-DELIVERY_HEADS = ("[the owner]", "[handoff #", "[Lucy's proposal", "[Luke's proposal", "[LucyTop")
+DELIVERY_HEADS = ("[the owner]", "[handoff #", "[Lucy's proposal", "[Luke's proposal", "[LucyTop",
+                  "[initiative]")   # 42x44: a nudge's or a stamped handoff's head too (initiative.MARK)
+RELAY_BUDGET = "nudges_per_hour"   # 42x44 (§4.3 item 9): a relayed round is an unprompted turn of the voice it reaches
 THREAD = "chat.thread"   # store meta: the current owner thread
 
 
@@ -91,8 +93,11 @@ def digest(text):
 
 
 def mark(db, key, text):
-    """Record that LucyTop is about to type text into a voice's pane (a handoff, a chat delivery): the pane's
-    UserPromptSubmit hook then knows it for a delivery, never the owner's words. Inside the caller's transaction."""
+    """Record that LucyTop is about to type text into a voice's pane (a handoff, a chat delivery, an initiative nudge):
+    the pane's UserPromptSubmit hook then knows it for a delivery, never the owner's words. Inside the caller's
+    transaction. The one "LucyTop typed this" mechanism (42x44): a digest of the exact text, honoured once, within
+    chat.mark_seconds; an initiative turn also needs its turn mark's nonce at the text's start (initiative.on_prompt
+    asks marked() only when the nonce matches, so a replayed or forged line begins nothing)."""
     _table(db)
     db.execute("INSERT INTO delivery_marks(at, key, digest) VALUES(?,?,?)", (time.time(), key, digest(text)))
 
@@ -277,8 +282,10 @@ def _settle_row(i, state, note):
 def deliver(key, tmux=None):
     """One step for a voice's pane: type its oldest pending chat line with Enter, only when F12 does not hold handoffs,
     no turn of the voice is open, nothing was delivered to it since its last turn ended (one per prompt) and its screen
-    shows Claude Code's prompt, empty (handoff.type_into: no question, not busy, the owner not typing there). Returns
-    "paused", "none", "busy", "claimed", "typed" or "maybe typed" (never retyped)."""
+    shows Claude Code's prompt, empty (handoff.type_into: no question, not busy, the owner not typing there). A relay
+    (the other voice's round) goes only while _relay_allowed(): else it stays pending ("held") until the voice's
+    Initiative level and budget allow it; the owner's lines never wait on that. Returns "paused", "none", "busy",
+    "held", "claimed", "typed" or "maybe typed" (never retyped)."""
     import lucytop.ui.control as lucy_control
     tmux = tmux or lucy_handoff._tmux
     with lucy_store.connect() as db:
@@ -298,8 +305,12 @@ def deliver(key, tmux=None):
             return "busy"
         db.commit()
         i, text = row
+        kind = db.execute("SELECT kind FROM chat_out WHERE id=?", (i,)).fetchone()[0]
         db.execute("BEGIN IMMEDIATE")
         try:
+            if kind == "relay" and not _relay_allowed(db, VOICE[key]):   # the owner's own lines never wait on this
+                db.execute("COMMIT")
+                return "held"
             got = db.execute("UPDATE chat_out SET state='delivering', done_at=? WHERE id=? AND state='pending'",
                              (time.time(), i)).rowcount
             if got == 1:
@@ -309,20 +320,51 @@ def deliver(key, tmux=None):
             db.execute("ROLLBACK")
             raise
         if got != 1:
+            if kind == "relay":   # another deliver took it: our round is given back
+                _relay_refund(VOICE[key])
             return "claimed"
     try:
         out = lucy_handoff.type_into(tmux, key, text, enter=True)
     except lucy_handoff.Busy:
         _settle_row(i, "pending", None)
+        if kind == "relay":   # not typed: the round is given back (a maybe-typed one stays spent)
+            _relay_refund(VOICE[key])
         return "busy"
     except lucy_control.MaybeTyped as exc:
         _settle_row(i, "typed", str(exc))
         return "maybe typed"
     except BaseException:
         _settle_row(i, "pending", None)
+        if kind == "relay":
+            _relay_refund(VOICE[key])
         raise
     _settle_row(i, "delivered", out)
     return "typed"
+
+
+def _relay_allowed(db, voice):
+    """A relayed round may reach voice (42x44, §4.3 item 9): its Initiative level is not 0 (Quiet), F12 does not hold
+    initiative, and one unprompted turn fits its Initiative budget (RELAY_BUDGET), which this spends. Unreadable: held."""
+    import lucytop.plane.initiative as lucy_initiative
+    try:
+        if lucy_initiative.level(voice, db) == 0 or lucy_pause.blocks(db, lucy_initiative.SOURCE):
+            return False
+        return lucy_initiative.spend(db, voice, RELAY_BUDGET)
+    except Exception:
+        return False
+
+
+def _relay_refund(voice):
+    """Give back the newest RELAY_BUDGET spend of voice (a relay that was not typed)."""
+    import lucytop.plane.initiative as lucy_initiative
+    with lucy_store.connect() as db:
+        with db:
+            if not db.in_transaction:
+                db.execute("BEGIN IMMEDIATE")
+            state = lucy_initiative._used_state(db, voice, time.time())
+            if state[RELAY_BUDGET]:
+                state[RELAY_BUDGET].pop()
+                db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (lucy_initiative._META_USED+voice, json.dumps(state)))
 
 
 def try_now(keys, tmux=None):

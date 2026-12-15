@@ -332,7 +332,9 @@ def end_turn(voice, db) -> None:
 
 def on_prompt(voice, db, prompt, now=None) -> str:
     """The journal hook's UserPromptSubmit, in its transaction (plan 42 T8). MARK followed by the mark's own nonce opens
-    the turn LucyTop typed ("begun"; cap, origin and nonce kept). Any other prompt is the owner's: it drops a mark older
+    the turn LucyTop typed ("begun"; cap, origin and nonce kept), only once and only when the whole prompt is the line
+    LucyTop marked (chat.marked: the digest of the exact text, unused, fresh; 42x44), so a replayed or edited line is
+    the owner's prompt (and, starting like a delivery, the chat's "You?"). Any other prompt is the owner's: it drops a mark older
     than the typing window ("cleared"), keeps a younger one, so the turn stays gated ("kept"), else "none". An
     unreadable mark is dropped by the owner's prompt."""
     now = time.time() if now is None else now
@@ -340,9 +342,12 @@ def on_prompt(voice, db, prompt, now=None) -> str:
     if mark is None:
         return "none"
     got = NONCE.match(prompt or "")
-    if isinstance(mark, dict) and got and secrets.compare_digest(got.group(1), str(mark.get("nonce", ""))):
-        put_mark(voice, db, {**mark, "began": now})
-        return "begun"
+    if isinstance(mark, dict) and not mark.get("began") and got and \
+            secrets.compare_digest(got.group(1), str(mark.get("nonce", ""))):
+        import lucytop.plane.chat as lucy_chat
+        if lucy_chat.marked(db, VOICES[voice], prompt):   # 42x44: and the exact line LucyTop typed, honoured once
+            put_mark(voice, db, {**mark, "began": now})
+            return "begun"
     at = mark.get("at") if isinstance(mark, dict) else None
     if isinstance(at, (int, float)) and now-at < typing_seconds():
         return "kept"
@@ -417,6 +422,10 @@ class Nudger:
         topic = str(event.get("topic", ""))
         if topic.startswith(SOURCE+".") or str(event.get("source", "")).lower() in (self.voice, SOURCE):
             return False   # never its own acts: no loop
+        if topic == "stream.owner":   # 42x44: the owner's line nudges only a voice it was not said to, never a You? line
+            payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+            if payload.get("from") != "owner" or self.voice in (payload.get("to") or ()):
+                return False
         patterns = lucy_config.get("initiative.events", []) or []
         return any(fnmatch.fnmatchcase(topic, str(p)) for p in patterns)
 
@@ -440,10 +449,12 @@ class Nudger:
             if now-lucy_handoff._last_end(db, self.key) < quiet_seconds():   # quiet since the last turn ended
                 return "owner typing"
             mark = begin_turn(self.voice, event.get("topic"), db, now)   # the claim: committed with the checks above
+            line = nudge_line(self.voice, n, event, mark["nonce"])
+            import lucytop.plane.chat as lucy_chat
+            lucy_chat.mark(db, self.key, line)   # 42x44: the one "LucyTop typed this" mark (committed by use())
             if not use(self.voice, "nudges_per_hour", db=db, now=now):
                 self._unmark(now)
                 return "over budget"
-        line = nudge_line(self.voice, n, event, mark["nonce"])
         try:
             lucy_handoff.type_into(self.tmux or lucy_handoff._tmux, self.key, line, enter=True)
             out = "typed"
