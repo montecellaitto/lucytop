@@ -154,6 +154,10 @@ class Replay:
                     with db:
                         entry = lucy_journal.record_now(db, "user", "finding", shown, refs=refs, at=at)
                         lucy_store.publish(db, lucy_chat.TOPIC, "owner", {**refs, "text": shown, "journal": entry}, commit=False)
+                    if at >= self.day0 and self.server is not None:   # delivered today: each voice's hook asks its packet
+                        self.settle()
+                        for v in to:
+                            lucy_recall.ask({"context": v, "prompt": lucy_monologue.clean(text), "full": True}, 10)
             elif who == "librarian":
                 lucy_monologue.note("librarian", text, db=db, now=at, writer="librarian")
             else:
@@ -508,11 +512,14 @@ def _summary_points(rp, c, m):
 
 
 def _loop_flagged(rp, c, m):
-    caught = [json.loads(p) for (p,) in rp.state.execute(
-        "SELECT payload FROM events WHERE topic='chat.ended' AND id>? ORDER BY id", (rp.started,))]
-    ok = any(p.get("why") == "loop" for p in caught)
-    every = [m for (m,) in rp.state.execute("SELECT payload FROM events WHERE topic='chat.ended'")]
-    return ok, f"chat.ended this moment: {[p.get('why') for p in caught] or 'none'}; all day: {len(every)}"
+    """After the librarian's next loop check (its loop's step after the wake), Luke was asked about this moment's loop."""
+    rp.settle()
+    caught = [(t, json.loads(p)) for t, p in rp.state.execute(
+        "SELECT topic, payload FROM events WHERE topic IN ('chat.ended', 'chat.loop') AND id>? ORDER BY id", (rp.started,))]
+    ok = any(t == "chat.loop" or p.get("why") == "loop" for t, p in caught)
+    every = [time.strftime("%d %H:%M", time.localtime(a)) for (a,) in rp.state.execute(
+        "SELECT at FROM events WHERE topic IN ('chat.ended', 'chat.loop')")]
+    return ok, f"flagged this moment: {[t for t, _ in caught] or 'none'}; all day: {every}"
 
 
 def _strength(rp, ids):

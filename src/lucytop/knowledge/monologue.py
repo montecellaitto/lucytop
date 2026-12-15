@@ -785,6 +785,58 @@ def _why(hit, state, now):
 OWNER_SELF = re.compile(r"\b(?:me|my|mine|myself)\b", re.IGNORECASE)   # the owner as the object: about themselves
 
 
+RULES_SHARE = 4   # the owner's standing rules take at most this fraction (1/4) of the packet's room left for them
+
+
+def rule(who, text):
+    """An owner's standing rule (principle 4): the owner's own words in the form of a preference or rule
+    (memory.ask_patterns), never a correction; a voice's line or an inferred item never is, whatever its wording."""
+    import lucytop.knowledge.memory as lucy_memory
+    return who == "owner" and lucy_memory._matches(str(text), "ask_patterns") and not lucy_memory._matches(str(text), "correct_patterns")
+
+
+def _rules(state, near=()):
+    """[(ref, line)] of the owner's standing rules, each "YYYY-MM-DD: text": their lines (journal) and their own
+    memories (explicit, active), newest first, those among near (the nearest items' ids, in their order) first. A rule
+    the owner corrected (its item corrected_by, knowledge/librarian.py) or forgot (its record gone) is not one."""
+    import lucytop.knowledge.librarian as lucy_librarian
+    import lucytop.knowledge.recall as lucy_recall
+    found = []
+    try:
+        for jid, at, source, kind, text, refs in state.execute(
+                "SELECT id, at, source, kind, text, refs FROM journal WHERE source IN ('user', 'lazy') ORDER BY id DESC LIMIT 2000"):
+            refs = lucy_recall._loads(refs, {})
+            if lucy_librarian._xp_kind(source, kind, text, refs) and rule(lucy_librarian._xp_who(source, kind, refs), text):
+                found.append((f"line:{jid}", at, text))
+        for mid, at, text in state.execute("SELECT id, created, text FROM memories WHERE status='active' AND explicit=1 "
+                                           "ORDER BY created DESC LIMIT 500"):
+            if rule("owner", text):
+                found.append((f"memory:{mid}", at, text))
+    except sqlite3.Error:
+        return []
+    corrected = set()
+    try:
+        kdb = lucy_recall.open_library(wait=.2)
+        try:
+            ids = [r for r, _, _ in found if r.startswith("line:")]
+            corrected = {d for d, in kdb.execute(f"SELECT id FROM docs WHERE id IN ({','.join('?'*len(ids))}) AND "
+                                                 "json_extract(meta, '$.corrected_by') IS NOT NULL", ids)} if ids else set()
+        finally:
+            kdb.close()
+    except (OSError, sqlite3.Error):
+        pass
+    seen, out = set(), []
+    for ref, at, text in sorted(found, key=lambda r: -float(r[1] or 0)):
+        said = re.sub(r"^→ \w+: ", "", str(text))   # the door's address head is not the owner's words
+        key = " ".join(said.split()).casefold()
+        if ref in corrected or key in seen:
+            continue
+        seen.add(key)
+        out.append((ref, clean(f"{time.strftime('%Y-%m-%d', time.localtime(float(at or 0)))}: {said}", ITEM_LINE, False)))
+    place = {r: n for n, r in enumerate(near)}
+    return sorted(out, key=lambda r: place.get(r[0], len(place)))
+
+
 def _woke_row(state, prompt, now):
     """The journal id of the line that woke the voice: the newest row up to now whose text holds the prompt, or None."""
     cue = " ".join(re.sub(r"^\s*\[[^\]]*\]", "", str(prompt)).split()).casefold()   # without a delivery head
@@ -820,8 +872,6 @@ def _nearest(voice, prompt, search, now, state, marks):
             and (woke is None or h.get("journal") != woke)]   # the line that woke the voice is in "woke"
     if about_owner:   # principle 4: asked about themselves, the owner's own words and memories come first
         hits.sort(key=lambda h: {"stays": 0, True: 1}.get(h.get("owner"), 2))
-    hits.sort(key=lambda h: not (h.get("owner") == "stays" and h.get("strength") == "strong"))   # principle 4: a
-    # standing rule of the owner's that strongly matches the cue goes ahead of voice lines and readings
     down = bool(got.get("down"))
     summaries = {}   # source id -> the summaries citing it (doc 51 principle 9: a summary points to its sources)
     for h in hits:
@@ -856,7 +906,7 @@ def _nearest(voice, prompt, search, now, state, marks):
         if cut and len(cut) < len(text):
             cut = cut.encode()[:max(0, most-len("…".encode()))].decode("utf-8", "ignore").rstrip()+"…"
         entries.append(line+("\n"+cut if cut else ""))
-        placed.append({f: h.get(f) for f in ("id", "kind", "title", "ref", "text", "stack_kind", "cite", "status")})
+        placed.append({f: h.get(f) for f in ("id", "kind", "title", "ref", "text", "stack_kind", "cite", "status", "at")})
     if down:
         entries.append(DOWN)
     elif not entries:
@@ -916,7 +966,8 @@ def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, 
         mind_db = lucy_mind.read_only()
     try:
         budget = context_budget()
-        top = f"The wake packet of {voice} in LucyTop: what woke you, what waits, the pause and the nearest few items, quoted below {FENCE}"
+        top = (f"The wake packet of {voice} in LucyTop: what woke you, what waits, the pause, the owner's standing rules and "
+               f"the nearest few items, quoted below {FENCE}")
         left = budget-len(top.encode())-1
         import lucytop.knowledge.attention as lucy_attention
         marks = lucy_attention.marks(state, voice)   # the owner's steering, read at the turn's start: never mid-turn
@@ -931,6 +982,15 @@ def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, 
         left -= used_
         entries, got, _ = ([lucy_attention.words("attention.context.unavailable", voice)], [], False) if blind else \
             _nearest(voice, prompt, search, now, state, marks)
+        rules, room, kept = _rules(state, [p["id"] for p in got]), left//RULES_SHARE, []
+        for _, line in rules:   # principle 4: the owner's standing rules, like the Laws, in every packet
+            if sum(len(x.encode())+3 for x in kept)+len(line.encode())+3 > room:
+                break
+            kept.append(line)
+        if len(kept) < len(rules):
+            kept.append(f"and {len(rules)-len(kept)} more standing rules: recall them")
+        done["rules"], used_ = _fill("The owner's standing rules, in their own words (dated)", kept, left) if rules else ("", 0)
+        left -= used_
         done["nearest"] = _fill(f"Nearest in meaning to what woke you (each says why it is here; "
                                 f"get more with recall, mind, facts, stack_read, events)", entries, left)[0]
         if placed is not None:
@@ -945,7 +1005,7 @@ def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, 
                     for k, v in done.items()}
             previous.clear()
             previous.update(sent)
-        return "\n".join([top, *[done[k] for k in ("woke", "waits", "pause", "nearest") if done[k]]])
+        return "\n".join([top, *[done[k] for k in ("woke", "waits", "pause", "rules", "nearest") if done[k]]])
     finally:
         if own_state:
             state.close()
