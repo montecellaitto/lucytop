@@ -81,7 +81,7 @@ def _hit(kind, ref, **extra):
             "at": 0, "hard": False, **extra}
 
 
-SURFACES = ["facts", "mind", "recall_tool", "brief", "context", "memories", "pane_mind", "pane_thoughts", "pane_bus",
+SURFACES = ["facts", "mind", "recall_tool", "brief", "context", "memories", "pane_mind", "pane_thoughts", "pane_bus", "pane_window",
             "window"]   # every voice-facing read (plan 42 T4a)
 
 
@@ -126,6 +126,7 @@ def test_recipe_drops_excluded_kinds_for_cloud_profile(source, fake_server, sett
         nodes = [*terms, *(f"stack:{rel}" for rel in pages), *(f"memory:{m}" for m in mids)]
         mind.inject("lucy", nodes, 1.0)
         mind.share("lucy", "luke", nodes, "zqshed and friends")
+        mind.set_now("lucy", "zqowner page", "stack:people/owner.md", "mind")   # plan 42 x 44: a focus on the kept-local page
         mind.close()
         if source == "facts":
             out = lucy_mcp.facts("{rel: lives_in}")+lucy_mcp.facts("{rel: runs_on}")

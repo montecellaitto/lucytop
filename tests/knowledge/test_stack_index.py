@@ -8,12 +8,14 @@ import pytest
 
 import lucytop.core.config as lucy_config
 import lucytop.knowledge.grammar as lucy_grammar
+import lucytop.knowledge.hypotest as lucy_hypotest
 import lucytop.knowledge.guard as lucy_guard
 import lucytop.knowledge.library as lucy_library
 import lucytop.knowledge.librarian as lucy_librarian
 import lucytop.knowledge.memory as lucy_memory
 import lucytop.knowledge.mind as lucy_mind
 import lucytop.knowledge.recall as lucy_recall
+import lucytop.knowledge.signals as lucy_signals
 import lucytop.knowledge.stacks as lucy_stacks
 
 
@@ -156,7 +158,8 @@ PLAIN = "```statements\nshedpg listens_on p5432\n```\n"
     (FIXED, {}, "hand", False),                     # a fixed block added by plain file access: a hypothesis
     (FIXED, {}, "mcp", False),                      # written as the owner but through no owner door: a hypothesis
     (FIXED, {}, "people", True),                    # a people/ page: its fact holds, its Decision stays local
-], ids=["fixed block", "fixed page", "plain", "archived", "fixed by hand", "no owner door", "people"])
+    (FIXED, {}, "models", False),                   # a models/ page: hypotheses only, even its fixed text (ToM 1)
+], ids=["fixed block", "fixed page", "plain", "archived", "fixed by hand", "no owner door", "people", "models"])
 def test_fixed_statements_hard_owner_facts_and_one_decision(lib, settings, body, meta, how, acts, request):
     """Statements in the owner's fixed text are owner facts (may_act), pinned and hard in the mind, only where an owner
     door (the CLI, the console) recorded that text's hash; other page statements are hypotheses. A collector reading that contradicts
@@ -166,7 +169,7 @@ def test_fixed_statements_hard_owner_facts_and_one_decision(lib, settings, body,
         request.getfixturevalue("people_kept_local")   # the owner left people/ out of stacks.cloud_kinds
     lib, kdb = lib
     settings(thought__functional=["listens_on"])
-    kind = "people" if how == "people" else "references"
+    kind = how if how in ("people", "models") else "references"
     page(kind, "db", "intro\n" if how == "hand" else body, door=None if how == "mcp" else "cli", **meta)
     if how == "archive":
         lucy_stacks.archive(lucy_stacks.page_path(kind, "db"), author="owner")
@@ -180,7 +183,8 @@ def test_fixed_statements_hard_owner_facts_and_one_decision(lib, settings, body,
     index(lib, kdb, "stacks")
     (raw,) = [json.loads(m) for (m,) in kdb.execute("SELECT meta FROM docs WHERE source='stacks'")]
     assert [lucy_grammar.may_act(lucy_grammar.parse(s)) for s in raw["statements"]] == [acts]
-    fixed = "SELECT rowid, pinned, status FROM edges WHERE src='shedpg' AND dst='p5432' AND kind='statement' AND valid_to IS NULL"
+    fixed = "SELECT rowid, pinned, status FROM edges WHERE src='shedpg' AND dst='p5432' AND kind='statement' AND valid_to IS NULL " \
+            "AND status='fact'"   # a models/ page's statement is open too, as a hypothesis
     assert bool(mind.db.execute(fixed).fetchall()) is acts
     for when in (1.0, 2.0):   # read twice: still one Decision
         with mind.db:
@@ -194,6 +198,11 @@ def test_fixed_statements_hard_owner_facts_and_one_decision(lib, settings, body,
         assert bool(payload.get("local_only")) is (how == "people")
         mid = lucy_memory.carry(lib._state(), payload).split()[-1]
         assert lucy_stacks.cloud_ok({"kind": "memory", **lucy_memory.get(lib._state(), mid)}) is (how != "people")
+    if how == "models":   # the real path: the page's statement -> a hypothesis -> hypotest contradicts it -> the signal
+        assert lucy_hypotest.test_hypotheses(mind, now=lib.clock()+3)["contradicted"] == 1
+        settings(signals__min_samples=1)
+        got = lucy_signals.compute(lib.clock()+4, state=lib._state(), mind_db=mind.db, names=("model_mismatch",))
+        assert (got["model_mismatch"]["value"], got["model_mismatch"]["n"]) == (1.0, 1)
     if acts:
         ((_, pinned, status),) = mind.db.execute(fixed).fetchall()
         assert pinned == 1 and status == "fact" and "statement" not in lucy_mind.SOFT

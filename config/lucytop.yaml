@@ -923,6 +923,7 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   now:                        # plan 44 T4d (ToM 4): mind.now, each voice's current focus (mind meta now.<voice>, bus act mind.now)
     margin: 0.1               # hysteresis: a new focus replaces the current one only when its activation beats the current one's by this much (design 33 §14.11)
     owner_chars: 120          # longest owner line kept as a focus (the owner's latest line wins at once)
+    kept_local: "a kept-local page"   # plan 42 x 44: what a focus on a thing a cloud model may not see (a kept-local page or its terms) reads as everywhere (header, card, graph, status line, context)
   confidence:                 # plan 44 T4d (ToM 3): the final "confidence: low|medium|high" (or 0..1) line of a voice's answer, parsed by the Stop hook
     low_below: 0.5            # a number under this is low (design 33 §14.11)
     high_from: 0.8            # a number at or over this is high; between is medium
@@ -1071,8 +1072,9 @@ selfmod:                      # guarded self-modification (knowledge/selfmod.py,
     journal_batch: 20         # explanations one Stacks write appends to journals/librarian.md at most (the rest wait for the next dream step)
 stacks:                       # Stacks (design 41, plan 42; knowledge/stacks.py): the voices' library of Markdown pages, one git repo per folder; AUTHORS, the owner-only kinds and fields, the git argv and the hard caps (stacks.CAPS) are in code
   folder: ""                  # empty: <data folder>/stacks; else an absolute folder of yours (e.g. ~/Documents/Stacks); never a never-read place, HOME or above; a non-empty folder or git repo is adopted only with .lucytop-stacks in it
-  kinds: [references, projects, people, ideas, remember, instructions, research, media, books, journals, sets, concepts]   # one folder per kind (archive/ is reserved); instructions/ is owner-only for writes (in code)
-  cloud_kinds: [references, projects, people, ideas, remember, instructions, research, media, books, journals, sets, concepts]   # kinds whose pages may reach a cloud model (CLI providers, a non-loopback base): every kind (owner, Dec 14: "people pages are for luke and lucy to learn preferences"); a kind left out is kept local (fenced, never sent to a cloud route); a page's own front matter cloud: allowed (set by the owner only) opts it in
+  kinds: [references, projects, people, ideas, remember, instructions, research, media, books, journals, sets, concepts, models]   # one folder per kind (archive/ is reserved); instructions/ is owner-only for writes (in code)
+  cloud_kinds: [references, projects, people, ideas, remember, instructions, research, media, books, journals, sets, concepts, models]   # kinds whose pages may reach a cloud model (CLI providers, a non-loopback base): every kind (owner, Dec 14: "people pages are for luke and lucy to learn preferences"); a kind left out is kept local (fenced, never sent to a cloud route); a page's own front matter cloud: allowed (set by the owner only) opts it in
+  hypothesis_kinds: [models]  # plan 42 x 44 (ToM 1): kinds whose pages are hypotheses only, fixed text included: never an owner fact, never may_act
   autonomous: true            # false stops the voices' own (initiative turns), dreaming's and the librarian's writes; the owner's writes and those in a turn the owner started go on; F12 also pauses them
   max_page_kb: 64             # largest page (front matter and body, after masking); never above 512 (stacks.CAPS)
   writes_per_hour: 30         # page writes per hour by the voices' stack_* tools (explicit or on their own initiative) and the other autonomous writers, all together; never above 120 (stacks.CAPS)
@@ -1145,7 +1147,7 @@ signals:                      # how well the mind works (knowledge/signals.py, p
   min_samples: 20             # samples a signal (or the need-curve fit) needs; fewer: "not enough data yet", never a division by zero
   keep_days: 90               # days of daily signal values kept in mind.sqlite3
   at_least: {anticipation_hit: 0.3, working_set_hit: 0.5, singleton_share: 0.3, recall_usefulness: 0.3, gist_adoption: 0.5}
-  at_most: {near_duplicate_share: 0.05, singleton_share: 0.7, recall_p95_ms: 250, tick_p95_ms: 100, resurrection: 0.02, hypothesis_calibration: 0.1, established_contradictions: 0.05, false_skips: 0.05, focus_flicker: 1, agreement_rate: 0.9, confidence_calibration: 0.1}
+  at_most: {near_duplicate_share: 0.05, singleton_share: 0.7, recall_p95_ms: 250, tick_p95_ms: 100, resurrection: 0.02, hypothesis_calibration: 0.1, established_contradictions: 0.05, false_skips: 0.05, focus_flicker: 1, agreement_rate: 0.9, model_mismatch: 0.2, confidence_calibration: 0.1}
   resurrection_days: 30       # archived memories last used this many days before the window are watched for coming back
   resurrection_similar: 0.85  # cosine at which a new memory counts as the archived one re-created
   adoption_days: 30           # a gist memory is adopted when recalled and used within this many days of its creation
@@ -1155,6 +1157,8 @@ signals:                      # how well the mind works (knowledge/signals.py, p
   focus_topics: [mind.now]    # bus topics of a voice's focus changes the flicker counts: mind.now ({voice, what}, plan 44 T4d), or one with {voice, focus}
   skip_sample: 20             # novelty-gate skips in the owner's weekly false-skip audit
   agreement_threads: 20       # plan 46 T4e (33 §14.11 #2): newest ended owner threads the agreement rate reads; flagged over at_most.agreement_rate 0.9
+  model_days: 7               # plan 42 x 44 (ToM 1): days the model mismatch rate reads (resolved hypotheses from model_sources)
+  model_sources: ["stack:models/"]   # statement sources that are the voices' models of the owner and each other (models/ pages)
   confidence_levels: {low: 0.25, medium: 0.65, high: 0.9}   # plan 46 T4e (33 §14.11 #3): a confidence line's level as a number for the calibration (low is under mind.confidence.low_below 0.5); a number is used as said
   need_curve:                 # one row per recalled top item of a voice: age, uses, spacing, used
     top: 3                    # recalled items logged per recall

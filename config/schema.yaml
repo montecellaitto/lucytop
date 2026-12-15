@@ -501,6 +501,7 @@
 "lucytop.yaml:mind.context_pct_since": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for Since your last turn", "apply": "live"}
 "lucytop.yaml:mind.context_pct_ideas": {"type": "int", "min": 0, "max": 100, "desc": "Percent of the turn's working memory for the librarian's ideas", "apply": "live"}
 "lucytop.yaml:mind.now.margin": {"type": "float", "min": 0, "max": 1, "desc": "Hysteresis: a new focus replaces a voice's current focus only when its activation beats it by this much", "apply": "live"}
+"lucytop.yaml:mind.now.kept_local": {"type": "str", "max_length": 80, "desc": "What a focus on a kept-local page (or its terms) reads as everywhere a cloud model can see", "apply": "live"}
 "lucytop.yaml:mind.now.owner_chars": {"type": "int", "min": 20, "max": 600, "desc": "Longest owner line kept as a voice's current focus", "apply": "live"}
 "lucytop.yaml:mind.confidence.low_below": {"type": "float", "min": 0, "max": 1, "desc": "A stated confidence under this is low", "apply": "live"}
 "lucytop.yaml:mind.confidence.high_from": {"type": "float", "min": 0, "max": 1, "desc": "A stated confidence at or over this is high", "apply": "live"}
@@ -640,6 +641,7 @@
 "lucytop.yaml:norms.fold_kinds": {"type": "strlist", "max_length": 20, "desc": "Library doc kinds that are change batches, folded into norms", "apply": "live"}
 "lucytop.yaml:stacks.folder": {"type": "str", "pattern": "|~?/.{0,1000}", "desc": "The Stacks folder: empty = <data folder>/stacks, else an absolute folder (~ allowed); never a never-read place, HOME or above; a non-empty folder is adopted only with .lucytop-stacks in it", "apply": "live"}
 "lucytop.yaml:stacks.kinds": {"type": "strlist", "max_length": 32, "item_pattern": "[a-z][a-z0-9_-]{0,31}", "desc": "Stack kinds, one folder each (archive is reserved), e.g. books and journals (the voices' dated reflections, never logs); instructions is owner-only for writes", "apply": "live"}
+"lucytop.yaml:stacks.hypothesis_kinds": {"type": "strlist", "max_length": 32, "item_pattern": "[a-z][a-z0-9_-]{0,31}", "desc": "Kinds whose pages are hypotheses only, fixed text included: never an owner fact (models: the voices' models of the owner and each other)", "apply": "live"}
 "lucytop.yaml:stacks.cloud_kinds": {"type": "strlist", "max_length": 32, "item_pattern": "[a-z][a-z0-9_-]{0,31}", "desc": "Kinds whose pages may reach a cloud model (every kind by default); a kind left out is kept local; a page's cloud: allowed (owner only) opts it in", "apply": "live"}
 "lucytop.yaml:stacks.autonomous": {"type": "bool", "desc": "The voices' own, dreaming's and the librarian's Stacks writes on; false stops them (the owner's writes go on)", "apply": "live"}
 "lucytop.yaml:stacks.max_page_kb": {"type": "int", "min": 1, "max": 512, "desc": "Largest Stacks page in KB after masking (cap 512 in code)", "apply": "live"}
@@ -697,6 +699,8 @@
 "lucytop.yaml:signals.calibration_rows": {"type": "int", "min": 10, "max": 100000, "desc": "Newest resolved hypotheses the calibration reads", "apply": "live"}
 "lucytop.yaml:signals.focus_topics": {"type": "strlist", "max_length": 20, "desc": "Bus topics of focus changes the flicker counts", "apply": "live"}
 "lucytop.yaml:signals.skip_sample": {"type": "int", "min": 1, "max": 1000, "desc": "Novelty-gate skips in the weekly false-skip audit", "apply": "live"}
+"lucytop.yaml:signals.model_days": {"type": "int", "min": 1, "max": 365, "desc": "Days the model mismatch rate reads (the voices' resolved models/ hypotheses)", "apply": "live"}
+"lucytop.yaml:signals.model_sources": {"type": "strlist", "max_length": 20, "desc": "Statement source prefixes that are the voices' models of the owner and each other", "apply": "live"}
 "lucytop.yaml:signals.agreement_threads": {"type": "int", "min": 1, "max": 1000, "desc": "Newest ended owner threads the agreement rate reads", "apply": "live"}
 "lucytop.yaml:signals.confidence_levels.*": {"type": "float", "min": 0, "max": 1, "desc": "A confidence level's number in the calibration measure", "apply": "live"}
 "lucytop.yaml:signals.need_curve.top": {"type": "int", "min": 1, "max": 20, "desc": "Recalled items logged per recall in the need curve", "apply": "live"}

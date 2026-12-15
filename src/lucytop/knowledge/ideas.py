@@ -10,8 +10,8 @@ cycle. No timer of its own: step() runs only with something heard, and at most o
 Each run makes at most `ideas.per_window` ideas, and at most `ideas.per_hour` in any hour, with no model:
 - a surprise first ("not what I expected: …", because: surprise …), so fewer surprises mean fewer ideas;
 - an analogy: the fast space's nearest docs and memories to the window's lines (the librarian's similar(), the same
-  kNN recall uses), past `ideas.min_similar`; a doc marked local_only never reaches a voice (the cloud boundary, plan
-  42's recall(local=False) rule, checked here until the two plans meet);
+  kNN recall uses), past `ideas.min_similar`; a hit recall(local=False) would drop (recall.cloud_safe: a kept-local
+  page, a local-only doc or memory) never reaches a voice;
 - a bridge idea the mind already made (knowledge/reflect.py bridges) and no one was told about yet;
 - what the mind anticipates next for the voice that spoke (Mind.anticipate's open tier).
 Each becomes an `idea` node (meta status open, by ideas, because) whose `about` edges are hypotheses (never may_act),
@@ -166,7 +166,8 @@ class Ideas:
         return out
 
     def _label(self, ref):
-        """(mind node or None, label) of a recall hit, or None when it must not reach a voice (local_only)."""
+        """(mind node or None, label) of a recall hit, or None when it must not reach a voice: the rule of plan 42's
+        recall(local=False) (recall.cloud_safe, stacks.cloud_ok per hit; a memory by Mind.cloud_node)."""
         try:
             return self._label_of(ref)
         except sqlite3.Error:
@@ -175,6 +176,8 @@ class Ideas:
     def _label_of(self, ref):
         row = self.mind.db.execute("SELECT label FROM nodes WHERE id=?", (mask(ref),)).fetchone()
         if ref.startswith("memory:"):
+            if not self.mind.cloud_node(mask(ref)):
+                return None   # a local-only memory (or one naming a refused page)
             if row:
                 return mask(ref), row[0]
             import lucytop.knowledge.memory as lucy_memory
@@ -186,16 +189,19 @@ class Ideas:
         except (FileNotFoundError, OSError):
             return None   # fail closed: without the library its local_only can't be checked, so nothing reaches a voice
         try:
-            doc = kdb.execute("SELECT title, meta FROM docs WHERE id=?", (ref,)).fetchone()
+            doc = kdb.execute("SELECT title, meta, kind, ref FROM docs WHERE id=?", (ref,)).fetchone()
         finally:
             kdb.close()
         try:
             meta = json.loads(doc[1]) if doc and doc[1] else {}
         except ValueError:
             meta = {}
-        if isinstance(meta, dict) and meta.get("local_only"):
-            return None   # the cloud boundary: a local-only page never reaches a voice
-        title = (doc[0] if doc else None) or (row[0] if row else None)
+        if doc is None:
+            return None   # not in the library: nothing to check it against, so nothing reaches a voice (fail closed)
+        hit = {"id": ref, "kind": doc[2], "ref": doc[3], "meta": meta if isinstance(meta, dict) else {}}
+        if not lucy_recall.cloud_safe([hit]):
+            return None   # the cloud boundary (recall(local=False)): a kept-local page or local-only doc never reaches a voice
+        title = doc[0] or (row[0] if row else None)
         return ((mask(ref) if row else None), mask(title)) if title else None
 
     def _bridges(self, since):
