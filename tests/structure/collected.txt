@@ -1805,8 +1805,6 @@ test_lucy_system_log::SummaryLayoutTests::test_rows_and_details
 test_lucy_system_log::SummaryLayoutTests::test_source_tags
 test_lucy_usability::HeaderFitTests::test_help_fits
 test_lucy_usability::HeaderFitTests::test_zoom_keeps_esc_back
-test_lucy_usability::HeaderNameTests::test_dashboard_pane_header_uses_owner_name
-test_lucy_usability::RailKeyTests::test_key_reaches_grid_only
 test_lucy_usability::StatusBarTests::test_threshold_is_rendered_width_and_numeric
 test_lucy_usability::WrapTests::test_fit
 test_lucy_usability::WrapTests::test_words_are_not_split

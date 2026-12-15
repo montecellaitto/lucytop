@@ -103,7 +103,7 @@ def test_enter_zooms_into_the_original_overview_and_returns():
     seen = []
     with patch.object(overview, "overview", lambda screen, args, read_key, open_view: seen.append(args)):
         h.modal("screen", "read")
-    assert seen[0].panel == "info" and seen[0].modal and not seen[0].main_pane and not seen[0].dashboard_pane
+    assert seen[0].panel == "info" and seen[0].modal
     h.modal_done()
     assert h.zoomed is None and any("┌" in line or "┏" in line for line in home.text(h, 30, 110))
     h.zoom("connections")
@@ -148,7 +148,7 @@ def test_overview_modal_returns_when_its_zoom_ends():
     instead of showing the old seven-panel page."""
     import argparse
     from tests.ui.helpers import Screen
-    args = argparse.Namespace(panel="network", main_pane=False, rail=False, verbose=False, dashboard_pane=False, modal=True)
+    args = argparse.Namespace(panel="network", verbose=False, modal=True)
     keys_in = iter(["\x1b"])
     class Samples(FakeSamples):
         pool = type("P", (), {"shutdown": lambda *a, **k: None})()

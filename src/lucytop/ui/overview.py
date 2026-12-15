@@ -13,7 +13,6 @@ import lucytop.ui.services as services
 import lucytop.ui.network as lucy_network
 import lucytop.ui.docker as lucy_docker
 import lucytop.jobs.apps as lucy_apps
-import lucytop.lazy.terminal as lazy_terminal
 import lucytop.jobs.storage as disks
 from lucytop.core.text import columns, fit, wrap
 
@@ -578,11 +577,6 @@ def ask_lucy(text):
     return "typing into Lucy (F4, no Enter): finish the question there"
 
 
-def header_name(main_page):
-    """The name in the header line: the Dashboard pane inside LucyTop's tmux layout, else the whole app."""
-    return "Dashboard" if main_page else "LucyTop"
-
-
 HOME_HELP = [("Keys here","F1 or any key closes"),("Esc / q","Back (to the grid)"),("Q","Quit LucyTop (asks ⚠ on the grid)"),
              ("?","Ask Lucy about the panel in focus"),("1–7 / Tab","Select a panel"),("Enter / Z","Expand or restore"),
              ("Arrows / wheel","Scroll focused panel"),("Space","Hold or resume the readings"),("R","Refresh all"),
@@ -638,12 +632,10 @@ def overview(screen,args,read_key,open_view=None):
         except c.error:
             pass
     colors.append(colors[1])
-    main_page = getattr(args,"main_pane",False)
-    rail = getattr(args,"rail",False)
-    visible = (RAIL if rail else CENTER) if main_page else ORDER
+    visible = ORDER
     jobs = {j for i in visible for j in list(PANELS.values())[i][1]}
     cls = samples_class(lucy_config.get("collector.viewers"))
-    samples = cls(jobs, reader="rail" if rail else "home") if cls is not m.Samples else m.Samples(jobs)
+    samples = cls(jobs, reader="home") if cls is not m.Samples else m.Samples(jobs)
     focus = list(PANELS).index(args.panel) if args.panel else visible[0]
     zoom = bool(args.panel)
     modal = bool(getattr(args,"modal",False))
@@ -656,7 +648,7 @@ def overview(screen,args,read_key,open_view=None):
         kept[zoom]=list(offsets)
         return list(kept[on])
     verbose = getattr(args,"verbose",False)
-    reveal = paused = help_open = confirming = False
+    reveal = paused = help_open = False
     notice = ""
     pinned=getattr(args,"pinned",None)   # a program pinned from Home's Inspector (I, F)
     app_cursor=None
@@ -693,9 +685,7 @@ def overview(screen,args,read_key,open_view=None):
             compact = w<65
             status = "PAUSED" if paused else "LIVE"
             clock = "   "+time.strftime('%H:%M:%S')
-            head = f" {header_name(main_page)}   {'Verbose' if verbose else 'Summary'}   {status}"+clock
-            if rail:
-                head = (" Verbose " if verbose else " Summary ")+status
+            head = f" LucyTop   {'Verbose' if verbose else 'Summary'}   {status}"+clock
             hint = notice or ("▸ expand   › inspect   H tree   / find" if not zoom else "Esc back   ↑↓ scroll   [ ] groups")
             if zoom and focus==6 and not notice:
                 hint="Esc back  [ ] move  o open"
@@ -722,22 +712,20 @@ def overview(screen,args,read_key,open_view=None):
                 put(0,0,"[U Clear]",9,c.A_REVERSE|colors[2])
                 put(0,10,f"{status}  {pinned}",w-11,c.A_BOLD|colors[2])
             heights=None
-            if not single and (rail or not main_page):
-                rail_room=max(1,(w-1 if rail else standalone_width(w))-4)
+            if not single:
+                rail_room=max(1,standalone_width(w)-4)
                 demand=[]
                 for index in RAIL:
                     panel=list(PANELS)[index]
                     values=panel_rows(samples,panel)
                     visible_rows=values if verbose else glance(panel,values)
                     demand.append(max(1,len(wrapped_rows(visible_rows,rail_room))))
-                heights=rail_heights(h-1 if rail else h-2,demand)
+                heights=rail_heights(h-2,demand)
             for i,name in enumerate(PANELS):
                 if i not in visible or (single and i!=focus):
                     continue
                 if single:
-                    left,top,cw,ch = 0,1,w-1,h-2+int(main_page)
-                elif main_page:
-                    left,top,cw,ch = split_rect(i,w,h,rail,heights)
+                    left,top,cw,ch = 0,1,w-1,h-2
                 else:
                     left,top,cw,ch = panel_rect(i,w,h,heights)
                 if cw<6 or ch<3:
@@ -926,10 +914,6 @@ def overview(screen,args,read_key,open_view=None):
                        ("Z Back" if zoom else "Z Zoom","Z"),("M Monitor","M")]+([] if getattr(args,"home",False) else [("D Report","D")])+[(CONNECTIONS_KEY+" Connections",CONNECTIONS_KEY),("? Help","?")]   # B32: inside Home, D is the Dashboard
             if home:   # B39: this view's keys in Home's grammar (core/keys.py), its own keys after them
                 actions = [(label,key) for label,key in HOME_ACTIONS(paused,zoom)]
-            if main_page:
-                actions=[]
-            if confirming:
-                actions = [("Y Close all incl. shell + Claude","y"),("N Cancel","n")]
             svc_line=svc.footer() if svc and zoom and list(PANELS)[focus]=="access" else ""
             if svc and svc.confirm is not None:
                 svc_line=svc.footer()   # a ⚠ shows wherever the view went meanwhile
@@ -938,7 +922,7 @@ def overview(screen,args,read_key,open_view=None):
                 put(h-1,0,fit(svc_line,w-1).ljust(w-1),w-1,c.A_REVERSE|(colors[2] if svc.confirm is not None else c.A_BOLD))
             x=0
             for label,action in actions:
-                if compact and not confirming:
+                if compact:
                     label = label.split()[0] if w<46 else label.replace("Refresh","Run").replace("Monitor","Raw").replace("Report","Rpt")
                 text=" "+label+" "
                 if x+len(text)>=w:
@@ -963,14 +947,6 @@ def overview(screen,args,read_key,open_view=None):
                 continue
             if buttons and isinstance(key,tuple) and key[1]==0 and key[3]==h-1:
                 key=next((action for a,b,action in buttons if a<=key[2]<b),None)
-            if confirming:
-                if key in ("y","Y"):
-                    if main_page:
-                        notice=open_view(screen,args,"Q")
-                    else:
-                        m.optional("tmux","-L","lucytop","kill-session","-t","lucytop")
-                confirming=False
-                continue
             if key in ("q",c.KEY_BACKSPACE,"\x7f","\b",c.KEY_LEFT) and zoom:
                 key="\x1b"
             if home and (key=="Q" or key in ("q","\x1b") and not zoom):   # B39/B40: back to the grid; Q asks there to quit (⚠)
@@ -988,17 +964,7 @@ def overview(screen,args,read_key,open_view=None):
             if home and key in ("p","P"):   # B39: Space holds (one meaning); p pins on Home, never pauses here
                 notice="Space holds the readings here; F12 pauses LucyTop's background AI work"
                 continue
-            if key=="q" and (main_page or args.dashboard_pane):
-                if help_open:
-                    help_open=False
-                else:
-                    notice="Q quits LucyTop"
-                continue
             if key in ("Q","q"):
-                if main_page or (args.dashboard_pane and key=="Q"):
-                    confirming=True
-                    help_open=False
-                    continue
                 break
             if key=="?" or help_open:
                 help_open=False if help_open else True
@@ -1024,9 +990,6 @@ def overview(screen,args,read_key,open_view=None):
                     pos=ids.index(container_id) if container_id in ids else (-1 if key=="n" else 0)
                     chosen=ids[(pos+(1 if key=="n" else -1))%len(ids)]
             if chosen:
-                if main_page:
-                    record=next((r for r in lucy_docker.records(samples.rows(m.docker)) if r["id"]==chosen),{})
-                    lazy_terminal.publish("Docker",container=chosen,name=record.get("name"),context=dict(samples.rows(m.docker)).get("Context"))
                 if not zoom:
                     offsets=rezoom(True)
                 focus,zoom,container_id=2,True,chosen
@@ -1080,11 +1043,6 @@ def overview(screen,args,read_key,open_view=None):
             if key in ("V","v","\x16"):
                 verbose=not verbose
                 offsets=[0]*7
-                if main_page and key!="\x16":
-                    dest="Home" if rail else "Rail"
-                    pane=m.optional("tmux","-L",lucy_config.tmux_socket(),"show-options","-qv","-t","main","@lucy_"+dest)
-                    if pane.startswith("%"):
-                        m.optional("tmux","-L",lucy_config.tmux_socket(),"send-keys","-t",pane,"C-v")
                 continue
             if zoom and list(PANELS)[focus]=="access" and svc and key in ("n","b"):
                 chosen_svc=svc.move(svc_rows,1 if key=="n" else -1)
@@ -1113,35 +1071,23 @@ def overview(screen,args,read_key,open_view=None):
                 query={0:"pid:",1:"app:",2:"port:",3:"service:",4:"port:",5:"dep:",6:"app:"}[focus]
                 if direct and direct.startswith("pid:"):
                     query,direct=direct,None
-                if main_page:
-                    mark_busy(True,"Process tree" if key in ("H","h") else "Inspector")
-                try:
-                    result=lucy_explorer.explore(screen,read_key,"tree:" if key in ("H","h") else "" if key=="/" else "app:"+direct if direct else query,key=="/",program=program,workload=workload,allow_pin=not rail)
-                finally:
-                    if main_page:
-                        mark_busy(False)
+                result=lucy_explorer.explore(screen,read_key,"tree:" if key in ("H","h") else "" if key=="/" else "app:"+direct if direct else query,key=="/",program=program,workload=workload,allow_pin=True)
                 if isinstance(result,tuple) and result[0]=="pin":
                     pinned=result[1]
                     if zoom:
                         offsets=rezoom(False)
                     zoom=False
                 if result=="quit":
-                    if not (main_page or args.dashboard_pane):
-                        quit_asked=home   # B40: Q in the Inspector inside Home: back to the grid, which asks
-                        break
-                    confirming=True
+                    quit_asked=home   # B40: Q in the Inspector inside Home: back to the grid, which asks
+                    break
                 screen.clear()
                 continue
-            if main_page and key in ("1","2","3","4","5","6","7"):
-                lazy_terminal.publish(TITLES[ORDER[int(key)-1]])
             if isinstance(key,tuple):
                 _,button,x,y = key
                 for i,(a,b,width,height) in areas.items():
                     if a<=x<a+width and b<=y<b+height:
                         focus=i
                         if button==0 and y==b:
-                            if main_page:
-                                lazy_terminal.publish(TITLES[i])
                             offsets=rezoom(not zoom)
                             zoom=not zoom
                         elif button in (64,65):
@@ -1159,25 +1105,16 @@ def overview(screen,args,read_key,open_view=None):
                 import threading
                 threading.Thread(target=_pop,name="lucytop-popout",daemon=True).start()
             elif key==CONNECTIONS_KEY and open_view:
-                mark_busy(main_page,"Connections")
                 try:
                     notice=open_view(screen,args,"connections") or ""
                 finally:
                     mark_busy(False)
-            elif key in ("L","m","M","d","D","T","C","B") and open_view and (key!="B" or main_page):
-                busy=main_page and key.upper() in ("L","M","D")
-                if busy:
-                    mark_busy(True,{"L":"Logs","M":"Monitor","D":"Report"}[key.upper()])
-                try:
-                    result=open_view(screen,args,key.upper())
-                finally:
-                    if busy:
-                        mark_busy(False)
+            elif key in ("L","m","M","d","D","T","C","B") and open_view and key!="B":
+                result=open_view(screen,args,key.upper())
                 if result=="quit":
                     quit_asked=home
                     break
-                confirming = result=="confirm"
-                notice="" if confirming else result or ""
+                notice=result or ""
                 screen.timeout(200)
                 os.write(1,b"\x1b[?1000h\x1b[?1006h")
                 screen.clear()

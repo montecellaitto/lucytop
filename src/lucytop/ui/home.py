@@ -297,7 +297,7 @@ def _stage1_args(**more):
     """The argparse namespace the stage-1 views (overview, cli.open_view, cli.monitor) read, standalone (never the
     old main-pane mode, which drove the Rail and other panes)."""
     import argparse
-    return argparse.Namespace(**{"panel": None, "main_pane": False, "rail": False, "verbose": False, "dashboard_pane": False, "home": True,
+    return argparse.Namespace(**{"panel": None, "verbose": False, "home": True,
                                  "view": "ports", "filter": "", "interval": lucy_config.get("intervals.default_refresh"), **more})
 
 

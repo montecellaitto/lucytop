@@ -67,29 +67,6 @@ def report():
     return [f"Live · collected {time.strftime('%H:%M:%S')}"]+body
 
 
-def focus_pane(key):
-    tm = ["tmux", "-L", "lucytop"]
-    opts = dict(capture_output=True, text=True, timeout=3)
-    if key in ("5", "6", "7"):
-        name = {"5":"Terminal","6":"Claude","7":"Overview"}[key]
-        return subprocess.run(tm + ["select-window", "-t", "lucytop:"+name], **opts)
-    if key == "b":
-        return subprocess.run(tm + ["last-pane"], **opts)
-    target = subprocess.run(tm + ["show-options", "-qv", "-t", "lucytop",
-                                  "@lucy_pane_" + key], **opts)
-    if not target.stdout.strip():
-        return subprocess.CompletedProcess(tm, 1, "", "Pane unavailable")
-    return subprocess.run(tm + ["select-pane", "-t", target.stdout.strip()], **opts)
-
-
-def dashboard_action(key):
-    args = {"Q":["kill-session","-t","lucytop"],
-            "D":["detach-client","-s","lucytop"],
-            "Z":["resize-pane","-Z","-t",os.environ.get("TMUX_PANE","")]}
-    return subprocess.run(["tmux","-L","lucytop",*args[key]],
-                          capture_output=True,text=True,timeout=3)
-
-
 def run(*args):
     result = subprocess.run(args, capture_output=True, text=True,
                             errors="replace", timeout=5)
@@ -1300,83 +1277,6 @@ def keys_help(scope="views"):
     return 0
 
 
-def dashboard(args):
-    ensure_tmux_path()
-    if not shutil.which("tmux"):
-        raise SystemExit("tmux is required for --tmux. Run without it for single-pane mode.")
-    tm = ["tmux", "-L", "lucytop", "-f", "/dev/null"]
-    def call(*options):
-        result = subprocess.run(tm + list(options), capture_output=True, text=True)
-        if result.returncode:
-            detail = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
-            step = options[0]
-            if step == "set-option":
-                step += " " + options[-2]
-            raise RuntimeError(f"tmux {step} failed — {detail}")
-        return result.stdout.strip()
-
-    probe = subprocess.run(tm + ["has-session", "-t", "lucytop"],
-                           capture_output=True, text=True)
-    if probe.returncode:
-        if any(reason in probe.stderr.lower() for reason in
-               ("permission denied", "operation not permitted")):
-            raise RuntimeError("tmux cannot access its socket — " + probe.stderr.strip())
-        def pane(name):
-            return [sys.executable, LAUNCHER, "--dashboard-pane", "--view", name,
-                    "--interval", str(args.interval), "--filter="+args.filter]
-        size = shutil.get_terminal_size()
-        created = call("new-session", "-d", "-P", "-F", "#{session_id} #{pane_id}", "-s", "lucytop",
-                     "-x", str(max(100,size.columns)), "-y", str(max(30,size.lines)),
-                     "-n", "Monitor", *pane("ports"))
-        session_id, _, first = created.partition(" ")
-        if not session_id.startswith("$") or not first.startswith("%"):
-            raise SystemExit("tmux could not start a session. Try running from Terminal.")
-        try:
-            for option, value in {
-                "mouse":"on", "status-style":"bg=colour234,fg=colour252",
-                "pane-border-style":"fg=colour240", "pane-active-border-style":"fg=colour81",
-                "status-left":"#[bold,fg=colour81] LucyTop  ",
-                "status-left-length":"14", "window-status-current-format":"#[bold,fg=colour81] #W ", "window-status-format":" #W ", "automatic-rename":"off",
-                "status-right-length":"80",
-                "status-right":"1 Ports  2 Processes  3 Services  4 Report  Z Zoom  Q Quit All ",
-            }.items():
-                call("set-option", "-g", option, value)
-            bottom = call("split-window","-d","-v","-l","48%","-P","-F","#{pane_id}",
-                          "-t",first,*pane("services"))
-            def split_right(left, view):
-                return call("split-window","-d","-h","-P","-F","#{pane_id}",
-                            "-t",left,*pane(view))
-            process = split_right(first, "processes")
-            report_id = split_right(bottom, "report")
-            for number, pane_id in enumerate((first, process, bottom, report_id), 1):
-                call("set-option", "-t", session_id, "@lucy_pane_"+str(number), pane_id)
-            call("select-pane","-t",first)
-        except Exception:
-            subprocess.run(tm + ["kill-session","-t",session_id], capture_output=True)
-            raise
-    # Upgrade existing sessions without interrupting any running jobs.
-    windows = call("list-windows", "-t", "lucytop", "-F", "#{window_name}").splitlines()
-    call("set-option", "-t", "lucytop", "status-right-length", "32")
-    call("set-option", "-t", "lucytop", "status-right", "Ctrl-b w windows • Ctrl-b d detach")
-    call("set-option", "-g", "automatic-rename", "off")
-    cwd = os.getcwd()
-    if "Overview" not in windows:
-        call("new-window", "-d", "-t", "lucytop:", "-n", "Overview",
-             "-c", cwd, sys.executable, LAUNCHER, "--overview","--dashboard-pane")
-        call("select-window","-t","lucytop:Overview")
-    if "Terminal" not in windows:
-        call("new-window", "-d", "-t", "lucytop:", "-n", "Terminal",
-             "-c", cwd, "/bin/zsh", "-l")
-    if "Claude" not in windows:
-        claude = lucy_config.claude_cli()
-        if claude:
-            call("new-window", "-d", "-t", "lucytop:", "-n", "Claude",
-                 "-c", cwd, "/bin/zsh", "-c", 'exec "$1"', "lucytop", claude)
-        else:
-            print("Claude Code was not found. Terminal and Monitor are available.",file=sys.stderr)
-    os.execvp("tmux",tm+["attach-session","-t","lucytop"])
-
-
 class Wheel(tuple):
     """A coalesced burst of wheel reports, ("mouse", button, x, y) like one report: .notches the reports read, .steps
     the notches to move after ui.mouse.acceleration (B8: a fast flick moves further; ui/scroll.Tracker)."""
@@ -1478,26 +1378,6 @@ FKEY_SEQUENCES = {**{f: c.KEY_F1+i for i,f in enumerate("PQRS")},
 def open_view(screen, args, key):
     """Temporarily use the same terminal, preserving the overview's samples."""
     import copy
-    if getattr(args,"main_pane",False) and key in "1234567":
-        dest = "Rail" if key in "127" else "Home"
-        try:
-            error = main_focus(dest)
-            if not error:
-                pane = main_call("show-options","-qv","-t","main","@lucy_"+dest)
-                # Only type the key into the dashboard grid, not into an open
-                # inspector, search, log or monitor view.
-                if main_call("show-options","-pqv","-t",pane,"@lucy_busy")!="1":
-                    main_call("send-keys","-t",pane,"-l",key)
-            return error
-        except (RuntimeError,OSError,subprocess.SubprocessError) as exc:
-            return str(exc)
-    if getattr(args,"main_pane",False) and key in ("T","C","B","Q"):
-        try:
-            if key=="Q":
-                return main_call("kill-session","-t","main")
-            return main_focus(key)
-        except (RuntimeError,OSError,subprocess.SubprocessError) as exc:
-            return str(exc)
     if key=="L":
         from lucytop.ui.system_log import view
         return view(screen,getattr(args,"read_key",None) or read_key)
@@ -1508,16 +1388,13 @@ def open_view(screen, args, key):
         child = copy.copy(args)
         child.view = "report" if key=="D" else "ports"
         child.embedded = True
-        child.dashboard_pane = False
         palette = {i:c.pair_content(i) for i in range(1,min(7,c.COLOR_PAIRS))} if c.has_colors() and "NO_COLOR" not in os.environ else {}
         try:
             result = monitor(screen,child)
-            return "confirm" if result=="quit" and getattr(args,"main_pane",False) else result
+            return result
         finally:
             for i,(fg,bg) in palette.items():
                 c.init_pair(i,fg,bg)
-    if args.dashboard_pane:
-        return focus_pane("5" if key=="T" else "6").stderr.strip()
     if key=="T":
         import lucytop.jobs.connections as lucy_connections
         return lucy_connections.view(screen,getattr(args,"read_key",None) or read_key)
@@ -1561,7 +1438,6 @@ def monitor(screen, args):
     except c.error:
         pass
     view, query, interval = args.view, args.filter, args.interval
-    confirm_quit = False
     # Report opened directly (D) goes back to the caller, not to Ports.
     previous = None if embedded and view == "report" else "ports"
     entry = view
@@ -1663,13 +1539,7 @@ def monitor(screen, args):
             if not rows:
                 put(3,0,error or ("Loading…" if view not in cache else "No visible matches"),red if error else yellow)
             put(height-3,0,"  ".join(selected or ()),accent)
-            if args.dashboard_pane:
-                x = 0
-                for label, action in [("7 Overview","7"),("5 Shell","5"),("6 Claude","6"),("Q Quit All","Q"),("D Detach","D"),("Z Zoom","Z"),("b Back","b") if view=="report" else ("4 Report","4")]:
-                    put(height-2,x,label,(red if action=="Q" else cyan) | c.A_REVERSE)
-                    buttons.append((height-2,x,x+len(label),action))
-                    x += len(label)+1
-            elif not embedded:
+            if not embedded:
                 put(height-2,0,message or {"report":"[ ] section   r refresh snapshot   b back","ports":str(lucy_config.get("ui.monitor.labels."+("listening_hint" if listen_only else "all_hint"))),
                 "services":"Running jobs in your launchctl domain","processes":"Processes visible to ps"}[view])
             if embedded and editor is None:
@@ -1704,14 +1574,6 @@ def monitor(screen, args):
                     svc.key(key, (), entry=lucy_services.Entry(selected[3], lucy_services.user_domain(),
                                                                 "running" if pid else "loaded", pid))
                     continue
-            if confirm_quit and key != c.KEY_RESIZE:
-                confirm_quit = False
-                message = ""
-                if key not in ("y","Y"):
-                    continue
-                result = dashboard_action("Q")
-                message = result.stderr.strip()
-                continue
             if key == c.KEY_RESIZE:
                 continue
             if editor is not None:
@@ -1781,33 +1643,15 @@ def monitor(screen, args):
             if embedded and (key in ("q","Q","\x1b",c.KEY_BACKSPACE,"\x7f","\b") or
                              key==("D" if entry=="report" else "M") and (view=="report")==(entry=="report")):
                 return "quit" if key=="Q" and getattr(args,"home",False) else None   # B40: Q inside Home: back, then the grid's ⚠
-            if not args.dashboard_pane and key=="Q":
+            if key=="Q":
                 return "quit"
             if key=="D" and getattr(args,"home",False) and view!="report":
                 message=str(lucy_config.get("ui.home.report_hint"))   # B32: D is the Dashboard on Home; the Report is 4
                 continue
-            if key in ("R","P","D","M") and not args.dashboard_pane:
+            if key in ("R","P","D","M"):
                 key={"R":"r","P":" ","D":"4","M":"1"}[key]
-            if args.dashboard_pane and key == "Q":
-                confirm_quit = True
-                message = "Close ALL incl. shell + Claude? y/N"
-                continue
-            if args.dashboard_pane and key in ("1","2","3","4","5","6","7","b"):
-                try:
-                    result = focus_pane(key)
-                    message = result.stderr.strip()
-                except (OSError, subprocess.SubprocessError) as exc:
-                    message = str(exc)
-                continue
             if key == "q":
                 break
-            if key in ("Q","D","Z") and args.dashboard_pane:
-                try:
-                    result = dashboard_action(key)
-                    message = result.stderr.strip() or ""
-                except (OSError, subprocess.SubprocessError) as exc:
-                    message = str(exc)
-                continue
             if view=="report" and key in ("[","]"):
                 markers = [i for i,row in enumerate(rows) if row[1].startswith("=====")]
                 if markers:
@@ -1957,8 +1801,6 @@ def cli_main():
     parser.add_argument("--view",choices=VIEWS)
     parser.add_argument("--filter",default="")
     parser.add_argument("--interval",type=int,default=lucy_config.get("intervals.default_refresh"),metavar="SECONDS")
-    parser.add_argument("--tmux", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--rail",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--system-log-pane",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--system-log",action="store_true",help="Watch the live macOS unified log")
     parser.add_argument("--connections-pane",action="store_true",help=argparse.SUPPRESS)
@@ -1976,9 +1818,8 @@ def cli_main():
     parser.add_argument("--window",default="",help=argparse.SUPPRESS)
     parser.add_argument("--keys-help",nargs="?",const="views",default=None,help=argparse.SUPPRESS)
     parser.add_argument("--resize-main",action="store_true",help=argparse.SUPPRESS)
-    parser.add_argument("--main-pane",action="store_true",help=argparse.SUPPRESS)
-    parser.add_argument("--workspace", action="store_true", help="Open the optional multi-window tmux workspace")
-    parser.add_argument("--dashboard-pane",action="store_true",help=argparse.SUPPRESS)
+    for retired in ("--workspace","--tmux","--rail","--main-pane","--dashboard-pane"):   # the legacy tmux workspace: Home replaced it
+        parser.add_argument(retired,action="append_const",const=retired,dest="retired",help=argparse.SUPPRESS)
     parser.add_argument("--report",action="store_true",help="Print all 13 diagnostic sections and exit")
     parser.add_argument("--overview",action="store_true",help="Open live machine overview")
     sections = ("resources","info","docker","access","network","storage","apps")
@@ -1994,6 +1835,8 @@ def cli_main():
     parser.add_argument("--journal-hook",metavar="KEY",help=argparse.SUPPRESS)
     lucy_install.add_flags(parser)
     args = parser.parse_args()
+    if args.retired:
+        raise SystemExit(f"{', '.join(args.retired)}: replaced by Home — run python3 lucytop.py")
     if args.journal_hook is not None:   # Lucy Claude's per-launch hook: prints nothing, exit 0, bounded (lucy_panes.journal_hook)
         code = lucy_panes.journal_hook(args.journal_hook, started=os.environ.get("LUCYTOP_HOOK_STARTED"), hard=True)
         sys.stdout.flush()
@@ -2106,22 +1949,20 @@ def cli_main():
         from lucytop.ui.explorer import print_search
         print_search(args.inspect)
         raise SystemExit
-    if not (args.lazy or args.report or args.snapshot or args.dashboard_pane or args.panel or args.main_pane or args.rail or args.control or args.home or args.console or args.column_voice or args.keys_help):
+    if not (args.lazy or args.report or args.snapshot or args.panel or args.control or args.home or args.console or args.column_voice or args.keys_help):
         from lucytop.lazy.machine import schedule
         schedule()
     if args.lazy:
         ensure_tmux_path()
         from lucytop.lazy.terminal import main as lazy_main
         raise SystemExit(lazy_main())
-    if args.dashboard_pane:
-        ensure_tmux_path()
     if args.report:
         print("\n".join(report()))
         raise SystemExit
     if not 1 <= args.interval <= 60:
         parser.error("interval must be 1–60 seconds")
     try:
-        if not (args.snapshot or args.overview or args.panel or args.workspace or args.view or args.verbose):
+        if not (args.snapshot or args.overview or args.panel or args.view or args.verbose):
             try:
                 main_page()
             except (RuntimeError,OSError,subprocess.SubprocessError) as exc:
@@ -2134,11 +1975,6 @@ def cli_main():
             else:
                 c.wrapper(lucy_overview.overview,args,read_key,open_view)
             raise SystemExit
-        if args.workspace:
-            try:
-                dashboard(args)
-            except (RuntimeError, OSError) as error:
-                raise SystemExit(f"{error}\nSingle-pane mode: {LAUNCHER}")
         c.wrapper(monitor,args)
     except KeyboardInterrupt:
         pass
