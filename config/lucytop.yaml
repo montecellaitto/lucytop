@@ -922,6 +922,7 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   now:                        # plan 44 T4d (ToM 4): mind.now, each voice's current focus (mind meta now.<voice>, bus act mind.now)
     margin: 0.1               # hysteresis: a new focus replaces the current one only when its activation beats the current one's by this much (design 33 §14.11)
     owner_chars: 120          # longest owner line kept as a focus (the owner's latest line wins at once)
+    kept_local: "a kept-local page"   # plan 42 x 44: what a focus on a thing a cloud model may not see (a kept-local page or its terms) reads as everywhere (header, card, graph, status line, context)
   confidence:                 # plan 44 T4d (ToM 3): the final "confidence: low|medium|high" (or 0..1) line of a voice's answer, parsed by the Stop hook
     low_below: 0.5            # a number under this is low (design 33 §14.11)
     high_from: 0.8            # a number at or over this is high; between is medium

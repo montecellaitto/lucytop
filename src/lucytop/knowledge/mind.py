@@ -1102,14 +1102,19 @@ class Mind:
         return used/made if made else None
 
     # -- mind.now (plan 44 T4d, ToM 4): each voice's current focus, with hysteresis --------------------------------
-    def now_of(self, voice):
-        """{what, ref, by, at} of the voice's current focus (mind meta now.<voice>), or None."""
+    def now_of(self, voice, raw=False):
+        """{what, ref, by, at} of the voice's current focus (mind meta now.<voice>), or None. A focus on a thing a cloud
+        model may not see (cloud_node: a kept-local page or its terms) reads mind.now.kept_local instead of its words
+        (plan 42 x 44: the header, card, graph, status line and context all read it here); raw: as stored (update_now)."""
         row = self.db.execute("SELECT value FROM meta WHERE key=?", (NOW+voice,)).fetchone()
         try:
             got = json.loads(row[0]) if row else None
         except ValueError:
             got = None
-        return got if isinstance(got, dict) and got.get("what") else None
+        got = got if isinstance(got, dict) and got.get("what") else None
+        if got and not raw and got.get("ref") and not Mind.cloud_node(self, str(got["ref"])):
+            got = {**got, "what": str(setting("now.kept_local"))}
+        return got
 
     def _strength(self, cur, now):
         """How strongly the current focus holds now: its node's decayed activation, or for the owner's line its
@@ -1124,7 +1129,7 @@ class Mind:
         published as the bus act mind.now {voice, what, ref, by}. True when it changed."""
         now = self.clock() if now is None else now
         what = mask(" ".join(str(what).split()))[:int(setting("now.owner_chars")) if by == "owner" else int(setting("line_chars"))]
-        cur = self.now_of(voice)
+        cur = self.now_of(voice, raw=True)
         if not what or (cur and cur.get("what") == what and cur.get("ref") == ref):
             return False
         got = {"voice": voice, "what": what, "ref": ref, "by": by, "at": now}
@@ -1141,7 +1146,7 @@ class Mind:
                     and not i["id"].startswith("episode:user|")), None)   # the owner's lines set it themselves (_hear: to whom)
         if top is None:
             return False
-        cur = self.now_of(voice)
+        cur = self.now_of(voice, raw=True)
         if cur and cur.get("ref") == top["id"]:
             return False
         if cur and float(top["a"]) < self._strength({**cur, "voice": voice}, now)+float(setting("now.margin")):
@@ -1189,7 +1194,7 @@ class Mind:
         source)."""
         if str(node).startswith(FIXED) and not lucy_stacks.cloud_ok({"src": node}):
             return False
-        if str(node).startswith("memory:") and not self._memory_cloud(str(node)[len("memory:"):]):
+        if str(node).startswith("memory:") and not Mind._memory_cloud(self, str(node)[len("memory:"):]):   # a Reader too
             return False   # a local-only memory's node: its label is the memory's text
         most = int(setting("branch_limit"))
         sources = [str(r[0] or "") for r in self.db.execute(
