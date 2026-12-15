@@ -769,3 +769,21 @@ This is an owner-approved exception to "experience becomes a memory only through
 - (owner, Dec 14: "the librarian can put my comments into the relevant conversation") **The librarian files the owner's unaddressed lines into the right conversation.** It matches each line by meaning against the open threads (fast space), and only below a threshold does the line start a new thread. It changes only the thread tag, never the words, so the line stays the owner's. When the librarian is down or slow, a new thread starts (fail open). An explicit reply or `@thread` from the owner always wins, and the owner can move a line.
 - (owner, Dec 14: "in this sense the bus can have threads of conversation going simultaneously") **Threads run on the bus too.** A bus event that belongs to a conversation (its lines, routing, handoffs, recaps, and the acts done for it) carries the thread id and topic. The Bus pane can follow one thread or all of them. This is one optional field and a filter, not a new channel (Law 11).
 - (owner, Dec 14: "lucy and luke can grab anything they need from the stack and any portion or size and notify the librarian") **Lucy and Luke read the Stacks freely: any page, any part, any size.** `stack_read` takes a whole page, a section, a line range or several pages, with no size cap on what a voice asks for. Law 5 is the voice's own judgement. Every read is announced on the bus as `stack.read` (who, what, which part, thread). The librarian hears it and counts it as a use: attention, the gist rule, and recall ranking. Masking still applies.
+- (owner, Dec 14, settling the theory of mind; review in progress) **Two rulings:**
+  - **(1) Waking:** a voice wakes with the Laws, what woke it, what waits on the owner, and whether F12 is on, plus the few things nearest in meaning to what woke it, handed over by the librarian. It grabs anything more itself. There are no fixed context slots.
+  - **(2) "Forget" means erase:** when the owner says forget, the item is removed everywhere (its text, its history and its vectors), and so are summaries made only from it. Everything else is still never deleted. This replaces "forget archives" for owner forgets.
+- (owner) "voices can also query": the voices retrieve by meaning and also query exactly, whichever fits.
+- (owner, Dec 14: "cloud in a conversation is fine because the account is locked but ultimately this should become super light and run all locally") **Cloud voices are fine for now. The direction is all-local and very light.**
+  - Every part of the mind must be designed so it can run on the laptop with small local models:
+    - memory movement, grouping, waking, and noticing loops by embedding arithmetic and plain rules of thumb, not by large-model judgement;
+    - any model call kept small and optional.
+  - The voices' providers stay interchangeable (see the providers entry), so they can move to local models.
+- (owner, Dec 14: "the goal is to make cheap emergent intelligence instead of relying on deep expensive frontier LLMs and this mind learns and reacts in real time to real situations not chat prompts") **The purpose of the mind: cheap, emergent intelligence that learns and reacts in real time to what actually happens on the machine.**
+  - **The mind itself (perception, memory, attention, surprise, learning)** is the intelligence. It runs continuously on cheap local arithmetic.
+  - **Language models are its voices,** called when language, planning or the owner is involved, and needed less over time.
+  - Chat is one input among many. Most of the mind's life is the machine's own events.
+  - Every design choice is judged by this purpose first.
+- (owner, Dec 14) **Doc 51 (the mind: purpose, principles and architecture) is adopted,** and replaces drafts 49 and 50.
+  - Conversations group by meaning, nearness in time and who is in them; they split easily and merge only when the owner or Luke says so.
+  - **"Everything in this release":** all five build steps of 51 go into Beta 2, before the tag.
+  - The mind book (47) is revised to match as 51 is built.
