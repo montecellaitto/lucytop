@@ -210,8 +210,9 @@ def _corrected(kdb, doc):
                 "('line', 'act', 'episode') AND d.at<? AND c.text LIKE ? LIMIT ?", (doc["at"], f"%{word}%", CANDIDATES)).fetchall():
             m = json.loads(m or "{}")
             said = m.get("who") if isinstance(m.get("who"), list) else [m.get("who")]
-            if set(said) & set(who) and m.get("corrected_by") != doc["id"]:
-                m.update(conf="corrected", corrected_by=doc["id"], conf_was=m.get("conf_was", m.get("conf")))
+            by = lucy_recall.corrections(m)
+            if set(said) & set(who) and doc["id"] not in by:
+                m.update(conf="corrected", corrected_by=by+[doc["id"]], conf_was=m.get("conf_was", m.get("conf")))
                 marked.append((json.dumps(m, sort_keys=True), did))
     if marked:
         with lucy_library.write(kdb):

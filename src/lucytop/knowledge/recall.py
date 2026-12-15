@@ -255,8 +255,8 @@ def _chunks(db, ids):
                 who = meta["who"]
                 found[cid]["who"] = who if isinstance(who, str) else ", ".join(str(w) for w in who)
             found[cid].update({k: meta[k] for k in ("conf", "journal", "episode") if isinstance(meta.get(k), (str, int))})
-            if isinstance(meta.get("corrected_by"), str):
-                found[cid]["corrected_by"] = meta["corrected_by"]   # the owner corrected it (principle 4)
+            if corrections(meta):
+                found[cid]["corrected_by"] = corrections(meta)[-1]   # the owner corrected it (principle 4): the newest
             if meta.get("who") == "owner" or meta.get("by") == "owner":
                 found[cid]["owner"] = True   # the owner said or wrote it (provenance)
             if isinstance(meta.get("lines"), list):
@@ -380,6 +380,13 @@ def strength(space, cos, rows=None):
     expected = share*max(1, int(rows if rows is not None else null["rows"]))
     label = "strong" if expected < float(calibration("strong")) else "fair" if expected < float(calibration("fair")) else "weak"
     return label, expected
+
+
+def corrections(meta) -> list:
+    """The ids of the owner's corrections standing on an item (meta corrected_by, oldest first; a single id is a list
+    of one)."""
+    got = meta.get("corrected_by") if isinstance(meta, dict) else None
+    return [got] if isinstance(got, str) else [c for c in got if isinstance(c, str)] if isinstance(got, list) else []
 
 
 def _corrections(db, ranked, local):

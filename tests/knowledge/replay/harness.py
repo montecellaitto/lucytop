@@ -398,10 +398,10 @@ class Replay:
                     q(self.loop.mind.db, "SELECT 1 FROM edges WHERE src IN ({}) AND dst IN ({}) AND valid_to IS NULL", x, y):
                 return True
         items = {f"line:{i}" for x in (a, b) for r in x if r.startswith("journal:") for i in [r.split(":", 1)[1]]}
-        pointers = {d: json.loads(m or "{}").get("corrected_by") for d, m in self.kdb.execute(
+        pointers = {d: lucy_recall.corrections(json.loads(m or "{}")) for d, m in self.kdb.execute(
             f"SELECT id, meta FROM docs WHERE id IN ({','.join('?'*len(items))})", sorted(items))}
         side = lambda refs: {f"line:{r.split(':', 1)[1]}" for r in refs if r.startswith("journal:")}
-        return any(pointers.get(x) in side(b) for x in side(a)) or any(pointers.get(y) in side(a) for y in side(b))
+        return any(set(pointers.get(x, ())) & side(b) for x in side(a)) or any(set(pointers.get(y, ())) & side(a) for y in side(b))
 
     def library_meta(self, ids):
         """{journal id: meta} of the experience items of these journal rows."""

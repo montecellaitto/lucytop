@@ -367,16 +367,18 @@ def _mind(p, now, db=None):
 
 def _marked(kdb, docs, needles):
     """The library items an erased correction marked (meta corrected_by: a doc job names or one holding its texts):
-    [(doc id, meta, text)]. Their mark goes with the correction."""
+    [(doc id, meta, text, the corrections left standing)]. Their mark goes with the correction."""
+    import lucytop.knowledge.recall as lucy_recall
     gone = set(docs)
     for batch in _batches(list(needles)):
         gone |= {d for (d,) in kdb.execute(f"SELECT DISTINCT doc FROM chunks WHERE {_like_any('text', batch)}", batch)}
     out = []
     for did, meta in kdb.execute("SELECT id, meta FROM docs WHERE instr(meta, '\"corrected_by\"') > 0").fetchall():
         m = json.loads(meta or "{}")
-        if m.get("corrected_by") in gone and did not in gone:
+        by = lucy_recall.corrections(m)
+        if set(by) & gone and did not in gone:
             text = kdb.execute("SELECT text FROM chunks WHERE doc=? LIMIT 1", (did,)).fetchone()
-            out.append((did, m, text[0] if text else did))
+            out.append((did, m, text[0] if text else did, [c for c in by if c not in gone]))
     return out
 
 
@@ -386,9 +388,12 @@ def library(kdb, engines, job) -> set:
     import lucytop.knowledge.library as lucy_library
     docs, needles = list(job.get("docs") or ()), list(job.get("needles") or ())
     with lucy_library.write(kdb):
-        for did, m, _ in _marked(kdb, docs, needles):   # the mark goes back to the confidence it had before
-            m["conf"] = m.pop("conf_was", None) or "unconfirmed"
-            m.pop("corrected_by", None)
+        for did, m, _, left in _marked(kdb, docs, needles):   # only its marks go; with none left, the confidence before
+            if left:
+                m["corrected_by"] = left
+            else:
+                m["conf"] = m.pop("conf_was", None) or "unconfirmed"
+                m.pop("corrected_by", None)
             kdb.execute("UPDATE docs SET meta=? WHERE id=?", (json.dumps(m, sort_keys=True), did))
         rows = set()
         for batch in _batches(docs):
@@ -727,7 +732,7 @@ def card(found, db=None) -> list:
             try:
                 needles = [n for p in plans for n in p["needles"] if len(n) >= MIN_NEEDLE]
                 docs = [MEMORY+m for p in plans for m in p["memories"]]
-                out += ["was marked corrected by it, mark removed: "+_line(t) for _, _, t in _marked(kdb, docs, needles)]
+                out += ["was marked corrected by it, mark removed: "+_line(t) for _, _, t, _ in _marked(kdb, docs, needles)]
             finally:
                 kdb.close()
         except Exception:

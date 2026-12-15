@@ -2757,12 +2757,14 @@ def _world_derive(self, picks, i):
 def _world_erase(self, mid):
     """The owner's forget of one memory at an owner door, in process (this world's stores and engine)."""
     other = self.kdb.execute("SELECT id FROM docs WHERE id!=? LIMIT 1", ("memory:"+mid,)).fetchone()
-    if other:   # an item the erased one corrected (librarian._corrected's mark): the mark goes with it
+    if other:   # an item corrected twice, by a standing correction and by the erased one: only the erased mark goes
         self.kdb.execute("UPDATE docs SET meta=? WHERE id=?", (json.dumps({"conf": "corrected", "conf_was": "owner",
-                                                                           "corrected_by": "memory:"+mid}), other[0]))
+                                                                           "corrected_by": ["line:0", "memory:"+mid]}), other[0]))
         self.kdb.commit()
     p = lucy_erase.erase([mid], by="lazy", db=self.db, mind_db=self.mind.db, library_db=self.kdb, engines=[self.engine],
                          now=self.t)
+    kept = self.kdb.execute("SELECT meta FROM docs WHERE id=?", (other[0],)).fetchone() if other else None
+    assert kept is None or json.loads(kept[0]) == {"conf": "corrected", "conf_was": "owner", "corrected_by": ["line:0"]}
     self.erased |= set(p["memories"])
     self.synced = False
     check_forget(self, [n for n in p["needles"] if len(n) >= lucy_erase.MIN_NEEDLE], p["memories"])
@@ -2799,7 +2801,7 @@ def check_forget(w, texts, erased):
                 assert not [n for n in needles if n in text], (name, table, [n for n in needles if n in text][:2], text[:200])
     assert not set(erased) & set(w.ids())
     marks = [json.loads(m or "{}") for (m,) in w.kdb.execute("SELECT meta FROM docs WHERE instr(meta, 'corrected_by') > 0")]
-    assert not [m for m in marks if m["corrected_by"] in {"memory:"+e for e in erased}], marks
+    assert not [m for m in marks if set(lucy_recall.corrections(m)) & {"memory:"+e for e in erased}], marks
     assert not ({"memory:"+m for m in erased} & set(w.engine.ids()))
     left = lucy_lineage.derived(w.db, ["memory:"+m for m in erased])
     assert not [r for r in left if r.startswith("memory:") and r[len("memory:"):] in w.ids()], left
