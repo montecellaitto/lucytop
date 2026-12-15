@@ -120,11 +120,20 @@ class MachineDay(harness.Replay):
         self.clock.set(t)
         if a.get("decision"):   # the voice's tool call waits on the owner, who approves it; then it runs
             aid = lucy_actions.propose(db, a["decision"], f"{a['tool']}: {a['what']}", "safe", a["voice"],
-                                       {"tool": a["tool"], "args": a["what"]})
+                                       {"tool": a["tool"], "args": self.args(a)})
             lucy_actions.approve(db, aid, "control")
             if lucy_actions.start(db, aid):
                 lucy_actions.finish(db, aid, bool(a.get("ok", True)))
         lucy_monologue.act(a["voice"], a["tool"], a["what"], a.get("ok", True), db=db, now=t)
+
+    @staticmethod
+    def args(a):
+        """The act's arguments as a real tool Decision carries them (a mapping): service_control's own parameters from
+        "<action> <label>", else {"what": the act's text}."""
+        if a["tool"] == "service_control":
+            action, _, label = str(a["what"]).partition(" ")
+            return {"label": label, "domain": "system", "action": action}
+        return {"what": a["what"]}
 
     def decide(self, o):
         self.clock.set(o["at"])

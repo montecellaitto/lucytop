@@ -88,6 +88,16 @@ def hour_of_week(at):
     return t.tm_wday*24+t.tm_hour
 
 
+def kind(stream, value, expected, lead=None, full=False):
+    """The kind of a surprise (doc 51 mechanism 12: what a habit answers): its stream, the direction of the departure,
+    and whether it is a forecast (or a full forecast, against the real limit), e.g. "changes:processes up"."""
+    try:
+        up = float(value) >= float(expected)
+    except (TypeError, ValueError):
+        up = True
+    return f"{stream} {'up' if up else 'down'}{' full' if full else ' forecast' if lead is not None else ''}"
+
+
 def storage_limit(label, x):
     """The real limit of a storage-space stream, found by its label: a volume's free space is full at 0; its used
     space, read as a percent (0-100), at 100. None for any other stream (or a used reading that is no percent)."""

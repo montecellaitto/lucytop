@@ -1847,7 +1847,7 @@ test_memory::test_similar_item_reinforces
 test_memory::test_thresholds_read_per_space
 test_memory::test_verified_effect_counts_a_success
 test_mind::test_anticipated_tier_capped_and_used_rate
-test_mind::test_cooccurs_hebbian
+test_mind::test_associations_learned_from_prediction[1.0-1.0-0.2]
 test_mind::test_docker_records_perceived
 test_mind::test_entity_gone_sets_valid_to
 test_mind::test_gone_nodes_cleared_after_retention

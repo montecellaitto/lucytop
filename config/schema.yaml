@@ -491,9 +491,7 @@
 "lucytop.yaml:mind.prune_batch": {"type": "int", "min": 10, "max": 100000, "desc": "Rows deleted per transaction while pruning the mind", "apply": "live"}
 "lucytop.yaml:mind.prune_weight": {"type": "float", "min": 0, "max": 1, "desc": "Soft mind links whose decayed weight falls under this are dropped", "apply": "live"}
 "lucytop.yaml:mind.episode_days": {"type": "float", "min": 0.1, "max": 3650, "desc": "Ended episodes older than this may be pruned when over the cap", "apply": "live"}
-"lucytop.yaml:mind.window_seconds": {"type": "float", "min": 1, "max": 86400, "desc": "Things mentioned this close together co-occur", "apply": "live"}
-"lucytop.yaml:mind.eta": {"type": "float", "min": 0.001, "max": 1, "desc": "Hebbian learning rate of co_occurs edges", "apply": "live"}
-"lucytop.yaml:mind.cooccur_max": {"type": "int", "min": 1, "max": 200, "desc": "Most nodes one mention or co-occurrence step links", "apply": "live"}
+"lucytop.yaml:mind.association_rate": {"type": "float", "min": 0.001, "max": 1, "desc": "How fast a surprise or a good outcome teaches what predicted it (learned associations)", "apply": "live"}
 "lucytop.yaml:mind.similar": {"type": "float", "min": 0, "max": 1, "desc": "Cosine at least this makes a similar edge", "apply": "live"}
 "lucytop.yaml:mind.similar_k": {"type": "int", "min": 1, "max": 50, "desc": "Engine neighbours considered for similar edges", "apply": "live"}
 "lucytop.yaml:mind.gain": {"type": "float", "min": 0.01, "max": 1, "desc": "Activation one input adds", "apply": "live"}
