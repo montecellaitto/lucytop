@@ -28,9 +28,8 @@ called; every step is bounded (row caps, LIMITs, a fixed fit grid).
   said, a level through signals.confidence_levels) against their turn's act outcomes (accuracy 1 when every act of
   the turn succeeded, 0 when one failed); a turn with no act has no outcome and is not counted. A third (plan 42 x 44,
   ToM item 1): model_mismatch, the share of the voices' model hypotheses (statements from signals.model_sources, the
-  models/ pages) resolved within signals.model_days that were contradicted. A fourth (doc 51 §6): surprise_wakes, the
-  voice turns woken by a machine surprise in the window (a count; n the machine surprises raised to wake; no target,
-  never flagged). explain(): when one is
+  models/ pages) resolved within signals.model_days that were contradicted. Doc 51 step 3 adds two (SURPRISE, no
+  target, never flagged): surprise_wakes and forecast_hits. explain(): when one is
   flagged (off its target with enough samples), one line in the librarian's stream, once per new value.
 - skip_sample(db, now): the week's sample of `signals.skip_sample` novelty-gate skips for the owner's false-skip audit
   (stable within a week). The owner's verdicts live in state meta SKIP_AUDIT ({run id: true when a false skip}); the
@@ -54,12 +53,21 @@ DIRECTION = {"anticipation_hit": 1, "working_set_hit": 1, "reuse": 1, "near_dupl
              "owner_corrections": -1, "recall_p95_ms": -1, "tick_p95_ms": -1,
              "recall_usefulness": 1, "resurrection": -1, "gist_adoption": 1, "hypothesis_calibration": -1,
              "established_contradictions": -1, "false_skips": -1, "focus_flicker": -1,
-             "agreement_rate": -1, "confidence_calibration": -1, "model_mismatch": -1, "surprise_wakes": 0}
+             "agreement_rate": -1, "confidence_calibration": -1, "model_mismatch": -1}
+# Doc 51 step 3 (surprise-gated perception and forecasts, knowledge/surprise.py): read-only measures, never tuned, no
+# target (direction 0: never flagged). surprise_wakes: voice turns woken by a machine surprise in the window (a count;
+# n the machine surprises raised to wake). forecast_hits: the share of forecasts made in the window that were hit with
+# lead time (the stream crossed the forecast bound before the horizon; n the forecasts made).
+# anticipation_hit keeps its meaning (doc 51 §5: anticipation becomes forecasts): the forecast hit rate for turns, what
+# the next turn needs (Mind.anticipate); forecast_hits is the same for the machine's streams.
+SURPRISE = {"surprise_wakes": 0, "forecast_hits": 0}
+DIRECTION.update(SURPRISE)
 NAMES = tuple(DIRECTION)
-RATES = ("anticipation_hit", "working_set_hit", "reuse", "near_duplicate_share", "singleton_share", "recall_usefulness",
+RATES = ("forecast_hits", "anticipation_hit", "working_set_hit", "reuse", "near_duplicate_share", "singleton_share", "recall_usefulness",
          "resurrection", "gist_adoption", "hypothesis_calibration", "established_contradictions", "false_skips",
          "agreement_rate", "confidence_calibration", "model_mismatch")
-READ_ONLY = ("agreement_rate", "confidence_calibration", "model_mismatch", "surprise_wakes")   # measures only (plan 46 T4e): explained when flagged, never tuned
+READ_ONLY = ("agreement_rate", "confidence_calibration", "model_mismatch")   # measures only (plan 46 T4e): explained when flagged, never tuned
+READ_ONLY += tuple(SURPRISE)   # doc 51 step 3
 THREAD_ENDS = ("chat.agreed", "chat.ended")                 # bus topics that end an owner thread (plane/chat.py)
 MODELS = ("exponential", "power", "actr")
 QUEUE_MAX = 2000    # queued recalls and uses between flushes (the oldest drop first)
@@ -463,6 +471,19 @@ def _wakes(state, since, now):
     return woke, raised
 
 
+def _forecast_hits(state, since, now):
+    """Doc 51 mechanism 13: (share of the forecasts made in the window that were hit, forecasts made). A hit is the
+    loop's mind.forecast_hit for the same stream and made time (the bound crossed with lead time)."""
+    made = state.execute("SELECT json_extract(payload, '$.stream'), json_extract(payload, '$.at') FROM events WHERE "
+                         "topic='mind.forecast' AND at>=? AND at<=? LIMIT ?", (since, now, SCAN)).fetchall()
+    if not made:
+        return None, 0
+    hit = {(r[0], r[1]) for r in state.execute(
+        "SELECT json_extract(payload, '$.stream'), json_extract(payload, '$.made') FROM events WHERE "
+        "topic='mind.forecast_hit' AND at>=? LIMIT ?", (since, SCAN))}
+    return _share(sum((m[0], m[1]) in hit for m in made), len(made)), len(made)
+
+
 def _contradictions(state, since, now):
     """Established active memories: the share contradicted (a contradicts link to one) within contradiction_days."""
     ids = [r[0] for r in state.execute("SELECT id FROM memories WHERE status='active' AND maturity='established' LIMIT ?",
@@ -595,7 +616,7 @@ def _compute(now, state, mind_db, similar, names):
            "agreement_rate": lambda: _agreement(state, now),
            "confidence_calibration": lambda: _ece(_turns(state, since, now)),
            "model_mismatch": lambda: _models(mind_db, now),
-           "surprise_wakes": lambda: _wakes(state, since, now)}
+           "surprise_wakes": lambda: _wakes(state, since, now), "forecast_hits": lambda: _forecast_hits(state, since, now)}
     least, out = int(setting("min_samples")), {}
     for name in names:
         value, n = raw[name] if name in raw else new[name]()

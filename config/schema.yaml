@@ -494,6 +494,9 @@
 "lucytop.yaml:mind.surprise_raise": {"type": "float", "min": 1, "max": 20, "desc": "Departure (after habituation) worth raising: an idea, and on a machine stream Initiative's wake", "apply": "live"}
 "lucytop.yaml:mind.habituation_rate": {"type": "float", "min": 0, "max": 1, "desc": "Share of the gap a repeated surprise of the same pattern raises its own expected level by", "apply": "live"}
 "lucytop.yaml:mind.habituation_minutes": {"type": "float", "min": 1, "max": 10080, "desc": "Half-life in minutes of a habituated surprise's expected level", "apply": "live"}
+"lucytop.yaml:mind.rhythm_rate": {"type": "float", "min": 0.001, "max": 1, "desc": "How fast each stream's hour-of-week offset (its rhythm) learns (doc 51 mechanism 13)", "apply": "live"}
+"lucytop.yaml:mind.trend_rate": {"type": "float", "min": 0.001, "max": 1, "desc": "How fast each stream's trend (slope) follows new readings", "apply": "live"}
+"lucytop.yaml:mind.forecast_hours": {"type": "float", "min": 0.1, "max": 168, "desc": "How far ahead a trend is forecast to cross the surprise bound", "apply": "live"}
 "lucytop.yaml:mind.floor": {"type": "float", "min": 0, "max": 1, "desc": "Activations decayed below this are dropped", "apply": "live"}
 "lucytop.yaml:mind.working_set": {"type": "int", "min": 1, "max": 500, "desc": "Nodes in a voice's working set", "apply": "live"}
 "lucytop.yaml:mind.inject_form": {"type": "choice", "choices": ["add", "saturating"], "desc": "How an input raises a node's activation: add (min(1, a + gain)) or saturating (a + gain x (1 - a))", "apply": "live"}

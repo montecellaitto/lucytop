@@ -87,7 +87,13 @@ def seed(state, mind):
                                    (NOW-2*DAY, "mind.surprise", {"wake": True}),                     # before the window
                                    (NOW-40, "initiative.nudge", {"voice": "Lucy", "event": "mind.surprise"}),
                                    (NOW-30, "initiative.nudge", {"voice": "Luke", "event": "mind.surprise"}),
-                                   (NOW-20, "initiative.nudge", {"voice": "Luke", "event": "stream.owner"})]:   # the owner woke it
+                                   (NOW-20, "initiative.nudge", {"voice": "Luke", "event": "stream.owner"}),   # the owner woke it
+                                   (NOW-900, "mind.forecast", {"stream": "metric:disk:used", "at": NOW-900, "lead": 3600}),
+                                   (NOW-800, "mind.forecast", {"stream": "metric:cpu:load", "at": NOW-800, "lead": 600}),
+                                   (NOW-700, "mind.forecast", {"stream": "metric:gpu:used", "at": NOW-700, "lead": 600}),
+                                   (NOW-600, "mind.forecast", {"stream": "metric:net:in", "at": NOW-600, "lead": 600}),
+                                   (NOW-100, "mind.forecast_hit", {"stream": "metric:disk:used", "made": NOW-900, "lead": 800}),
+                                   (NOW-90, "mind.forecast_hit", {"stream": "metric:gpu:used", "made": NOW-700, "lead": 610})]:
             state.execute("INSERT INTO events(at, topic, source, payload) VALUES(?, ?, 'librarian', ?)", (at, topic, json.dumps(payload)))
         mem(state, "n1", "old 1", created=NOW-DAY)      # a1 re-created
         mem(state, "d1", "est 1")                       # a near-duplicate
@@ -119,7 +125,8 @@ SEEDED = [   # (signal, value, n, ok against its target; None: no target and no 
     ("established_contradictions", 0.25, 4, False), ("false_skips", 0.25, 4, False),
     ("focus_flicker", round(1/24, 4), 4, True), ("agreement_rate", 0.6, 5, True),
     ("confidence_calibration", 0.475, 4, False), ("model_mismatch", 0.5, 4, False),
-    ("surprise_wakes", 2, 4, None)]   # doc 51: 2 turns woken by a machine surprise of 4 raised to wake; a count, never judged   # bins: 0.9 (two, half right) 0.4·2, low 0.25 right 0.75, medium 0.65 right 0.35
+    ("surprise_wakes", 2, 4, None),   # doc 51: 2 turns woken by a machine surprise of 4 raised to wake; a count, never judged
+    ("forecast_hits", 0.5, 4, None)]  # doc 51 mechanism 13: two of four forecasts hit with lead time   # bins: 0.9 (two, half right) 0.4·2, low 0.25 right 0.75, medium 0.65 right 0.35
 
 
 @pytest.mark.parametrize("name, value, n, ok", SEEDED)

@@ -29,7 +29,9 @@ top `mind.jump_nodes` active nodes jump to unlinked nodes the engine finds alike
 `mind.thresholds.fast.jump_similar`); mark_used() turns a used jump into a `similar` edge through ingest (Hebbian).
 anticipate() predicts, from the current inputs and the last `mind.trajectory` working sets, what the next turn needs and
 keeps the engine's hits for it in `anticipated(voice, ref, score, at, used)`, at most `mind.anticipate` per voice;
-anticipation_rate() is the share of predictions used. Hubs (design 37 R5): a node takes no new soft link past
+anticipation_rate() is the share of predictions used. Doc 51: anticipation is mechanism 13's forecast for a turn (what
+the next turn needs), its hit rate the forecast hit rate of turns (signals anticipation_hit); the streams' forecasts
+(rhythm and trend) are knowledge/surprise.py's, on the same perception (signals forecast_hits). Hubs (design 37 R5): a node takes no new soft link past
 `mind.degree_cap`, one with more open edges passes on (degree_cap / fan-out) ** `mind.hub_damping` when spreading, and
 working-set lines read through kind and pair indexes with a LIMIT per branch; the loop ticks on events at most every
 `mind.tick_min_seconds` (R6). prune() keeps the file under `mind.max_mb`. Everything stored is masked; no
@@ -110,6 +112,11 @@ def threshold(name):
 
 def path():
     return lucy_config.data_dir()/FILE
+
+
+def _ago(seconds):
+    import lucytop.knowledge.monologue as lucy_monologue
+    return lucy_monologue.ago(seconds)
 
 
 def mask(text):
@@ -1783,6 +1790,19 @@ class Loop(threading.Thread):
         self._surprised(got)
         return got
 
+    def _forecasts(self):
+        """Doc 51 mechanism 13: each forecast made (bus mind.forecast {stream, lead, bound}) and each hit (bus
+        mind.forecast_hit {stream, made, lead}: the stream crossed the bound before the horizon), for
+        signals.forecast_hits."""
+        made, hits = self.perception.outcomes()
+        state = self.mind.state()
+        for stream, at, lead, bound in made:
+            lucy_store.publish(state, "mind.forecast", "librarian", {"stream": mask(stream), "at": at, "lead": lead,
+                                                                      "bound": round(bound, 4)})
+        for stream, at, hit in hits:
+            lucy_store.publish(state, "mind.forecast_hit", "librarian", {"stream": mask(stream), "made": at,
+                                                                          "lead": round(hit-at, 1)})
+
     def _per_reading(self, job):
         """The rows one reading of job usually changes (its norm node's per_reading, knowledge/norms.py), or None."""
         row = self.mind.db.execute("SELECT meta FROM nodes WHERE id=?", (f"norm:{job}",)).fetchone()
@@ -1831,6 +1851,7 @@ class Loop(threading.Thread):
         import lucytop.knowledge.ideas as lucy_ideas
         import lucytop.knowledge.surprise as lucy_surprise
         import lucytop.plane.tasks as lucy_tasks
+        self._forecasts()
         attended = [s for s in got if s.attended]
         for s in attended:
             parts = s.stream.split(":")
@@ -1847,10 +1868,14 @@ class Loop(threading.Thread):
             return None
         s = max(loud, key=lambda x: (x.raised, x.felt))
         self.raised_at = now
-        why = lucy_ideas.words("breach", stream=s.stream.split(":", 1)[1] if ":" in s.stream else s.stream,
-                               value=f"{s.value:.3g}", usual=f"{s.expected:.3g}")
+        name = s.stream.split(":", 1)[1] if ":" in s.stream else s.stream
+        if s.lead is None:
+            why = lucy_ideas.words("breach", stream=name, value=f"{s.value:.3g}", usual=f"{s.expected:.3g}")
+        else:   # mechanism 13: a forecast surprise, before the event
+            why = lucy_ideas.words("forecast", stream=name, value=f"{s.value:.3g}", bound=f"{s.bound:.3g}",
+                                   lead=_ago(s.lead))
         detail = {"stream": s.stream, "value": s.value, "expected": round(s.expected, 4), "z": s.z, "felt": s.felt,
-                  "wake": s.raised}
+                  "wake": s.raised, **({"lead": s.lead, "bound": round(s.bound, 4)} if s.lead is not None else {})}
         if self.ideas is not None:
             self.ideas.surprise(why, **detail)
         else:

@@ -1,0 +1,95 @@
+"""Doc 51 §6 step 3 (mechanisms 1 and 13): surprise-gated perception and forecasts as the source of waking. Each
+stream is predicted from its own past; a departure in its own sd reaches attention and, past mind.surprise_raise, may
+wake a voice (Initiative's machine event); a repeated surprise habituates, a new pattern dishabituates; a consistent
+trend is forecast before it crosses; the rhythm makes a weekly cycle expected. Arithmetic only: no model call. F12 and
+level 0 for the machine event are rows of tests/plane/test_initiative.py's nudge test. Scratch HOME (autouse)."""
+import json
+import threading
+
+import pytest
+
+import lucytop.knowledge.mind as lucy_mind
+import lucytop.knowledge.surprise as lucy_surprise
+import lucytop.plane.initiative as lucy_initiative
+import lucytop.plane.store as store
+
+MONDAY = 1_799_798_400.0   # a wall time on an hour boundary
+STEADY = [10, 11, 9, 10]
+LEVEL = [100, 101, 99, 100]
+
+
+def feed(values, step=60.0, start=MONDAY):
+    p = lucy_surprise.Perception()
+    return p, [p.observe("metric:job:x", v, start+i*step) for i, v in enumerate(values)]
+
+
+def raised(got):
+    return [bool(g and g.raised) for g in got]
+
+
+@pytest.mark.parametrize("case", ["steady", "spike", "habituates", "dishabituates", "forecast", "rhythm"])
+def test_perception(case):
+    if case == "steady":   # a steady stream never wakes, whatever its own noise
+        _, got = feed(STEADY*20)
+        assert not any(raised(got))
+    elif case == "spike":
+        _, got = feed(STEADY*4+[100])
+        assert raised(got)[-1] and got[-1].z >= lucy_surprise.setting("surprise_raise")
+    elif case == "habituates":   # the same spike again and again: its own expected level rises, it fades
+        _, got = feed(STEADY*4+[100, 10, 10, 10]*4)
+        spikes = [r for g, r in zip(got, raised(got)) if g and g.value == 100]
+        assert spikes[0] and not spikes[-1]
+    elif case == "dishabituates":   # habituated to rises; a fall is a new pattern, and after it the rise is new again
+        _, got = feed(LEVEL*4+[200, 100, 100, 100]*4+[0, 100, 100, 100, 200])
+        flags = raised(got)
+        assert not flags[16+12] and flags[32] and flags[-1]
+    elif case == "forecast":   # a steady climb: forecast with lead time before it departs, then hit
+        p, got = feed([100.0+2*i for i in range(60)])
+        forecasts = [i for i, g in enumerate(got) if g and g.lead is not None]
+        now = [i for i, g in enumerate(got) if g and g.lead is None and g.raised]
+        assert forecasts and got[forecasts[0]].raised and got[forecasts[0]].lead > 0
+        assert not now or forecasts[0] < now[0]
+        made, hits = p.outcomes()
+        assert made and hits and hits[0][2] > hits[0][1]   # crossed after it was forecast: a hit with lead time
+    else:   # hourly readings: hour 30 of each week is high; after two weeks that is expected there, not elsewhere
+        week = [500.0 if h == 30 else 100.0+(h % 2) for h in range(168)]
+        p, got = feed(week*3, step=3600.0)
+        assert raised(got)[30] and not raised(got)[2*168+30]   # the first high hour surprises; the third week's does not
+        elsewhere = p.observe("metric:job:x", 500.0, MONDAY+(3*168+10)*3600)
+        assert elsewhere is not None and elsewhere.raised
+
+
+@pytest.mark.parametrize("x, p10, p90, out", [(9.0, 0.2, 1.0, True), (0.6, 0.2, 1.0, False), (1.0, 0.2, 1.0, False),
+                                              (1.01, 0.2, 1.0, True), (0.5, 0.5, 0.5, False), (0.6, 0.5, 0.5, True)])
+def test_gate_outside_is_the_norm_band_at_the_default(x, p10, p90, out):
+    """The novelty gate's "outside the norm" (plan 46 T10a) on the measured scale: at mind.surprise_attend's default it
+    is outside p10-p90 as before."""
+    assert lucy_surprise.outside(x, p10, p90) is out
+
+
+@pytest.fixture
+def state():
+    db = store.open_db()
+    yield db
+    db.close()
+
+
+@pytest.mark.parametrize("case", ["steady", "spike"])
+def test_loop_wakes_only_on_a_machine_surprise(case, state):
+    """Through the mind loop: a collector job changing as it always does raises nothing; a reading far past its norm
+    publishes mind.surprise with wake true, which Initiative's nudger takes as its machine event. No llm_calls row."""
+    calls = state.execute("SELECT COUNT(*) FROM llm_calls").fetchone()[0]
+    loop = lucy_mind.Loop(threading.Event())
+    loop.mind = lucy_mind.Mind(state=state, clock=lambda: MONDAY+3600)
+    with loop.mind.db:
+        loop.mind.node("norm:apps", "concept", "what is normal for apps", per_reading=1.0, every=60.0)
+    counts = [0, 1, 2, 1]*5+([40] if case == "spike" else [1])
+    loop.cycle([{"id": i, "topic": "state.changed.apps", "source": "collector", "payload": {"count": c}, "at": MONDAY+i*60}
+                for i, c in enumerate(counts)], 100.0)
+    woke = [json.loads(p) for p, in state.execute("SELECT payload FROM events WHERE topic='mind.surprise'")]
+    assert [w["stream"] for w in woke if w.get("wake")] == (["changes:apps"] if case == "spike" else [])
+    for w in woke:
+        assert lucy_initiative.Nudger("lucy").wanted({"topic": "mind.surprise", "source": "librarian", "payload": w})
+    assert not lucy_initiative.Nudger("lucy").wanted({"topic": "mind.surprise", "source": "librarian",
+                                                      "payload": {"voice": "lucy", "why": "missed"}})   # never a missed anticipation
+    assert state.execute("SELECT COUNT(*) FROM llm_calls").fetchone()[0] == calls   # perception adds no model call
