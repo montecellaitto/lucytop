@@ -255,7 +255,7 @@ def _memories(ctx, arg, entry):
     except sqlite3.Error:
         return ""
     now, most = time.time(), int(lucy_config.get("knowledge.hit_chars"))
-    if not _local(ctx):   # the one boundary: a local-only memory (a people/ page's gist or Decision) never goes
+    if not _local(ctx):   # the one boundary: a local-only memory (a kept-local page's gist or Decision) never goes
         rows = [r for r in rows if lucy_stacks.cloud_ok({"kind": "memory", "hints": r.get("hints"), "sources": r.get("sources")})]
     rows.sort(key=lambda r: (-int(bool(r["pinned"])), -int(bool(r["explicit"])), -lucy_memory.strength(r, now)))
     lines = ["> - "+lucy_recall.clean(f"[{r['id']}] {' '.join(str(r['text']).split())}", most).replace("\n", " ")

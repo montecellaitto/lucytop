@@ -33,8 +33,8 @@ Lucy and Luke are the control plane's two inner voices (pane C is `lucy`, pane C
   turn and unchanged since is sent as its header and one line, UNCHANGED (design 37 R7); SessionStart gets it whole.
   "Relevant pages" (plan 42 T6) has its own room on top: at most `stacks.context.k` Stacks pages (kind, path, title,
   author, then a quoted head; the heads within `stacks.context.max_bytes`), those the librarian's recall finds for the
-  prompt (in the same request) first, then the page nodes of the working set. A page stacks.cloud_ok refuses (people/
-  unless the owner opted it in) shows its title only. A failed search is one line; the recalled pages that went in wake
+  prompt (in the same request) first, then the page nodes of the working set. A page stacks.cloud_ok refuses (a kind left
+  out of stacks.cloud_kinds, unless the owner opted it in) shows its title only. A failed search is one line; the recalled pages that went in wake
   their page nodes (the librarian's on_recall) and count as used (refs); held pages never do (no self-confirmation).
 - **The stream of consciousness** (design 32 §10): thoughts() reads the journal (notes), the bus record (shares,
   working-set changes, dreaming steps, memory proposals) and the mind's statements, one line each:
@@ -378,7 +378,7 @@ def _anticipated(voice, mind_db):
         return []
     most = int(setting("line_chars"))
     mind = lucy_mind.Mind(db=mind_db)
-    rows = [r for r in rows if mind.cloud_node(r[0])]   # the one boundary: never a people/ page node or its terms
+    rows = [r for r in rows if mind.cloud_node(r[0])]   # the one boundary: never a kept-local page node or its terms
     return [(ref, label or ref, f"prediction ({float(score or 0):.2f}, unconfirmed): {clean(label or ref, most, False)}"
              + (f" [{clean(ref, 120, False)}]" if label and label != ref else "")) for ref, score, label in rows]
 
@@ -508,8 +508,8 @@ def _page_doc(lib, id, hit=None):
 def _pages(voice, prompt, mind_db, search, now):
     """The Relevant pages entries (plan 42 T6): at most stacks.context.k Stacks pages, those recall finds for the prompt
     first, then the page nodes in the voice's working set; each its kind, path, title and author, then a quoted head,
-    the heads together within stacks.context.max_bytes. A page stacks.cloud_ok refuses (people/, unless the owner opted
-    it in) is its title only, never its body. No ranking by author. ([entries], [placed hits recalled], [their ids])."""
+    the heads together within stacks.context.max_bytes. A page stacks.cloud_ok refuses (a kept-local kind, unless the owner
+    opted it in) is its title only, never its body. No ranking by author. ([entries], [placed hits recalled], [their ids])."""
     k, most, _ = _page_room()
     if not k:
         return [], [], []
@@ -870,7 +870,7 @@ def _gather_items(state, mind_db, since, voice, cursors, limit):
             for rowid, at, by, roles, text, source in rows:
                 cursors["edges"] = max(cursors["edges"], rowid)
                 if lucy_stacks.STACK_REF in str(source or "") and not lucy_stacks.cloud_ok({"source": source}):
-                    continue   # the one boundary: a people/ page's fact never reaches the stream
+                    continue   # the one boundary: a kept-local page's fact never reaches the stream
                 if not voice or by == voice:
                     out.append((at, _thought(at, by, roles or text, source, said=text)))
             top = cursors["closed"]

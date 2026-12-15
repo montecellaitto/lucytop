@@ -70,7 +70,9 @@ def press(s, key, row, value=None):
 
 @pytest.mark.parametrize("case", ["revert", "cohere revert", "archive", "make set", "edit", "unasked", "level", "level off",
                                   "local change", "leaf local", "leaf in place"])
-def test_stacks_section_rows_and_confirm(folder, case, monkeypatch):
+def test_stacks_section_rows_and_confirm(folder, case, monkeypatch, request):
+    if case in ("local change", "leaf local", "leaf in place"):
+        request.getfixturevalue("people_kept_local")   # the owner left people/ out of stacks.cloud_kinds
     if case in ("level", "level off"):
         s = running.Running()
         s.data = {"initiative": running.initiative_data()}
@@ -149,7 +151,7 @@ def test_stacks_section_rows_and_confirm(folder, case, monkeypatch):
         page = stacks.read("ideas/other.md")
         stacks.write("ideas/other.md", page.body, {}, author="owner", base=page.sha, why="mine", door="control")
         assert stacks.AUTONOMOUS not in stacks.read("ideas/other.md").meta
-    elif case in ("local change", "leaf local", "leaf in place"):   # people/ never reaches a cloud voice: a change's diff, a scrolled leaf
+    elif case in ("local change", "leaf local", "leaf in place"):   # a kept-local kind never reaches a cloud voice: a change's diff, a scrolled leaf
         stacks.write("people/owner.md", "Private.\n", {}, author="owner", why="seed", door="cli")
         loaded(s)
         row = next(r for r in s.rows(s.data) if r.startswith(section.CHANGE) and "people/owner.md" in r)

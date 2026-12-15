@@ -181,7 +181,7 @@ def _docs(db):
         except (ValueError, AttributeError):
             continue
         if not lucy_stacks.cloud_ok({"id": id, "kind": kind, "ref": ref, "meta": got}):
-            continue   # a doc no cloud model may see (a people/ page, a local_only doc): its statements neither
+            continue   # a doc no cloud model may see (a kept-local page, a local_only doc): its statements neither
         for line in lines[:lucy_grammar.limit_of("statements")]:
             st = lucy_grammar.parse(line)
             if st.formal() and lucy_stacks.cloud_ok({"from": st.from_}):

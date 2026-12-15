@@ -132,7 +132,7 @@ Before the beta ends, LucyTop runs three days without changes while you check it
 - `lucytop --audit` prints PASS or FAIL for each check, with the evidence: every change that was applied has a
   decision behind it (or is one of your own edits, an explicit memory or an automatic memory), no screen froze for more
   than 5 seconds (`ui.freeze_ms`), and the databases pass SQLite's integrity check. Three checks cover the Stacks: no
-  `people/` page went to a cloud model, only you wrote in `instructions/`, and only you changed an initiative level.
+  kept-local text went to a cloud model, only you wrote in `instructions/`, and only you changed an initiative level.
   A FAIL sets a non-zero exit code.
 - `lucytop --tokens --days 3` shows the tokens spent each day by background tasks, Lucy and Luke, and whether each
   number was measured or estimated.
@@ -720,8 +720,8 @@ The Stacks folder and its page count, the recent changes (who, what, when), then
 change shows its diff; Enter on a page shows it with its fixed text marked, its members (a set), and what refers to
 it ("Referenced by", "In sets"). `e` edits the page in your editor, `/` finds a page, `S` adds it to a new set, `r`
 reverts the selected change and `F` archives the page (each ⚠; nothing is deleted, an archived page moves to
-`archive/`). Every write here is yours. A `people/` page is marked local-only: it never goes to a cloud model, not even
-through the leaf. See [The Stacks](#the-stacks).
+`archive/`). Every write here is yours. Lucy and Luke read `people/` pages to learn your
+preferences and the preferences of the people you work with; they only add notes there. See [The Stacks](#the-stacks).
 
 ### The Mind window (F10)
 
@@ -797,7 +797,7 @@ host · ⚖ 2 · tasks 1▸ 0… · Lucy idle · Luke busy · ⏸ PAUSED
 
 F1 shows the keys for the view you're in (Home or Lucy Control), then the F-keys and the ⚠ rule, and a few lines on
 how that view works. In Lucy Control one of them is on the Stacks (section 9) and the Initiative rows: every Stacks
-change is a commit you can revert, nothing is deleted, a `people/` page never goes to a cloud model, and only you set
+change is a commit you can revert, nothing is deleted, `people/` pages are where the voices learn preferences, and only you set
 initiative. In Lazy it opens a popup with Lazy's keys; elsewhere the same table in a popup. It reflects any
 keys you remapped.
 
@@ -2382,7 +2382,9 @@ turns (at most `stacks.context.k`, fenced as data, never instructions), and a pa
 - **Revert a page:** F8 → 9, select the change, `r` (⚠); or `lucytop --stacks revert projects/beta REV`.
 - **Archive a page:** F8 → 9, `F` (⚠). It moves to `archive/`, never deleted.
 - **Only you write `instructions/`.** Lucy and Luke may only propose a page there; you approve it in Decisions.
-- **`people/` stays on this machine.** Its pages never go to a cloud model, only their titles.
+- **`people/` is for the voices.** Lucy and Luke read it (stack_read, recall, the turn context) to learn your
+  preferences and those of the people you work with; they only append notes there. Secrets are masked as everywhere.
+  A kind you leave out of `stacks.cloud_kinds` stays local: it never goes to a cloud model, only its title.
 - **Fixed text** (a ```` ```fixed ```` block) is your hard truth: Lucy, Luke and the librarian can't change it.
 
 ### Initiative

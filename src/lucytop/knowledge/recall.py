@@ -37,7 +37,7 @@ memory:<id> key, so its keyword and meaning legs fuse. An archived page or a fad
 never a hit, and a local-only memory (stacks.cloud_ok) is local_only.
 
 The cloud boundary (plan 42 T3) applies here, at recall, never at indexing: recall(local=False), the default, drops
-every hit that knowledge/stacks.py cloud_ok() refuses (a people/ page, a local_only doc, a Stacks hit whose kind can't
+every hit that knowledge/stacks.py cloud_ok() refuses (a kept-local page, a local_only doc, a Stacks hit whose kind can't
 be told), the librarian before its top k and the caller again on the way out, so expansions (one-hop partners, set
 members) are filtered too. Only a caller whose every route is local (llm/gateway.py local_profile) passes local=True."""
 import collections
@@ -585,7 +585,7 @@ def _linked(db, hits, kinds=None, local=False, by=None):
     it came through) and scored below every direct hit. References only: no similarity, no second hop (a hit that came
     by a link is never a parent), no nested set's members. Bounded: at most TRIES x (link_max + set_max) candidates,
     read in one query per kind (pages, first chunks, memories), and by (a time on _clock): past it, what was found so
-    far. Every one is checked as any hit (stacks.cloud_ok: a people/ page or a local-only memory never reaches a cloud
+    far. Every one is checked as any hit (stacks.cloud_ok: a kept-local page or a local-only memory never reaches a cloud
     recall; hidden memories never show; archived ones ranked down), and only a hit a cloud recall may see is expanded."""
     most = {"link": max(0, min(LINK_CAP, int(lucy_config.number("stacks.recall.link_max", LINK_MAX)))),
             "set": max(0, min(SET_CAP, int(lucy_config.number("stacks.recall.set_max", SET_MAX))))}

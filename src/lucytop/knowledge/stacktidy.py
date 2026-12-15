@@ -555,7 +555,7 @@ def _related(db, rel, page, vectors, engine, routes):
 def cohere(db, stop, vectors, engine=None, now=None):
     """Queue one stacks_refresh run for the first page that entered attention within stacks.gist.window_days, was not
     revised within stacks.cohere.min_interval hours, and that newer items overlap; at most stacks.cohere.per_day a
-    day, one run at a time. A page the task's route may not carry (people/ unless every route is loopback) is skipped;
+    day, one run at a time. A page the task's route may not carry (a kept-local kind unless every route is loopback) is skipped;
     one it may carry only locally goes with the local-only mark (the gateway then refuses any cloud fallback)."""
     import lucytop.plane.tasks as lucy_tasks
     now = time.time() if now is None else now

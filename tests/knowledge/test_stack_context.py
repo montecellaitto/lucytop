@@ -76,7 +76,7 @@ def _section(context):
 @pytest.mark.parametrize("case", ["recalled", "held", "bounds", "no_librarian", "search_fails"])
 def test_turn_context_carries_relevant_pages_fenced_within_wait(case, stacks, settings, monkeypatch):
     """Within knowledge.hook_wait the hook's context carries the fenced section: pages by kind, path and author, quoted;
-    the people/ page by title only; at most k pages with heads within max_bytes; the recalled pages that went in wake
+    a people/ page like any other (owner, Dec 14: the voices learn preferences there); at most k pages with heads within max_bytes; the recalled pages that went in wake
     their page nodes. No librarian: the one notice line; a failed search: one short line."""
     if case == "no_librarian":
         assert _hook("C", "zqgarden") == lucy_monologue.NOTICE
@@ -103,16 +103,16 @@ def test_turn_context_carries_relevant_pages_fenced_within_wait(case, stacks, se
         context = _hook("C", "nothing matches this" if case == "held" else "zqgarden")
     finally:
         server.stop()
-    assert context != lucy_monologue.NOTICE and SENTINEL not in context
+    assert context != lucy_monologue.NOTICE
     header, body = _section(context)
     assert header is not None and header.endswith(lucy_monologue.FENCE), context
     if case == "search_fails":
-        assert body == [lucy_monologue.UNAVAILABLE] and not woke
+        assert body == [lucy_monologue.UNAVAILABLE] and not woke and SENTINEL not in context
         return
     pages = [l for l in body if " page " in l and " · " in l]
     if case == "held":
-        assert any("projects/beta.md" in l for l in pages)
-        assert not any("zqsis" in l or "people/sis" in l for l in body) and not woke   # nothing recalled, nothing woken
+        assert any("projects/beta.md" in l for l in pages) and any("people/sis.md" in l for l in pages)
+        assert not woke   # nothing recalled, nothing woken
         return
     k, most = (2, 300) if case == "bounds" else (3, 4096)
     assert 0 < len(pages) <= k
@@ -120,18 +120,19 @@ def test_turn_context_carries_relevant_pages_fenced_within_wait(case, stacks, se
     assert len("\n".join(heads).encode()) <= most+len(heads)
     titles = [l for l in pages if "zqsis page" in l]
     if case == "recalled":
-        assert len(pages) == 3 and titles and "people/sis" not in context and SENTINEL not in context
+        assert len(pages) == 3 and titles and any("people/sis.md" in l for l in pages) and SENTINEL in "\n".join(body)
         assert any("ideas/shed.md" in l for l in pages) and any("projects/beta.md" in l for l in pages) and OPEN in context
-        assert woke and woke[0][0] == "lucy" and "stack:people/sis.md" not in woke[0][1]
-        assert set(woke[0][1]) == {"stack:projects/beta.md", "stack:ideas/shed.md"}
+        assert woke and woke[0][0] == "lucy"
+        assert set(woke[0][1]) == {"stack:projects/beta.md", "stack:ideas/shed.md", "stack:people/sis.md"}
 
 
 SURFACES = ["stack_read", "stack_search", "recall", "turn_hook", "lazy_recipe"]
 
 
 @pytest.mark.parametrize("surface", SURFACES)
-def test_cloud_bound_surfaces_never_carry_excluded_kinds(surface, librarian):
-    """End to end (plan 42's binding test): the sentinel body of a people/ page never reaches a cloud-bound surface,
+def test_cloud_bound_surfaces_never_carry_excluded_kinds(surface, people_kept_local, librarian):
+    """End to end (plan 42's binding test): the sentinel body of a kept-local page (people/ here: the owner left it out
+    of stacks.cloud_kinds) never reaches a cloud-bound surface,
     while a projects/ page's body does through the same surface."""
     if surface == "stack_read":
         out = lucy_mcp.stack_read("people/sis")+lucy_mcp.stack_read("projects/beta")

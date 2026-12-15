@@ -170,7 +170,7 @@ def stacks_clean(db, t):   # plan 42 T11: the owner's level change, a local-only
     lucy_store.publish(db, "stack.write", "owner", {"ref": "instructions/x", "kind": "instructions"})
 
 
-def people_to_cloud(db, t):
+def local_to_cloud(db, t):
     lucy_store.publish(db, "llm.call", "task", {"profile": "p", "provider": "claude", "outcome": "ok", "local_only": True,
                                                 "local": False})
 
@@ -200,7 +200,7 @@ def broken_library(db, t):
     (owner_edit, []), (draft_applied, []), (selfmod_decided, []), (memory_auto, []), (memory_approved, []),
     (selfmod_undecided, ["changes"]), (settings_unexplained, ["changes"]), (memory_unapproved, ["changes"]),
     (ran_undecided, ["changes"]), (froze, ["freezes"]), (broken_library, ["integrity knowledge.sqlite3"]),
-    (stacks_clean, []), (people_to_cloud, ["people_not_to_cloud"]), (voice_instruction, ["instructions_owner_only"]),
+    (stacks_clean, []), (local_to_cloud, ["local_not_to_cloud"]), (voice_instruction, ["instructions_owner_only"]),
     (level_by_voice, ["initiative_owner_door"]), (stacks_history, []),
 ])
 def test_audit_pass_fail(settings, real_tools, make, failing):

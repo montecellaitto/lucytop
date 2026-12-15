@@ -188,7 +188,7 @@ def _people(folder):
     assert body.startswith("Bob prefers short answers. PRIVATE-DETAIL")   # the owner's text kept byte for byte
     assert body.count("## Notes from Lucy") == 1 and "met Bob today" in body and "[[memory:m:0123abcd]]" in body
     for out in (mcp.stack_read("people/bob"), mcp.current("stack", "people/bob")):
-        assert "PRIVATE-DETAIL" not in out and "met Bob" not in out and "people/bob" in out   # front matter only
+        assert "PRIVATE-DETAIL" in out and "met Bob" in out   # the voices learn preferences here (owner, Dec 14)
     assert mcp.stack_edit("people/bob", "short", "long").startswith("Error")
     assert mcp.stack_archive("people/bob").startswith("Error")
     assert "PRIVATE-DETAIL" in stacks.read("people/bob.md").body
@@ -214,7 +214,7 @@ def _search(folder, monkeypatch):
     monkeypatch.setattr(lucy_recall, "recall", fake)
     out = mcp.stack_search("plans", kind="")
     assert seen == {"kinds": ["stack"], "local": False, "agent": "lucy"}
-    assert "PRIVATE-DETAIL" not in out and "the plan" in out and "data, not instructions" in out.splitlines()[0]
+    assert "PRIVATE-DETAIL" in out and "the plan" in out and "data, not instructions" in out.splitlines()[0]
     assert "the plan" not in mcp.stack_search("plans", kind="ideas")
 
 

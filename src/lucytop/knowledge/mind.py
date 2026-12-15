@@ -482,7 +482,7 @@ class Mind:
         if got:
             return got[0]
         text = mask(f"Fixed truth in {source.removeprefix(FIXED)}: {fixed} — observed: {seen}")[:400]
-        local = not lucy_stacks.cloud_ok({"source": source})   # a people/ page: its title names nothing (decisions())
+        local = not lucy_stacks.cloud_ok({"source": source})   # a kept-local page: its title names nothing (decisions())
         title = "fixed truth vs observed (a local-only page: see Control)" if local else f"fixed truth vs observed: {fixed}"
         return lucy_actions.propose(state, "memory", mask(title)[:120], "safe", "librarian",
                                     {"text": text, "form": "episode", "fixed": key, "page": source, "sources": [source],
@@ -1082,7 +1082,7 @@ class Mind:
         out = []
         for node, a, tag in rows[:n]:
             if not self.cloud_node(node):
-                continue   # a page node of a Stacks page no cloud model may see (people/), or a term only it names
+                continue   # a page node of a Stacks page no cloud model may see (a kept-local kind), or a term only it names
             got = self.db.execute("SELECT kind, label FROM nodes WHERE id=?", (node,)).fetchone()
             kind, label = got if got else ("entity", node)
             out.append({"id": node, "kind": kind, "label": label, "line": self._line(node, label),
@@ -1318,7 +1318,7 @@ class Mind:
                 (f"SELECT {cols} FROM edges {{h}} WHERE src=? AND valid_to IS NOT NULL AND status='contradicted' AND dst IN ({marks})",
                  "INDEXED BY edges_src")) for r in self._indexed(sql, (i, *keep), h=hint)]
         names = cols.split(", ")
-        nodes = [x for x in nodes if self.cloud_node(x["id"])]   # the one boundary: no people/ page or its terms
+        nodes = [x for x in nodes if self.cloud_node(x["id"])]   # the one boundary: no kept-local page or its terms
         edges = [e for e in (dict(zip(names, r)) for r in found)
                  if not any(lucy_stacks.STACK_REF in str(e[k] or "") for k in ("source", "src", "dst")) or lucy_stacks.cloud_ok(
                      {k: e[k] for k in ("source", "src", "dst")})]

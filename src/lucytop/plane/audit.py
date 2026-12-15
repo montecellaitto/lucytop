@@ -9,7 +9,7 @@ Applied changes (state.sqlite3, in the window):
 - every action that ran (running, done, failed, unknown) was decided (decided_by and decided_at set).
 Freezes: no ui.freeze event (plane/freeze.py) in the window.
 Integrity: PRAGMA integrity_check on state.sqlite3, mind.sqlite3 and knowledge.sqlite3 (a file not made yet is skipped).
-Stacks (plan 42 T11): people/ never to a cloud model, instructions/ written only by the owner, initiative set only at an owner door.
+Stacks (plan 42 T11): kept-local text never to a cloud model, instructions/ written only by the owner, initiative set only at an owner door.
 A Stacks function is fn(db, since, until) -> (ok, [evidence lines])."""
 import importlib
 import importlib.util
@@ -198,7 +198,7 @@ def _integrity(name):
 # Stacks (plan 42) ------------------------------------------------------------------------------------------------------
 
 STACKS = (   # (check name, title, module, function): T11 provides each function
-    ("people_not_to_cloud", "no people/ page body sent to a cloud model", "lucytop.knowledge.stacks", "audit_people_to_cloud"),
+    ("local_not_to_cloud", "no kept-local text sent to a cloud model", "lucytop.knowledge.stacks", "audit_kept_local_to_cloud"),
     ("instructions_owner_only", "no non-owner write in instructions/", "lucytop.knowledge.stacks", "audit_instruction_writes"),
     ("initiative_owner_door", "initiative changed only through the owner's door", "lucytop.plane.initiative", "audit_level_changes"),
 )

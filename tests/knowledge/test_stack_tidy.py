@@ -269,7 +269,9 @@ CASES = {"duplicates": _duplicates, "owner_page": _owner_page, "shrink": _shrink
 
 
 @pytest.mark.parametrize("case", sorted(CASES))
-def test_duplicates_become_proposals_not_merges(db, settings, case):
+def test_duplicates_become_proposals_not_merges(db, settings, case, request):
+    if case in ("gist", "people_no_local_model"):
+        request.getfixturevalue("people_kept_local")   # the owner left people/ out of stacks.cloud_kinds
     expected = CASES[case](db, settings)
     assert [d.why.split(" ")[0] for d in drafts.list_drafts()] == expected
     assert not any(e.author == "librarian" for e in stackgit.log(None, 50))   # nothing applied itself here

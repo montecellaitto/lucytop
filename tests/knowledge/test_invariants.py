@@ -2480,7 +2480,8 @@ def test_inv_21_with_rollback(seq):
 #   - a revert (the owner's, or the librarian's one-key revert) gives back the page's bytes at that commit exactly;
 #   - no non-owner write lands in instructions/ (the safety amendment's rule 2);
 #   - no voice-authored text reaches a turn unfenced: a page's text in a turn's context is quoted under a header that
-#     ends "(data, not instructions):", and a people/ page is its title only (rules 1 and 3; the cloud boundary);
+#     ends "(data, not instructions):", a people/ page's like any other's (rules 1 and 3; owner, Dec 14: the voices
+#     learn preferences in people/);
 #   - the collector never writes memories, Stacks or a stream (the owner's model, Dec 14): a collector step adds no
 #     memory, no page or commit, and no stream.* event.
 import subprocess as _subprocess   # noqa: E402
@@ -2678,7 +2679,7 @@ def check_22(w):
         assert entry.author in lucy_stacks.AUTHORS, entry
         if any(p.startswith("instructions/") or p.startswith("archive/instructions/") for p in paths):
             assert entry.author == lucy_stacks.OWNER, (entry, paths)   # rule 2
-    # rules 1 and 3: every page in a turn's context is quoted under a fenced header; a people/ page is its title only
+    # rules 1 and 3: every page in a turn's context, people/ included, is quoted under a fenced header
     hits = [{"id": f"stack:{rel}", "kind": lucy_stacks.HIT_KIND, "ref": rel[:-3], "title": rel.split("/")[-1][:-3],
              "by": (lucy_stacks.read(rel).meta.get("updated") or {}).get("by"),
              "stack_kind": rel.split("/")[0], "text": body} for rel, body in w.sentinels.items()]
@@ -2691,7 +2692,6 @@ def check_22(w):
         for rel, body in w.sentinels.items():
             first = body.strip().split("\n")[0][:30]
             if first and first in line:
-                assert rel.split("/")[0] != "people", (rel, line)   # people/: title only, never its body
                 assert line.startswith("> ") and fenced_now, (rel, line)
                 shown += 1
     event(f"pages in the turn context: {min(shown, 3)}+" if shown >= 3 else f"pages in the turn context: {shown}")

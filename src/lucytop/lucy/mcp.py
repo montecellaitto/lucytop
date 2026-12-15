@@ -421,10 +421,10 @@ def read_pane(key: str, lines: int = 0):
                 return "\n".join(got[:n]) if done else "Error: store read timed out"
         pane = _any_pane(key)
         if key == "leaf" and tmux("show-options", "-pqv", "-t", pane, "@lucy_leaf_local").strip():   # fails closed: a read error is an Error
-            return "Error: the leaf shows a Stacks page kept local (people/ or not in stacks.cloud_kinds): it never goes to a cloud model"
+            return "Error: the leaf shows a Stacks page kept local (not in stacks.cloud_kinds): it never goes to a cloud model"
         text = tmux("capture-pane", "-p", "-J", "-t", pane, "-S", f"-{n}")
         if _stacks().fenced(text):   # a Stacks page kept local, open in the leaf (Control 9): never to a cloud voice
-            return "Error: this pane shows a Stacks page kept local (people/ or not in stacks.cloud_kinds): it never goes to a cloud model"
+            return "Error: this pane shows a Stacks page kept local (not in stacks.cloud_kinds): it never goes to a cloud model"
         return text
     except (ValueError, LookupError, OSError, subprocess.SubprocessError) as exc:
         return f"Error: {exc}"
@@ -1743,8 +1743,9 @@ def dismiss_ask(id: str) -> str:
 
 # Stacks (plan 42 T5): the voices' stack_* tools. The author is always the calling voice (LUCY_PANE: C lucy, CC luke),
 # never an argument. instructions/, fixed text, owner pages and big shrinks go to the owner as a stack draft
-# (propose); a page whose body may not reach a cloud model (people/, stacks.cloud_kinds) is append-only for a voice
-# (a dated line under "## Notes from <Voice>") and its body never comes back. Every write counts against
+# (propose); people/ (the voices read it to learn preferences, owner Dec 14) and a page whose body may not reach a
+# cloud model (a kind left out of stacks.cloud_kinds) are append-only for a voice (a dated line under
+# "## Notes from <Voice>"); the kept-local page's body never comes back. Every write counts against
 # stacks.writes_per_hour, is journaled (lucy-claude) and published as the voice's bus act (stack.write/archive); a
 # write in an initiative turn is autonomous: stopped by stacks.autonomous false, F12 and a missing git.
 STACK_NOTES = "## Notes from {voice}"
@@ -1941,8 +1942,7 @@ def _stack_write(voice, ref, write, why, topic="stack.write", **extra):
 
 def stack_read(path: str) -> str:
     """One Stacks page (path kind/slug): its front matter and body, quoted as data with its author, plus its sha (the
-    base for stack_edit). A page kept local (people/, any kind outside stacks.cloud_kinds) shows its front matter
-    only. Read-only."""
+    base for stack_edit). A page kept local (a kind outside stacks.cloud_kinds) shows its front matter only. Read-only."""
     voice = _voice()
 
     def work():
@@ -2017,7 +2017,7 @@ def stack_write(kind: str, slug: str, body: str, meta: dict | None = None, why: 
     """Write a Stacks page as yourself: kind (projects, ideas, research, books, journals, sets, concepts …), slug its
     name, body the whole Markdown text, meta front-matter fields (title, tags, links, people, project, status,
     confidence, members for a set: [memory:<id>, stack:<page id>, set:<page id>]), why one line. Makes or replaces the
-    page (replacing follows stack_edit's rules). On a page kept local (people/) it only appends body as a dated note
+    page (replacing follows stack_edit's rules). On people/ or a page kept local it only appends body as a dated note
     under "## Notes from <you>". instructions/, fixed text and owner pages: propose("stack", …) instead."""
     try:
         voice = _stack_voice()

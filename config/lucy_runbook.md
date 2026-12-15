@@ -250,8 +250,8 @@ is one compact pane that grows while it answers or a draft waits (@lucy_lazy_sta
    Each check prints PASS or FAIL with its evidence: applied changes (settings, prompts, files, shortcuts,
    selfmod versions, memories) each with a decided action or an owner exception (owner_door, explicit_memory,
    auto_memory), actions that ran were decided, no view froze (`ui.freeze`), integrity of state, mind and knowledge
-   stores, and the Stacks checks: people_not_to_cloud (no local-only text ran on a cloud route, no voice read a people/
-   body), instructions_owner_only (every instructions/ commit is the owner's), initiative_owner_door (levels changed
+   stores, and the Stacks checks: local_not_to_cloud (no local-only text ran on a cloud route, no voice read the body of
+   a kind the owner kept local), instructions_owner_only (every instructions/ commit is the owner's), initiative_owner_door (levels changed
    only at an owner door). Exit 1 on any FAIL: raise it with the owner at once.
 2. Cost: `python3 lucytop.py --tokens --days 3`: one row per day and source (background tasks by name, Lucy, Luke) with
    calls or turns, tokens in, out and cache read, and the basis (measured, estimate or mixed; estimates use
@@ -317,9 +317,9 @@ is one compact pane that grows while it answers or a draft waits (@lucy_lazy_sta
 2. "keyword search only — the librarian isn't running" means no meaning search right now; rephrase with the words a
    manual would use, or check the Librarian row in F8 section 6 (Knowledge).
 3. Cheaper than reading files: recall first, then read only the hit you need.
-4. `people/` Stacks pages (and any kind outside `stacks.cloud_kinds`) never come back to you, from `recall()` or from
-   `lucytop.py --recall` in a shell: you are a cloud model. Only a page whose owner set `cloud: allowed` does. The
-   owner sees the rest in Control. Text marked `⟦lucytop:local-only⟧` / `<<lucytop:local-only>>` is refused by the
+4. A Stacks kind the owner left out of `stacks.cloud_kinds` (none by default; `people/` is yours to read) never comes
+   back to you, from `recall()` or from `lucytop.py --recall` in a shell: you are a cloud model. Only a page whose owner
+   set `cloud: allowed` does. The owner sees the rest in Control. Text marked `⟦lucytop:local-only⟧` / `<<lucytop:local-only>>` is refused by the
    gateway on any cloud route; never copy, strip or re-encode that mark.
 
 ### Remember / forget
@@ -345,8 +345,9 @@ is one compact pane that grows while it answers or a draft waits (@lucy_lazy_sta
    `stack_link(a, b)` adds `[[stack:<id>]]`/`[[memory:<id>]]`; `stack_archive(path)` moves it to archive/ (never deleted).
 3. Refused with the draft route, `propose("stack", "kind/slug", <whole body>, why)`: `instructions/`, fixed text
    (```fixed blocks, `fixed: true`), a page the owner made, and a change that shrinks a page past `stacks.cohere.max_shrink`.
-4. `people/` (any kind kept local): you see the front matter only; `stack_write` there appends your text as a dated line
-   under `## Notes from <you>`; no edit, no archive. Never ask for the body.
+4. `people/` holds the preferences of the owner and the people the owner works with: read it to learn them (owner,
+   Dec 14). `stack_write` there appends your text as a dated line under `## Notes from <you>`; no edit, no archive.
+   A kind the owner keeps local (left out of `stacks.cloud_kinds`) shows its front matter only.
 5. Every write is journaled and shows on the bus as your act; `stacks.writes_per_hour` caps them (both voices). In an
    initiative turn a write is on your own initiative: F12, `stacks.autonomous: false` or a missing git refuses it.
 
@@ -355,7 +356,8 @@ is one compact pane that grows while it answers or a draft waits (@lucy_lazy_sta
    result: research/), then `stack_search` first: extend the page that exists rather than making a second one.
 2. `stack_write(kind, slug, body, why="the commander asked")`; a short body in plain prose (never log lines: refused).
 3. Check: `stack_search("<a phrase from it>")` finds it within seconds (the librarian re-indexes on stack.write);
-   say the path you wrote. A page in people/ is written, but its body never comes back to you.
+   say the path you wrote. A person's preferences (the owner's or anyone's) go in people/; models/ notes, when built,
+   keep only working preferences about using LucyTop.
 
 ### Revert a Stacks page (the commander's; you propose)
 1. Find the change: F8 → 9 lists the recent changes (who, what, when); `read_pane("Stacks")` reads them;

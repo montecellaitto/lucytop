@@ -1073,8 +1073,9 @@ def _cloud_now(ref):
         return False
 
 
-def audit_people_to_cloud(db, since, until):
-    """No people/ (or other kept-local) page body went to a cloud model: no model call carrying the local-only mark ran
+def audit_kept_local_to_cloud(db, since, until):
+    """No kept-local text went to a cloud model (a kind the owner left out of stacks.cloud_kinds, a local-only memory or
+    doc; by default every kind may go, people/ included: owner, Dec 14): no model call carrying the local-only mark ran
     on a route that is not local (llm.call local_only / local), and no voice read a kept-local page's body
     (stack.read body)."""
     bad, calls, reads = [], 0, 0

@@ -536,6 +536,14 @@ def settings(monkeypatch):
     return lambda **kw: values.update({k.replace("__", "."): v for k, v in kw.items()})
 
 
+@pytest.fixture
+def people_kept_local(settings):
+    """The owner leaves people/ out of stacks.cloud_kinds (the default carries every kind, owner Dec 14): the kept-local
+    mechanism under test, on a kind the tests already write."""
+    import lucytop.core.config as lucy_config
+    settings(**{"stacks.cloud_kinds": [k for k in lucy_config.get("stacks.kinds") if k != "people"]})
+
+
 def _closed_port():
     import socket
     with socket.socket() as sock:

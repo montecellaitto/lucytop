@@ -534,7 +534,7 @@ class Librarian:
         [[stack:<page id>]]) and a set's `members`, resolved by page id over the library, become the mind's soft mention
         edges and `part_of` statements (Mind.references; no link table). Only docs whose resolution changed are written
         (fingerprint: version, resolved ends, the owner flag), so a reference fades unless its doc changes again. Every
-        end goes through stacks.cloud_ok (a people/ page or a local-only memory is never an end, nor a doc whose own
+        end goes through stacks.cloud_ok (a kept-local page or a local-only memory is never an end, nor a doc whose own
         text is local-only), and a hidden memory is none either. A set on a cycle or nested past stacks.sets.max_depth
         (hand-edited: write() refuses those) resolves to no part_of statements (fail closed). Returns the docs written."""
         import lucytop.knowledge.stacks as lucy_stacks

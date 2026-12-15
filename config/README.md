@@ -15,7 +15,7 @@ Edit these files to change how LucyTop behaves. Changes apply the next time a pa
 | `data/toolchains.yaml` | Tools probed for the machine summary (name and version arguments), probe timeout, and the limits of the active-projects scan (`projects.max`, `max_dirs`, `budget_seconds`, `lsof_timeout`) |
 | `data/narratives.yaml` | Every narrator (also `decision`, `decision.<kind>`: Decisions' "What:" line, B27) (design 32 §11-§13; `knowledge/grammar.py` keeps only the generic `narrate(records, mapping)`), in the format `data/schemas/narratives.yaml`: `be`/`verbs` (how a relation reads in a sentence; any other relation reads as its words), and per source (each collector job, its structured records, `changes`, the journal, Lazy's catalog, the tool catalog `catalog.tool`/`catalog.parameter`, the recipes `recipe`, `recipe.source`, `recipe.uses`, `recipe.step.<kind>`, the norms' rule text `norm`, `norm.metric`, `norm.change`) the row `columns`, one or more `say` templates in the compact form `subject relation object {role: value}` with `${path}`, `roles_from` (a field's mapping as more roles), `prose: true` (every template a plain sentence with `${path}`, never read as the compact form; `knowledge/norms.py` `render` keeps no text of its own) and, for collector jobs, the state of mind's `perceive` rules (`match` column regexes with named groups, `find` arrays, formal `say`: `<id> is_a <type> {label, ref, weak, <meta>}` declares an entity, `<id> <relation> <id>` a structural edge; `knowledge/mind.py` names no job, row shape or relation). Yours: `<data folder>/narratives.yaml` wins as a whole when valid (Settings `e` on the file target `data/narratives.yaml`, versioned as `narratives`, or Lucy's `propose` kind `file` with that target); a broken one is refused with its reasons and the shipped file keeps working (narratives always exist). Read-only, grants no access |
 | `data/schemas/narratives.yaml` | The narratives format and its bounds (`max_bytes`, `max_regex`, `max_match`, `max_templates`, `max_rules`), checked on load and on save |
-| `data/stacks/seed/<kind>/*.md`, `data/memory/seed.yaml` | The owner's seeds (plan 42 T12, `knowledge/seed.py`): the book `books/how-our-mind-works` (its core model in ```fixed blocks) and the owner's profile `people/owner` (no `cloud: allowed`: local only), written into the Stacks as owner commits by `--install` and `--upgrade` (an owner door, so the fixed text counts as the owner's); 5-8 pinned seed memories, source owner, with provenance `seed:<key>` and `stack:<page>`. Idempotent: a page that is there is never overwritten (only one still exactly as the seeder wrote it takes a changed seed), an archived one is not brought back, a missing one is; a memory key is written once (forgetting one keeps it forgotten). Only kinds in `stacks.kinds` are seeded |
+| `data/stacks/seed/<kind>/*.md`, `data/memory/seed.yaml` | The owner's seeds (plan 42 T12, `knowledge/seed.py`): the book `books/how-our-mind-works` (its core model in ```fixed blocks) and the owner's profile `people/owner` (read by the voices like every people/ page), written into the Stacks as owner commits by `--install` and `--upgrade` (an owner door, so the fixed text counts as the owner's); 5-8 pinned seed memories, source owner, with provenance `seed:<key>` and `stack:<page>`. Idempotent: a page that is there is never overwritten (only one still exactly as the seeder wrote it takes a changed seed), an archived one is not brought back, a missing one is; a memory key is written once (forgetting one keeps it forgotten). Only kinds in `stacks.kinds` are seeded |
 | `data/services.yaml`, `data/network.yaml`, `data/system_logs.yaml` | Service descriptions, network lookup tables, which system logs are read |
 | `summary_spec.yaml` | The state summary: its sections (name, tier `core` or `section`, priority, the jobs or source `from: changes`/`journal`/`logs` (the log summaries) with `since`, optional `labels`, `max_rows`, `max_chars`, at most `summary.section_max_rows`/`section_max_chars`). The personal copy `<data folder>/knowledge/summary_spec.yaml` wins; `lucytop.py --summary validate` checks it, every save is a version (`--summary rollback` brings back the spec active just before the current one, the repo default after the first save) |
 | `prompts/*.md` | Every prompt sent to Claude, as Markdown with optional front matter (`description`, `meta`), including Lucy Claude's standing orders (`lucytop_claude.md`), Luke's (`luke.md`, the CC slot, with `$runbook` and `$meta_prompter`) and the meta prompting method it follows (`meta_prompter.md`, `meta: true`) |
@@ -142,17 +142,18 @@ writes_per_hour 120, git_timeout 60, lock_wait 30). Config can lower a cap, neve
   Changing it later points at the new folder and leaves the old one untouched.
 - `stacks.kinds` [references, projects, people, ideas, remember, instructions, research, media, books, journals, sets, concepts]: one folder each; journals are the voices' dated reflections (the no-logs rule applies to them too); concepts are abstractions with examples and analogies (the voices write them through `stack_write`)
   (`archive` is reserved).
-- `stacks.cloud_kinds`: every kind except `people`. A page of another kind never reaches a cloud model (a CLI provider,
-  or an http base off loopback); its text carries `LOCAL_FENCE` and its ASCII twin `LOCAL_FENCE_ASCII`, which the
-  gateway refuses on a non-loopback route, escaped or not. A page's own `cloud: allowed`, set by the owner, opts that
-  page in; recall reads it again from the page, so a stale index never sends it. The boundary is applied at recall and
-  when a payload is built, never at indexing (plan 42 T3; `stacks.cloud_ok` is the one check). Every `--recall` and
-  voice recall is cloud-bound, the CLI too (a voice can run it through its shell): `people/` pages show only in
-  Control. No other indexer reads the Stacks folder (the guard's `never()` says "stacks folder").
+- `stacks.cloud_kinds`: every kind, `people` included (owner, Dec 14: "people pages are for luke and lucy to learn
+  preferences": Lucy and Luke read `people/` through `stack_read`, recall and the turn context like any other kind;
+  secrets are masked as everywhere). The mechanism stays for a kind the owner leaves out: such a page never reaches a
+  cloud model (a CLI provider, or an http base off loopback); its text carries `LOCAL_FENCE` and its ASCII twin
+  `LOCAL_FENCE_ASCII`, which the gateway refuses on a non-loopback route, escaped or not. A page's own `cloud: allowed`,
+  set by the owner, opts that page in; recall reads it again from the page, so a stale index never sends it. The
+  boundary is applied at recall and when a payload is built, never at indexing (plan 42 T3; `stacks.cloud_ok` is the
+  one check). No other indexer reads the Stacks folder (the guard's `never()` says "stacks folder").
   - Local means `gateway.local_route`: an http provider whose base is on loopback and whose billing is `local`; a
     profile is local when all its routes are. A loopback proxy that forwards off the machine (an SSH tunnel, a relay to
-    a hosted API) counts as local: pointing a registry base at one is the owner's choice, and it carries `people/` pages
-    along. Every CLI provider (claude, codex, gemini) is cloud. A task's own profile decides, not its recipe's name.
+    a hosted API) counts as local: pointing a registry base at one is the owner's choice. Every CLI provider (claude,
+    codex, gemini) is cloud. A task's own profile decides, not its recipe's name.
 - `stacks.autonomous` true: false stops the voices' own, dreaming's and the librarian's writes; F12 pauses them.
   The owner's writes, and the voices' writes in a turn the owner started, go on.
 - `stacks.max_page_kb` 64, `writes_per_hour` 30, `git_timeout` 10, `lock_wait` 5 (each under its cap in code).
@@ -174,7 +175,7 @@ writes_per_hour 120, git_timeout 60, lock_wait 30). Config can lower a cap, neve
   fact only where an owner door (the CLI, the console: `stacks.write(..., door=)` or a revert, author owner)
   recorded its hash in the store (meta `stacks.fixed.<path>`); git authorship proves nothing, and anything else
   (plain file access, the MCP, a voice) is a hypothesis. A page
-  `stacks.cloud_ok` refuses (people/) is indexed `local_only`; its statements, facts and Decisions stay local.
+  `stacks.cloud_ok` refuses (a kind left out of `stacks.cloud_kinds`) is indexed `local_only`; its statements, facts and Decisions stay local.
 - `stacks.index.check_seconds` 120 (plan 42 T4b; owner: "the stack and its vectors need to be indexed for RAG"): while
   idle the librarian checks the Stacks tree by stat alone (mtime and size, at most `stacks.index.max_pages` pages, a
   few seconds at most, on its own thread) at most this often, never more often than every 30 s (in code); a page
@@ -212,7 +213,7 @@ writes_per_hour 120, git_timeout 60, lock_wait 30). Config can lower a cap, neve
 - `stacks.gist.min_episodes` 3, `min_days` 3, `window_days` 30, `max_chars` 400, `per_dream` 2: a page that entered
   attention (an assembled turn context; a recall hit alone never counts) in `min_episodes` distinct episodes on
   `min_days` distinct days within `window_days` gets one short gist memory, admitted through the auto gate or a memory
-  Decision; a page change makes its gist stale (a new one follows). A `people/` gist stays local-only.
+  Decision; a page change makes its gist stale (a new one follows). A kept-local page's gist stays local-only.
 - `stacks.cohere.overlap` 0.8, `min_interval` 24 (hours), `per_day` 6: dreaming's cohere pass (task `stacks_refresh`)
   revises a page that entered attention recently when a newer memory or page overlaps it; a page by a voice or the
   librarian gets one librarian commit (one revert puts it back), an owner page, `instructions/`, a big shrink or a
