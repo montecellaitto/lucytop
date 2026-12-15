@@ -62,12 +62,17 @@ DIRECTION = {"anticipation_hit": 1, "working_set_hit": 1, "reuse": 1, "near_dupl
 # the next turn needs (Mind.anticipate); forecast_hits is the same for the machine's streams.
 SURPRISE = {"surprise_wakes": 0, "forecast_hits": 0}
 DIRECTION.update(SURPRISE)
+# Doc 51 mechanism 14 (getting smarter, measured; its functions are the last block of this file): read-only, never tuned.
+GROWTH = {"prediction_error": -1, "handled_without_voice": 1, "false_wakes": -1, "proposals_accepted": 1}
+DIRECTION.update(GROWTH)
 NAMES = tuple(DIRECTION)
 RATES = ("forecast_hits", "anticipation_hit", "working_set_hit", "reuse", "near_duplicate_share", "singleton_share", "recall_usefulness",
          "resurrection", "gist_adoption", "hypothesis_calibration", "established_contradictions", "false_skips",
          "agreement_rate", "confidence_calibration", "model_mismatch")
 READ_ONLY = ("agreement_rate", "confidence_calibration", "model_mismatch")   # measures only (plan 46 T4e): explained when flagged, never tuned
 READ_ONLY += tuple(SURPRISE)   # doc 51 step 3
+READ_ONLY += tuple(GROWTH)     # doc 51 mechanism 14
+RATES += ("handled_without_voice", "false_wakes", "proposals_accepted")
 THREAD_ENDS = ("chat.agreed", "chat.ended")                 # bus topics that end an owner thread (plane/chat.py)
 MODELS = ("exponential", "power", "actr")
 QUEUE_MAX = 2000    # queued recalls and uses between flushes (the oldest drop first)
@@ -616,7 +621,8 @@ def _compute(now, state, mind_db, similar, names):
            "agreement_rate": lambda: _agreement(state, now),
            "confidence_calibration": lambda: _ece(_turns(state, since, now)),
            "model_mismatch": lambda: _models(mind_db, now),
-           "surprise_wakes": lambda: _wakes(state, since, now), "forecast_hits": lambda: _forecast_hits(state, since, now)}
+           "surprise_wakes": lambda: _wakes(state, since, now), "forecast_hits": lambda: _forecast_hits(state, since, now),
+           **{n: (lambda n=n: _GROWTH[n](state, since, now)) for n in GROWTH}}   # doc 51 mechanism 14
     least, out = int(setting("min_samples")), {}
     for name in names:
         value, n = raw[name] if name in raw else new[name]()
@@ -737,3 +743,102 @@ def skip_sample(db, now=None, n=None):
     pick = sorted(rows, key=lambda r: hashlib.sha256(f"{week}:{r[0]}".encode()).hexdigest())[:max(0, n)]
     return [{"id": r[0], "name": r[1], "created": r[2], "input": _mask(r[3] or "")[:300],
              "verdict": audit.get(r[0])} for r in sorted(pick, key=lambda r: (r[2] or 0, r[0]))]
+
+
+# -- doc 51 mechanism 14: getting smarter, measured (read-only, never tuned; Control's Getting smarter row) ----------
+# prediction_error: the mean departure, in norm bands, of the window's readings from the norm of the norms.window_days
+#   before it (a metric's hourly average from the label's mean over its p10-p90 width; a changed reading's change rows
+#   from the job's usual per reading, over max(usual, 1)), each capped at ERR_CAP, plus 1 for each forecast made and
+#   resolved (older than mind.forecast_hours) that missed, 0 for each hit; n the readings and forecasts.
+# handled_without_voice: of the machine surprises raised to wake (mind.surprise wake true), the share answered within
+#   outcomes.window_seconds by an act that was not a voice's (knowledge/outcomes.py) with no voice nudged meanwhile.
+# false_wakes: of the voices' initiative wakes (initiative.nudge) settled (older than outcomes.window_seconds), the share
+#   whose turn produced nothing (no act or proposal of that voice) and that no owner act or owner line followed.
+# proposals_accepted: Decisions approved over Decisions filed in the window (rows born decided not counted); per kind:
+#   proposals().
+ERR_CAP = 10.0
+VOICE_SOURCES = ("lucy", "luke")
+
+
+def _win():
+    return float(lucy_config.get("outcomes.window_seconds"))
+
+
+def _prediction_error(state, since, now):
+    import lucytop.knowledge.norms as lucy_norms
+    host, errs = lucy_store.local_host(), []
+    base = lucy_norms.baselines(state, since-float(lucy_config.get("norms.window_days"))*DAY, since, host)
+    for job, label, avg in state.execute("SELECT job, label, AVG(avg) FROM metrics WHERE host=? AND minute>=? AND minute<? "
+                                         "GROUP BY job, label, minute/60 LIMIT ?", (host, int(since//60), int(now//60), SCAN)):
+        m = (base.get(job) or {}).get("metrics", {}).get(label)
+        if m and avg is not None:
+            errs.append(min(ERR_CAP, abs(avg-m["mean"])/max(m["p90"]-m["p10"], abs(m["mean"])*.05, 1e-9)))
+    for job, n in state.execute("SELECT h.job, (SELECT COUNT(*) FROM changes c WHERE c.host=h.host AND c.at=h.at AND "
+                                "c.job=h.job) FROM history h WHERE h.host=? AND h.at>=? AND h.at<? LIMIT ?", (host, since, now, SCAN)):
+        b = base.get(job)
+        if b and b["readings_per_day"]:
+            usual = sum(b["changes"].values())/b["readings_per_day"]
+            errs.append(min(ERR_CAP, abs(n-usual)/max(usual, 1.0)))
+    settled = now-float(lucy_config.get("mind.forecast_hours"))*3600
+    hit = {r for r in state.execute("SELECT json_extract(payload, '$.stream'), json_extract(payload, '$.made') FROM events "
+                                    "WHERE topic='mind.forecast_hit' AND at>=? LIMIT ?", (since, SCAN))}
+    errs += [0.0 if r in hit else 1.0 for r in state.execute(
+        "SELECT json_extract(payload, '$.stream'), json_extract(payload, '$.at') FROM events WHERE topic='mind.forecast' "
+        "AND at>=? AND at<=? LIMIT ?", (since, settled, SCAN))]
+    return (round(sum(errs)/len(errs), 4) if errs else None), len(errs)
+
+
+def _acts(state, lo, hi, voice=None, others=False):
+    """Outcomes (knowledge/outcomes.py) in (lo, hi]: of voice, or (others) of anyone but the voices; 0 before the table."""
+    if not state.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='outcomes'").fetchone():
+        return 0
+    marks = ",".join("?"*len(VOICE_SOURCES))
+    who, args = (f"who NOT IN ({marks})", VOICE_SOURCES) if others else ("who=?", (voice,))
+    return state.execute(f"SELECT COUNT(*) FROM (SELECT 1 FROM outcomes WHERE at>? AND at<=? AND {who} LIMIT 1)",
+                         (lo, hi, *args)).fetchone()[0]
+
+
+def _handled(state, since, now):
+    w, out = _win(), []
+    for (at,) in state.execute("SELECT at FROM events WHERE topic='mind.surprise' AND json_extract(payload, '$.wake')=1 "
+                               "AND at>=? AND at<=? LIMIT ?", (since, now, SCAN)).fetchall():
+        nudged = state.execute("SELECT 1 FROM events WHERE topic='initiative.nudge' AND at>? AND at<=? LIMIT 1",
+                               (at, at+w)).fetchone()
+        out.append(bool(_acts(state, at, at+w, others=True)) and not nudged)
+    return _share(sum(out), len(out)), len(out)
+
+
+def _false_wakes(state, since, now):
+    w, out = _win(), []
+    for at, voice in state.execute("SELECT at, source FROM events WHERE topic='initiative.nudge' AND at>=? AND at<=? LIMIT ?",
+                                   (since, now-w, SCAN)).fetchall():
+        made = _acts(state, at, at+w, voice=voice) or state.execute(
+            "SELECT 1 FROM actions WHERE created>? AND created<=? AND (source=? OR source LIKE ?) LIMIT 1",
+            (at, at+w, voice, voice+":%")).fetchone()
+        owner = _acts(state, at, at+w, others=True) or state.execute(
+            "SELECT 1 FROM journal WHERE at>? AND at<=? AND source='user' AND json_extract(refs, '$.from')='owner' LIMIT 1",
+            (at, at+w)).fetchone()
+        out.append(not made and not owner)
+    return _share(sum(out), len(out)), len(out)
+
+
+APPROVED = ("approved", "running", "done", "failed")
+
+
+def proposals(state, since, now) -> dict:
+    """{kind: (approved, filed)}: Decisions filed in [since, now] (not rows born decided) and how many were approved."""
+    out = {}
+    for kind, state_ in state.execute("SELECT kind, state FROM actions WHERE created>=? AND created<=? AND NOT "
+                                      "(decided_at IS NOT NULL AND decided_at=created) LIMIT ?", (since, now, SCAN)):
+        a, f = out.get(kind, (0, 0))
+        out[kind] = (a+(state_ in APPROVED), f+1)
+    return out
+
+
+def _accepted(state, since, now):
+    got = proposals(state, since, now).values()
+    return _share(sum(a for a, _ in got), sum(f for _, f in got)), sum(f for _, f in got)
+
+
+_GROWTH = {"prediction_error": _prediction_error, "handled_without_voice": _handled, "false_wakes": _false_wakes,
+           "proposals_accepted": _accepted}

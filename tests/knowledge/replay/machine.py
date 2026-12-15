@@ -201,6 +201,12 @@ class MachineDay(harness.Replay):
             out["with readings"] = out.get("with readings", 0)+(jobs not in (None, "[]"))
         return out
 
+    def _smarter(self, start):
+        """Doc 51 mechanism 14's read-only signals over the scored days as {name: [value, n]}, when present."""
+        import lucytop.knowledge.signals as lucy_signals
+        growth = getattr(lucy_signals, "_GROWTH", None)
+        return None if growth is None else {n: list(fn(self.state, start, self.t1+self.step)) for n, fn in growth.items()}
+
     def score(self):
         sc = self.data.get("score") or {}
         start, win = self.at(sc.get("from")) or self.t0, int(sc.get("window_minutes") or 60)*60
@@ -256,6 +262,7 @@ class MachineDay(harness.Replay):
             "forecast_lead_minutes": [r["lead_minutes"] for r in trends if r["forecast"]],
             "handled_without_voice": round(sum(r["handled_without_voice"] for r in real)/len(real), 3) if real else None,
             "surprises": len(real), "wakes": len(wakes), "llm_calls": calls,
+            "smarter": self._smarter(start),
             "episodes": rows, "false": false,
             "seen": {"topics": dict(sorted(__import__("collections").Counter(
                          e["topic"].rsplit(".", 1)[0] if e["topic"].startswith("state.changed.") else e["topic"]
@@ -277,6 +284,7 @@ def text(report):
         extra = {k: r[k] for k in ("perceived", "wakes", "wake_topics", "habit", "handled_without_voice", "forecast", "lead_minutes",
                                    "scored") if k in r}
         out.append(f"  {r['id']:3} {r['at']} {r['class']:5} {r['expect']:8} {extra}  {r['what'][:60]}")
+    out.append(f"  getting smarter (value, n): {report.get('smarter')}")
     out.append(f"  seen: {report['seen']}")
     for f in report["false"]:
         out.append(f"  false wake {f['at']} {f['topic']} {f['voices']} ({f['cause']})")

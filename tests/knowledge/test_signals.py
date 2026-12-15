@@ -14,6 +14,7 @@ import lucytop.knowledge.monologue as lucy_monologue
 import lucytop.knowledge.recall as lucy_recall
 import lucytop.knowledge.selfmod as lucy_selfmod
 import lucytop.knowledge.signals as lucy_signals
+import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as lucy_store
 
 NOW = 1_800_000_000.0
@@ -113,6 +114,32 @@ def seed(state, mind):
         need(mind, "memory:g2", NOW-2*DAY, True)
         need(mind, "memory:a2", NOW-2*DAY, True)
     threads(state, [True, True, "owner", False, True])   # 3 of 5 ended threads agreed by the voices
+    growth(state)
+
+
+def growth(state):
+    """Doc 51 mechanism 14's evidence. A norm window before the day: cpu load 10, 20, 30 an hour (mean 20, p10-p90 12-28)
+    and two procs readings of one change each; the day: load 36 and 20 (errors 1, 0), procs readings of 3 and 1 changes
+    (2, 0). Four settled wakes: lucy acts after hers, the owner speaks after luke's first, the other two are false. Four
+    Decisions filed, two approved (a row born decided is not filed)."""
+    import lucytop.knowledge.outcomes as lucy_outcomes
+    host = lucy_store.local_host()
+    lucy_outcomes.ensure(state)
+    with state:
+        for at, v in [(NOW-3*DAY, 10), (NOW-3*DAY+3600, 20), (NOW-3*DAY+7200, 30), (NOW-7200, 36), (NOW-3600, 20)]:
+            state.execute("INSERT INTO metrics VALUES(?, 'cpu', 'load', ?, ?, ?, ?)", (host, int(at//60), v, v, v))
+        for at, n in [(NOW-3*DAY, 1), (NOW-3*DAY+60, 1), (NOW-3000, 3), (NOW-2000, 1)]:
+            state.execute("INSERT INTO history VALUES(?, 'procs', ?, 'h', '[]', '{}')", (host, at))
+            state.executemany("INSERT INTO changes VALUES(?, 'procs', ?, 'changed', ?, '', '')", [(host, at, f"r{i}") for i in range(n)])
+        for at, voice in [(NOW-7200, "lucy"), (NOW-6000, "luke"), (NOW-5000, "luke"), (NOW-4000, "lucy")]:
+            state.execute("INSERT INTO events(at, topic, source, payload) VALUES(?, 'initiative.nudge', ?, ?)",
+                          (at, voice, json.dumps({"voice": voice.capitalize(), "event": "idea.strong"})))
+        state.execute("INSERT INTO outcomes(at, kind, act, who, ref, state) VALUES(?, 'tool', 'note', 'lucy', 'journal:1', 'open')", (NOW-7100,))
+        lucy_journal.record_now(state, "user", "finding", "fine", refs={"from": "owner", "monologue": "stream"}, at=NOW-4900)
+        for kind, st, decided in [("tool", "approved", NOW-500), ("tool", "rejected", NOW-500), ("draft", "done", NOW-400),
+                                  ("draft", "proposed", None), ("tool", "done", NOW-300)]:
+            state.execute("INSERT INTO actions(kind, state, created, decided_at) VALUES(?, ?, ?, ?)",
+                          (kind, st, NOW-300 if decided == NOW-300 else NOW-600, decided))
     turns(state, [("lucy", [True], "high"), ("lucy", [False], "0.9"), ("lucy", [], "low"), ("lucy", [True], "low"),
                   ("lucy", [True, True], "medium"), ("luke", [True], None)])   # 4 with a confidence and an outcome
 
@@ -126,7 +153,10 @@ SEEDED = [   # (signal, value, n, ok against its target; None: no target and no 
     ("focus_flicker", round(1/24, 4), 4, True), ("agreement_rate", 0.6, 5, True),
     ("confidence_calibration", 0.475, 4, False), ("model_mismatch", 0.5, 4, False),
     ("surprise_wakes", 2, 4, None),   # doc 51: 2 turns woken by a machine surprise of 4 raised to wake; a count, never judged
-    ("forecast_hits", 0.5, 4, None)]  # doc 51 mechanism 13: two of four forecasts hit with lead time   # bins: 0.9 (two, half right) 0.4·2, low 0.25 right 0.75, medium 0.65 right 0.35
+    ("forecast_hits", 0.5, 4, None),
+    # doc 51 mechanism 14 (growth()): read-only, no target
+    ("prediction_error", 0.75, 4, None), ("handled_without_voice", 0.0, 4, None), ("false_wakes", 0.5, 4, None),
+    ("proposals_accepted", 0.5, 4, None)]  # doc 51 mechanism 13: two of four forecasts hit with lead time   # bins: 0.9 (two, half right) 0.4·2, low 0.25 right 0.75, medium 0.65 right 0.35
 
 
 @pytest.mark.parametrize("name, value, n, ok", SEEDED)

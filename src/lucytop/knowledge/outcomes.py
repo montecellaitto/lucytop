@@ -5,27 +5,27 @@ stay exact where they are).
 
 **Acts** (step() finds them past its cursors, in time order):
 - `tool`    a voice's tool call: the PostToolUse hook's journal row (refs.tool) or its act line (refs.act {tool, ok});
-            catalog read-grade tools and `outcomes.skip_tools` are not acts (they change nothing);
+            a catalog tool unless it is read-grade, a native tool only if in `mind.inner.act_tools` (the rest read);
 - `action`  an owner's Decision on an action (journal approval rows "approved|rejected <kind> #id"; the label is the
             Decision itself); its run's finish sets ok;
 - `service` a service start/stop/restart carried out (bus service.action);
 - `chain`   a chain's tool step (journal source chain, "tool <name> …");
 - `lazy`    a command run in Lazy (journal source lazy, kind command, "<cmd> → exit N").
 
-**Readings** of an act: the jobs it names or touches (a word of the act's text, `outcomes.min_word` letters or more, in
-a label of the job's latest reading or of its changes in the before window), then the jobs with a norm (norms.covered)
-that changed in the before window (the surprise the act most likely answered), at most `outcomes.max_jobs`. Per job:
-before = the newest history row at or before the act, the changes and metric rows in [at - before_seconds, at]; after
-= the same over (at, at + after_seconds], filled in once that has passed (state open -> closed). Each part is
-{history: [rowid, at] | None, changes: [first rowid, last rowid, n], metrics: [first rowid, last rowid, n]}.
+**Readings** of an act: the jobs it names or touches (a word of the act's text, MIN_WORD letters or more, in the
+job's latest reading or its changes in the window before) and the jobs with a norm (norms.covered) that changed in that
+window (the surprise the act most likely answered); those that changed first, then by words matched, at most
+`outcomes.max_jobs`. Per job: before = the newest history row at or before the act, the changes and metric rows in
+[at - window_seconds, at]; after = the same over (at, at + window_seconds], filled in once that has passed (state open
+-> closed). Each part is {history: [rowid, at] | None, changes: [first, last rowid, n], metrics: [first, last rowid, n]}.
 
 **Labels** (the owner's only): approved / rejected (a Decision), confirm / wrong (C/W on the Mind window: journal user
-rows refs.steer, on the newest outcome of that voice within `outcomes.label_seconds`), corrected (an owner line in the
+rows refs.steer, on the newest outcome of that voice within `outcomes.window_seconds`), corrected (an owner line in the
 group chat that starts with one of `outcomes.correction_words`, on the newest outcome of a voice it was said to within
-label_seconds). A later label replaces an earlier one; label_by and label_at say whose and when.
+window_seconds). A later label replaces an earlier one; label_by and label_at say whose and when.
 
 The table `outcomes` lives in state.sqlite3 (created by ensure(), written only by step(), on the librarian's loop:
-bounded by `outcomes.batch` rows per pass and per part, pruned past `outcomes.keep_days`). read() is the read-only API
+bounded by BATCH rows per pass and per part, pruned past `outcomes.keep_days`). read() is the read-only API
 (knowledge/facts.py outcomes(): habits and associations learn from it)."""
 import json
 import re
@@ -40,6 +40,10 @@ OPEN, CLOSED = "open", "closed"
 CURSOR = "outcomes.cursor"   # state meta: {"journal": id, "events": id} past which acts were read
 VOICE_OF_PANE = {"C": "lucy", "CC": "luke"}
 WHAT_CHARS = 160
+MIN_WORD = 3       # letters a word of an act's text needs to name a job
+BATCH = 500        # journal rows, events, outcomes and pointer rows one pass reads at most
+DEDUPE = 5.0       # seconds: a voice's tool call journaled twice (the hook's row and its act line) is one act
+READ_LIMIT = 200   # outcomes one read returns at most
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS outcomes(id INTEGER PRIMARY KEY, at REAL, kind TEXT, act TEXT, what TEXT, who TEXT,
   ref TEXT UNIQUE, ok INTEGER, jobs TEXT, before TEXT, after TEXT, state TEXT, label TEXT, label_by TEXT, label_at REAL);
@@ -81,7 +85,7 @@ def _json(text):
 def _skipped(tool):
     import lucytop.llm.tools as lucy_tools
     t = lucy_tools.CATALOG.get(tool)
-    return (t is not None and t.grade == "read") or tool in (setting("skip_tools") or ())
+    return t.grade == "read" if t is not None else tool not in (lucy_config.get("mind.inner.act_tools") or ())
 
 
 def _act_of(row):
@@ -131,34 +135,30 @@ def _label_of(row):
 # -- readings ----------------------------------------------------------------------------------------------------------
 
 def _words(text):
-    n = int(setting("min_word"))
-    return {w for w in re.split(r"[^0-9a-z_]+", str(text).casefold()) if len(w) >= n and not w.isdigit()} - \
-        {str(w).casefold() for w in setting("stop_words") or ()}
+    return {w for w in re.split(r"[^0-9a-z_]+", str(text).casefold()) if len(w) >= MIN_WORD and not w.isdigit()}
 
 
 def jobs_for(db, what, at, norm_jobs=(), host=None):
-    """The jobs an act reads: named or touched by its text, then the norm jobs that changed just before it."""
-    host = host or lucy_store.local_host()
-    words, most, since = _words(what), int(setting("max_jobs")), at-float(setting("before_seconds"))
-    named, changed = [], {}
-    for job, count in db.execute("SELECT job, COUNT(*) FROM changes WHERE host=? AND at>? AND at<=? GROUP BY job "
-                                 "ORDER BY COUNT(*) DESC LIMIT ?", (host, since, at, int(setting("batch")))):
-        changed[job] = count
+    """The jobs an act reads (see the module doc): named or touched by its text, or a norm job that changed just
+    before it; those that changed first, then by words matched."""
+    host, words, since = host or lucy_store.local_host(), _words(what), at-float(setting("window_seconds"))
+    changed = {job for (job,) in db.execute("SELECT DISTINCT job FROM changes WHERE host=? AND at>? AND at<=? LIMIT ?",
+                                            (host, since, at, BATCH))}
+    found = {}
     if words:
-        for job, rows in db.execute("SELECT job, rows FROM latest WHERE host=? ORDER BY job", (host,)):
-            if any(w in str(rows or "").casefold() for w in words):
-                named.append(job)
-        for (job, label) in db.execute("SELECT job, label FROM changes WHERE host=? AND at>? AND at<=? LIMIT ?",
-                                       (host, since, at, int(setting("batch")))):
-            if job not in named and any(w in str(label).casefold() for w in words):
-                named.append(job)
-    norm = [j for j, _ in sorted(changed.items(), key=lambda kv: -kv[1]) if j in norm_jobs and j not in named]
-    return (named+norm)[:most]
+        texts = db.execute("SELECT job, rows FROM latest WHERE host=?", (host,)).fetchall() + db.execute(
+            "SELECT job, label FROM changes WHERE host=? AND at>? AND at<=? LIMIT ?", (host, since, at, BATCH)).fetchall()
+        for job, text in texts:
+            text = str(text or "").casefold()
+            found[job] = found.get(job, set()) | {w for w in words if w in text}
+    score = {j: len(w) for j, w in found.items() if w}
+    score.update({j: score.get(j, 0) for j in changed & set(norm_jobs)})
+    return sorted(score, key=lambda j: (j not in changed, -score[j], j))[:int(setting("max_jobs"))]
 
 
 def _span(db, table, job, lo, hi, host, col="at"):
     row = db.execute(f"SELECT MIN(rowid), MAX(rowid), COUNT(*) FROM (SELECT rowid FROM {table} WHERE host=? AND job=? "
-                     f"AND {col}>? AND {col}<=? LIMIT ?)", (host, job, lo, hi, int(setting("batch")))).fetchone()
+                     f"AND {col}>? AND {col}<=? LIMIT ?)", (host, job, lo, hi, BATCH)).fetchone()
     return [row[0], row[1], row[2]] if row and row[2] else None
 
 
@@ -180,7 +180,7 @@ def _cursor(db):
 
 
 def _insert(db, at, kind, act, what, who, ref, ok, jobs, label=None, label_by=None):
-    before = {j: readings(db, j, at-float(setting("before_seconds")), at) for j in jobs}
+    before = {j: readings(db, j, at-float(setting("window_seconds")), at) for j in jobs}
     db.execute("INSERT OR IGNORE INTO outcomes(at, kind, act, what, who, ref, ok, jobs, before, after, state, label, "
                "label_by, label_at) VALUES(?,?,?,?,?,?,?,?,?,NULL,?,?,?,?)",
                (at, kind, _mask(act, 80), _mask(what), _mask(who, 40), ref, None if ok is None else int(bool(ok)),
@@ -189,7 +189,7 @@ def _insert(db, at, kind, act, what, who, ref, ok, jobs, label=None, label_by=No
 
 def _label(db, label, voices, at, by="owner"):
     """The owner's label on the newest outcome of one of voices (any, when None) within outcomes.label_seconds."""
-    since = at-float(setting("label_seconds"))
+    since = at-float(setting("window_seconds"))
     sql, args = "SELECT id FROM outcomes WHERE at>=? AND at<=? AND kind IN ('tool','chain','service','action')", [since, at]
     if voices:
         sql += f" AND who IN ({','.join('?'*len(voices))})"
@@ -207,7 +207,7 @@ def step(db, now=None, norm_jobs=(), host=None):
     now = time.time() if now is None else float(now)
     host = host or lucy_store.local_host()
     ensure(db)
-    batch, cur = int(setting("batch")), _cursor(db)
+    batch, cur = BATCH, _cursor(db)
     out = {"new": 0, "labelled": 0, "closed": 0}
     top = db.execute("SELECT COALESCE(MAX(id), 0) FROM journal").fetchone()[0]
     rows = db.execute("SELECT id, at, source, kind, text, refs FROM journal WHERE id>? AND id<=? AND (kind IN "
@@ -216,7 +216,7 @@ def step(db, now=None, norm_jobs=(), host=None):
     etop = db.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
     events = db.execute("SELECT id, at, source, payload FROM events WHERE id>? AND id<=? AND topic='service.action' "
                         "ORDER BY id LIMIT ?", (cur["events"], etop, batch)).fetchall()
-    dedupe, seen = float(setting("dedupe_seconds")), {}
+    dedupe, seen = DEDUPE, {}
     with db:
         for row in rows:
             id, at = row[0], float(row[1] or 0)
@@ -263,7 +263,7 @@ def step(db, now=None, norm_jobs=(), host=None):
         j = rows[-1][0] if len(rows) >= batch else top
         e = events[-1][0] if len(events) >= batch else etop
         db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)", (CURSOR, json.dumps({"journal": j, "events": e})))
-        after = float(setting("after_seconds"))
+        after = float(setting("window_seconds"))
         for id, at, jobs in db.execute("SELECT id, at, jobs FROM outcomes WHERE state=? AND at<=? ORDER BY at LIMIT ?",
                                        (OPEN, now-after, batch)).fetchall():
             got = {j: readings(db, j, at, at+after, host) for j in json.loads(jobs or "[]")}
@@ -289,7 +289,7 @@ def read(db, act=None, kind=None, since=None, limit=None):
         sql, args = sql+" AND kind=?", args+[str(kind)]
     if since is not None:
         sql, args = sql+" AND at>=?", args+[float(since)]
-    rows = db.execute(sql+" ORDER BY at DESC, id DESC LIMIT ?", (*args, int(limit or setting("read_limit")))).fetchall()
+    rows = db.execute(sql+" ORDER BY at DESC, id DESC LIMIT ?", (*args, int(limit or READ_LIMIT))).fetchall()
     keys = ("id", "at", "kind", "act", "what", "who", "ok", "jobs", "before", "after", "state", "label", "label_by", "label_at")
     out = []
     for r in rows:

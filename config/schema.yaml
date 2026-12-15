@@ -648,18 +648,10 @@
 "lucytop.yaml:norms.chunk_lines": {"type": "int", "min": 1, "max": 1000, "desc": "Lines per chunk of a norm doc", "apply": "live"}
 "lucytop.yaml:norms.fold_batch": {"type": "int", "min": 1, "max": 100000, "desc": "Change-batch chunks one fold archives at most", "apply": "live"}
 "lucytop.yaml:norms.fold_kinds": {"type": "strlist", "max_length": 20, "desc": "Library doc kinds that are change batches, folded into norms", "apply": "live"}
-"lucytop.yaml:outcomes.before_seconds": {"type": "int", "min": 60, "max": 86400, "desc": "Seconds before an act whose readings it is compared against", "apply": "live"}
-"lucytop.yaml:outcomes.after_seconds": {"type": "int", "min": 60, "max": 86400, "desc": "Seconds after an act whose readings show its outcome; it closes once they have passed", "apply": "live"}
+"lucytop.yaml:outcomes.window_seconds": {"type": "int", "min": 60, "max": 86400, "desc": "Seconds before and after an act whose readings show its outcome; also how long an owner's correction labels the last act", "apply": "live"}
 "lucytop.yaml:outcomes.max_jobs": {"type": "int", "min": 1, "max": 50, "desc": "Collector jobs one act's outcome reads at most", "apply": "live"}
-"lucytop.yaml:outcomes.min_word": {"type": "int", "min": 2, "max": 20, "desc": "Letters a word of an act's text needs to name a job", "apply": "live"}
-"lucytop.yaml:outcomes.stop_words": {"type": "strlist", "max_length": 200, "desc": "Words of an act's text that never name a job", "apply": "live"}
-"lucytop.yaml:outcomes.skip_tools": {"type": "strlist", "max_length": 100, "desc": "Native tools whose calls are not acts (read-grade catalog tools never are)", "apply": "live"}
-"lucytop.yaml:outcomes.dedupe_seconds": {"type": "int", "min": 0, "max": 600, "desc": "A voice's tool call journaled twice within this many seconds is one act", "apply": "live"}
-"lucytop.yaml:outcomes.label_seconds": {"type": "int", "min": 10, "max": 86400, "desc": "An owner's C/W or correcting line labels the newest outcome of that voice within this many seconds", "apply": "live"}
 "lucytop.yaml:outcomes.correction_words": {"type": "strlist", "max_length": 50, "desc": "An owner line starting with one of these corrects the last act", "apply": "live"}
-"lucytop.yaml:outcomes.batch": {"type": "int", "min": 10, "max": 100000, "desc": "Journal rows, events and outcomes one outcomes pass reads or closes at most", "apply": "live"}
 "lucytop.yaml:outcomes.keep_days": {"type": "int", "min": 1, "max": 3650, "desc": "Days of outcomes kept", "apply": "live"}
-"lucytop.yaml:outcomes.read_limit": {"type": "int", "min": 1, "max": 10000, "desc": "Outcomes one read returns at most", "apply": "live"}
 "lucytop.yaml:stacks.folder": {"type": "str", "pattern": "|~?/.{0,1000}", "desc": "The Stacks folder: empty = <data folder>/stacks, else an absolute folder (~ allowed); never a never-read place, HOME or above; a non-empty folder is adopted only with .lucytop-stacks in it", "apply": "live"}
 "lucytop.yaml:stacks.kinds": {"type": "strlist", "max_length": 32, "item_pattern": "[a-z][a-z0-9_-]{0,31}", "desc": "Stack kinds, one folder each (archive is reserved), e.g. books and journals (the voices' dated reflections, never logs); instructions is owner-only for writes", "apply": "live"}
 "lucytop.yaml:stacks.hypothesis_kinds": {"type": "strlist", "max_length": 32, "item_pattern": "[a-z][a-z0-9_-]{0,31}", "desc": "Kinds whose pages are hypotheses only, fixed text included: never an owner fact (models: the voices' models of the owner and each other)", "apply": "live"}

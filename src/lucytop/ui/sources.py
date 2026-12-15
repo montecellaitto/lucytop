@@ -267,6 +267,12 @@ def mind_extra(now=None):
             if mdb.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='signal_days'").fetchone():
                 out["signals"] = {n: v for n, v in mdb.execute("SELECT name, value FROM signal_days WHERE day="
                                                                "(SELECT MAX(day) FROM signal_days)")}
+                import lucytop.knowledge.signals as lucy_signals   # doc 51 mechanism 14: the Getting smarter row's days
+                out["smarter"] = {}
+                for day, n, v in mdb.execute(f"SELECT day, name, value FROM signal_days WHERE day>=? AND name IN "
+                                             f"({','.join('?'*len(lucy_signals.GROWTH))}) ORDER BY day",
+                                             (time.strftime("%Y-%m-%d", time.localtime(now-(TREND_DAYS-1)*86400)), *lucy_signals.GROWTH)):
+                    out["smarter"].setdefault(n, []).append((day, v))
         finally:
             mdb.close()
     if lucy_store.path().exists():
@@ -280,6 +286,60 @@ def mind_extra(now=None):
         finally:
             kdb.close()
     return out
+
+
+TREND_DAYS = 14   # doc 51 §6: "over two weeks"
+SMARTER = (("prediction_error", "prediction error", False), ("handled_without_voice", "handled without a voice", True),
+           ("false_wakes", "false wakes", True), ("proposals_accepted", "proposals accepted", True))
+
+
+def _trend(days, pct, sign):
+    """The newest value of [(day, value)] (pct: as a share) with its trend over the days: ↑ ↓ → (newest against the
+    mean of the days before), ✓ or ✗ for better or worse in the measure's direction (sign, signals.DIRECTION)."""
+    vals = [v for _, v in days if v is not None]
+    if not vals:
+        return "—"
+    last = vals[-1]
+    shown = f"{last*100:.0f}%" if pct else f"{last:.2g}"
+    if len(vals) < 2:
+        return shown
+    past = sum(vals[:-1])/len(vals[:-1])
+    if abs(last-past) <= 1e-9:
+        return shown+" →"
+    return shown+(" ↑" if last > past else " ↓")+(" ✓" if (last > past) == (sign > 0) else " ✗")
+
+
+def smarter_line(got):
+    """The Getting smarter row (doc 51 mechanism 14): each measure's newest daily value with its trend over TREND_DAYS."""
+    import lucytop.knowledge.signals as lucy_signals
+    if not got or "error" in got:
+        return f"Getting smarter  {(got or {}).get('error') or 'checking…'}"
+    days = got.get("smarter") or {}
+    if not any(days.values()):
+        return "Getting smarter  none recorded yet"
+    parts = [f"{label} {_trend(days.get(n) or [], pct, lucy_signals.DIRECTION[n])}" for n, label, pct in SMARTER]
+    return f"Getting smarter  {' · '.join(parts)}  ({TREND_DAYS} d)"
+
+
+def smarter_view(got, now=None):
+    """Enter on the Getting smarter row: each measure per day over TREND_DAYS, and Decisions approved / filed per kind."""
+    import lucytop.knowledge.signals as lucy_signals
+    now = time.time() if now is None else now
+    days = (got or {}).get("smarter") or {}
+    lines = [f"# Getting smarter · the last {TREND_DAYS} days", "", "Read-only measures (doc 51 mechanism 14), never tuned.", "",
+             "| day | "+" | ".join(label for _, label, _ in SMARTER)+" |", "|---"*(len(SMARTER)+1)+"|"]
+    table = {}
+    for n, _, _ in SMARTER:
+        for day, v in days.get(n) or ():
+            table.setdefault(day, {})[n] = v
+    lines += ["| "+day+" | "+" | ".join("—" if table[day].get(n) is None else f"{table[day][n]:.3g}" for n, _, _ in SMARTER)+" |"
+              for day in sorted(table)]
+    if lucy_store.path().exists():
+        with lucy_store.connect() as db:
+            kinds = lucy_signals.proposals(db, now-TREND_DAYS*86400, now)
+        lines += ["", "Proposals accepted per kind (approved / filed):", ""]
+        lines += [f"- {k}: {a} / {f}" for k, (a, f) in sorted(kinds.items())] or ["- none filed"]
+    return "\n".join(lines)+"\n"
 
 
 def mind_extra_line(got):

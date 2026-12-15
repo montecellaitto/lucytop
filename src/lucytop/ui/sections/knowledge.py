@@ -52,6 +52,7 @@ class Knowledge(sources.Base):
         extra = data.get("extra") or {}
         out.append(("norms", [lucy_layout.fit(f"Norms      {'?' if extra.get('norms') is None else extra['norms']} jobs with a norm", w-2)]))
         out.append(("signals", [lucy_layout.fit(sources.signals_line(extra), w-2)]))   # plan 46 T4e
+        out.append(("smarter", [lucy_layout.fit(sources.smarter_line(extra), w-2)]))   # doc 51 mechanism 14
         out += self.space_blocks(data.get("spaces"), w)
         mem = data.get("memories") or {}
         if "error" in mem:
@@ -276,6 +277,8 @@ class Knowledge(sources.Base):
             return self.show(key, lambda: f"# Ask {ask.get('id', key)} · {ask.get('voice') or 'any voice'}\n\n{ask.get('text', '')}\n\nx dismisses it.\n")
         if key == "norms":
             return self.show(key, sources.norms_view)
+        if key == "smarter":
+            return self.show(key, lambda: sources.smarter_view(data.get("extra")))
         if key == "mind":   # the Stage 4b line left the row (one line per row): it heads the Mind row's leaf
             return self.show(key, lambda: mind_doc(data.get("extra")))
         if key == AUTO or key.startswith(AUTO+":"):
