@@ -255,6 +255,8 @@ def _chunks(db, ids):
                 who = meta["who"]
                 found[cid]["who"] = who if isinstance(who, str) else ", ".join(str(w) for w in who)
             found[cid].update({k: meta[k] for k in ("conf", "journal", "episode") if isinstance(meta.get(k), (str, int))})
+            if isinstance(meta.get("corrected_by"), str):
+                found[cid]["corrected_by"] = meta["corrected_by"]   # the owner corrected it (principle 4)
             if meta.get("who") == "owner" or meta.get("by") == "owner":
                 found[cid]["owner"] = True   # the owner said or wrote it (provenance)
             if isinstance(meta.get("lines"), list):
@@ -378,6 +380,32 @@ def strength(space, cos, rows=None):
     expected = share*max(1, int(rows if rows is not None else null["rows"]))
     label = "strong" if expected < float(calibration("strong")) else "fair" if expected < float(calibration("fair")) else "weak"
     return label, expected
+
+
+def _corrections(db, ranked, local):
+    """ranked with each corrected hit's correction (meta corrected_by: the owner's line) placed just ahead of it, at
+    its score, once (moved up when it ranked lower)."""
+    want = {h["corrected_by"] for _, h, _ in ranked if h.get("corrected_by")}
+    if not want:
+        return ranked
+    rows = {h["id"]: h for _, h, _ in ranked if h["id"] in want}
+    missing = sorted(want-set(rows))
+    if missing:
+        chunks = dict(db.execute(f"SELECT doc, MIN(id) FROM chunks WHERE doc IN ({','.join('?'*len(missing))}) GROUP BY doc",
+                                 missing).fetchall())
+        rows.update({h["id"]: h for h in _chunks(db, list(chunks.values())).values()
+                     if not h.get("hidden") and not h.get("archived") and (local or not h.get("local_only"))})
+    out, placed = [], set()
+    for total, hit, why in ranked:
+        if hit["id"] in placed:
+            continue   # moved up ahead of what it corrects
+        fix = rows.get(hit.get("corrected_by"))
+        if fix is not None and fix["id"] not in placed:
+            out.append((total, fix, "correction"))
+            placed.add(fix["id"])
+        out.append((total, hit, why))
+        placed.add(hit["id"])
+    return out
 
 
 def _own_spaces(found):
@@ -677,6 +705,7 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
                 return None
             again = _rerank(ranked, {name: (vec, eng) for name, (vec, eng, _) in found.items()}, own, lock, by)
             ranked = again if again is not None else [(t, hit, why+SKIPPED) for t, hit, why in ranked]
+        ranked = _corrections(db, ranked, local)   # principle 4: the owner's correction comes ahead of what it corrects
         if collapse:   # doc 51 mechanism 3 (diverse): near-duplicates fold into one hit before the top k
             ranked = _collapse(ranked, found, lock)
         ranked = ranked[:k]

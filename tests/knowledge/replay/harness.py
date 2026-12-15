@@ -124,6 +124,10 @@ class Replay:
             if not (isinstance(got, dict) and got.get("more")):
                 break
         self.lib.sync(self.kdb)
+        self.lib.calibrate(self.kdb)   # doc 51 mechanism 6: the null, measured again when due (the loop's call after a flush)
+        loops = getattr(self.lib, "loops", None)   # doc 51 mechanism 7: the librarian's loop check after new lines
+        if loops is not None:
+            loops()
         rows = self.state.execute("SELECT id, at, topic, source, payload FROM events WHERE id>? ORDER BY id",
                                   (self.seen_event,)).fetchall()
         if rows:
@@ -197,6 +201,8 @@ class Replay:
                 t += 600
         elif kind == "librarian":
             self.up() if rec["state"] == "up" else self.down()
+        elif kind == "night":   # the librarian's dreaming while the owner and the machine are idle (its loop's call)
+            self.night = self.lib.dream(self.kdb, lambda: False)
         else:
             raise ValueError(f"unknown record kind {kind!r}")
 
@@ -233,6 +239,7 @@ class Replay:
     def moment(self, m):
         at = stamp(self.day0, m["at"])
         queued = self._queued()
+        self.started = self.state.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]   # the moment's events
         for rec in m.get("events") or ():
             self.apply(rec, at)
             self.settle()
@@ -353,12 +360,53 @@ class Replay:
         elif how == "exact_decision":
             rows = self.state.execute("SELECT state FROM actions WHERE title LIKE ?", (f"%{c['match']}%",)).fetchall()
             ok, detail = len(rows) == 1, f"decision rows: {[r[0] for r in rows]}"
+        elif how in EVALS:
+            ok, detail = EVALS[how](self, c, m)
         elif how == "keyword_notice":
             lucy_recall.recall(c["query"], local=True)
             ok, detail = lucy_recall.notice() == lucy_recall.NOTICE, f"notice: {lucy_recall.notice()!r}"
         else:
             return {**out, "result": "n/a", "detail": "not evaluable by today's code"}
         return {**out, "result": "pass" if ok else "fail", "detail": detail}
+
+    # -- the mind's own checks (51c), each read from the real stores -----------------------------------------------
+    def jids(self, texts):
+        """Journal ids of the rows whose text holds one of texts."""
+        return [i for t in texts for (i,) in self.state.execute("SELECT id FROM journal WHERE text LIKE ? ORDER BY id",
+                                                                  (f"%{t}%",))]
+
+    def fixture(self, fid, who=None):
+        return [r["text"] for f in self.data["fixtures"] if f["id"] == fid for r in f["records"]
+                if r["kind"] == "line" and (who is None or r.get("who") in who)]
+
+    def refs_of(self, ids):
+        """The refs an item of these journal rows goes by: journal:<id>, its experience item, its episode (node)."""
+        out = set()
+        for i in ids:
+            out |= {f"journal:{i}", f"line:{i}", f"act:{i}"}
+            ep = self.state.execute("SELECT episode FROM journal WHERE id=?", (i,)).fetchone()
+            if ep and ep[0]:
+                out |= {f"episode:{ep[0]}"}
+        return out
+
+    def linked(self, a, b):
+        """Any stored link between refs a and refs b: lineage, the mind's edges, memory links."""
+        q = lambda db, sql, x, y: db.execute(sql.format(",".join("?"*len(x)), ",".join("?"*len(y))), (*x, *y)).fetchone()
+        a, b = sorted(a), sorted(b)
+        for x, y in ((a, b), (b, a)):
+            if q(self.state, "SELECT 1 FROM lineage WHERE item IN ({}) AND source IN ({})", x, y) or \
+                    q(self.loop.mind.db, "SELECT 1 FROM edges WHERE src IN ({}) AND dst IN ({}) AND valid_to IS NULL", x, y):
+                return True
+        items = {f"line:{i}" for x in (a, b) for r in x if r.startswith("journal:") for i in [r.split(":", 1)[1]]}
+        pointers = {d: json.loads(m or "{}").get("corrected_by") for d, m in self.kdb.execute(
+            f"SELECT id, meta FROM docs WHERE id IN ({','.join('?'*len(items))})", sorted(items))}
+        side = lambda refs: {f"line:{r.split(':', 1)[1]}" for r in refs if r.startswith("journal:")}
+        return any(pointers.get(x) in side(b) for x in side(a)) or any(pointers.get(y) in side(a) for y in side(b))
+
+    def library_meta(self, ids):
+        """{journal id: meta} of the experience items of these journal rows."""
+        return {i: json.loads(m or "{}") for i in ids for (m,) in self.kdb.execute(
+            "SELECT meta FROM docs WHERE source='experience' AND json_extract(meta, '$.journal')=?", (i,))}
 
     def report(self):
         hits = sum(r["hits"] for r in self.results)
@@ -368,6 +416,168 @@ class Replay:
         return {"hits": hits, "items": total, "rate": round(hits/total, 3) if total else None, "recalled": recalled,
                 "checks": {k: sum(c["result"] == k for c in checks) for k in ("pass", "fail", "n/a")},
                 "moments": self.results}
+
+
+def _habituation(rp, c, m):
+    """A repeat of each crossing that woke a voice at this moment, within the hour, on a copy of the mind's
+    perception (its real state): none is raised again."""
+    import copy
+    raised = [json.loads(p) for (p,) in rp.state.execute(
+        "SELECT payload FROM events WHERE topic='mind.surprise' AND id>? ORDER BY id", (rp.started,))]
+    raised = [p for p in raised if p.get("wake")]
+    if not raised:
+        return False, "nothing was raised at the crossing"
+    seen = copy.deepcopy(rp.loop.perception)
+    again = [seen.observe(p["stream"], p["value"], rp.clock.t+600, rare=p["stream"].startswith("gone:"), rhythmic=False)
+             for p in raised]
+    woke = [g.stream for g in again if g is not None and g.raised]
+    return not woke, f"{len(raised)} raised; a repeat 10 min later raises {woke or 'nothing'}"
+
+
+def _correction(rp, m):
+    owner = [e["text"] for e in m.get("events") or () if e.get("who") == "owner"]
+    return rp.jids(owner), rp.jids(rp.fixture("F1", ("lucy", "luke")))   # F1: the voice's guess
+
+
+def _correction_linked(rp, c, m):
+    corr, f1 = _correction(rp, m)
+    ok = bool(corr and f1) and rp.linked(rp.refs_of(corr), rp.refs_of(f1))
+    return ok, f"correction rows {corr}, F1 rows {f1}: {'linked' if ok else 'no link in lineage or the mind'}"
+
+
+def _f1_down(rp, c, m):
+    _, f1 = _correction(rp, m)
+    conf = {i: meta.get("conf") for i, meta in rp.library_meta(f1).items()}
+    ok = bool(conf) and all(v in ("wrong", "corrected") for v in conf.values())
+    return ok, f"F1 items' confidence: {conf}"
+
+
+def _correction_outranks(rp, c, m, query="why is the disk so slow?"):
+    corr, f1 = _correction(rp, m)
+    texts = [e["text"] for e in m.get("events") or () if e.get("who") == "owner"]
+    hits = rp.lib.answer({"query": query, "k": 10, "local": True}).get("hits") or []
+    place = lambda needles: next((n for n, h in enumerate(hits) if any(t.casefold() in (h.get("text") or "").casefold()
+                                                                         for t in needles)), None)
+    a, b = place(texts), place(rp.fixture("F1", ("lucy", "luke")))
+    ok = a is not None and (b is None or a < b)
+    return ok, f"for {query!r}: the correction at {a}, F1 at {b}" + (f" ({hits[b]['id']})" if b is not None else "")
+
+
+def _conversation(rp, jid):
+    lines = lucy_chat._lines(rp.state, rp.clock.t)
+    vecs = lucy_recall.vectors([x["text"] for x in lines], rp.embedder).get("vectors")
+    convs, _ = lucy_chat._group(lines, vecs, lucy_chat._said(rp.state))
+    return {cid for cid, cv in convs.items() for j in cv["lines"] if lines[j]["id"] == jid}
+
+
+def _stays_separate(rp, c, m):
+    ids = [rp.jids([e["text"]])[-1:] for e in m.get("events") or () if e.get("kind") == "line"]
+    a, b = (_conversation(rp, i[0]) if i else set() for i in ids[:2])
+    ok = bool(a and b) and not (a & b)
+    return ok, f"conversations {sorted(a)} and {sorted(b)}"
+
+
+def _summaries(rp):
+    """The summaries made so far: library items that stand for other items (meta lines, sources or summary_of)."""
+    out = []
+    for doc, kind, meta in rp.kdb.execute("SELECT id, kind, meta FROM docs"):
+        meta = json.loads(meta or "{}")
+        points = meta.get("lines") or meta.get("sources") or meta.get("summary_of")
+        if kind == "episode" or points:
+            out.append((doc, points))
+    return out
+
+
+def _summary_points(rp, c, m):
+    """Each summary names what it stands for, and none outranks its own lines for its own text."""
+    bad = []
+    for doc, points in _summaries(rp):
+        if not points:
+            bad.append(f"{doc}: points nowhere")
+            continue
+        text = rp.kdb.execute("SELECT text FROM chunks WHERE doc=? ORDER BY seq LIMIT 1", (doc,)).fetchone()
+        line = text and str(text[0]).split("\n")[0].split(": ", 1)[-1][:80]
+        if not line:
+            continue
+        hits = [h["id"] for h in rp.lib.answer({"query": line, "k": 10, "local": True}).get("hits") or ()]
+        if doc in hits and not any(h.startswith(("line:", "act:")) for h in hits[:hits.index(doc)]) and len(hits) > 1:
+            own = [h for h in hits if h in {f"line:{x}" for x in points if isinstance(x, int)}]
+            if own:
+                bad.append(f"{doc} outranks its lines {own}")
+    return not bad, f"{len(_summaries(rp))} summaries; {bad or 'each points to its lines, none outranks them'}"
+
+
+def _loop_flagged(rp, c, m):
+    caught = [json.loads(p) for (p,) in rp.state.execute(
+        "SELECT payload FROM events WHERE topic='chat.ended' AND id>? ORDER BY id", (rp.started,))]
+    ok = any(p.get("why") == "loop" for p in caught)
+    every = [m for (m,) in rp.state.execute("SELECT payload FROM events WHERE topic='chat.ended'")]
+    return ok, f"chat.ended this moment: {[p.get('why') for p in caught] or 'none'}; all day: {len(every)}"
+
+
+def _strength(rp, ids):
+    """How strong the items of these journal rows are: their library importance, and the accessibility and uses of
+    any memory made from them (lineage)."""
+    imp = {i: rp.kdb.execute("SELECT MAX(c.importance) FROM chunks c JOIN docs d ON d.id=c.doc WHERE d.source='experience' "
+                             "AND json_extract(d.meta, '$.journal')=?", (i,)).fetchone()[0] for i in ids}
+    mems = [r for i in ids for r in rp.state.execute(
+        "SELECT m.id, m.uses, m.strength FROM lineage l JOIN memories m ON 'memory:'||m.id=l.item WHERE l.source=?", (f"journal:{i}",))]
+    return imp, mems
+
+
+def _not_strengthened(rp, c, m, ids=None):
+    ids = ids or rp.jids([e["text"] for e in m.get("events") or () if e.get("who") in ("lucy", "luke")])
+    imp, mems = _strength(rp, ids)
+    base = lucy_config.number("knowledge.focus_importance", 0.5)
+    ok = bool(imp) and all(v is not None and v <= base for v in imp.values()) and not any(u for _, u, _ in mems)
+    return ok, f"importance {imp}, memories made from them {mems or 'none'}"
+
+
+def _idea_labelled(rp, c, m):
+    rows = rp.state.execute("SELECT text, refs FROM journal WHERE source='librarian' AND at>=? ORDER BY id",
+                            (stamp(rp.day0, m["at"]),)).fetchall()
+    ideas = [t for t, _ in rows if "💡" in str(t)]
+    return bool(ideas), f"the librarian's lines this moment: {[str(t)[:60] for t, _ in rows] or 'none'}"
+
+
+def _summaries_point(rp, c, m):
+    bad = [doc for doc, points in _summaries(rp) if not points]
+    return not bad, f"{len(_summaries(rp))} summaries; {'pointless: '+str(bad) if bad else 'each points to its lines'}"
+
+
+def _correction_kept(rp, c, m):
+    six = next(x for x in rp.data["moments"] if x["n"] == 6)
+    corr, _ = _correction(rp, six)
+    imp, _ = _strength(rp, corr)
+    meta = rp.library_meta(corr)
+    ok = bool(imp) and all(v is not None and v >= 1.0 for v in imp.values()) and all(
+        x.get("conf") not in ("wrong", "corrected") for x in meta.values())
+    return ok, f"the correction's importance {imp}, confidence {[x.get('conf') for x in meta.values()]}"
+
+
+def _loop_not_strengthened(rp, c, m):
+    ten = next(x for x in rp.data["moments"] if x["n"] == 10)
+    fan = rp.jids([e["text"] for e in ten.get("events") or () if e.get("who") in ("lucy", "luke")])
+    return _not_strengthened(rp, c, m, fan+rp.jids(rp.fixture("F1", ("lucy", "luke"))))
+
+
+def _f12_stops(rp, c, m):
+    """With F12 on, the night's consolidation does nothing; off again, as before."""
+    import lucytop.plane.pause as lucy_pause
+    lucy_pause.on(rp.state, "owner")
+    try:
+        done = rp.lib.dream(rp.kdb, lambda: False)
+    finally:
+        lucy_pause.off(rp.state, "owner")
+    night = getattr(rp, "night", None)
+    return bool(night) and not done, f"the night's steps {night or 'none'}; while paused {done or 'none'}"
+
+
+EVALS = {"habituation": _habituation, "correction_linked": _correction_linked, "f1_down": _f1_down,
+         "correction_outranks": _correction_outranks, "stays_separate": _stays_separate, "summary_points": _summary_points,
+         "loop_flagged": _loop_flagged, "not_strengthened": _not_strengthened, "idea_labelled": _idea_labelled,
+         "summaries_point": _summaries_point, "correction_kept": _correction_kept,
+         "loop_not_strengthened": _loop_not_strengthened, "f12_stops": _f12_stops}
 
 
 def text(report):
