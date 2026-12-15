@@ -3,6 +3,7 @@ import inspect
 import json
 import os
 import stat
+import subprocess
 
 import pytest
 
@@ -86,6 +87,26 @@ def test_plan_save_confined(tmp_path):
     with pytest.raises(ValueError):
         handoff.save("big", "x"*(int(lucy_config.get("plans.plan_bytes"))+1))
     assert handoff.save("a-plan.md", "- [ ] two\n").read_text() == "- [ ] two\n"
+
+
+@pytest.mark.parametrize("case", ["ok", "question", "timeout"])
+def test_type_into_without_enter(case):
+    """`?` typing: one literal send keeping the trailing space and no Enter; a question screen sends nothing; a timeout
+    on the send is MaybeTyped after exactly one send, never retyped."""
+    fake = VoiceTmux(screen="Do you want to proceed?\n❯ 1. Yes\n  2. No" if case == "question" else "╭─\n│ > \n╰─\n  ? for shortcuts")
+
+    def tmux(*args, timeout=None):
+        out = fake(*args, timeout=timeout)
+        if case == "timeout" and args[0] == "send-keys":
+            raise subprocess.TimeoutExpired("tmux", 1)
+        return out
+    sent = [("send-keys", "-t", "%7", "-l", "what is up ")]
+    if case == "ok":
+        assert handoff.type_into(tmux, "C", "what is up ", enter=False) == "typed" and fake.sends() == sent
+        return
+    with pytest.raises(lucy_control.Waiting if case == "question" else lucy_control.MaybeTyped):
+        handoff.type_into(tmux, "C", "what is up ", enter=False)
+    assert fake.sends() == ([] if case == "question" else sent)
 
 
 def test_handoff_delivered_after_pane_checks(plan):
