@@ -166,3 +166,23 @@ def test_nudge_largest_surprise_first_in_words(cfg):
     first = nudger.first(due)
     line = initiative.nudge_line("lucy", 2, first)
     assert first["id"] == 1 and "the Data volume went to 92% used" in line and "{" not in line
+    import threading   # the live run: what came while a nudge was handled is one choice, the largest surprise nudged
+    stop, called, all_in, nudged = threading.Event(), threading.Event(), threading.Event(), []
+
+    def subscribe(topics, stop):
+        yield dict(due[0], id=9)
+        called.wait(5)
+        yield from due
+        all_in.set()
+        stop.wait(5)
+
+    def nudge(event):
+        nudged.append(event["id"])
+        called.set()
+        all_in.wait(5)
+        if len(nudged) == 2:
+            stop.set()
+    live = initiative.Nudger("lucy", subscribe=subscribe)
+    live.nudge = nudge
+    live.run(stop)
+    assert nudged == [9, 1]

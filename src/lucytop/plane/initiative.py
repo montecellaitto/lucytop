@@ -510,17 +510,38 @@ class Nudger:
                 lucy_monologue.narrate(said, by=SOURCE, db=db)   # visible in the Thoughts chat
 
     def run(self, stop=None):
-        """Nudge on each matching event until stop is set."""
+        """Nudge on matching events until stop is set. The events pending when the voice can be nudged (those that came
+        while the last one was handled) are one choice: first() picks the one nudged, the largest surprise (DP pack3),
+        and that turn covers the others."""
+        import queue
         import lucytop.plane.bus as lucy_bus
         stop = stop or threading.Event()
         subscribe = self.subscribe or lucy_bus.subscribe
-        for event in subscribe(list(TOPICS), stop=stop):
-            if stop.is_set():
-                break
+        pending, end, failed = queue.Queue(), object(), []
+
+        def read():   # the bus on its own thread, so events that come meanwhile wait here together
             try:
-                self.nudge(event)
-            except Exception:
-                pass   # one bad event never stops the nudger
+                for event in subscribe(list(TOPICS), stop=stop):
+                    pending.put(event)
+            except Exception as e:
+                failed.append(e)
+            finally:
+                pending.put(end)
+        threading.Thread(target=read, name=f"nudger-{self.voice}", daemon=True).start()
+        while not stop.is_set():
+            got = [pending.get()]
+            while not pending.empty():
+                got.append(pending.get_nowait())
+            pick = self.first([e for e in got if e is not end])
+            if pick is not None and not stop.is_set():
+                try:
+                    self.nudge(pick)
+                except Exception:
+                    pass   # one bad event never stops the nudger
+            if end in got:
+                break
+        if failed:
+            raise failed[0]
 
 
 def audit_level_changes(db, since, until):
