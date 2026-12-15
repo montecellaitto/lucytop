@@ -754,8 +754,9 @@ def skip_sample(db, now=None, n=None):
 #   before it (a metric's hourly average from the label's mean over its p10-p90 width; a changed reading's change rows
 #   from the job's usual per reading, over max(usual, 1)), each capped at ERR_CAP, plus 1 for each forecast made and
 #   resolved (older than mind.forecast_hours) that missed, 0 for each hit; n the readings and forecasts.
-# handled_without_voice: of the machine surprises raised to wake (mind.surprise wake true), the share answered within
-#   outcomes.window_seconds by an act that was not a voice's (knowledge/outcomes.py) with no voice nudged meanwhile.
+# handled_without_voice: of the machine surprises raised to wake (mind.surprise wake true, or handed to an approved
+#   habit: payload habit, mechanism 12), the share answered within outcomes.window_seconds by an act that was not a
+#   voice's (knowledge/outcomes.py; a habit's chain step) with no voice nudged meanwhile.
 # false_wakes: of the voices' initiative wakes (initiative.nudge) settled (older than outcomes.window_seconds), the share
 #   whose turn produced nothing (no act or proposal of that voice) and that no owner act or owner line followed.
 # proposals_accepted: Decisions approved over Decisions filed in the window (rows born decided not counted); per kind:
@@ -804,8 +805,9 @@ def _acts(state, lo, hi, voice=None, others=False):
 
 def _handled(state, since, now):
     w, out = _win(), []
-    for (at,) in state.execute("SELECT at FROM events WHERE topic='mind.surprise' AND json_extract(payload, '$.wake')=1 "
-                               "AND at>=? AND at<=? LIMIT ?", (since, now, SCAN)).fetchall():
+    for (at,) in state.execute("SELECT at FROM events WHERE topic='mind.surprise' AND (json_extract(payload, '$.wake')=1 OR "
+                               "json_extract(payload, '$.habit') IS NOT NULL) AND at>=? AND at<=? LIMIT ?",
+                               (since, now, SCAN)).fetchall():
         nudged = state.execute("SELECT 1 FROM events WHERE topic='initiative.nudge' AND at>? AND at<=? LIMIT 1",
                                (at, at+w)).fetchone()
         out.append(bool(_acts(state, at, at+w, others=True)) and not nudged)

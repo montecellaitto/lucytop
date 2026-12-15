@@ -654,3 +654,57 @@ def test_multiline_values_keep_their_lines(calls, db, runner):
     assert r["state"] == "done" and r["output"]["vars"]["last"] == "c"      # the resumed vars kept their lines
     (path,) = [kw["path"] for n, kw in calls if n == "t_heavy"]
     assert path.count("\n") == 2
+
+
+@pytest.mark.parametrize("case", ["approved", "changed", "irreversible", "bad outcome", "f12"])
+def test_habit_runs_only_what_the_owner_approved(calls, db, case):
+    """Doc 51 mechanism 12 (owner 39 Q2): an approved habit, queued by its kind of surprise, runs its exact steps with no
+    voice; a changed step refuses and withdraws it; an irreversible one asks every time; a bad outcome withdraws it;
+    F12 holds it."""
+    import lucytop.knowledge.outcomes as lucy_outcomes
+    step = {"tool": "run_command", "args": {"cmd": "rm /tmp/nothing"}} if case == "irreversible" else \
+        {"tool": "t_heavy", "args": {"path": "/a"}}
+    text = yaml.safe_dump({"name": "habit_x", "purpose": "p", "role": "task", "inputs": {}, "steps": [step]})
+    kind = "changes:x up"
+    aid = chains.propose(db, text, "w", source="librarian",
+                         habit={"kind": kind, "irreversible": chains.irreversible(step["tool"], step["args"])})
+    assert actions.get(db, aid).payload["habit"]["irreversible"] == (["delete"] if case == "irreversible" else [])
+    actions.decide(db, aid, "approve", "control")
+    if case == "f12":
+        pause.on(db, "cli")
+        assert chains.habit_run(db, kind) is None and not tasks.runs(db, "chain:habit_x")
+        pause.off(db, "cli")
+    assert chains.habit_run(db, kind) == "habit_x" and chains.habit_run(db, "changes:x down") is None
+    (r,) = tasks.runs(db, "chain:habit_x")
+    if case == "bad outcome":
+        lucy_outcomes.ensure(db)
+        with db:
+            db.execute("INSERT INTO outcomes(at, kind, act, ok, state) VALUES(?, 'chain', 'chain:habit_x', 0, 'closed')",
+                       (time.time(),))
+        assert lucy_outcomes.habits(db)["withdrawn"] == 1 and chains.habits(db) == [] and chains.habit_run(db, kind) is None
+        return
+    if case == "changed":
+        with db:
+            db.execute("UPDATE documents SET text=replace(text, '/a', '/b') WHERE id='chain:habit_x'")
+    if case == "f12":
+        pause.on(db, "cli")
+    res = chains.run(chains.approved(db, "habit_x"), {}, r["id"], db=db)
+    assert res.status == {"approved": "done", "changed": "failed", "irreversible": "waiting", "f12": "paused"}[case]
+    assert [n for n, _ in calls] == (["t_heavy"] if case == "approved" else [])
+    assert bool(chains.habits(db)) == (case != "changed")
+    if case == "irreversible":
+        assert actions.get(db, res.pending_action).kind == "command"
+
+
+@pytest.mark.parametrize("cmd, alone", [
+    ("find /tmp -mtime +30 -delete", False), ("tmutil deletelocalsnapshots /", False), ("docker system prune -af", False),
+    ("git clean -fdx", False), ("git reset --hard", False), ("diskutil eraseDisk APFS X disk4", False),
+    ("dd if=/dev/zero of=/dev/disk4", False), ("mv a b", False), ("cp a b", False), ("bash cleanup.sh", False),
+    ("python3 cleanup.py", False), ("python3 -c 'import os; os.remove(\"x\")'", False), ("open cleanup.command", False),
+    ("docker restart -t0 web", False), ("rm -rf /tmp/x", False),
+    ("/bin/df -h -l", True), ("ps -axo pid=,ppid=,%cpu=,%mem=,state=,comm=", True), ("launchctl kickstart -k gui/501/com.x", True),
+    ("brew services restart postgresql", True), ("docker start web", True), ("open -a Safari", True)])
+def test_habit_command_runs_alone_only_in_an_undoable_shape(cmd, alone):
+    """Doc 51 mechanism 12: a habit's command step runs without asking only as Lazy's read-only CHECKS or a listed
+    start/restart shape; every other command, interpreters and scripts included, asks the owner every time."""
+    assert chains.runs_alone("run_command", {"cmd": cmd}) is alone

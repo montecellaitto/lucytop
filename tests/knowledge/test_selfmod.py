@@ -262,7 +262,7 @@ def test_checkpoint_restore_all():
     with lucy_store.connect() as db, db:
         body = json.loads(db.execute("SELECT body FROM versions WHERE kind=? AND version='pre'",
                                      (lucy_selfmod.CHECKPOINT_KIND,)).fetchone()[0])
-        for k in ("mind.tau_minutes", "mind.working_set", "mind.edge_half_life_days", "mind.window_seconds",
+        for k in ("mind.tau_minutes", "mind.working_set", "mind.edge_half_life_days", "mind.association_rate",
                   "memory.access_half_life_days", "memory.access_spacing_hours", "memory.access_growth",
                   "memory.confidence_step", *lucy_selfmod.KNOWLEDGE):
             body["tunables"].pop(k)

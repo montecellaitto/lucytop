@@ -154,6 +154,13 @@ def security():
                                   "superseded": {k: [list(r), when, why] for k, (r, when, why) in sorted(selfmod.SUPERSEDED.items())}},
             # pre-beta security pass: constants that bound what init, approved model actions, MCP keys and embedders may do
             "init": {"TARGETS": list(load("lucy_init.py").TARGETS), "JOBS": sorted(load("lucy_init.py").JOBS)},
+            # doc 51 mechanism 12 (owner 39 Q2): a habit step is args-hashed (a command's exact argv; any change refuses),
+            # and a step naming one of these irreversible verbs asks the owner every time
+            "habits": {"STEP_HASH": {"command": load("lucy_chains.py").step_hash("run_command", {"cmd": "ls -l /tmp"}),
+                                     "tool": load("lucy_chains.py").step_hash("snapshot", {"section": "disk"})},
+                       "IRREVERSIBLE": {k: sorted(v) for k, v in load("lucy_chains.py").IRREVERSIBLE.items()},
+                       # the only command shapes a habit runs alone (besides Lazy's CHECKS, pinned above)
+                       "UNDOABLE": [list(x) for x in load("lucy_chains.py").UNDOABLE]},
             "MODEL_VERBS": list(load("lucy_actions.py").MODEL_VERBS),
             "LUCY_REFUSED": list(load("lucy_actions.py").LUCY_REFUSED),   # doc 51: kinds a voice never decides (erase among them)
             "OWNER_KINDS": list(load("lucy_actions.py").OWNER),

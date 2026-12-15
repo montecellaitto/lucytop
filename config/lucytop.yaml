@@ -907,11 +907,9 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   tick_seconds: 15            # seconds between ticks when no event arrives (spreading, decay clean-up, polling the workloads reading)
   max_mb: 256                 # mind.sqlite3 size cap (used pages): over it closed edges, weak links and old ended episodes are pruned
   prune_batch: 500            # rows deleted per short transaction while pruning
-  prune_weight: 0.1           # soft links (co_occurs, similar, mentions) whose decayed weight falls under this are dropped
+  prune_weight: 0.1           # soft links (predicts, similar, mentions) whose decayed weight falls under this are dropped
   episode_days: 14            # ended episodes older than this many days may be pruned (with their edges) when over the cap
-  window_seconds: 120         # things mentioned within this many seconds of each other co-occur (as do things in one episode)
-  eta: 0.2                    # Hebbian learning rate of co_occurs: weight += eta * (1 - weight) each time they occur together
-  cooccur_max: 20             # most nodes one mention or co-occurrence step links
+  association_rate: 0.2      # doc 51 mechanism 2: learned associations (predicts links): when B is surprising or B's act ends well, each A active before it moves toward predicting B by association_rate * B's surprise (0-1) * A's activation (a bad outcome weakens); they spread at recall time; selfmod pin 0.05-0.5
   similar: 0.75               # cosine at least this links a new memory or episode to a similar one (similar edge)
   similar_k: 5                # the engine's top this many neighbours considered for similar edges
   gain: 1.0                   # activation an input adds (capped at 1)
@@ -935,13 +933,13 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   full_days: 7                # owner setting: how far ahead a storage-space stream (a volume's used % or free) is forecast to be full; that forecast wakes a voice once until it is missed or the trend ends
   floor: 0.01                 # activations decayed below this are dropped at the next tick
   stoplist: []                # node ids or labels spreading never passes through (hubs that would light everything up)
-  degree_cap: 500             # open soft links (co_occurs, similar, mentions) a node may have; at the cap no new soft link is made to it (its old ones still strengthen and fade); a node with more open edges than this is a hub (design 37 R5)
+  degree_cap: 500             # open soft links (predicts, similar, mentions) a node may have; at the cap no new soft link is made to it (its old ones still strengthen and fade); a node with more open edges than this is a hub (design 37 R5)
   hub_damping: 1.0            # a hub passes on (degree_cap / fan-out) ** hub_damping of what an ordinary node would when spreading (0 = no hub damping)
   branch_limit: 200           # strongest open edges each way read when a working-set line looks for its memory and concept pointers (a hub is never read whole)
   tick_min_seconds: 2         # a tick on events waits at least this long after the last one (events between are ingested and spread together; design 37 R6)
   working_set: 40             # nodes in a voice's working set
   inject_form: saturating     # how an input raises activation a by gain g: saturating = a + g*(1 - a) (design 33 §6.3); add = min(1, a + g)
-  edge_half_life_days: 7      # a soft link (co_occurs, similar, mentions) loses half its weight every this many days unless seen again; under prune_weight it is dropped
+  edge_half_life_days: 7      # a soft link (predicts, similar, mentions) loses half its weight every this many days unless seen again; under prune_weight it is dropped
   gone_days: 7                # a thing the collector has not shown for this many days is dropped with its links and activation
   retry_seconds: 1            # after a failed step the mind loop waits this long, doubling up to retry_max_seconds (a success resets it)
   retry_max_seconds: 60       # the longest wait between retries of the mind loop
@@ -1082,7 +1080,7 @@ selfmod:                      # guarded self-modification (knowledge/selfmod.py,
   tune:                       # self-tuning pacing (plan 46 T3, knowledge/selfmod.py tune): owner-only, never in SCOPE; paced by evidence, not the calendar
     per_day: 0                # self-tuned changes in any 24 h at most; 0 = no limit
     min_days:                 # days between two changes of one tunable, by its class (selfmod.CLASS); 0 = none (min_samples paces)
-      fast: 0                 # gains, spread, attention fade (mind.tau_minutes, working_set, window_seconds ...)
+      fast: 0                 # gains, spread, attention fade (mind.tau_minutes, working_set, association_rate ...)
       thresholds: 0           # cosine thresholds and memory.link_discount
       slow: 0                 # forgetting, stability, archive floor, maturity counts, recall half-lives
     min_samples:              # new samples of a tunable's signal (selfmod.SIGNAL; knowledge/signals.py n) its last change needs before it changes again (a lost replay: twice); 45a §2.3

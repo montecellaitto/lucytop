@@ -359,9 +359,11 @@ def queue_demand(db, name, now=None, *, origin=None) -> str | None:
     return queue(db, name, "demand", now, origin=origin)
 
 
-def queue_chain(db, chain, inputs, by, now=None, *, origin=None) -> str | None:
-    """Queue a run of an approved shortcut (chain_run): run name chain:<name>, its inputs, the role that asked (by)."""
-    return queue(db, CHAIN+chain, "demand", now, input=dict(inputs or {}), meta={"by": by}, origin=origin)
+def queue_chain(db, chain, inputs, by, now=None, *, origin=None, habit=None) -> str | None:
+    """Queue a run of an approved shortcut (chain_run): run name chain:<name>, its inputs, the role that asked (by);
+    habit: the kind of surprise an approved habit answers (doc 51 mechanism 12, chains.habit_run)."""
+    return queue(db, CHAIN+chain, "demand", now, input=dict(inputs or {}),
+                 meta={"by": by, **({"habit": habit} if habit else {})}, origin=origin)
 
 
 def cancel(db, run_id) -> bool:
