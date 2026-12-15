@@ -149,7 +149,7 @@ def memory(line):
             return f"No memory {words[0]}."
         except lucy_erase.Refused as exc:
             return f"Not forgotten: {exc}"
-        return f"Forgot {words[0]}: erased everywhere ({len(got['memories'])} memories; tombstones only remain)."
+        return f"Forgot {words[0]}: erased everywhere ({len(got['memories'])} memor{'y' if len(got['memories']) == 1 else 'ies'}; tombstones only remain)."
     want = rest.casefold()
     with lucy_store.connect() as db:
         hits = [r for r in lucy_memory.listing(db, "active", lucy_config.number("memory.page", lucy_memory.PAGE)) if want in str(r["text"]).casefold()][:MATCHES]

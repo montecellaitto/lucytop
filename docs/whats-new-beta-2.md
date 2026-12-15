@@ -28,10 +28,14 @@ In your LucyTop folder, run `git pull`, then `lucytop --upgrade`, then quit Lucy
 
 **Talk to both of them at once.** The "Say to everyone ›" line at the bottom of the Mind window (or `>`) sends your words to Lucy and Luke together.
 - Start a line with `@lucy` or `@luke` to talk to one.
-- When they disagree, they work it out; if they still don't agree, or start going in circles, Luke closes it and brings you both views.
+- When they disagree, they work it out. They speak only when they have something to add. If they run out of lines for the day, the conversation ends with both views and Luke closes it.
 - Their back-and-forth counts as speaking up on their own, so it uses their Initiative budget (below): at Quiet, or once the hour's budget is spent, they wait. Your own lines never wait.
 - You settle it with `go`.
 - `approve #12` there shows the same ⚠ card as Lucy Control.
+
+**Conversations sort themselves.** Each line you say joins the conversation it's about, by meaning, not just the latest one. A new topic starts a new conversation, and it reaches both voices; a line in an ongoing one reaches the voices in it. If it isn't clear which conversation you meant, the voice asks you once. Filed wrong? Select your line in Thinking and press `J`.
+
+**A hint when they go in circles.** If a conversation's last three exchanges add nothing new and the replies sound alike, Luke is asked once whether it's getting anywhere. It's a hint only: nothing closes unless he says so.
 
 **Steer what she thinks about.** Select a line in the Mind window and press:
 - `f` to focus on it, `+` to keep it in mind, `-` to let it go;
@@ -39,6 +43,29 @@ In your LucyTop folder, run `git pull`, then `lucytop --upgrade`, then quit Lucy
 - `S` to stop showing that kind of thing.
 
 Nothing is deleted; she just weighs it differently.
+
+**Forget means gone.** When you forget something, it's erased everywhere: the memory, its history, its search entries, and everything made from it. You always see a ⚠ list of what it takes first.
+- In Lazy: `forget <id>`, then `forget <id> yes`.
+- On the Mind window's line: `forget <what>`.
+- In F8 → Knowledge: `F` on an automatic memory.
+- A Stacks page or passage: `lucytop --stacks erase PATH`.
+
+When Lucy or Luke forget something, it's only put away (archived). If you ask them to forget something everywhere, they file a Decision for you.
+
+**Memories know how sure they are.** Each memory now has two numbers: how easily it comes to mind (use spread over days keeps it longer) and how sure LucyTop is of it (only evidence or your word raises that). When you approve a memory, it becomes as sure as your own words.
+
+**Each turn starts with what matters.** When Lucy or Luke wake up they're told:
+- who or what woke them;
+- what waits on you;
+- whether F12 has paused things;
+- your standing rules, in your own words and dated;
+- the few things closest in meaning, each with why it's there.
+
+If the librarian was down or Claude was unreachable, they're told only what was recorded.
+
+**They wake for surprises, not routine.** LucyTop learns each reading's usual level and its weekly rhythm, and wakes a voice only for something unusual, said in plain words. A trend is watched quietly. A disk that will be full within a week wakes them once.
+
+**Habits.** When you approve the same fix for the same kind of surprise three times and it works each time, the librarian offers it as a habit. Approved, it runs by itself next time, instead of waking a voice. It runs only its exact steps, asks you for anything irreversible, and is withdrawn if it ever goes wrong. An offer waits 14 days for you.
 
 **Ideas on the fly.** The librarian (the third voice) offers "💡" ideas when something surprising happens. They are guesses until you confirm them, and they never act on their own.
 
@@ -82,9 +109,14 @@ Change it in F8 → Running → Initiative, or with `lucytop --initiative set lu
 - nothing froze;
 - the databases are sound.
 
-`lucytop --tokens` shows how many AI tokens each part used per day.
+`lucytop --tokens` shows how many AI tokens each part used per day. F8 → Knowledge's **Getting smarter** row shows whether LucyTop predicts your machine better over time, how many surprises it handled without a voice, how often a wake led nowhere, and how many proposals you accepted.
 
 What keeps your three doors shut, and what is left to your judgement, is on one page: [Security in Beta 2](security-beta-2.md).
+
+## Known limits
+
+- LucyTop doesn't know which app is in front or whether you're at your Mac. A long game or another heavy app may wake Lucy once.
+- An overnight macOS update may wake Lucy once.
 
 ## What to try first
 
@@ -94,7 +126,8 @@ What keeps your three doors shut, and what is left to your judgement, is on one 
 4. **Put a page in the Stacks.** Tell Lucy "put that in the stacks", then open F8 → 9, read the page, edit it, and undo the edit with `r`.
 5. **Set Initiative.** Try Lucy at 1 (Notice) for a day, then 2 (Suggest), and tell us which one felt right.
 6. **Sign Claude out for a minute** and check that the views say "AI offline" and stop retrying. Sign back in and they pick up again.
-7. **Run `lucytop --audit` each morning** during the soak. It should say `clean`. If it doesn't, the FAIL line says what to look at.
+7. **Forget something once.** In Lazy, `forget <id>` on a memory you don't want: read the ⚠ list, then confirm, and check `lucytop --recall` no longer finds it.
+8. **Run `lucytop --audit` each morning** during the soak. It should say `clean`. If it doesn't, the FAIL line says what to look at.
 
 ## Tell us
 
