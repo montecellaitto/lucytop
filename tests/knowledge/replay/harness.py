@@ -340,6 +340,9 @@ class Replay:
     def check(self, c, m, calls, voices, packet):
         out = {"id": c["id"], "what": c["what"]}
         how = c.get("eval")
+        ran = "fake" if str(getattr(self.embedder, "model", "")).startswith("fake") else "minilm"
+        if c.get("embedders") and ran not in c["embedders"]:   # a check whose items this embedder never places
+            return {**out, "result": "n/a", "detail": f"evaluated on {', '.join(c['embedders'])} only"}
         if how == "no_model_call":
             ok, detail = calls == 0, f"{calls} llm_calls rows while building the packet"
         elif how == "wakes":
@@ -512,14 +515,16 @@ def _summary_points(rp, c, m):
 
 
 def _loop_flagged(rp, c, m):
-    """After the librarian's next loop check (its loop's step after the wake), Luke was asked about this moment's loop."""
+    """After the librarian's next loop check (its loop's step after the wake), Luke was asked about this moment's
+    loop at its wake: the flag names the turn of the wake's line."""
     rp.settle()
     caught = [(t, json.loads(p)) for t, p in rp.state.execute(
         "SELECT topic, payload FROM events WHERE topic IN ('chat.ended', 'chat.loop') AND id>? ORDER BY id", (rp.started,))]
-    ok = any(t == "chat.loop" or p.get("why") == "loop" for t, p in caught)
+    woke = rp.jids([m["wake"]["prompt"]])[-1:]
+    ok = bool(woke) and any(t == "chat.loop" and p.get("turn") == woke[0] for t, p in caught)
     every = [time.strftime("%d %H:%M", time.localtime(a)) for (a,) in rp.state.execute(
         "SELECT at FROM events WHERE topic IN ('chat.ended', 'chat.loop')")]
-    return ok, f"flagged this moment: {[t for t, _ in caught] or 'none'}; all day: {every}"
+    return ok, f"flagged this moment at turns {[p.get('turn') for _, p in caught] or 'none'} (the wake's line: {woke}); all day: {every}"
 
 
 def _strength(rp, ids):
