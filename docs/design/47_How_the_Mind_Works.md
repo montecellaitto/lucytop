@@ -15,15 +15,15 @@
 
 **A note on words.** "Bicameral" is a metaphor only: Luke leads the work, Lucy acts. Nothing here claims consciousness, feelings, or a theory of mind as a capability. "Attention", "focus", "memory", "dreaming", "surprise" and "believes" are names for records, numbers and schedules. The owner is "they".
 
-**Where 51, 23 and the code disagree.** These are listed for the owner, not settled here:
-1. **Forget.** 23 and 51 say the owner's forget erases. The code (`knowledge/memory.py forget`) still archives. (Target against built: expected.)
-2. **What a forget takes with it.** 51 principle 4 and 23's ruling say "everything made only from it". 51's mechanism 8 and 23's design-lead note say "every derived item that cites it". The two differ for a summary made from several sources.
-3. **Loop backstop.** 23 keeps `chat.rounds` "only as a backstop against loops". 51 §5 retires "the round counters" and catches loops by meaning. The code has `chat.rounds: 4` (this book used to say 2).
-4. **What wakes a voice.** 23 ("all three always listen") says a stream line never wakes a voice by itself. 51 principle 8 says the other voice speaking to it wakes it. The code's `initiative.events` already include `stream.owner` and `idea.strong`.
-5. **"Since your last turn".** 23 (two clocks, 45b item 7) puts it at the start of every turn. 51's wake packet does not list it. This book keeps it as part of "what woke it" and flags it.
-6. **Coalesce.** 51 says summaries point to their sources and never replace them. The built coalesce marks the originals `superseded` and out of recall. 51 does not name coalesce.
-7. **Anticipation.** 51 retires the fixed context slots, including the Anticipated slot, but says nothing about anticipation itself.
-8. **Luke's title.** The code says "Luke · plans" (`lucy/panes.py`, `ui/column.py`); `CLAUDE.md` still says "Luke · advises".
+**Settled after review (design lead, Dec 14; recorded in 23 and 51):**
+1. **Forget:** erase is the design; the code still archives until build step 5 lands.
+2. **What a forget takes with it:** every derived item that cites it (51 now says so).
+3. **Loops:** caught by meaning; `chat.rounds` is retired.
+4. **Waking:** inner speech never wakes a voice; a spoken line from the other voice does, within Initiative.
+5. **"Since your last turn"** is part of the wake packet (51 now lists it).
+6. **Coalesce** keeps its originals recallable: a summary never takes them out of recall (a code change in build step 5).
+7. **Anticipation** becomes forecasts (mechanism 13).
+8. **Luke's title** is "Luke · plans"; `CLAUDE.md` is being fixed.
 
 ---
 
@@ -53,6 +53,8 @@
 - Chat is one input among many. Most of the mind's life is the machine's own events.
 - Cloud voices are fine for now. The direction is all local and very light.
 
+**The centre is surprise, outcomes and habits; the voices sit on top.** The mind notices what departs from its predictions (surprise), checks every act against what happened next (outcomes), and turns a surprise that keeps being answered well into a habit the owner approves once, which then runs without a voice. Memory, recall and conversation serve that loop. Lucy and Luke are called for language, planning and the owner, and should be needed less as habits grow.
+
 **The Laws come first.** Every principle below holds only inside the Laws of LucyTop (doc 48), which sit at the top of every voice's prompt (`config/prompts/laws.md`). The owner is in charge; F12 always stops it; nothing lasting happens without a yes.
 
 **Ten principles** (51 §2):
@@ -67,8 +69,9 @@
 8. **A voice wakes knowing what matters, and grabs the rest.** It wakes with the Laws, what woke it, what waits on the owner and whether it is paused, and the few things nearest in meaning to what woke it. It can look up more, within a sensible limit. A voice is woken by the owner, by the other voice speaking to it, or by a surprise worth raising within its Initiative level.
 9. **The librarian watches the mind:** what is found, what is missing, what is surprising and what keeps repeating. It sums related things up as a thought that points to its sources, never replacing them. It offers ideas and never directs.
 10. **It knows when it doesn't know.** A weak or old match is shown as such. When finding by meaning is down, it says so, and "not found" means "not sure".
+11. **It learns from what it does, and what it does well becomes habit.** Every act is checked against what happened next. A surprise that keeps being answered well becomes a habit the owner approves once; after that it runs without a voice. It learns the machine's rhythms well enough to prepare before things happen. It knows whether it is getting smarter.
 
-**Ten mechanisms** (51 §3). The first nine are arithmetic on the local embedder (MiniLM) and numpy, costing microseconds to milliseconds per event.
+**Fourteen mechanisms** (51 §3). Thirteen of them are arithmetic on the local embedder (MiniLM) and numpy, costing microseconds to milliseconds per event; only mechanism 10 calls a model.
 
 | # | Mechanism | In plain words | Where in this book |
 |---|---|---|---|
@@ -82,29 +85,43 @@
 | 8 | Lineage | every summary or derived item records what it came from, so a forget can erase what came from it | §5.20 |
 | 9 | The wake packet | the Laws, what woke the voice, what waits on the owner, the pause state, the nearest few items; then tools | §5.11 |
 | 10 | A language model only for language and planning | called when surprise, novelty and someone to talk to come together, or in idle batches; small and local when possible | §2.5 |
+| 11 | Outcomes | for every act, the readings before and after; the owner's Decisions and corrections are the labels; associations and accessibility learn from them | §5.21 |
+| 12 | Habits | a surprise answered well by the same act, again and again, is proposed as a shortcut (an approved chain); once approved it runs without a voice when that surprise recurs, its outcome is checked, and it is withdrawn if outcomes turn bad | §5.22, §6.16 |
+| 13 | Forecasts | per-stream rhythms (hour of week, trend) predict what comes next with lead time; a forecast surprise can wake a voice or trigger a habit before the event | §5.23 |
+| 14 | Getting smarter, measured | prediction error falling, the share of surprises handled without a voice rising, false wakes falling, proposals accepted; shown in Control | §5.24 |
 
 **What stays exact** (51 §4). Meaning never decides these: the machine's readings and history; who wrote what, and how sure; time and validity; versions and undo; Decisions and the owner's doors; the security lists; the Stacks' text and its history. The mind indexes all of them by meaning and replaces none.
 
-**How it flows:**
+**How it flows.** The loop at the bottom (act → outcome → habit) is the centre; the voices are one way an act can happen.
 
 ```mermaid
 flowchart LR
-  P["Perception<br/>collector streams · owner lines ·<br/>voice acts · Lazy"] --> S{"Surprise?<br/>departs from its<br/>own prediction"}
+  P["Perception<br/>collector streams · owner lines ·<br/>voice acts · Lazy"] --> S{"Surprise?<br/>departs from its prediction<br/>or its forecast"}
+  F["Forecasts<br/>rhythms · trends"] -. "predicts ahead" .-> S
   S -- "familiar" --> H["Habituates<br/>kept · findable · quiet"]
-  H -. "changes again: dishabituates" .-> S
-  S -- "surprising" --> A["Attention<br/>the librarian raises it"]
-  A --> W{"Wake a voice?<br/>owner speaks · other voice speaks ·<br/>surprise within Initiative · not F12"}
+  H -. "changes again" .-> S
+  S -- "surprising" --> HB{"An approved habit<br/>for this surprise?"}
+  HB -- "yes" --> X
+  HB -- "no" --> A["Attention<br/>the librarian raises it"]
+  A --> W{"Wake a voice?<br/>owner · other voice ·<br/>surprise within Initiative · not F12"}
   W -- "no" --> L
-  W -- "yes" --> R["Recall<br/>nearest few by meaning,<br/>labelled weak or strong, with age"]
-  R --> K["Wake packet<br/>Laws · what woke it · what waits ·<br/>pause · nearest few"]
-  K --> V["Voices<br/>Luke plans · Lucy acts ·<br/>grab more with tools"]
-  V --> X["Acts on the bus<br/>Decisions at the owner's doors"]
-  X --> L["Learning<br/>accessibility from useful use ·<br/>confidence from evidence or owner ·<br/>associations from prediction error"]
+  W -- "yes" --> R["Recall<br/>nearest few, labelled<br/>weak or strong, with age"]
+  R --> K["Wake packet<br/>Laws · what woke it ·<br/>what waits · pause · nearest few"]
+  K --> V["Voices on top<br/>Luke plans · Lucy acts ·<br/>grab more with tools"]
+  V --> X["Act<br/>on the bus · Decisions<br/>at the owner's doors"]
+  X --> O["Outcome<br/>readings before and after ·<br/>Decisions and corrections as labels"]
+  O --> L["Learning<br/>associations · accessibility ·<br/>confidence from evidence · score"]
+  O -- "answered well, again and again" --> NH["Habit proposed<br/>owner approves once"]
+  NH --> HB
+  O -- "outcomes turn bad" --> WD["Habit withdrawn"]
   L --> C["Consolidation while idle<br/>dreaming · summaries with lineage ·<br/>self-tuning"]
+  C --> F
   C --> P
 ```
 
-**How we'll know it is right** (51 §6), checked after two weeks of use: the needed item is in the wake packet for most real moments (scored on 51c's sixteen moments and real logs); model calls per hour and tokens per turn go down; the owner rarely has to say which conversation they meant; every remembered item can say why it is there; and voices react to real machine surprises, not only to chat. Raised with the owner at once: a voice acts on something remembered but not true; local-only text reaches a cloud voice; a forget leaves anything behind; model calls rise; a step slips more than a day.
+**Build order** (51 §6; owner: surprise and learning first, everything in Beta 2): (1) surprise-gated perception, with forecasts; (2) outcomes, and the getting-smarter score; (3) habits; (4) everything findable by meaning plus the wake packet, with calibrated "don't know"; (5) two numbers, validity, lineage and forget-erase; (6) learned associations, from outcomes; (7) conversations from meaning, time and people.
+
+**How we'll know it is right** (51 §6), checked after two weeks of use: the needed item is in the wake packet for most real moments (scored on 51c's sixteen moments and real logs); model calls per hour and tokens per turn go down; the owner rarely has to say which conversation they meant; every remembered item can say why it is there; voices react to real machine surprises, not only to chat; and it gets smarter on its own: prediction error falls and the share of surprises handled by habits without a voice rises (scored on a machine-only test day: events, no chat). Raised with the owner at once: a voice acts on something remembered but not true; local-only text reaches a cloud voice; a forget leaves anything behind; model calls rise; a step slips more than a day.
 
 ---
 
@@ -122,7 +139,9 @@ Three layers hold what the mind knows (owner, Dec 14): **Stacks**, the external 
 
 Nothing an AI writes applies itself, except the exceptions the owner approved: automatic memories (small or highly unique items), guarded self-modification inside a code-fixed scope, and self-tuning of named tunables within code ranges. Each is versioned and revertible. Everything else goes to the owner as a Decision. `F12` stops every background AI call, nudge and self-tuning step within two seconds.
 
-In one sentence: **LucyTop notices what is new, finds what it knows by meaning, keeps how sure it is apart from how often it saw something, acts only on facts and the owner's word, and shows every thought and act on screen as a plain sentence.**
+The centre of it all is a loop that needs no model: **surprise → act → outcome → habit**. Every act is checked against what happened next; a surprise that keeps being answered well by the same act becomes a habit the owner approves once, and then it runs without a voice. The voices sit on top of that loop.
+
+In one sentence: **LucyTop notices what is new, learns from what its acts did, turns what works into habits, finds what it knows by meaning, keeps how sure it is apart from how often it saw something, acts only on facts and the owner's word, and shows every thought and act on screen as a plain sentence.**
 
 ### 1.1 One problem, from perception to fix
 
@@ -146,9 +165,11 @@ The data volume is filling up.
 
 **A deletion needs a yes.** Step 2 removes files, which cannot be undone, so it is a Decision. A `▶ command` goes to Lucy Control; the owner approves under the `⚠` card; the command is typed into Lazy, and the owner's own Enter runs it.
 
-**T₁: the effect, and learning.** The next reading shows 78%. The memory "trim old logs when the volume passes 90%" was used and the outcome helped, so its **accessibility** rises (one more useful use, in a new episode). Its **confidence** rises only because the collector's reading is evidence of the effect, not because it was used. The association "logs grow → data volume surprise" strengthens, because one predicted the other.
+**T₁: the effect, and learning.** The next reading shows 78%. The memory "trim old logs when the volume passes 90%" was used and the outcome helped, so its **accessibility** rises (one more useful use, in a new episode). Its **confidence** rises only because the collector's reading is evidence of the effect, not because it was used. The association "logs grow → data volume surprise" strengthens, because one predicted the other. The act's outcome (before 92%, after 78%, approved) is stored as a labelled example.
 
 **A correction.** Later the owner says "it wasn't logs this time, it was Dropbox re-syncing". The correction is stored with the memory it corrects. That memory is marked wrong for this case, and from now on both come back together, so the correction never has to win a retrieval race.
+
+**The outcome is recorded.** For the act (the removal), the readings before and after are kept, with the owner's approval as the label. If this surprise keeps being answered well by the same act, the librarian proposes it as a habit (§6.16).
 
 **That night.** When the owner and the machine are idle, dreaming writes a short summary of the day's disk conversation that points to its lines, takes the lowest confidence among them, and never replaces them. Nothing was lost, and nothing applied without the owner's say-so.
 
@@ -703,7 +724,7 @@ Every outcome is told in plain words: a line in the librarian's stream, a bus ac
 
 Between turns a voice is idle, while the mind keeps moving. It is woken by:
 - **the owner** speaking to it, or to both (always wins, even under F12);
-- **the other voice** speaking to it (see the disagreement list at the top);
+- **the other voice** speaking to it (settled at the top);
 - **a surprise** worth raising, within its Initiative level and budget, when the owner is not typing, never under F12;
 - a **plan handoff** from Luke (Lucy only), held under F12.
 
@@ -766,7 +787,7 @@ stateDiagram-v2
 
 > **Status: Built.**
 
-A **chain** is a YAML sequence of tool steps (`llm/chains.py`) run on the task runner with no model call. Conditions use the grammar's operators. `chains.act(step, Γ)` lets a tool step run only when every guard statement may act (§5.7), so an approved chain whose guard has become a hypothesis files a Decision and waits.
+A **chain** is a YAML sequence of tool steps (`llm/chains.py`) run on the task runner with no model call. In Beta 2 a **habit** is an approved chain bound to a recurring surprise (§5.22). Conditions use the grammar's operators. `chains.act(step, Γ)` lets a tool step run only when every guard statement may act (§5.7), so an approved chain whose guard has become a hypothesis files a Decision and waits.
 
 ```mermaid
 stateDiagram-v2
@@ -861,7 +882,7 @@ $$
 \qquad k_{\text{rrf}} = 60.
 $$
 
-5. **Boost** soft items by recency and importance, $\text{final}(d) = \operatorname{rrf}(d) + w_r\, 2^{-\Delta t_d / h_{\text{kind}(d)}} + w_i\, I(d)$; hard and pinned items get no recency term. Built $w_r = w_i = 0.01$; the per-kind recency half-lives under `knowledge.half_life_days.*` self-tune (23, Dec 14). In Beta 2 the recency term is replaced by the item's accessibility (§5.4), which already folds recency and useful use together. 51 does not say how the two combine; this book flags it.
+5. **Boost** soft items by recency and importance, $\text{final}(d) = \operatorname{rrf}(d) + w_r\, 2^{-\Delta t_d / h_{\text{kind}(d)}} + w_i\, I(d)$; hard and pinned items get no recency term. Built $w_r = w_i = 0.01$; the per-kind recency half-lives under `knowledge.half_life_days.*` self-tune (23, Dec 14). In Beta 2 each item also has an accessibility (§5.4), which folds recency and useful use together; 51 does not say whether it replaces this recency term or adds to it.
 6. **Diversify** (Beta 2, "diverse"): pick the few results greedily by maximal marginal relevance, so near-duplicates do not crowd out the rest (51b §2):
 
 $$
@@ -895,7 +916,7 @@ In Beta 2 this is one form of surprise: an item far from everything the mind has
 
 ### 5.4 Two numbers: accessibility and confidence
 
-> **Status: Changing in Beta 2 (doc 51).** Replaces strength (decay, reinforce) and the maturity counters. Retired: the half-life decay $s(t) = s_0\,2^{-\Delta t/h}$, the reinforce step $s \leftarrow s + \alpha(1-s)$, and the unverified → repeated → established ladder. Coalesce and fragment are kept for now (see the disagreement list at the top).
+> **Status: Changing in Beta 2 (doc 51).** Replaces strength (decay, reinforce) and the maturity counters. Retired: the half-life decay $s(t) = s_0\,2^{-\Delta t/h}$, the reinforce step $s \leftarrow s + \alpha(1-s)$, and the unverified → repeated → established ladder. Coalesce and fragment are kept for now (settled at the top).
 
 Two questions used to share one number: "how easily does this come to mind?" and "how sure are we?". People confuse them: repetition makes a statement feel true (the illusory truth effect, 51a §1d), and retrieving a wrong answer strengthens the wrong answer (51a §1a). So the mind keeps them apart.
 
@@ -955,6 +976,7 @@ $$
 - The result is cheap, directional hints such as "Dropbox sync → disk latency", which the librarian can offer as ideas.
 - The rate $\alpha$ and what counts as "followed" (the horizon per stream) are **tuned**; 51 gives no values.
 - These edges are hypotheses: they never act.
+- In Beta 2 they learn mainly **from outcomes** (§5.21): an act followed by the reading it was meant to change is the strongest "followed" there is (51 §6 step 6).
 
 **Mentions by meaning.** An item mentions a node when it is about it by meaning (its vector is near the node's), not when the node's label appears in its text.
 
@@ -1069,7 +1091,7 @@ $$
 **What replaces it.** A voice wakes with a small packet, handed over by the librarian within `knowledge.hook_wait`:
 
 1. **the Laws** (first in its prompt);
-2. **what woke it:** the owner's line, the other voice's line, or the surprise with its reading and prediction, plus "since your last turn" (elapsed time, what it heard) — see the disagreement list at the top;
+2. **what woke it:** the owner's line, the other voice's line, or the surprise with its reading and prediction, plus "since your last turn" (elapsed time, what it heard) — settled at the top;
 3. **what waits on the owner:** open Decisions, held handoffs, and **whether F12 is on**;
 4. **the few items nearest in meaning to what woke it**, from one recall over everything findable (§5.2), each labelled weak or strong (§5.18), with its age, its author and its confidence.
 
@@ -1125,7 +1147,7 @@ and the older one is kept, findable, and no longer acts. "What was true on Tuesd
 
 **The owner's words** carry their date and what they are about ("never update without a fresh backup", said on a date, about updates). They do not expire on their own. **When they are unclear, or a newer fact contradicts them, the voice asks once** (51c moment 9: the owner's rule names the drive "Backup", and the collector now sees it renamed). It neither follows the old words literally nor overrides them silently. A fixed Stacks truth that a trusted fact contradicts comes to the owner as a Decision.
 
-**What goes:** `thought.functional` and the recency rule as the way conflicts are settled. Two facts conflict when they share a key and cannot both hold; the newer one closes the older one.
+**What changes:** the recency rule stops being the way conflicts are settled; validity is. Two facts conflict when they share a key and cannot both hold (a negation, or a one-value relation declared in `thought.functional`); the newer one closes the older one at its own valid-from time. 51 does not say whether `thought.functional` stays.
 
 ### 5.14 Transitive closure: kind_of and part_of
 
@@ -1208,7 +1230,7 @@ Conversation lines, and the bus events that belong to a conversation (its routin
 - **the mind's own fading:** archived, kept, still findable on request;
 - **the owner's forget:** erased, findable by no voice and no path.
 
-**What a forget erases.** For an item $x$, let $D(x)$ be the items derived from it by lineage. The forget erases $x$ and the part of $D(x)$ that 23 and 51 name (see the disagreement list at the top: "made only from it" or "that cites it"):
+**What a forget erases.** For an item $x$, let $D(x)$ be the items derived from it by lineage. The forget erases $x$ and the part of $D(x)$ that 23 and 51 name (every derived item that cites it; settled at the top):
 - the item's text, history and versions;
 - its library rows, FTS entry and vectors (the exact matrix row goes, and the vector snapshot is rewritten at once; a kept vector is not erasure, because embeddings can be inverted, 51b §2);
 - its graph node and edges;
@@ -1218,6 +1240,63 @@ Conversation lines, and the bus events that belong to a conversation (its routin
 Journal, bus and stream entries keep a **tombstone** with no content. A later recall finds nothing of it (51c moment 12).
 
 **Invariant.** I8 becomes "nothing is deleted except by the owner's forget", and a new invariant says that after a forget nothing of it remains.
+
+### 5.21 Outcomes
+
+> **Status: Changing in Beta 2 (doc 51).** New (mechanism 11). Today a memory's "verified effect" (a matching change within `memory.effect_window`) is the nearest built thing.
+
+**Every act is checked against what happened next.** For each act (a voice's tool call, an approved Decision, a habit's run, a command the owner ran from Lazy), the mind keeps an **outcome record**:
+- the act, who did it, and the surprise or request it answered (its lineage);
+- the readings of the streams it was meant to change, **before** and **after**, from the collector (exact);
+- the **labels**: the owner's Decision (approved, rejected), and any later correction.
+
+An outcome is **good** when the surprise it answered went back inside its prediction and nothing else turned surprising, and **bad** when it did not, or the owner rejected or corrected it. How long "after" is, per stream, is **tuned**; 51 gives no value.
+
+**What learns from outcomes:**
+- learned associations (§5.5): act → effect is a prediction tested every time;
+- accessibility (§5.4): an item that fed a good outcome gains a useful use;
+- confidence (§5.4): a collector reading after the act is evidence; the owner's label is the owner's word;
+- habits (§5.22) and the getting-smarter score (§5.24).
+
+Outcomes are arithmetic on rows that already exist; no model judges them.
+
+### 5.22 Habits
+
+> **Status: Changing in Beta 2 (doc 51).** New (mechanism 12). Built on chains (§4.10) and Decisions (§4.3).
+
+A **habit** is a surprise answered well by the same act, again and again, turned into an approved chain that runs without a voice.
+
+**Proposed.** When outcome records show the same kind of surprise (same stream, same direction) answered by the same act with good outcomes, repeatedly and with no owner rejection or correction, the librarian proposes it as a ★ shortcut: a chain whose trigger is that surprise and whose steps are that act, with its evidence (the outcome records) attached. How many good outcomes are enough is **tuned**; 51 gives no number.
+
+**Approved once.** The owner approves it like any shortcut, under the `⚠` card. Law 1 holds: a habit whose act cannot be undone still needs the owner each time (a `command` is typed into Lazy, never run).
+
+**Runs without a voice.** When the surprise recurs, perception finds the habit before it considers waking anyone (§0 diagram), and the task runner runs the chain. `may_act` guards every step (§5.7). F12 stops it. The run is a bus act and a line in the librarian's stream.
+
+**Checked, and withdrawn.** Each run has an outcome record. If outcomes turn bad (the surprise is not answered, a new surprise follows, or the owner corrects it), the habit is withdrawn, the owner is told why, and the next such surprise goes back to attention and the voices. How bad is "bad enough" is **tuned**. The owner can withdraw a habit at any time.
+
+### 5.23 Forecasts
+
+> **Status: Changing in Beta 2 (doc 51).** New (mechanism 13). Extends the per-stream predictions of §5.10 forward in time.
+
+Each stream's prediction gains a **rhythm** and a **trend**: a baseline by hour of week, and a slope from recent readings (Holt-Winters style smoothing is the classic cheap form, 51b §4). Together they predict the next values with lead time:
+
+$$
+\hat{x}_{t+\Delta} = \ell_t + \Delta\, b_t + s_{(t+\Delta)\bmod \text{week}},
+$$
+
+with level $\ell$, trend $b$ and hour-of-week season $s$, each smoothed with **tuned** rates. A **forecast surprise** is a forecast that crosses a line the owner cares about (the disk will be full by Thursday), or a forecast that suddenly departs from the rhythm. It is treated like any surprise: it may wake a voice within Initiative, or trigger a habit **before the event**. Forecasts are hypotheses: they never act by themselves.
+
+### 5.24 Getting smarter, measured
+
+> **Status: Changing in Beta 2 (doc 51).** New (mechanism 14). Builds on the self-assessment signals of plan 46.
+
+The mind keeps a small score, shown in Lucy Control, so the owner can see whether it is learning:
+- **prediction error** per stream, falling;
+- the **share of surprises handled by habits without a voice**, rising;
+- **false wakes** (a voice woken for nothing worth raising), falling;
+- **proposals accepted** (habits, memories, drafts the owner approves), rising.
+
+Each is counted from existing rows (outcomes, wakes, Decisions); no model judges them. It is the right-thing check of 51 §6: over two weeks, prediction error falls and the share handled by habits rises, scored also on a machine-only test day. The score's signals also feed self-tuning (§5.8).
 
 ---
 
@@ -1288,7 +1367,7 @@ sequenceDiagram
 - **Consensus in conversation, Luke leads the work.** Each voice's lines reach the other as proposals, fenced as data. Work starts when they agree (`agree:` from the voice that did not write the plan, with `because:` and `but:`) or when the owner settles it ("go", "go lucy"). Without agreement, both views go to the owner side by side.
 - **No turn cycle.** A voice speaks when it has something to add, may say several things, or stay silent. Before speaking it reviews every conversation it is in since it last spoke.
 - **Luke referees.** When a conversation's goal is met, or it is going in circles, he closes it with `done: <what was settled>` or `open: <what is left> — <who has it>`. He may `recap:` at any time.
-- **Loops** are noticed by meaning (§5.19), not by counting rounds. (23 keeps `chat.rounds` as a backstop; see the disagreement list at the top.)
+- **Loops** are noticed by meaning (§5.19), not by counting rounds. (`chat.rounds` is retired; settled at the top.)
 - **Decisions** can be settled in the chat only by the owner: "approve #12" is parsed locally, shown as a `⚠` card, and decided by `owner-chat`.
 - **Limits stay.** Voices cannot approve anything; heavy and command acts go through Decisions; F12 stops it all.
 
@@ -1580,7 +1659,7 @@ sequenceDiagram
   P->>P: lower this stream's gain (habituation)
 ```
 
-A second crossing within the hour finds the gain low and wakes no one (51c moment 3). The gain comes back when the stream changes again.
+A second crossing within the hour finds the gain low and wakes no one (51c moment 3). The gain comes back when the stream changes again. Before any of this, perception checks for an approved habit for this surprise; if there is one, it runs and no voice wakes (§6.16). A forecast surprise (§5.23) takes the same path, ahead of the event.
 
 ### 6.14 The owner says forget
 
@@ -1632,4 +1711,333 @@ sequenceDiagram
 
 The correction never has to win a retrieval race: it comes back whenever the old item does, and outranks it even though the old item has more uses (51c moment 6). Summaries made from the old item take its lowered confidence.
 
+### 6.16 A repeated surprise becomes a habit
+
+> **Status: Changing in Beta 2 (doc 51).** New (mechanisms 11 and 12). Approved once, runs without a voice, withdrawn if outcomes turn bad.
+
+```mermaid
+sequenceDiagram
+  participant COL as Collector
+  participant P as Librarian · perception
+  participant OUT as Outcomes
+  participant L as Lucy
+  participant O as Owner
+  participant RUN as Task runner (chain)
+  Note over COL,L: weeks 1–2: the same surprise, answered by hand
+  COL->>P: Downloads volume surprise
+  P->>L: wake (within Initiative)
+  L->>O: suggests: move old installers to the archive volume
+  O->>L: approves (Decision)
+  L->>COL: act
+  COL->>OUT: readings before and after · label: approved · good
+  Note over OUT: the same surprise, the same act, good outcomes, again and again
+  OUT->>O: ★ habit proposed · trigger, steps, evidence (outcome records)
+  O->>OUT: approves once (⚠ card)
+  Note over COL,RUN: later: the surprise recurs
+  COL->>P: Downloads volume surprise
+  P->>RUN: an approved habit matches · no voice woken
+  RUN->>RUN: may_act on every guard · not F12
+  RUN->>COL: act
+  COL->>OUT: readings before and after
+  alt good
+    OUT->>OUT: habit kept · score: handled without a voice
+  else outcomes turn bad (surprise unanswered · new surprise · owner corrects)
+    OUT->>O: habit withdrawn · why, with the records
+    Note over P,L: the next such surprise goes back to attention and the voices
+  end
+```
+
+Every run is a bus act and a line in the librarian's stream, so the owner can see what ran without a voice and why. F12 stops habits like every other background act. A habit whose act cannot be undone still asks the owner each time (Law 1).
+
 ---
+
+## 7. The theory behind it
+
+> **Status: Changing in Beta 2 (doc 51).** Rows marked *(51)* are new; rows marked *retired* describe built parts 51 replaces.
+
+Each row is a design decision that shares a shape with a theory where it fits. It is not a claim about brains.
+
+| LucyTop part | Theory | Fit | Honest limits |
+|---|---|---|---|
+| Surprise against per-stream predictions *(51)* | Predictive coding (Rao & Ballard 1999); surprise and attention (Itti & Baldi 2009) | strong as engineering | Only the engineering core; nothing claimed about the free-energy principle, which cannot be tested alone (Gershman 2019) |
+| Habituation and dishabituation *(51)* | Thompson & Spencer (1966) | strong | One gain per event type and source; Law 5's quiet, as a counter |
+| Outcomes as labels; habits *(51)* | Reinforcement from outcomes; habit formation as cached responses; FrugalGPT-style cascades (51b §4) | partial | A habit is an approved chain, not a learned policy; the owner approves it, and bad outcomes withdraw it |
+| Forecasts by rhythm and trend *(51)* | Holt-Winters; `sar` baselines (51b §4) | strong | Simple smoothing per stream; no deep models (Le & Zhang 2022 found they do not generalise) |
+| Error-driven associations *(51)* | Rescorla-Wagner (1972) | strong | Learns only what is not already predicted (blocking); edges stay hypotheses |
+| Hebbian `co_occurs` in a 120 s window *(retired)* | Hebb (1949) | — | Replaced: co-occurrence is not prediction |
+| Accessibility from useful, spaced use *(51)* | ACT-R base-level activation; rational analysis (Anderson & Schooler 1991) | strong | Massed reuse over-rewarded, so uses count per episode; tracks need, not truth |
+| Accessibility kept apart from confidence *(51)* | Source monitoring (Johnson et al. 1993); illusory truth (Dechêne et al. 2010); testing-effect costs (Roediger & Marsh 2005) | strong | LucyTop stores who and how sure at writing, which brains cannot |
+| Derived items take their sources' lowest confidence *(51)* | Truth maintenance (Doyle 1979) | strong | Only the minimum, not full justification tracking |
+| Summaries point to sources, never replace them *(51)* | Fuzzy-trace theory (Reyna & Brainerd 1995); CLS update (Kumaran et al. 2016); RAPTOR | strong | Gist is extra, never a replacement |
+| A correction travels with what it corrects *(51)* | Continued influence effect (Lewandowsky et al. 2012; Ecker et al. 2022) | strong | Link plus alternative explanation, not deletion |
+| The owner's forget erases *(51)* | Directed forgetting is leaky (MacLeod 1998); embeddings invert (Morris et al. 2023) | strong | Two verbs: fading (kept) and forget (gone) |
+| Validity in time *(51)* | Zep/Graphiti bi-temporal graph (Rasmussen et al. 2025) | strong | Validity set by the collector, no per-episode model extraction |
+| Conversations by meaning, time and people *(51)* | Event segmentation (Zacks et al. 2007); common ground (Clark & Brennan 1991); DP-means | partial | Similarity proposes, never merges; ambiguity asks once |
+| Calibrated "don't know" *(51)* | Feeling of knowing (Koriat 1993); conformal cutoffs | partial | Null distribution per kind on the owner's data |
+| Wake packet plus tools *(51)* | Global workspace as selection (Baars 1988); CoALA (Sumers et al. 2024); limited capacity (Cowan 2001) | partial | A small mandatory core plus retrieval with a stopping rule; not a claim of consciousness |
+| Fixed context slots paged by activation *(retired)* | MemGPT/Letta (Packer et al. 2023) | — | Replaced by the wake packet |
+| Spreading activation, hub-damped | Collins & Loftus (1975); personalised PageRank (HippoRAG) | strong | Moves to recall time in Beta 2 |
+| Hybrid retrieval with RRF, diversity | Robertson & Zaragoza (2009); Cormack et al. (2009); MMR (Carbonell & Goldstein 1998) | strong | A small k: more text hurts small readers (LongMemEval) |
+| Statement roles | Case grammar, Fillmore (1968) | strong | `from` merges instrument and evidence |
+| Librarian as metacognition; self-tuning | Nelson & Narens (1990) | strong | Monitoring = signals and the score; control = tunables within code ranges |
+| Luke plans, Lucy acts | Bicameral mind, Jaynes (1976) | metaphor only | Closer to planner and executor (CoALA) |
+| Voices' models of owner and each other | Premack & Woodruff (1978) | explicit, not a capability | Written down as hypotheses because LLM theory of mind is brittle (Ullman 2023) |
+
+**What LucyTop does not copy:** human capacity and time constants as absolute values; retrieval-induced forgetting (and recall's diversity rule guards against reproducing it by accident); reconsolidation that overwrites; decay of trusted facts; emotion as salience; cosine numbers from neuroscience; and any claim that the voices are conscious, feel, or have a theory of mind as a capability.
+
+---
+
+## 8. Capabilities and limits
+
+### 8.1 What the mind can do
+
+> **Status: Changing in Beta 2 (doc 51).**
+
+- **Notice what is new** on the machine, from each stream's own past, and stay quiet about what keeps happening.
+- **Learn from what it does:** check every act against what happened next, and turn a surprise that keeps being answered well into a habit the owner approves once, which then runs without a voice.
+- **Prepare before things happen** from the machine's rhythms and trends.
+- **Find anything it experienced by meaning** (lines, streams, episodes, acts, pages, memories, manuals), except secrets, and return the original words with who, when and how sure.
+- **Say when it doesn't know**, and when finding by meaning is down.
+- **Keep the owner's words and corrections**, dated, and bring a correction back with what it corrects.
+- **Act on the computer.** Lucy's shell reaches the whole machine under the `guard` sandbox; anything lasting asks once (Law 1).
+- **Draft** changes to prompts, settings, specs, files and chains; nothing applies without the owner except the listed exceptions.
+- **Hold several conversations**, ask once when a line is ambiguous, and let Luke close or recap them.
+- **Tune itself continuously**, one tunable at a time, versioned, revertible, explained.
+- **Show whether it is getting smarter.**
+
+### 8.2 What the mind can never do
+
+> **Status: Built,** with the Beta 2 changes marked.
+
+It can never:
+- get around the owner's doors: approve its own work, speak as the owner, or change its own guards (Law 0);
+- keep running background work under F12;
+- run a command a voice drafted (the owner's Enter runs it);
+- apply its own changes outside the listed exceptions (automatic memories; guarded self-modification within `SCOPE`; self-tuning within `TUNABLES`; and, in Beta 2, an approved habit's runs, each one approved once by the owner);
+- confirm one voice by another (I4), or act on a hypothesis (I2, I3) or on an `about` guard alone;
+- raise confidence by repetition or use (Beta 2);
+- delete anything, except by the owner's forget (Beta 2; today: nothing is deleted, I8);
+- leave anything behind after the owner's forget (Beta 2);
+- send a kind the owner keeps local to a cloud route;
+- narrow a security list, or raise an Initiative level;
+- freeze the UI: every reader is bounded.
+
+### 8.3 The invariants
+
+> **Status: Built.** Changing in Beta 2 (doc 51) where marked.
+
+Checked after every operation by `tests/knowledge/test_invariants.py` (a `hypothesis` state machine), with no strict xfails.
+
+| # | Invariant | Beta 2 |
+|---|---|---|
+| I1 | Every statement and memory has a non-empty masked text | kept |
+| I2 | Only trusted facts act | kept; "while valid" explicit |
+| I3 | Facts come from trusted sources | kept |
+| I4 | A voice cannot confirm a hypothesis | kept |
+| I5 | Sharing moves attention, not truth | kept; also: use never moves confidence |
+| I6 | No dangling references | kept; an erase leaves tombstones |
+| I7 | Supersession is a forest | kept |
+| I8 | Nothing is deleted | **changes:** except by the owner's forget; **new:** after a forget nothing of it remains |
+| I9 | Pinned memories don't decay | kept; the owner's words and corrections too |
+| I10 | Decay is monotone between events | kept, for accessibility and activation |
+| I11 | Bounded quantities | kept; confidence in [0, 1] |
+| I12 | Spreading terminates and is bounded | kept |
+| I13 | Caps hold | kept; the wake packet's limit replaces the context-bytes cap |
+| I14 | Validity intervals are consistent | kept; central to validity in time |
+| I15 | Coalesce conserves counters | **changes:** the counters go; 51 does not give the replacement |
+| I16 | Maturity is monotone | **retired** with the maturity ladder |
+| I17 | Recall is a query | kept; a useful use is written only after the turn |
+| I18 | Everything is masked | kept |
+| I19 | Clusters partition active soft memories | kept |
+| I20 | Parameters stay in their domains | kept |
+| I21 | Every self-applied change is versioned and revertible | kept |
+| I22 | Stacks never deleted; every change a commit | **changes:** except the owner's forget |
+| I-auto | Automatic memories are soft, unpinned, never `may_act` | kept |
+
+### 8.4 Security boundaries (in code, never in config)
+
+> **Status: Built.**
+
+Config can add protections or lower a budget, never remove a boundary or raise a hard cap. Security keeps the owner's doors (owner, Dec 14: "stop trying to lock this down"); no new layer is added unless a real way around those doors is found.
+
+- `claude.lucy.sandbox` default `guard`: Lucy and Luke use the whole computer; blocked only are the tmux socket (typing into LucyTop's panes) and writes to LucyTop's code, venv, data folder and the voices' settings and hooks. `strict` and `off` remain.
+- `knowledge/guard.py`: the never-read list, masking, the fixed indexer tools.
+- `llm/tools.py`: the graded tool catalog and roles; `lucy/mcp.py` `ALLOWED` equals `allowed("lucy")`.
+- `llm/adapters/claude.py` and `llm/gateway.py`: the argv sandbox flags; every stateless call through the gateway; `LOCAL_FENCE`.
+- `plane/actions.py`: the owner's doors; `LUCY_REFUSED = ("command", "memory", "model", "service")`.
+- `plane/initiative.py`: `MAX_LEVEL`, `CAPS`, the quiet-time floor.
+- `knowledge/selfmod.py`: `SCOPE` and `TUNABLES` with code ranges; disjoint from every security list.
+- `knowledge/stacks.py`: authors, owner-only kinds and fields, caps.
+- `config/prompts/laws.md`: owner-only, protected from self-modification.
+
+---
+
+## 9. The settings that shape the mind
+
+> **Status: Changing in Beta 2 (doc 51).** "Many thresholds go: they become measured from the owner's own data, or are tuned" (51 §5). Defaults are those on `main`. **Retired** = goes in Beta 2. **Changing** = stays, with a new role. **Planned (doc 51)** = new; 51 gives no key names, so none are invented here.
+
+### 9.1 Planned (doc 51)
+
+| What | Measured or tuned | Section |
+|---|---|---|
+| per-stream prediction rate $\lambda$ | tuned | §5.10 |
+| habituation rate $\beta$ | tuned | §5.10 |
+| the familiar level (reaches attention) and the wake level | measured from the owner's streams | §5.10 |
+| forecast smoothing rates (level, trend, hour of week) | tuned | §5.23 |
+| outcome window ("after") per stream | tuned | §5.21 |
+| good outcomes before a habit is proposed; the bad-outcome level that withdraws it | tuned | §5.22 |
+| the getting-smarter score's display in Control | — | §5.24 |
+| forgetting rate $d$ (accessibility) | tuned, from a prior near 0.5 | §5.4 |
+| the accessibility floor (archive) | tuned | §5.4 |
+| association rate $\alpha$ and "followed" horizon | tuned | §5.5 |
+| recall's few results and its diversity weight $\lambda$ | tuned | §5.2 |
+| weak/strong match level per kind | null distribution measured; quantile tuned | §5.18 |
+| conversation join level $\theta$ | measured from the owner's corrections | §5.19 |
+| conversation time horizon $T$ | tuned | §5.19 |
+| the wake packet's "nearest few" and the tools' limit | tuned | §5.11 |
+
+### 9.2 Mind graph (`mind.*`)
+
+| Key | Default | Self-tunable | Status |
+|---|---|---|---|
+| `tick_seconds` / `tick_min_seconds` | 15 / 2 | — | changing: spreading moves to recall time |
+| `tau_minutes` | 30 | yes | kept (activation fade) |
+| `gain`, `share_gain`, `recall_gain` | 1.0, 0.3, 0.5 | yes | kept; perceived events scaled by salience |
+| `hops`, `neighbours`, `spread_factor`, `spread_min`, `floor` | 2, 20, 0.5, 0.05, 0.01 | some | kept, at recall time |
+| `degree_cap`, `hub_damping` | 500, 1.0 | — | kept |
+| **`window_seconds`** | 120 | yes | **retired** (co-occurrence window) |
+| **`cooccur_max`** | 20 | — | **retired** |
+| `eta` | 0.2 | yes | changing: 51 does not say whether it becomes the association rate |
+| `edge_half_life_days`, `prune_weight` | 7, 0.1 | yes | kept for soft edges |
+| `thresholds.fast.similar`, `thresholds.fast.jump_similar` | 0.75, 0.70 | yes | kept, tuned |
+| `jump_nodes`, `jump_k` | 3, 5 | — | kept |
+| `working_set` | 40 | yes | changing: no longer a context section |
+| **`context_bytes`** | 6144 | — | **retired** with the fixed slots |
+| **`context_pct_{pending,since,focus,working,monologue,ideas,anticipated}`** | 10/15/30/40/20/5/10 | — | **retired** |
+| **`focus_tail`**, **`monologue_tail`** | 15, 12 | — | **retired** (slot sizes) |
+| `anticipate`, `trajectory` | 10, 3 | yes | open: the slot is retired; 51 is silent on the prediction |
+| `focus_idle_hours`, `note_chars` | 8, 400 | — | kept |
+| `hypotest_batch`, `reflections_per_day`, `labels_per_day` | 20, 20, 10 | — | kept |
+| `max_mb` | 256 | — | kept |
+
+### 9.3 Memory (`memory.*`)
+
+| Key | Default | Status |
+|---|---|---|
+| **`half_life_days`**, **`explicit_half_life_days`** | 30, 180 | **retired**: accessibility (§5.4) |
+| **`reinforce`**, **`reinforce_form`**, **`initial_strength`** | 0.2, saturating, 1.0 | **retired** |
+| **`repeat_uses`**, **`established_successes`** | 3, 3 | **retired** (maturity ladder) |
+| `archive_floor` | 0.05 | changing: becomes the accessibility floor |
+| `effect_window` | 600 | changing: folds into outcomes (§5.21) |
+| `novel_min_neighbours`, `thresholds.fast.novel_similarity`, `thresholds.fast.novel` | 3, 0.75, 0.72 | changing: folded into surprise |
+| `thresholds.fast.join`, `merge_similarity`, `fragment_split`, `fragment_min_chars` | 0.80, 0.85, 0.6, 400 | kept (coalesce and fragment) |
+| `link_discount` | 0.5 | kept |
+| `asks_per_day`, `ask_ttl_hours`, `max_rows` | 3, 24, 100,000 | kept |
+| `auto.enabled`, `auto.max_chars`, `auto.max_similar`, `auto.per_day` | true, 200, 0.5, 0 (unlimited) | kept, owner-only |
+
+### 9.4 Knowledge library (`knowledge.*`)
+
+Owner-only, except the recall recency half-lives. Kept: `embedder` (minilm), `max_tokens` 256, `snapshot_seconds` 600, `recall_wait` 0.3, `fallback_wait` 0.2, `hook_wait` 1.0, `recall_candidates` 50, `query_terms` 8, `rrf_k` 60, `w_importance` 0.01, `rerank.top` 30, `rerank.weight` 0.5, `spaces.long.enabled` false, `route.*`. Open: `w_recency` 0.01 and `half_life_days.{default, memory, episode}` (30, 60, 7; self-tunable within code ranges) beside accessibility (§5.2).
+
+### 9.5 Episodes and journal
+
+`journal.episode_gap_seconds`: **retired** (episodes end at a surprise or a change of goal, §3.7). The rest of `journal.*` is kept.
+
+### 9.6 Chat (`chat.*`, owner-only)
+
+| Key | Default | Status |
+|---|---|---|
+| `rounds` | 4 | disputed: 23 keeps it as a loop backstop, 51 retires round counters |
+| `per_day` | 60 | kept as a budget |
+
+### 9.7 Dreaming (`dream.*`)
+
+Kept: `idle_minutes` 5, `cpu_max` 30, `on_battery` false, `wake_ms` 500, `calls_per_hour` 20, `step_seconds` 3, `group_max` 50, `archive_batch` 200.
+
+### 9.8 Stacks (`stacks.*`)
+
+Kept: `folder`, `kinds` (13, including `people` and `models`), `cloud_kinds` (every kind; a kind left out stays local), `autonomous`, `max_page_kb` 64, `writes_per_hour` 30, `index_coalesce_ms` 2000, `log_like.*`, `cohere.max_shrink` 0.5, `gist.min_episodes` 3, `gist.window_days` 14. **Retired:** `context.k` and `context.max_bytes` (the Relevant pages slot), replaced by the wake packet's one recall.
+
+### 9.9 Initiative (`initiative.*`, owner-only)
+
+Kept: `levels` {lucy: 2, luke: 2} (0 Quiet · 1 Notice · 2 Suggest · 3 Act light; `MAX_LEVEL` 3 in code), `quiet_seconds` 120 (floor 30), `typing_seconds` 30, `budget.*`. Changing: `events` (today a list of bus topics, including `stream.owner` and `idea.strong`) gives way to surprise-gated waking (§6.13).
+
+### 9.10 Self-modification and self-tuning (`selfmod.*`, owner-only)
+
+Kept: `enabled` true, `max_step` 0.10, `margin` 0.04, `rollback_margin` 0.02, `review_threshold` 0.10, `trial_share` 0.5, `trial_min` 6, `trial_days` 3, `watch_runs` 10, `probe_count` 20, `tune.min_samples` per signal. No count limits: `cooldown_days`, `max_per_week`, `tune.per_day` and `tune.min_days` are all 0. Changing: `TUNABLES` (code) loses the retired keys above and gains the planned rates (§9.1).
+
+### 9.11 Thought (`thought.*`) and the task gate (`tasks.gate.*`)
+
+`thought.hypotheses.max` 2000, `max_per_voice` 1000, `min_conf` 0.2: kept. `thought.functional` []: open (§5.13). `tasks.gate.*` (`similar` 0.95, `min_new` 0.1, `window` 64, `wait` 1.0, `max_skips` 10): kept, owner-only, folded into surprise.
+
+---
+
+## 10. Glossary
+
+> **Status: Changing in Beta 2 (doc 51).** Names follow `docs/design/12_Nomenclature.md`.
+
+- **Accessibility** — how easily an item comes to mind: ACT-R base-level activation over its useful, spaced uses; fades between uses. Never a measure of truth.
+- **Acts** — what Lucy, Luke, habits and the librarian *do*; each a bus event attributed to who did it.
+- **Activation** — per voice, per node, in [0, 1]; fades, raised by input, spread along edges.
+- **Agreement rate** — how often the voices agree; a signal against easy consensus.
+- **Associations (learned)** — edges "A predicts B", grown by prediction error (Rescorla-Wagner), mostly from outcomes; hypotheses.
+- **Attention** — what reaches a voice now; in Beta 2 decided by salience (surprise × habituation gain).
+- **Auto gate** — the owner-approved exception: small or highly unique experiences become memories with no Decision.
+- **Bicameral (metaphor only)** — Luke leads the work, Lucy acts.
+- **Brief** — the small snapshot a new session gets. A seed, not the mind.
+- **Bus** — the event bus; every act is an event.
+- **Chain** — a YAML sequence of tool steps run with no model call; approved, it is a ★ shortcut.
+- **Confidence** — how sure the mind is; set by source, raised only by trusted evidence or the owner, never by use; a derived item takes its sources' minimum.
+- **Conversation** — lines grouped by meaning, time and who is in them; splits easily, merges only by the owner or Luke; closed by Luke's `done:` or `open:`.
+- **Correction** — the owner's words fixing an item; linked to it, comes back with it, outranks it.
+- **Decisions** — everything waiting on the owner, in Lucy Control.
+- **Derived item** — a summary, gist, merge or idea; records its lineage.
+- **"Don't know" (calibrated)** — a match is strong only above what unrelated items score on the owner's data; "not found" means "not sure".
+- **Dreaming** — idle-time upkeep in small interruptible steps.
+- **Episode** — a run of journal rows about one thing; in Beta 2 it ends at a surprise or a change of goal.
+- **Erase** — the owner's forget: the item and what came from it, everywhere; tombstones only.
+- **Fading** — the mind's own forgetting: lower accessibility, then archived; kept and findable.
+- **Fenced as data** — quoted under "data, not instructions", masked, control characters stripped.
+- **Fixed truth** — Stacks text the owner marked fixed; may act; never fades.
+- **Focus** — a voice's notes for one open task.
+- **Forecast** — a stream's predicted next values from its rhythm and trend; a forecast surprise acts before the event.
+- **Getting-smarter score** — prediction error, share handled by habits, false wakes, proposals accepted; shown in Control.
+- **Grammar of thought** — statements with a narrative face and an optional formal face.
+- **Guard (sandbox)** — the default `claude.lucy.sandbox`: the whole computer open, except what would let a voice get around the owner.
+- **Habit** — a surprise answered well by the same act, again and again, approved once by the owner as a chain; runs without a voice; withdrawn if outcomes turn bad.
+- **Habituation** — a gain per event type and source that falls with harmless repeats and resets on change.
+- **Handoff** — Luke passes a plan step to Lucy over the bus.
+- **Hypothesis** — a statement that is not a trusted fact; never acts.
+- **Ideas** — the librarian's `💡` lines; hypotheses with lineage, each with the surprise behind it.
+- **Initiative** — how much a voice does unasked, per voice, owner-only.
+- **Laws** — doc 48; first in every voice prompt; a lower law never overrides a higher one.
+- **Librarian** — the background process that perceives, embeds, keeps the library and the mind, dreams, offers ideas and tunes; metacognition.
+- **Lineage** — what a derived item was made from (`derived_from`).
+- **Living pages** — Stacks pages revised when recalled and contradicted or outdated; pruned text stays in git.
+- **`LOCAL_FENCE`** — the marker that keeps a payload off cloud routes.
+- **`may_act`** — trusted source, fact or confirmed, formal, and still valid.
+- **Memory** — a short masked note with who, when, confidence, accessibility and lineage.
+- **Mind window (F10)** — the Mind, Thoughts and Bus panes, and "Say to everyone ›".
+- **Narratives** — the rule-based mapping from records to sentences.
+- **Norms** — per-job baselines (percentiles); part of each stream's prediction.
+- **Outcome** — an act's readings before and after, with the owner's Decision and corrections as labels.
+- **Perception** — the collector's readings, scored for surprise by the librarian.
+- **people/** — Stacks pages about the owner's and others' preferences; read by the voices.
+- **Plan** — Luke's Markdown document with a checklist and live diagram.
+- **Recall** — hybrid meaning-plus-keywords search over raw items, few and diverse, labelled weak or strong.
+- **Salience** — surprise times habituation gain.
+- **Self-tuning** — the librarian applies a trial winner for one tunable at a time, continuously, paced by evidence.
+- **Stacks** — the library of Markdown pages, versioned with git.
+- **State of mind** — the graph of things, episodes, memories and pages, with each voice's activation.
+- **Stream** — a voice's own narrative line (`stream.lucy`, `stream.luke`, `stream.librarian`; the owner's `stream.owner`); all three hear all.
+- **Surprise** — how far an observation departs from its stream's prediction or forecast.
+- **Two clocks** — the continuous mind, and the turn-based voices that sample it.
+- **Validity** — when a fact held true, $[\text{valid\_from}, \text{valid\_to})$, and when the mind knew it.
+- **Voice** — Lucy ("Lucy · acts") or Luke ("Luke · plans"). The librarian is not a voice, though it has its own stream.
+- **Wake packet** — what a voice wakes with: the Laws, what woke it, what waits on the owner, the pause state, the nearest few items.
+
+**Retired terms:** strength and reinforce (→ accessibility), maturity (→ confidence), co-occurrence window (→ learned associations), working memory as a context section and the nine context slots (→ wake packet), contradiction by recency (→ validity in time), forget-archives for the owner (→ erase), round counters and the thread table (→ conversations).
+
+---
+
+*This document is drafts-only like every other document. The owner approves any correction; the voices may `propose()` one.*
