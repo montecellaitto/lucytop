@@ -686,6 +686,7 @@ ideas:                        # ideas on the fly (plan 44 T4c, knowledge/ideas.p
     because_heard: "${who} said: ${line}"
     missed: "${voice}'s turn needed ${what}, which wasn't anticipated"
     forecast: "${stream} is ${value} and at this trend crosses ${bound} in about ${lead}"   # a forecast surprise (doc 51 mechanism 13)
+    full: "${stream} is ${value} and at this trend is full in about ${lead}"   # a storage-space forecast against its real limit (mind.full_days)
     breach: "${stream} was ${value}, usually about ${usual}"   # a machine surprise (doc 51 mechanism 1): its stream, value and prediction
 context:                      # the turn hook's wake packet (doc 51 mechanism 9; knowledge/monologue.py build)
   packet:                     # the wake packet: what woke the voice, what waits on the owner, the pause, the nearest few items; then the voice's tools
@@ -917,7 +918,8 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   habituation_minutes: 60     # half-life of that expected level (a habituated surprise is felt again after a quiet spell); pin 10-240
   rhythm_rate: 0.1            # doc 51 mechanism 13 (forecasts): how fast each stream's hour-of-week offset (its daily and weekly rhythm) learns, so a regular cycle is expected; pin 0.02-0.3
   trend_rate: 0.2             # how fast each stream's trend (slope per second) follows; a consistent trend that crosses the surprise bound within forecast_hours is a forecast surprise; pin 0.05-0.5
-  forecast_hours: 3           # how far ahead a trend is forecast: a crossing within this raises (and may wake a voice) before the event; pin 0.5-24
+  forecast_hours: 3           # how far ahead a trend is forecast against the surprise bound and the norm: attention only, never a wake; pin 0.5-24
+  full_days: 7                # owner setting: how far ahead a storage-space stream (a volume's used % or free) is forecast to be full; that forecast wakes a voice once until it is missed or the trend ends
   floor: 0.01                 # activations decayed below this are dropped at the next tick
   stoplist: []                # node ids or labels spreading never passes through (hubs that would light everything up)
   degree_cap: 500             # open soft links (co_occurs, similar, mentions) a node may have; at the cap no new soft link is made to it (its old ones still strengthen and fade); a node with more open edges than this is a hub (design 37 R5)

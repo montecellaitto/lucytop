@@ -507,6 +507,7 @@
 "lucytop.yaml:mind.rhythm_rate": {"type": "float", "min": 0.001, "max": 1, "desc": "How fast each stream's hour-of-week offset (its rhythm) learns (doc 51 mechanism 13)", "apply": "live"}
 "lucytop.yaml:mind.trend_rate": {"type": "float", "min": 0.001, "max": 1, "desc": "How fast each stream's trend (slope) follows new readings", "apply": "live"}
 "lucytop.yaml:mind.forecast_hours": {"type": "float", "min": 0.1, "max": 168, "desc": "How far ahead a trend is forecast to cross the surprise bound", "apply": "live"}
+"lucytop.yaml:mind.full_days": {"type": "float", "min": 0.5, "max": 60, "desc": "How many days ahead a storage-space stream is forecast to be full (that forecast wakes a voice)", "apply": "live"}
 "lucytop.yaml:mind.floor": {"type": "float", "min": 0, "max": 1, "desc": "Activations decayed below this are dropped", "apply": "live"}
 "lucytop.yaml:mind.working_set": {"type": "int", "min": 1, "max": 500, "desc": "Nodes in a voice's working set", "apply": "live"}
 "lucytop.yaml:mind.inject_form": {"type": "choice", "choices": ["add", "saturating"], "desc": "How an input raises a node's activation: add (min(1, a + gain)) or saturating (a + gain x (1 - a))", "apply": "live"}
