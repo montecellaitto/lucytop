@@ -242,6 +242,7 @@
 "lucytop.yaml:context.since.window_hours": {"type": "float", "min": 0, "max": 720, "desc": "Hours the catch-up covers for a fresh session or a voice with no confirmed turn", "apply": "live"}
 "lucytop.yaml:context.since.lines": {"type": "int", "min": 0, "max": 100, "desc": "Newest stream lines heard since a voice's last turn shown in its context", "apply": "live"}
 "lucytop.yaml:context.since.bytes": {"type": "int", "min": 0, "max": 16384, "desc": "Most bytes of those lines (whole lines)", "apply": "live"}
+"lucytop.yaml:context.since.notable": {"type": "int", "min": 0, "max": 20, "desc": "Notable changes since the window starts named in a voice's context, most surprising first (its surprises, then readings unusual against their norm)", "apply": "live"}
 "lucytop.yaml:plans.brief_chars": {"type": "int", "min": 100, "max": 10000, "desc": "Longest what/why of a handoff and text of a plan result, in characters", "apply": "live"}
 "lucytop.yaml:meta.draft_bytes": {"type": "int", "min": 1024, "max": 1048576, "desc": "Largest draft text Lucy may propose, in bytes", "apply": "live"}
 "lucytop.yaml:meta.max_open": {"type": "int", "min": 1, "max": 1000, "desc": "Most open drafts; propose() refuses more until some are applied or rejected", "apply": "live"}

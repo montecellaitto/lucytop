@@ -224,7 +224,8 @@ class Ideas:
                     db.execute("UPDATE nodes SET meta=? WHERE id=?", (json.dumps({**meta, "told": now}), c))
         lucy_lineage.note(self.mind, id, cites, now)   # doc 51 mechanism 8: what the idea was made from
         self.mind.listen("librarian", [id])   # everyone hears it: both voices' activation, so Attention lists it
-        lucy_monologue.note("librarian", f"{text} ({words('because', why=because)})" if because else text,
+        said = because.removeprefix(words("because_surprise", why=""))   # a surprise idea says its surprise once
+        lucy_monologue.note("librarian", f"{text} ({words('because', why=because)})" if because and said not in text else text,
                             writer="librarian", db=self.mind.state(), now=now)
         if len(cites) >= int(setting("strong_cites")):   # 42x44: a strong idea is an Initiative event (initiative.TOPICS)
             try:

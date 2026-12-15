@@ -714,6 +714,7 @@ context:                      # the turn hook's wake packet (doc 51 mechanism 9;
     bytes: 1500               # most bytes of those lines (whole lines; older ones are counted, not shown)
     window_hours: 12          # a fresh session (SessionStart) or no confirmed turn: the catch-up covers this many hours, the voice's own lines too
     top_events: 3             # busiest bus topics named after the event count
+    notable: 3                # the notable changes since the window starts named in words, most surprising first: the machine's surprises, then readings that changed more rows than their norm says (doc 51)
     event_window: 20000       # newest events looked at for the count (an id range, so the read stays bounded)
     words:                    # repo only (${...}: the values)
       title: "Since your last turn (last turn ${ago} ago)"

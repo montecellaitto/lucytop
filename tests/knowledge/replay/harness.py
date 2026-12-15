@@ -272,9 +272,11 @@ class Replay:
             calls = self._llm_calls()-before
             out.update(voice=wake["voice"], packet_bytes=len(packet.encode()), packet=packet)
             low, found = packet.casefold(), self.recalled(wake["prompt"])
+            folds = " ".join(self._text(x) for p in self.placed for x in p.get("folded") or ()).casefold()
             for item in m.get("must") or ():
                 hit = any(f.casefold() in low for f in item["find"])
                 out["items"].append({"what": item["what"], "why": item["why"], "hit": hit,
+                                     "fold": hit or any(f.casefold() in folds for f in item["find"]),
                                      "recalled": any(f.casefold() in found for f in item["find"]),
                                      **({} if hit else {"missed": self.why_missed(item, wake["prompt"], packet)})})
         for rec in later:   # a line after the wake (the voice's own reply) is never in its packet or the cue's recall
@@ -292,6 +294,7 @@ class Replay:
             if c.get("after"):
                 out["checks"].append(self.check(c, m, calls, voices, packet))
         out["hits"] = sum(i["hit"] for i in out["items"])
+        out["hits_fold"] = sum(i["fold"] for i in out["items"])
         out["recalled"] = sum(i["recalled"] for i in out["items"])
         out["total"] = len(out["items"])
         self.results.append(out)
@@ -325,10 +328,24 @@ class Replay:
         token its previous context was confirmed with (monologue.write_token, as the hook confirms it)."""
         full = voice not in self.awake
         self.awake.add(voice)
-        got, token = lucy_monologue._context(voice, prompt, 10 if self.server is not None else 1, full)
+        self.placed, real = [], self.lib.on_recall   # what the packet placed, its folds too (the scoring with folds)
+        self.lib.on_recall = lambda v, got: (self.placed.extend(got), real and real(v, got))
+        try:
+            got, token = lucy_monologue._context(voice, prompt, 10 if self.server is not None else 1, full)
+        finally:
+            self.lib.on_recall = real
         if token:   # confirmed as the hook confirms it (a degraded packet's too)
             lucy_monologue.write_token(voice, token)
         return got
+
+    def _text(self, ref):
+        """The text a recall id stands for: a journal line's, else its library doc's first chunk."""
+        kind, _, rest = str(ref).partition(":")
+        if kind in ("line", "act") and rest.isdigit():
+            row = self.state.execute("SELECT text FROM journal WHERE id=?", (int(rest),)).fetchone()
+        else:
+            row = self.kdb.execute("SELECT text FROM chunks WHERE doc=? ORDER BY seq LIMIT 1", (ref,)).fetchone()
+        return str(row[0]) if row and row[0] else ""
 
     def recalled(self, prompt):
         """What one recall for the wake's cue returns (cloud view, as a voice's own recall; top
@@ -461,6 +478,7 @@ class Replay:
         checks = [c for r in self.results for c in r["checks"]]
         recalled = sum(r.get("recalled", 0) for r in self.results)
         return {"hits": hits, "items": total, "rate": round(hits/total, 3) if total else None, "recalled": recalled,
+                "hits_fold": sum(r.get("hits_fold", 0) for r in self.results),   # DP pack4: a line in a shown fold counts
                 "checks": {k: sum(c["result"] == k for c in checks) for k in ("pass", "fail", "n/a")},
                 "moments": self.results}
 

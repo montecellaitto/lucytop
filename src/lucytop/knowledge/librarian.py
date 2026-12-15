@@ -620,7 +620,9 @@ class Librarian:
             placed = []   # doc 51: the wake packet's nearest items by this process's own search, no second round trip
             got = lucy_monologue.build(voice, prompt if isinstance(prompt, str) else None, refs=refs,
                                        now=now, since=last, search=self.packet_search, placed=placed,
-                                       fresh=message.get("full") is True, down=down)
+                                       fresh=message.get("full") is True, down=down,
+                                       vectors=(lambda texts: lucy_recall.vectors(texts, self.embedder).get("vectors"))
+                                       if self.engine is not None else None)
             if placed and self.on_recall is not None:   # the nearest items that went in wake their nodes
                 self.on_recall(voice, placed)
             self._read(prompt, now, placed)

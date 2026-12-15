@@ -440,7 +440,7 @@ def test_mind_loop_rewrites_views_on_thought_events(state, monkeypatch):
         loop.join(10)
 
 
-@pytest.mark.parametrize("case", ["why", "weak", "kept_local", "let_go", "diverse", "summary", "down", "unreadable_marks"])
+@pytest.mark.parametrize("case", ["why", "weak", "slots", "kept_local", "let_go", "diverse", "summary", "down", "unreadable_marks"])
 def test_wake_packet_nearest_items(case, state, settings):
     """doc 51 mechanisms 3, 6 and 9: the nearest items each say why they are there (source, when, how sure, calibrated
     strength on strong and fair only; none of either: one line says so), in their original text; a kept-local item never shows its text or title; the owner's let-go items
@@ -463,6 +463,10 @@ def test_wake_packet_nearest_items(case, state, settings):
             "summary": [hit("sum:1", "summary", sources=["man:src"], text="zqsummary"), hit("man:src", "manual"),
                         hit("sum:2", "summary", sources=["man:far"], text="zqalone")],
             "weak": [hit("man:w1", "manual", strength="weak"), hit("ep:2", "episode", strength="weak")],
+            "slots": [hit("line:1", "line", who="owner", text="zqfan again", strength="weak"),   # DP pack4 rules 4 and 5
+                      hit("line:2", "line", who="lucy", text="zqweak", strength="weak"),
+                      hit("line:3", "line", who="owner", text="no, it's zqdropbox, not Spotlight", strength="weak"),
+                      hit("line:4", "line", who="lucy", text="zqfair", strength="fair")],
             "down": [], "unreadable_marks": [hit("man:ls", "manual")]}[case]
     if case == "let_go":
         lucy_attention.steer("lucy", "let_go", "zqgone", db=state)
@@ -480,6 +484,9 @@ def test_wake_packet_nearest_items(case, state, settings):
         assert lucy_monologue.NEAREST_ONLY not in items
         assert "keyword match only" in items and "old: re-check before acting" in items
         assert "the owner prefers port 8081 for the api" in items and len(placed) == 4
+    elif case == "slots":   # a weak line never takes a fair one's slot; the owner's correction first among their lines
+        assert "zqfair" in items and "zqweak" not in items and items.index("zqdropbox") < items.index("zqfair")
+        assert "zqfan again" not in items
     elif case == "weak":
         assert lucy_monologue.NEAREST_ONLY in items and "weak" not in items and "man:w1" in items
     elif case == "kept_local":
@@ -567,3 +574,13 @@ def test_since_your_last_turn(state):
     t[0] += 60
     third, _ = turn(token)
     assert "the backup disk is nearly full" not in third
+
+
+def test_since_names_notable_changes_most_surprising_first(state):
+    """DP pack4 rule 1: what woke the voice names the few notable changes since the window starts, in words, the most
+    surprising first (context.since.notable at most)."""
+    now = time.time()
+    for felt, what in ((2.0, "zqsmaller surprise"), (6.0, "zqlarger surprise")):
+        store.publish(state, "mind.surprise", "librarian", {"why": what, "felt": felt, "wake": True})
+    got = lucy_monologue.build("lucy", "hello", state=state, now=now+1, since=now-60, search=lambda q, k: [])
+    assert got.index("zqlarger surprise") < got.index("zqsmaller surprise")
