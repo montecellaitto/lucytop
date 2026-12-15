@@ -87,7 +87,7 @@ def narrations():
 
 @pytest.mark.parametrize("case", ["both", "luke_only", "f12", "owner_typing", "relay_fenced_blind", "agree", "agree_confident", "self_agree",
                                   "agree_without_but", "owner_go", "changed_without_evidence", "no_agreement", "day_cap", "done", "silent",
-                                  "forged_owner_in_relay", "superseded"])
+                                  "forged_owner_in_relay", "superseded", "found_same", "found_new_reading"])
 def test_group_chat_delivers_and_reaches_consensus(case, monkeypatch):
     """An unaddressed line reaches both voices as "[the owner]: …" and @luke only Luke, by handoff's rules (F12 and the
     owner typing in the pane hold it); a voice's line reaches the other fenced as a proposal, held until that voice has
@@ -181,6 +181,19 @@ def test_group_chat_delivers_and_reaches_consensus(case, monkeypatch):
     if case == "done":
         assert reply(luke, "Muted.\ndone: the logs are quiet") == "closed" and thread()["state"] == "closed"
         assert narrations()[-1] == "done: the logs are quiet" and reply(lucy, "one more") is None
+        return
+    if case in ("found_same", "found_new_reading"):   # 51c #10: asked again, the same items found, nothing new came in
+        apart = {"tidy the logs": [1.0, 0.0], "still the logs?": [0.7, 0.714], "the logs again?": [0.7, -0.714]}
+        apart = lambda texts, v=apart: [v[t] for t in texts]   # one conversation, each line new in itself
+        monkeypatch.setattr(chat, "_vectors", apart)
+        asks = [got["journal"]]+[chat.say(t, "mind")["journal"] for t in ("still the logs?", "the logs again?")]
+        reading = lambda at: ("reading:host:volumes", at)
+        found = {asks[0]: {("line:1", 1.0)}, asks[1]: {("line:1", 1.0), reading(2.0)},
+                 asks[2]: {("line:1", 1.0), reading(2.0 if case == "found_same" else 3.0)}}   # read again
+        with store.connect() as db:
+            caught = chat.loops(db, apart, found=found)[1]
+        assert caught == (asks[:1] if case == "found_same" else [])   # the conversation: its first line
+        assert [r[1] for r in rows(luke)].count("close") == (case == "found_same") and thread()["state"] == "open"   # only asked
         return
     reply(lucy, "plan: aa mine")
     reply(luke, "plan: bb mine")

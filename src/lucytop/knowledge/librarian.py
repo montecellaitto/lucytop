@@ -69,6 +69,7 @@ XP_CHECKS = {"journal": "SELECT 1 FROM journal WHERE id=?", "event": "SELECT 1 F
              "reading": "SELECT 1 FROM latest WHERE job=?"}
 TOPICS = ("knowledge.reindex", "task.finished", "init.run", "stack.read", *STACK_TOPICS, *EXPERIENCE_TOPICS)   # init.run: an initialization recipe (knowledge/init.py)
 SUMMARY_TASK = "file_summary"   # its answers are stored here (knowledge/summaries.py apply), never by the task runner
+FOUND_KEPT = 200                # waking lines whose wake packet's items the loop check keeps (newest)
 CANDIDATES = 50                 # soft items handed to memory.candidate() per call at most
 MEMORY_SECONDS = 5.0            # between memory upkeeps (embed new memories, candidates) while idle
 FOCUS_CHUNK, FOCUS_CHUNKS = 1500, 8   # characters per chunk of a closed focus, and chunks kept
@@ -286,6 +287,7 @@ class Librarian:
         self.touched, self.touch_lock = set(), threading.Lock()
         self.first_done, self.halted, self.beats = threading.Event(), False, 0
         self.on_recall = None             # (agent, hits) -> None: the mind (Task 10) injects what an agent recalled
+        self.found = {}                   # {journal id of a waking line: what its wake packet placed} (chat.loops)
         self.mind = None                  # the mind loop (knowledge/mind.py Loop) while run() runs
         self.parent = os.getppid()
         self.reason = ""
@@ -623,6 +625,7 @@ class Librarian:
                                        fresh=message.get("full") is True)
             if placed and self.on_recall is not None:   # the nearest items that went in wake their nodes
                 self.on_recall(voice, placed)
+            self._found(prompt, now, placed)
             pages = [p for p in placed if p.get("kind") == lucy_stacks.HIT_KIND]
             if pages:   # plan 42 T9: they entered attention (stacks_gist counts episodes); on the journal's writer
                 self._attended(voice, pages)
@@ -1058,12 +1061,33 @@ class Librarian:
             return []
         import lucytop.plane.chat as lucy_chat
         try:
+            with self.touch_lock:
+                found = dict(self.found)
             self.loop_seen, caught = lucy_chat.loops(self._state(), lambda texts: lucy_recall.vectors(texts, emb).get("vectors"),
-                                                     after=getattr(self, "loop_seen", 0))
+                                                     after=getattr(self, "loop_seen", 0), found=found)
         except Exception as exc:
             self.report("loops", exc)
             return []
         return caught
+
+    def _found(self, prompt, now, placed):
+        """Doc 51 mechanism 7: what this wake packet placed, kept by the line that woke it (plane/chat.loops found),
+        at most FOUND_KEPT lines; the loop check looks again from that line."""
+        import lucytop.knowledge.monologue as lucy_monologue
+        if not isinstance(prompt, str):
+            return
+        try:
+            with lucy_store.connect() as db:
+                woke = lucy_monologue._woke_row(db, prompt, now)
+        except Exception:
+            return
+        if woke is None:
+            return
+        with self.touch_lock:
+            self.found[woke] = frozenset((p["id"], p.get("at")) for p in placed)
+            while len(self.found) > FOUND_KEPT:
+                self.found.pop(next(iter(self.found)))
+            self.loop_seen = min(getattr(self, "loop_seen", 0), woke-1)
 
     def stacks_ready(self):
         """True once when the coalescing window has passed (not while F12 pauses: the pass waits for the resume)."""
