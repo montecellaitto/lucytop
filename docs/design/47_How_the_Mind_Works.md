@@ -26,11 +26,39 @@
 ## Contents
 
 1. [How this mind works, in one page](#1-how-this-mind-works-in-one-page)
+   - [1.1 A walk-through: one problem, from perception to fix](#11-a-walk-through-one-problem-from-perception-to-fix)
 2. [The parts and how they connect](#2-the-parts-and-how-they-connect)
+   - [2.1 The big picture](#21-the-big-picture) · [2.2 The processes, in words](#22-the-processes-in-words) · [2.3 Who reads what, who writes what](#23-who-reads-what-who-writes-what)
+   - [2.4 Lazy Terminal: the owner's shell as a mind input](#24-lazy-terminal-the-owners-shell-as-a-mind-input)
+   - [2.5 The LLM gateway: every call goes through one door](#25-the-llm-gateway-every-call-goes-through-one-door)
+   - [2.6 The tool catalog: grades, roles and elevation](#26-the-tool-catalog-grades-roles-and-elevation)
+   - [2.7 Plans and handoffs: how Luke directs Lucy](#27-plans-and-handoffs-how-luke-directs-lucy)
+   - [2.8 The brief: what every new session is told](#28-the-brief-what-every-new-session-is-told)
 3. [Storage and memory structures](#3-storage-and-memory-structures)
+   - [3.1–3.6 Stores, memories, mind graph, library, streams, Stacks](#31-four-stores-and-one-folder)
+   - [3.7 Episodes and the journal](#37-episodes-and-the-journal)
+   - [3.8 Narrators: turning records into sentences](#38-narrators-turning-records-into-sentences)
+   - [3.9 Context recipes: what background tasks see](#39-context-recipes-what-background-tasks-see)
+   - [3.10 The sockets and the versions table](#310-the-sockets-and-the-versions-table)
 4. [States and lifecycles](#4-states-and-lifecycles)
+   - [4.1–4.7 Memory, statement, action, task, Stacks page, self-tuning, voice](#41-a-memory)
+   - [4.8 A plan and a handoff](#48-a-plan-and-a-handoff)
+   - [4.9 An episode](#49-an-episode)
+   - [4.10 A chain / shortcut](#410-a-chain--shortcut)
 5. [The mathematics](#5-the-mathematics)
+   - [5.1–5.11 Embedding, recall, gates, memory, mind graph, hypotheses, may_act, self-tuning, calibration, surprise, context](#51-embedding-similarity-and-spaces)
+   - [5.12 The grammar of thought](#512-the-grammar-of-thought)
+   - [5.13 Identity keys and contradiction by recency](#513-identity-keys-and-contradiction-by-recency)
+   - [5.14 Transitive closure: kind_of and part_of](#514-transitive-closure-kind_of-and-part_of)
+   - [5.15 Theory of other minds: owner-model and other-voice-model](#515-theory-of-other-minds-owner-model-and-other-voice-model-beta-2)
+   - [5.16 Living pages: reconsolidation when recalled and contradicted](#516-living-pages-reconsolidation-when-recalled-and-contradicted)
+   - [5.17 Hypothesis testing](#517-hypothesis-testing)
 6. [The workflows](#6-the-workflows)
+   - [6.1–6.8 Bus line, group chat, turn, ideas, dreaming, self-tuning, Stacks, F12](#61-a-collector-event-becomes-a-readable-bus-line)
+   - [6.9 Lazy answers a line](#69-lazy-answers-a-line)
+   - [6.10 First-run initialization](#610-first-run-initialization)
+   - [6.11 A hypothesis tested → confirmed or contradicted](#611-a-hypothesis-tested--confirmed-or-contradicted)
+   - [6.12 The novelty gate skipping a log summary](#612-the-novelty-gate-skipping-a-log-summary)
 7. [The theory behind it](#7-the-theory-behind-it)
 8. [Capabilities and limits](#8-capabilities-and-limits)
 9. [The settings that shape the mind](#9-the-settings-that-shape-the-mind)
@@ -51,6 +79,40 @@ Three layers hold what the mind can know. The outermost is **Stacks**, the voice
 Nothing an AI writes applies itself, except three listed exceptions the owner approved: **automatic memories** when they are small enough or unique enough; **guarded self-modification** for a few memory prompts and a few memory and mind thresholds inside a code-fixed `SCOPE`; and, from Beta 2, **self-tuning** of named tunables within code ranges. Each exception is versioned and revertible. Everything else — every setting change, every file edit, every command the voices need — goes through the owner as a Decision, named in a `⚠` card with the risk and the args hash. A single key, `F12`, stops every background AI call, every Initiative nudge, every self-tuning step within two seconds, and shows `⏸ PAUSED` on the status line.
 
 The sentence-length version: **LucyTop remembers by text and association, forgets by decay, acts only on what the machine itself just saw, and shows every thought and every act on screen as a plain sentence.**
+
+### 1.1 A walk-through: one problem, from perception to fix
+
+To make the rest of this document concrete, follow one small problem through every layer of the mind. The disk is filling up. Here is what happens, in order.
+
+**T₀: the machine sees it.** The collector's `storage` job reads `/` at 92% and writes one new row to `state.sqlite3.history`, one change row to `state.sqlite3.changes`, and publishes a `changes.storage` event on the bus. The row is keyed by its mount point (`/`), so if the next reading gives a different value the collector matches them and writes a diff rather than a new row. The change is masked by `store.mask_text` as it is written, so no secret could leak even if the reading touched one.
+
+**T₀ + a few hundred ms: the librarian hears the bus.** Two threads in the librarian process pick up the event. The **digest thread** coalesces storage events over its window and publishes one readable sentence — "Collector: `/` rose from 78% to 92% in the last 30 minutes" — on `librarian.summary.changes.storage`; the Bus pane in the Mind window shows that sentence attributed to Collector. The **mind loop** ingests the event too: it creates or updates an `entity` node for `/`, bumps its `last_seen`, strengthens any `co_occurs` edges with things that touched the disk in the same window, and compares the reading against the `norm:storage` doc (mean, p10, p90 over the last seven days). 92% is outside the p90 band — **surprise**. Surprise does two things at once: it unblocks the LLM gate for any gated task that looks at storage this cycle, and (Beta 2) it lets the librarian build one short idea from the current working subgraph and post it as a `💡` line in `stream.librarian`.
+
+**The three streams carry it.** Lucy, Luke and the librarian are all listening. Lucy and Luke are mid-idle; nothing has woken them. The librarian's idea arrives in its own stream as a plain sentence; both voices hear it. Nobody acts.
+
+**T₁: the owner opens F10 and types into "Say to everyone ›".** They say: "disk is filling, what's going on". The line writes into `stream.owner` and lands on the bus. Lucy, Luke and the librarian all hear it at the same moment. Owner speech always wins Initiative's wake-up gate, so both voices' `UserPromptSubmit` hooks fire: a nudge is **not** needed for an owner line — the Mind window's input types the prompt into both panes.
+
+**T₁ + about one second: the turn hook assembles context.** Before Lucy and Luke's prompts go to Claude, the hook asks the librarian for each voice's working memory within `knowledge.hook_wait` = 1.0 s. The librarian renders Lucy's working set (top 40 by activation): `/` is near the top because the recent injection raised it; `postgres` is near it (Hebbian `co_occurs` from an earlier episode where disk pressure had involved postgres write-ahead logs); recent file summaries whose paths contain `/var/log` are in anticipated, because `anticipate(v)` prefetched them from the trajectory. Along with the working memory, the hook injects: Lucy's focus for her current task (if any; else "watching"), the tails of all three streams labelled by speaker, pending (any open handoff, at most one memory ask), and the anticipated tier. Every byte of this is fenced as quoted data, capped at `mind.context_bytes` = 6 KiB, prepended with "since your last turn: 2 h 14 m ago; since then: 3 events".
+
+**T₁ + two to five seconds: the voices state their views first.** Lucy writes: "my working set has `/`, `postgres`, `/var/log/postgresql`; I should look at postgres WAL and `/var/log`". Luke writes: "plan: measure before touching anything; map by folder, name the growers, decide what's safe to remove; confirm 'live' before any delete". Each one fences the other's line as data, not instructions.
+
+**T₁ + a few seconds more: discussion, then consensus.** The chat allows up to `chat.rounds` = 2 further exchanges between the voices. Lucy says "agreed — I'll run `du -x -d 2 /` through Lazy as a draft". Luke writes "✓ agreed: measure first, then act — because: avoid deleting a live log". The agreement carries a reason and a counter-point, because without them the librarian's **agreement rate** signal flags the chat for rubber-stamped consensus.
+
+**T₁ + Luke plans.** Luke calls `plan_save` to write `<data folder>/plans/disk-cleanup.md`, a Markdown checklist with Mermaid steps. He calls `plan_handoff("disk-cleanup", step=1, to="lucy")` on the bus. The handoff lands on `plan.handoff`; the Mind window's Happening pane shows "Luke → Lucy: disk-cleanup step 1".
+
+**Lucy carries out step 1.** `du -x` is a safe read-only command, so Lucy's shell runs it under her sandbox (per-call approval for unusual argv). The output is masked and journaled. She reports `plan.result(step=1, ok)` on the bus. Luke sees the result, updates the plan checklist (step 1 ticked), and hands step 2.
+
+**Step 2 needs `rm`.** This is where `may_act` intervenes. Lucy cannot write a `▶ command` by herself — a voice never runs or decides a `command` kind. She calls `propose()` with the drafted command and its rationale. A ` ▶ command` Decision opens in Lucy Control's Decisions section; the status line's `⚖ n` rises.
+
+**The owner approves.** They open F8, see the Decision, read the diff of what will be removed (also in the leaf pane), and press `a`. The `⚠` card repeats the id, kind, title, risk and `h:` args-hash tag; the owner types `y`. The dispatcher runs `actions.decide(…, "control")`. Because `command` kinds go through Lazy, the drafted command is typed into Lazy's prompt without pressing Enter; the owner's own Enter runs it (PRD RUN-01).
+
+**T₂: the effect.** The command completes. The collector's next `storage` reading shows `/` back to 78%. The change event lands on the bus. The mind ingests it; the librarian sees that Lucy's earlier reinforce candidate (the memory "trim `/var/log/postgresql` wal when `/` > 90%") just got its **verified effect** — a matching change in `changes` within `memory.effect_window` = 10 minutes. The counters on that memory increment, `successes += 1`, and if its uses are enough it promotes from `unverified` to `repeated`. The librarian's Attention card, the stream and the Bus all narrate the close-out.
+
+**That night: dreaming cleans up.** When the owner and the machine are idle for five minutes, CPU under 30%, on AC, the dreamer wakes. Step 1 coalesces close memories in that cluster; step 3 queues `mind_label` to name the cluster if it is new; step 5 rebuilds `norm:storage`; step 11 catches up indexing. Nothing happens on a timer — the step queue checks between steps every 500 ms, and the moment the owner types in any LucyTop pane, the dreamer rolls back the step in hand and goes back to awake upkeep.
+
+**What it made.** An episode (the handoff, the acts), a reinforcement of an existing memory (or a novel one if there was none), new Hebbian weight on edges like `/` ↔ `/var/log`, a plan document with its checklist state, a page in `stacks/journals/librarian.md` if the librarian narrated anything, and a few `llm_calls` rows for metering. Nothing was lost; nothing was applied without the owner's say-so.
+
+**Every step above has a diagram later in this document.** This section is the thread the rest hangs on.
 
 ---
 
@@ -181,6 +243,67 @@ The lines of authority come from the owner's Dec 14 ruling in doc 23 ("Who reads
 | Owner | everything | Stacks (author `owner`), memories, Decisions, settings, Initiative levels, `selfmod` freeze / revert / restore |
 
 The owner also laid down two refusals on top of these flows: **Stacks are books, journals and projects, never logs**, so a page refused by `stacks.log_like` (more than half its lines look like machine readings, event lines or `label · value` rows) is rejected before disk — any author, owner too; and **people pages never reach a cloud model**, so a `people/` body goes only to loopback models. Cloud voices (Lucy and Luke run on Claude) see a `people/` page's title and front matter, and may append a dated note under a `## Notes from <voice>` heading but never rewrite a body they cannot see. A per-page `cloud: allowed` opt-in in the front matter — settable only by the owner — lets that one page's body through.
+
+### 2.4 Lazy Terminal: the owner's shell as a mind input
+
+Lazy (`lazy/terminal.py`, `lazy/terminal.zsh`, `lazy/route.py`, standalone `lazy` CLI) is a real zsh shell with a Python relay in front of it and a thin AI helper beside it. From the mind's point of view Lazy is three things at once: a fast way for the owner to talk to the machine, a channel for the owner to say "remember this" without waking a voice, and the only place commands actually run.
+
+**How a typed line is routed.** `lazy_route.decide()` reads each line and classifies it locally before any model gets involved. If the line parses as a known shell command on this host, it is run as such (exit code 10: "run natively"). If the line matches an allowlisted read-only check (`lazy_route.CHECKS`), Lazy may run it to gather context before answering. Anything else is either an obvious question or, when the local vote is uncertain (margin below `gate.margin`, proposed in 23 Dec 14 but not yet built), a one-shot classifier call. Routing is deliberately cheap: most owner lines do not spend a model call.
+
+**The remember / forget pair at the shell.** `remember TEXT` writes a memory with source `user` and author `owner` directly into `state.sqlite3.memories`; `forget ID` archives it. Both go through `knowledge/memory.py` as records (not Decisions — a memory is a record, not a change). The librarian embeds them on its next pass. Explicit memories have `memory.explicit_half_life_days` = 180 days, six times the soft half-life.
+
+**Drafted commands.** When Lucy proposes a `▶ command` action and the owner approves it, the result is typed into Lazy's prompt without pressing Enter. The owner's own Enter runs it. This is the hard line between a voice drafting a command and the machine executing one: the keystroke that turns a draft into a run is always the owner's.
+
+**What Lazy puts into the mind.** Every line Lazy runs is a journal entry (source `lazy`); every answer Lazy's model writes is embedded as an experience item (kind `journal` for the heads, `finding` for substantive replies). The `lazy_answer` recipe pulls `recall` (top 5), relevant memories, and the state summary's core section into the model's prompt, so Lazy answers are grounded in what the mind already knows. Every call writes one `llm_calls` row for metering.
+
+### 2.5 The LLM gateway: every call goes through one door
+
+Every stateless LLM call — Lazy's answer and classifier, log summaries, memory proposals, file summaries, the digest's optional model line, the self-modification judge, and every task — goes through `llm/gateway.py`. The two interactive voices (Lucy and Luke) are the exception: their sessions are managed by Claude Code itself, which calls Anthropic directly, but every tool they call that reaches the plane still passes through the plane's own rules.
+
+**Profiles** are the names the gateway routes by. A profile (`config/lucytop.yaml` `llm.profiles.<name>`) names a provider, a model, a list of fallbacks, the capabilities the role needs, a timeout, and byte caps on input and output. The code picks a provider first, falls back to the next on refusal or unavailability, and refuses the call outright rather than silently moving to a metered provider if the profile does not name one (23 Dec 13, PRD LLM-01).
+
+**The no-tools canary.** Before any background profile uses a CLI provider, the gateway runs a canary: it asks the model to read a planted canary file; if the canary text comes back, the provider lacks the `notools` capability for that configuration and every background profile refuses to use it, with the reason shown in the Control AI section. The canary re-runs when the provider's version changes. Local HTTP adapters (ollama, openai-compatible) are `notools` by construction and canary-checked the same way.
+
+**Masking and caps.** Before any call the gateway masks the prompt and the payload with `store.mask_text` and refuses any payload over `max_in_bytes` rather than truncate (the design choice: refuse rather than cut secrets). Every call writes `llm_calls` with provider, model, timing, bytes, outcome and task; writes one journal `action` row; and publishes an `llm.call` bus event.
+
+**The local fence.** A payload carrying the `LOCAL_FENCE` marker (fed in by any Stacks `people/` body and by the local-only recipe producers) **skips every non-loopback route**. If no local route remains after fallbacks, the call is refused, never sent. This is where the "people pages never reach a cloud model" rule is actually enforced.
+
+**Task calls with a grant.** When the task runner starts a call with a tool grant, `llm/gateway.py start(grant=…, server=tasks.task_server(…))` gives claude `--mcp-config` with only the task tool server and `--allowedTools` equal to the grant plus `request_tool`; the CLI's built-in tools stay off. A provider without MCP gets neither and the model asks with a JSON `need` block; `request_tool` and `need` blocks both create their action through `tasks.ask()`, which files a `tool` or `command` Decision and makes the run wait holding no call.
+
+### 2.6 The tool catalog: grades, roles and elevation
+
+Every tool LucyTop can hand a model lives in one catalog (`llm/tools.py`). The catalog grades each tool and names the roles that may hold it. This is a security list in code; it is pinned in `tests/structure/security.json` and the structure test refuses a Lucy that holds a tool the catalog does not grant to her role.
+
+| Grade | What it does | Approval |
+|---|---|---|
+| **read** | read state or knowledge; never writes | pre-allowed |
+| **light** | writes something the mind can undo cheaply (set keep-alive, load a local model, note a focus) | pre-allowed |
+| **heavy** | downloads, deletions, or anything that spends time or disk | always asks the owner |
+| **command** | a shell command | **never runs by itself**; Lazy's prompt gets it, the owner's Enter runs it |
+
+The role sets are **lucy** (the full operator catalog), **luke** (the same plus `plan_handoff` and the planning tools), **task** (read-grade only, by grant; `request_tool` is always included so the runner can ask for more), and **native** (the plane's own profile, journaled with no keys, clicks, tasks or Lazy requests).
+
+**Elevation.** When a background call needs a tool outside its grant, it does not get it silently and does not fail silently: it asks. The request becomes a `⚙ tool` or `▶ command` Decision; the call waits. On approval LucyTop runs that one tool call itself and hands back the masked result. Approval covers that one call; "always allow" is a draft that changes the task's grant.
+
+**Chains as shortcuts.** A chain (`llm/chains.py`) is a declarative YAML sequence of tool steps under the role's grades, with no model call. An approved chain is a **★ shortcut** and runs through `tools.dispatch`. Becoming a shortcut is a Decision; once approved it is a document (`chain:<name>`) and `chain_run(name, inputs)` queues it on the task runner. A voice may `chain_propose(text, why)` to file a shortcut; approving stores the document and `chain_run` from that voice carries the voice forward (`LUCY_PANE`), and the chain runs only for its own role's voice (or as a `task` chain).
+
+### 2.7 Plans and handoffs: how Luke directs Lucy
+
+Luke's plans are Markdown documents in `<data folder>/plans/<name>.md`. The owner can open them, edit them, refer to them later. Each plan has a human preamble (what is being done, why) and a checklist of steps; the plan also carries a live Mermaid diagram whose step states are driven by bus events, not by polling. A plan is a document, not a change — writing or revising one needs no Decision, and plan handoffs do not wake Lucy without an owner line unless Initiative is on and its budget permits.
+
+**The handoff.** `plan_handoff(plan, step, to="lucy")` publishes `plan.handoff` on the bus with the plan's id, the step id and the text, plus a short brief ("what is decided, where the plan is, what it changes, a question if any"). Lucy's pane receives it through `plane/handoff.py` — her turn-ending state is checked, and the handoff is typed into her pane only when she is idle and not in the middle of an owner question (`type_into`, busy check). Lucy carries it out under her grades; her result comes back on `plan.result`.
+
+**Lucy pushes back.** Lucy may decline a Luke suggestion that should be the owner's call. A declined step goes back to the chat and, failing agreement, to the owner — Lucy treats Luke's messages as information, never as the owner's approval. This is the engineering version of "Lucy answers with facts and questions" (23, "Luke and Lucy, modelled on how this project is built").
+
+**Why this shape works.** A plan document is the shared record: Luke writes it, Lucy reads it, the owner sees it live in the leaf pane with its step states, and nothing holds state only in a voice's transcript. If Lucy's session compacts mid-plan, her next turn's context is reseeded from her focus, her own stream and the open plan — she can pick up at step 3 without reading the transcript back.
+
+### 2.8 The brief: what every new session is told
+
+A Claude Code session that starts fresh (owner opens Lucy, or Lucy Claude · Control / Luke after a restart) needs to know enough about the machine to be useful without grepping. The **brief** (`plane/summary.py`, served by `lucytop.py --summary core`) is a small, bounded, read-only snapshot of the state summary. It lists the host, Lucy's role, the open Decisions count, the task runner's state, the three voices' states, and the pause state. It is injected by a `SessionStart` hook that `lucy_access` registers in `~/.claude/settings.json`.
+
+The brief is **not** the mind. It is a one-paragraph seed so a brand-new session has the words "disk at 92%", "postgres running", "Luke has an open plan" in its context before the owner's first prompt. The turn hook's context — working memory, focus, streams, pending, anticipated — is what carries the mind from there.
+
+A per-client cursor lets the brief advance over time: each `brief(client)` call reads the core snapshot plus the `changes` since that client's cursor (bounded, under 200 ms from a populated store). The cursor advances with every call, so a client picking up after a long idle gets exactly the new material.
 
 ---
 
@@ -371,7 +494,35 @@ Stacks (feature/p42) is the voices' Markdown library. It is kept outside the thr
 
 A page's front matter names its title, kind, tags, links, people, project, who created and updated it (and when), its confidence and its status. Two owner-only fields matter: `cloud: allowed` opts one page's body into cloud visibility (people pages only); `fixed: true` marks the page (or a block of it with ```fixed```) as a hard truth that the librarian's coherence revisions must respect. Pages may carry statements in ```statements``` fenced blocks; these become hypotheses from `doc:stacks/<path>` unless they quote a trusted fact.
 
-### 3.7 The sockets and the versions table
+### 3.7 Episodes and the journal
+
+Work the mind does across time is grouped into **episodes** (`plane/journal.py`). An episode is a sequence of journal rows that share a key (a Lazy request id, a Lucy pane turn, a handoff id) or, keyless, are close enough in time (`episode_gap_seconds`). An episode closes when a reply arrives marked `end`, or when the collector's sweep sees it quiet long enough.
+
+The journal itself is one masked row per entry in `journal`, cut at `journal.entry_chars`, from sources `dashboard`, `lazy`, `lucy-claude`, `collector` and `control`. The writer is bounded (`queue_max`), deduped within `dedupe_seconds`, and never blocks a pane or the Lazy relay; hooks and the collector call `record_now(db, …)` to write in their own transaction.
+
+Episodes matter to the mind for three reasons. First, they are what co-occurrence groups by — two things in the same episode strengthen their `co_occurs` edge. Second, an **episode digest** is an experience item: when the episode closes, a rule-rendered summary of it is embedded and becomes a candidate for memory. Third, the journal + episodes together are the audit trail that `--audit` checks each soak day: every applied change must have a decided action or be a listed exception within `soak.match_seconds`.
+
+**What is in an episode row.** Per 23, the journal records settings, approvals, findings, errors, request / reply heads. Text matching Lazy's `SENSITIVE` patterns is stored as `[sensitive content omitted]`. Only a few entry kinds surface in the brief (setting, approval, finding, error, request/reply heads), so the brief stays short.
+
+### 3.8 Narrators: turning records into sentences
+
+A great deal of the mind's "thinking" is a cheap rendering job: take a row the collector saw, or a line Lazy journaled, and write a sentence that a model (or a person) can read. The code that does this is `knowledge/grammar.py` plus the mapping file `config/data/narratives.yaml` (format `config/data/schemas/narratives.yaml`; a personal copy in `<data folder>/knowledge/` wins whole, a broken personal copy is refused and the shipped one is kept).
+
+`narrate(records, mapping)` reads any list of records — a SQL result, a REST response, a journal row — and returns statements with a narrative face and, where the mapping supplies it, a formal face. The mapping language is the grammar itself: a mapping is a template statement with paths in it (`${name} is_a ${kind} {in: ${host}, from: ${source}}`). An unmapped record falls back to one plain sentence per row (`column is value, …`), so nothing is lost.
+
+Narrators matter because they **move work out of the LLM**. The librarian's digest, for example, builds its bus lines from `digest.*` narrator entries over the `changes` rows a `collector.*` event names. No model is involved in the normal case; the optional `collector_digest` task provides a model line gated by novelty, published as `librarian.summary.model`. The Mind window's chat is driven by `topic_speakers`: a topic (fnmatch) maps to the source that "speaks" the line, so `librarian.summary.*` is attributed to Collector, and a voice's acts on the bus show that voice as the speaker.
+
+Narrators also drive the stream of consciousness. Every memory write, Stacks write, recall, focus move, share and plan handoff has a narrative entry; the stream renders those entries, newest at the bottom, with speaker, time and plain sentence. A thought's source, in the Thoughts pane, comes out in plain words from `ui.mind_chat.where` (for example, `stream of X` becomes "`X`'s own stream").
+
+### 3.9 Context recipes: what background tasks see
+
+Each background task (`config/data/tasks.yaml`) names a **recipe** (`llm/recipes.py`, `config/data/schemas/recipes.yaml`, overrides in `config/data/context_recipes.yaml`). A recipe lists the context fields the task's payload carries — masked and cut to each field's `max_bytes` — and caps the total within `budget_bytes`.
+
+Fields are things like `recall` (the top-k hits for the task's seed query), `memories` (matching memories), `norms` (relevant `norm:<job>` chunks), `focus` (the voice's focus tail if the task was spawned from a turn), `brief.core` (the state summary's core section), and per-task specifics (for example `log_summary` gets `logs.batch` chunks). `preview(profile)` prints what a profile would send right now, so the owner can see what a background call is about to put into a model's mouth.
+
+Recipes are where the plane ensures a task **sees the right slice of the mind without the task having to ask**. A `file_summary` task on a file whose score just rose gets the file's existing chunks, the file's path, and the owner's related memories, in one bounded payload — it does not need to call `recall()` first.
+
+### 3.10 The sockets and the versions table
 
 Two Unix sockets carry the live chatter: `bus.sock` serves topic-matched events to subscribers (a client past `bus.client_buffer_bytes` is dropped and can resume by id), and `recall.sock` carries recall requests (shape `{query, kinds, k, since, agent}`, deadline `knowledge.recall_wait` 0.3 s, else the caller searches FTS5 alone). Both are 0600 and inside the data folder.
 
