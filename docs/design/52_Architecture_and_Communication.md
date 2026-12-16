@@ -1,13 +1,13 @@
 # 52 · Architecture and communication contracts (next phase)
 
-**Status:** DESIGN, Dec 16. Written from the owner's working session of Dec 16 (the "LucyTop architecture (v1)" review of `main` at `24e7563`, end of Beta 2). The owner's rulings are recorded in 23 (Dec 16 section) and marked **(Ish, Dec 16)** here. Everything else is a proposal.
+**Status:** DESIGN, Dec 16 (synced late Dec 16 with the architecture doc's purpose sentence, named blocks, app ladder, Insight and §I, and with 55). Written from the owner's working session of Dec 16 (the "LucyTop architecture (v1)" review of `main` at `24e7563`, end of Beta 2). The owner's rulings are recorded in 23 (Dec 16 section) and marked **(Ish, Dec 16)** here. Everything else is a proposal.
 **Replaces:** 10 as the one-page picture of the system. 10 stays as history. Its diagram predates Lucy Control, the Mind window and the whole knowledge stack.
-**Companions:** 53 (the next-phase plan, which orders this work), 54 (the interface: the Tauri app, the Pad, the control deck). The mind's theory (perception, attention, memory, recall, learning) is 51 and 55 (the mind theory, written separately); this doc covers the mind only where it touches the architecture.
+**Companions:** 53 (the next-phase plan, which orders this work), 54 (the interface: the Tauri app, the Pad, the control deck). The mind's theory (perception, attention, memory, recall, learning) is 51 and 55 (the theory of the mind); this doc covers the mind only where it touches the architecture. 56 is the Beta 3 implementation plan (milestones M0–M10 with user test points).
 **Laws:** 48 comes first. This doc proposes a new wording for Law 6 (§8), which only the owner can adopt.
 
 ## 1. The system today, in one page
 
-**Purpose (51).** Cheap, emergent intelligence that learns and reacts in real time to what actually happens on the machine. The mind is local arithmetic (statistics, embeddings, graphs) running all the time; language models are its voices, called only when language, planning or the owner is involved.
+**Purpose (Ish, Dec 16, replaces 51's).** "A mind of linked ideas that you and your voices share. It notices what matters on the machine cheaply and all the time, thinks in words only when it is worth the usage, and gets better at both." 51's version (cheap, emergent intelligence; local arithmetic all the time, language models as voices called only when needed) still describes the silent chamber. 55 holds the theory behind it: the bus is long-term memory, the graph is its present (a fold of the bus), and the Stacks keep what is saved for later.
 
 **Shape.** A collection plane is written once and read by everything. One collector per host writes machine state. Two supervised children do the expensive work: the task runner (all background model calls) and the librarian (all embedding, recall and the mind loop). The owner's views, the CLI and the two Claude Code voices only read the stores, talk over the event bus, and change things through owner doors and Decisions.
 
@@ -120,15 +120,18 @@ Every message, on the bus or direct, has the same envelope:
   kind:   say | reply | ask | deliver | assign | handoff | result | propose | agree |
           escalate | request | tool.call | tool.result | action.proposed | action.decided |
           pad.show | pad.edit | pad.input | thought | idea | observe | loop.changed |
-          state.changed | wake | recall.query | recall.hits | decide | forget | pause
+          state.changed | wake | recall.query | recall.decided | recall.hits | memory.state |
+          exec.out | app.in | decide | forget | pause
   cause:  id                     # the message that led to this one
-  conversation?, loop?, refs[]   # what it belongs to and points at (lineage)
+  intent?, conversation?, loop?, refs[]   # intent: the input kind of an owner line (§5.2)
   rev?, prev?                    # for malleable items: revision and the one it replaces
   confidence?, local_only,
   body }
 ```
 
 `from` names the function, not only the process (`collector:storage`, `librarian:mind_loop`, `session:mike`). Bus events already carry a topic and journal entries a source; the gaps are recall requests, MCP tool calls, gateway calls and handoffs, which get the same tag where they are already journaled or accounted.
+
+**Input kinds.** Every line the owner types carries its kind in the envelope's `intent` field: `shell`, `lazy`, `plan`, `act`, `task`, `prompt`, `context`, `meta`, `internal`, `question`, `answer`, `discussion` or `other`. The kind decides the route (§5.2), and the system map shows each line's hop from Mike to where it went.
 
 ### 3.3 Invariants (any implementation must pass them)
 1. **The owner's words travel verbatim.** Only an owner door emits `say`, and every `deliver` carries the owner's text unchanged.
@@ -140,7 +143,18 @@ Every message, on the bus or direct, has the same envelope:
 7. **Revisions, not overwrites.** A changed thought or idea is a new message with `rev` and `prev`; the history stays.
 8. **Bounded.** Every channel has a size and rate cap. Over the cap a message is refused, never cut, as the gateway does today.
 
-### 3.4 Formalizing it (proposal)
+### 3.4 Named blocks: the way out, the way in, and memory (Ish, Dec 16)
+The system map has to show where work leaves LucyTop, where results come back, and which memory an answer came from. These are named parts of the architecture, each with its own messages. The system map (54 §3.2) uses these names.
+
+| Block | What it is | Messages |
+|---|---|---|
+| **Execution out** | The one way acts leave LucyTop for the machine and the world: the shell, app routes (§6.1), synthetic input, the browser, anything sent. Every act passes its grade or grant check here and is journaled with a before-and-after snapshot. Nothing changes the world another way. | `exec.out` |
+| **Application in** | The one way results and observations come back from apps and tools: tool output, accessibility snapshots, app events, fetched pages, Insight's structure. Each is fingerprinted and filed by the librarian (seen once, known, §6.3) before a voice uses it. Collector readings keep their own path. | `app.in` |
+| **Librarian on the bus** | The librarian is a full bus member, not only a socket behind recall. It hears everything and publishes `thought`, `idea`, `observe` and `recall.hits`. `recall.sock` stays the fast path, but every query and answer is also put on the bus, so the map sees it. | (all) |
+| **Retrieval decision** | Inside the librarian: the function that decides which rung of the recall ladder answers (exact record → full text → vectors → graph walk → source pointer → look at the machine → a model) and why. | `recall.decided` {query, rung, why, cost, hit} |
+| **Memory state** | One block per store of memories (a memory is an idea; these are where memories live), showing what it holds now: the bus (long-term: everything heard and done), the graph (the present: live ideas, episodes, conversations, open loops), front of mind and each voice's working set, the Stacks (saved for later), the world record and index, and know-how (tools, skills, prompts). These follow 55's levels. Every recall answer carries its `origin` (the store, the rung, the memory and its provenance), so the UI can say where it came from. | `memory.state`, `origin` on `recall.hits` |
+
+### 3.5 Formalizing it (proposal)
 - The envelope and each `kind` become JSON Schema files under `config/data/schemas/messages/`.
 - The invariants become contract tests that run on recorded traffic (a real day plus 51's simulated day), beside the structure tests.
 - The system map (54) and `--audit` read the same tags, so "what talked to what" is also how a voice is shown never to have reached a door.
@@ -202,6 +216,8 @@ Shared by all three: versioned in git through `stackgit` (authored commits, reve
 | Lucy | Acts | — |
 | Librarian | Mike's automatic functions: filing, indexing, dreaming, ideas, signals, self-tuning | Direct anyone |
 
+**The parts as a brain (Ish, Dec 16; 55).** Mike is consciousness: he talks with the owner, knows what is going on, schedules which voice speaks next and spends the usage budget (the subscription's allowance is the attention budget: a reserve for the owner, the ignition threshold rising as it falls, idle work in idle time). Luke is executive function, Lucy is action, the librarian is the limbic system and memory management, and the bus is the corpus callosum. Mike is also a general AI (§6.3), but he still acts through Lucy and the tools host, never directly.
+
 **Sends and pulls tasks; one approval queue (Ish, Dec 16).** Mike hands work out (an open loop to Lucy, a plan to Luke, a request to the librarian, a run to the task runner, a tool session to the tools host) and pulls status, results and blockers back into the task list. Every request that needs the owner's yes (a heavy tool call, a computer-control grant, a forget, a draft prompt, a kept tool, a habit) arrives at Mike, who groups and explains it, then presents it at one owner door, the Decisions instrument. Mike never approves, never on the owner's behalf, and cannot set anything to "always yes". Invariant 2 stands.
 
 **One metacognition, two modes (Ish, Dec 16).** The librarian is Mike's automatic side; Mike is the deliberate side.
@@ -230,29 +246,96 @@ Mike can ask its automatic side for a re-index, a recap, a hypothesis test or at
 
 Also: Lucy's and Luke's own streams stay visible so Mike never becomes a curtain; Mike reads the Stacks' `models/owner` pages as guesses, never orders; `@lucy` and `@luke` still reach a voice directly; 51's simulated day is re-run with Mike in front and scored on right role, verbatim words, cost and owner corrections.
 
+### 5.2 What the owner types, and where it goes (Ish, Dec 16)
+Everything the owner types arrives at Mike first, and the first thing Mike does is decide what kind of input it is. The owner named the kinds; the routing is a proposal.
+
+| Kind | Example | Goes to | Model used? |
+|---|---|---|---|
+| Shell command | `du -sh ~/Library` | The owner's terminal in the dock, run as typed. Mike only hears it on the bus | No |
+| The essence of a shell command (a Lazy command) | “what’s eating my disk” | Lazy’s router (rules → learned shortcut → model) proposes the command; the owner's Enter runs it | Only if no rule or shortcut fits |
+| Instructions that need planning (Luke-like) | “work out how to move my photos to the NAS” | Luke makes a plan (a planned loop); Lucy carries out the steps | Yes |
+| Instructions to act (Lucy-like) | “empty Downloads” | Lucy, inside a grant; anything irreversible goes to Approvals | Yes |
+| Taskings | “research Tauri plugins by Friday”, “every Monday tidy Desktop” | Mike opens a task (a tracked loop with an owner and a cue) and it shows on the task list | Only to assign it if unclear |
+| Prompts | a prompt to run as written | The voice or task the owner names, verbatim; kept in the prompt catalog if the owner saves it | Yes |
+| Context | “the NAS is offline this week” | No voice turn. Filed as the owner's memory at full confidence; it raises what it touches in the graph | No |
+| Meta prompts | “write a prompt that summarizes my week”; “how are you deciding what to look at?” | Prompt-making: Mike drafts the prompt on the Pad, saving it is a Decision. Metacognitive: Mike answers from its own record and the librarian’s signals | Yes |
+| Internal directions (to LucyTop itself) | “pause Lucy”, “open the system map”, “Initiative low” | The daemon, as a command. Mike shows the exact command; anything at an owner door (approve, forget, the Laws, Initiative) waits for the owner's key | Only if no rule fits |
+| Questions about what’s going on | “what’s Lucy doing?” | Mike answers from its picture, the task list and the system map | Usually not |
+| Answers about what’s going on | the owner's reply to a voice’s question | The voice that asked, by the question’s id | No |
+| Discussion | “I’m thinking we should…” | Mike; other voices join by ignition; ideas form on the graph | Yes |
+| Other | anything unclear | Mike asks one short question, or treats it as discussion | Maybe |
+
+**How Mike classifies (guess).** Cheapest first, like everything else: explicit prefixes win (`$` shell, `@lucy`, `@luke`, `/` internal), then rules (shell syntax, as Lazy detects today; known LucyTop commands), then a small classifier over embeddings, and a model only when unsure. The kind is shown on the Say line before it goes (“→ Luke · planning”), one key corrects it, and corrections teach the classifier.
+
+The theory's view of the same kinds (what memory each becomes, what it costs) is in 55, "Kinds of input from you". The Beta 3 plan builds and tests this in M5 (56).
+
 ## 6. Computer control (§B)
 
 **Decided (Ish, Dec 16): complete computer control.** LucyTop is a control plane, not an AI helper. Anything the owner can do at the Mac should be possible: any app, any input, the shell, files, system settings. The design no longer limits reach; it governs how LucyTop acts, through the Laws and the owner's doors.
 
-- **Perception:** the accessibility tree first (through a Swift helper), the front app and idle time as cheap surprise streams, screenshots and OCR on demand. Everything seen on screen is `local_only` by default.
-- **Effectors:** click, type, keys, open and quit apps, AppleScript and Shortcuts, the shell, files, settings. Each is a tool (§4), graded `heavy` by a floor in code.
-- **Per-app tiers are the owner's settings**, not code limits. They start cautious and the owner can raise any app to full control. Only the owner changes them.
-- **Session grants.** A multi-step task is approved once as a bounded session: app, goal, step budget, tiers, time. Inside it reversible steps run; irreversible ones still ask (Law 1); F12 ends it at once. Every step is journaled with a before-and-after observation, which feeds outcomes. This replaces "one act, one Decision".
-- **Borrowed patterns, not code:** Open Interpreter's small `computer` API shape; OpenClaw's gateway that owns sessions and tools, skills loaded by name, and approval policy outside the model.
+- **Perception:** structured first (the app's own interface, scripting, the accessibility tree), the front app and idle time as cheap surprise streams in the world record (not the idea graph), the screen only last (§6.1). Everything seen on screen is `local_only` by default.
+- **Effectors:** the shell, files, settings, app CLIs and URL schemes, AppleScript, JXA and Shortcuts, accessibility actions, browser control, and synthetic mouse and keys. Each is a tool (§4); acting is graded `heavy` by a floor in code unless a session grant covers it. Every act leaves through Execution out (§3.4).
+- **Per-app tiers are the owner's settings**, not code limits ("Terminal: ask every time", "Mail: never send without me"). They start cautious and only the owner changes them.
+- **Session grants, approved through Mike.** A multi-step task is approved once in Mike's queue as a bounded session: goal, apps, allowed routes, step budget, time. Inside it reversible steps run; send, delete, pay and settings changes are asked every time (Law 1); F12 ends it at once. Every step is journaled with a before-and-after snapshot, which feeds outcomes. This replaces "one act, one Decision".
+- **Borrowed patterns:** Open Interpreter's lesson (let a voice write one small script that does many steps, not one model turn per click); OpenClaw's gateway that owns sessions and tools, skills loaded by name, approval policy outside the model, and one signed helper holding the macOS permissions.
+
+### 6.1 How it reaches every app: the route ladder (decided, Ish, Dec 16)
+Each app offers some routes and not others. Use the most structured route the app offers and step down only when it fails. Higher routes are exact, cheap and know what a step means; lower ones work on anything but cost more and see only pixels.
+
+| Route (best first) | What it is | Tool family | Cost per step |
+|---|---|---|---|
+| 1. The app's own interface | A CLI (`gh`, `git`, `brew`), a URL scheme, an app's MCP server or API, `open`, `defaults` | `app.cli` | One tool call |
+| 2. Scripting | AppleScript, JXA and Shortcuts through the app's dictionary | `app.script` | One call per script |
+| 3. Accessibility tree | Read a native app's UI as a tree and press, set or pick by element; works in background windows | `ax.see`, `ax.act` | A few thousand tokens of tree text (guess) |
+| 4. Browser control | DevTools protocol in LucyTop's own browser profile | `browser.*` | Like 3 |
+| 5. Screen and vision | Screenshot, find the target by sight, synthetic input | `screen.see`, `input.*` | An image per step |
+
+- **App cards** in the catalog (§4.1) hold, per app, the routes that work, the owner's tier and learned recipes. A recipe that works becomes a skill and replays without a model.
+- **Grades.** Looking is light. Acting is heavy unless a session grant covers it. Routes 1 and 2 know the verb, so send, delete, pay and settings changes are caught and asked every time. Route 5 can't tell what a click means, so it runs only inside a session grant.
+- **The ladder is also the budget plan:** script many steps per turn, cache accessibility trees, use on-device OCR before an image, replay recipes. Mike counts a session's spend against its step budget and shows it.
+- **Claude Code's own computer use** only runs in an interactive session, not with `claude -p`, so the headless voices (§2.1) need LucyTop's own effector.
+
+**Decided (Ish, Dec 16):**
+1. **The ladder.** Structured routes first, vision last.
+2. **Borrow, build if needed.** Start with Peekaboo (MIT, the Mac tool OpenClaw uses) behind LucyTop's own tool names; write our own helper only where it falls short. This replaces the earlier fixed `LucyHands.swift` verb set.
+3. **A LucyTop browser** with its own profile, none of the owner's logins unless the owner hands one over.
+4. **Claude gets vision only when the owner explicitly allows it.** By default nothing from the screen goes to Claude: perception is the accessibility tree, scripts and on-device OCR or a local model. Vision is a grant given through Mike, for a session or an app, and it shows while it is on.
+5. **Background first.** LucyTop works in background windows and asks before taking the foreground.
+
+**macOS permissions.** Accessibility, Screen Recording, Automation (asked once per target app) and probably Full Disk Access are held by one signed helper (the Tauri app or a Swift helper beside `native/`), which the daemon talks to over a local socket. That helper also enforces Law 0: it knows LucyTop's door windows (and Insight) and refuses synthetic input into them.
+
+### 6.2 Insight: see what's happening in a window (Ish, Dec 16)
+Because work happens in background windows, the owner needs a way to look in. Insight is a live view of any window LucyTop works in: by default its structure (the accessibility tree, with the voice's target highlighted), the step it is on, the next step, the route in use and what the session has spent. **Decided (Ish, Dec 16): structure and steps by default; the window's picture is captured only when the owner asks**, by the signed helper with per-window ScreenCaptureKit capture, streamed to the desktop app only, kept on the Mac and never sent to a voice unless vision was granted. Pause, take over and hand back are owner keys (doors), never a voice's. Insight is an instrument on the control deck (54 §3.2) and reads the session's own journaled steps, so it is a live window onto the log, not a second record.
+
+### 6.3 Knowing the computer, and Mike as a general AI (Ish, Dec 16)
+**Seen once, known.** Mike should know the machine "like the back of his hand" and never look up again what he has already seen.
+- **Every look is filed** (a file read, a listing, an accessibility map, a setting, a page, a command's output) in the world record with a fingerprint (path, size, mtime and hash; URL and version; app and version) and a short summary, embedded by the librarian. It comes in through Application in (§3.4).
+- **Recall before looking.** An unchanged fingerprint (a cheap check, no model) means the stored answer is used. File-system events and the collector's jobs mark what changed, so nothing is polled.
+- **The cheapest level first.** Recall always returns the raw lines from the lowest level (55), found cheapest first: exact lookup in the bus and the record → full text → vectors → a walk of the idea graph → a source pointer → look at the machine → a model. The retrieval decision block (§3.4) picks the rung.
+- **What matters goes to the Stacks**; dreaming walks the index and the idea graph together for new ideas; indexing follows folders the owner allows and never touches secrets; recall counts the looks it saved, so the status strip can show tokens and time saved.
+
+**Mike as a general AI.** Mike uses the computer the way the owner would: research, documents, calendar, mail, tasks and notes. Web search and fetch, document tools and app routes are catalog tools; Mike sends the work to Lucy or a research task and pulls the result back. Results go into the Stacks (reference pages, people pages, project pages with their open loops). Sending, paying, booking and deleting go through Mike's approval queue to the owner; personal content is local only.
+
+**A memory holds the gist, its links and the way back (Ish, Dec 16).** "Memory" is the system; "a memory" is one item, and a memory is an idea (a snippet, information, a prompt, context, a question, a reply, a relation, or a collection). Wherever it lives, it carries:
+- **the gist**, a few lines in Mike's words with its embedding, which answers most recalls;
+- **its associations** (the `related` field): embeddings of what it was related to when made, plus explicit links, so recalling one triggers its neighbours;
+- **its provenance** (the `source` field): the source (URL, file, app, person, conversation), where in it, how it was found, when, and the source's fingerprint then. A pointer, not a copy: if Wikipedia was the source, Mike keeps what he learned and a link to the page. A changed fingerprint flags the memory for a refresh.
+
+The gist, related ids and provenance live in the Stacks page's front matter (versioned, readable); the embeddings live beside it in the knowledge store, rebuildable (a reading). Provenance extends today's `lineage` table.
 
 The only limits in code come from Law 0, not from caution about reach:
 1. **It never operates LucyTop's own doors.** It cannot approve its own Decision, answer its own ⚠ card, lift F12, change the Laws or `instructions/`, or edit its guards. Door views refuse synthetic input while a voice-driven session runs.
 2. **Secrets stay masked.** Password fields and keychain prompts are never read or typed by a voice; a step that needs a credential hands over to the owner.
 3. **F12 always wins**, with no model involved.
 
-## 7. Safety boundaries (unchanged, plus one row)
+## 7. Safety boundaries (unchanged, plus new rows)
 These live in code; the Laws explain why but loosen nothing. Masking before anything is stored, sent, published or journaled. One graded tool catalog. One action lifecycle (exact arguments, re-checked live, expiring). Owner doors. F12. Lazy's Enter. The indexer guard. Provider lockdown with the canary and no silent metered fallback. Bounded self-modification. Isolation of the live session in tests.
-**New row:** computer control acts through session grants and the three code limits of §6.
+**New rows:** computer control acts through session grants and the three code limits of §6; nothing from the screen reaches a cloud engine without the owner's vision grant (§6.1); the signed helper refuses synthetic input into door windows and Insight.
 
 ## 8. Law 6: proposed, waiting on the owner
 Law 6 today: "Think together. Luke plans and leads the work, Lucy acts, honest agreement with the owner; the librarian reflects."
-**Proposed:** "Mike, the Interface, listens, discerns and referees; Luke plans; Lucy acts; the librarian reflects."
-Only the owner changes the Laws (Law 8). 48 and `config/prompts/laws.md` stay as they are until the owner adopts or rewords this. It gates Mike's Phase 2 (53).
+**Proposed:** "Mike, the consciousness, listens, discerns and referees; Luke plans; Lucy acts; the librarian remembers and reflects." It follows the role map in 55 (Mike consciousness, Luke executive function, Lucy action, the librarian limbic system and memory management, the bus the corpus callosum).
+Only the owner changes the Laws (Law 8). 48 and `config/prompts/laws.md` stay as they are until the owner adopts or rewords this. It gates Mike's Phase 2 (53) and is needed by milestone M5 of the Beta 3 plan (56).
 
 ## 9. Open architecture questions
 Each has a current lean.
@@ -261,8 +344,10 @@ Each has a current lean.
 3. **Where tools live:** repo, data folder or both? Lean: both; data-folder tools need hash approval.
 4. **Can a voice write a tool?** Lean: yes, as a draft or scratch tool; the owner keeps it.
 5. **Session grant defaults:** step budget and time limit? Open.
-6. **One item model across the stores**, or unify the interfaces only? Lean: interfaces first; the open loops, malleable thoughts and composite ideas argue for the item model (55, the mind theory decides).
+6. **One item model across the stores?** Settled by 55: a memory is an idea of one shape (text with revisions, kind, author, refs, links, accessibility, confidence, validity, lineage, commitment, related, source, `local_only`); the stores are where memories live. The Beta 3 plan builds it in M3.
 7. **One Mac, or other machines as nodes later?** Open.
 8. **Is Mike mostly code with a model on call?** Lean: code routes; a small fast model speaks and judges.
 9. **How often is the picture distilled?** Lean: when the owner looks or returns, and at the end of a conversation.
 10. **Can a voice point the Pad while the owner works in it?** Lean: it offers while the owner is typing or editing, and shows directly otherwise; it never switches the owner's window mode.
+11. **Which perception comes first** for computer control? Lean: the structured routes and the front app; the screen only on demand, and to Claude only with the vision grant.
+12. **Signing:** does the owner have an Apple developer certificate for the helper and the app, or does Beta 3 run unsigned on the owner's Mac only? Open (56).
