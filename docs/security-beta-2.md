@@ -22,6 +22,7 @@ Everything else on the computer stays open to them. F12 stops all background AI 
 
 **2. Your voice is yours**
 - **Your lines:** only your own doors write your chat lines: the Mind window's line, `--say`, and what you type into a voice's pane. Your line is delivered to the voices of its conversation, never turned into an Initiative nudge. Moving your line into a conversation of its own (`J`) is yours only.
+- **Marks:** a voice may mark the line of yours that woke it as a standing rule, or its own earlier line as corrected. It can't change your words, mark any other line or approve anything that way. Every mark is shown, and undoing one (`U`) is yours only.
 - **LucyTop's own typing:** when LucyTop types into a voice (a handoff, a chat relay, an Initiative nudge), it marks that exact text once, so it is never read as yours. A copied, replayed or edited mark shows as "You?" and is treated as data.
 - **Steering and settling:** focusing, keeping, letting go, confirming or calling an idea wrong, and settling a chat are your acts only.
 - **Initiative:** a voice acts unprompted only at the level you set (0–3), within its hourly budget, and never while F12 is on. Your own messages are never held behind its budget.
@@ -29,7 +30,7 @@ Everything else on the computer stays open to them. F12 stops all background AI 
 
 **3. LucyTop's guards stay put**
 - **The guard lists live in code, pinned by a test that fails if one shrinks:**
-  - which keys a voice may press (`refile` added to those a voice is refused);
+  - which keys a voice may press (`refile` and `unmark` added to those a voice is refused);
   - which tools ask, and which Decision kinds only you decide and a voice may never approve (`erase` added);
   - the never-read places;
   - the git and service commands LucyTop may run (added: the Stacks history rewrite of an erase and its environment);

@@ -783,6 +783,9 @@ or `@luke` for one), delivered when the pane is free, never while you type there
   If a new line could belong to more than one, the voice just answers when it clearly stands on its own and asks you
   once which you meant only if it can't tell. Filed wrong? Select your line in Thinking and press `J`: it becomes a
   conversation of its own.
+- **Marks.** When your line sets a standing rule or says a voice got something wrong, the voice marks it with
+  `rule: yes` or `corrected: …`, without asking you each time. A rule keeps your exact words; a correction marks only
+  the voice's own earlier line. Each mark shows in Thinking; select it and press `U` to undo it.
 - **Agreeing.** In a conversation with both voices each reply reaches the other as a proposal, marked as data. A voice
   speaks only when it has something to add. A voice states a plan with `plan: <id> …`; the **other** voice agrees with
   `agree: <id> because: … but: …` (Thinking shows both lines under the voice's sentence), and then `✓ agreed: <id>`
@@ -810,6 +813,7 @@ their acts turned out.
 | `f` `+` `-` `C` `W` `S` | steer (above) |
 | `>` `?` | type a line to everyone; ask about the selected line |
 | `J` | Thinking: move your selected line into a conversation of its own |
+| `U` | Thinking: undo a voice's mark (`rule: yes`, `corrected: …`) |
 | `m` | Attention: the graph; again: the card |
 | `i` | every machine fact (the Mind pane) |
 | `V` | the other voice |
@@ -2245,7 +2249,7 @@ packet**, fenced as data and said again in full every turn:
 - **What waits on you, and on it**: the open Decisions, its open handoffs, a memory ask.
 - **Pause**: whether F12 has paused things.
 - **Your standing rules**, in your own words and dated: anything you said as a preference or rule ("from now on…",
-  "always…", "don't…"). A rule you corrected or forgot leaves.
+  "always…", "don't…"), or that a voice marked as a rule. A rule you corrected, forgot or unmarked (`U`) leaves.
 - **Nearest in meaning**: the few items closest to what woke it, each with why it is there (where from, when, how
   sure, how strong a match). Your own corrections come first. If nothing is close it says so in one line.
 
