@@ -1,7 +1,7 @@
 # 53 · Plan: the next phase (after Beta 2)
 
 **Status:** PLAN, Dec 16. From the owner's roadmap session of Dec 16 ("LucyTop roadmap: what's next and how to get there"). The owner's rulings are in 23 (Dec 16 section) and marked **(Ish, Dec 16)** here.
-**Design it orders:** 52 (architecture and communication contracts) and 54 (interface). Section references like 52 §4 point there. The mind's theory is 51 and its successor, written separately; this plan only orders that work.
+**Design it orders:** 52 (architecture and communication contracts) and 54 (interface). Section references like 52 §4 point there. The mind's theory is 51 and 55 (written separately); this plan only orders that work.
 **No dates.** They depend on how much time the owner puts in each week. Each phase ends at a measurable gate.
 
 ## 1. Summary
@@ -36,7 +36,7 @@ Beta 2 (Dec 14–16) has a working mind, spread across ~23k lines in `knowledge/
 
 | | 0 Measure | 1 Mind core | 2 Surfaces | 3 Harden |
 |---|---|---|---|---|
-| **Mind core** | Write the mind spec (the mind theory doc); a golden replay day | Ideas-only graph; message contracts (52 §3) | Voice runtime on Claude Code | Formal spec and reference simulator |
+| **Mind core** | Write the mind spec (55, the mind theory); a golden replay day | Ideas-only graph; message contracts (52 §3) | Voice runtime on Claude Code | Formal spec and reference simulator |
 | **Mike** | Rules 1–7 agreed (52 §5.1); Law 6 decided | Routing, tasks, one approval queue | First voice on the new runtime | Distilled picture with lineage |
 | **Recall, memory** | Evaluation set of 100–200 questions | Attention as the wake-packet budget | Recall walks the idea graph | Consolidation checked by evals |
 | **Leaving tmux** | tmux stays as is | Session host, PTYs, typed socket API | Tauri: the Pad, the deck, terminal, tasks | Window modes, system map |
@@ -46,11 +46,11 @@ Beta 2 (Dec 14–16) has a working mind, spread across ~23k lines in `knowledge/
 Phase 1 is the critical one: Mike, the Pad, the control deck, the Tauri app and computer control all call the mind's API and the session host, so those must exist before any of them grows past a first version. The tools folder is the exception: it starts in Phase 0, because reusable tools are what the owner found most useful, and Phase 1 turns its draft format into the real one.
 
 ## 4. Mind core
-The mind becomes a small, specified core with one state, one update loop and one API, so it can be tested, explained and moved. 51's principles and mechanisms are the content; the mind theory doc gives them a shape code and models both follow.
+The mind becomes a small, specified core with one state, one update loop and one API, so it can be tested, explained and moved. 51's principles and mechanisms are the content; 55, the mind theory gives them a shape code and models both follow.
 
 **The mind graph is about ideas (Ish, Dec 16).** Its nodes are thoughts, ideas, composite ideas, memories, open loops, the owner's notes and hypotheses. Processes, ports, disks and other machine things move out to the world record the collector keeps. An idea refers to things; it doesn't contain them. Perception raises attention, but only thinking adds a node. Today's entity nodes in `mind.sqlite3` and the `perceive` rules move out in Phase 1.
 
-The core, as a spec (owned by the mind theory doc; listed here so the plan can order it):
+The core, as a spec (owned by 55, the mind theory; listed here so the plan can order it):
 - **State:** one item model across the stores (id, kind, text, vectors, accessibility, confidence, validity, lineage, `local_only`). Unify the interfaces first; migrate the stores only if they fight each other.
 - **Five interfaces:** Perceive, Attend, Remember, Recall, Learn, each with its state and update rules written once (33 has much of the math) and tested by replay.
 - **Outputs:** the wake packet for a voice, the attention view for the owner, outcome records for learning.
@@ -87,7 +87,7 @@ Start by measuring: today nobody can say whether a change to recall or attention
 3. **Memory.** Layers with clear jobs (working, episodic, semantic, procedural, and the Stacks as the owner-curated library); consolidation scored on the evaluation set before it is kept; daily and durable notes as views over the store, so forget still means gone.
 4. **Attention.** The wake packet's token budget is the attention resource the working set competes for; surprise thresholds and τ learnt per stream within owner-set bounds; why each item is in mind shown in every client.
 
-The theory behind these (why walking the graph, what consolidation means) belongs to the mind theory doc.
+The theory behind these (why walking the graph, what consolidation means) belongs to 55, the mind theory.
 
 ## 8. Computer control
 Computer control enters through the tools layer (52 §4) and is approved as bounded session grants (52 §6). Borrow patterns from OpenClaw and Open Interpreter, not their code. 39's ladder still applies: app CLI first, then Accessibility, then keys, then clicks, and every act is followed by an observe step.

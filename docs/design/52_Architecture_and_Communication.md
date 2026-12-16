@@ -2,7 +2,7 @@
 
 **Status:** DESIGN, Dec 16. Written from the owner's working session of Dec 16 (the "LucyTop architecture (v1)" review of `main` at `24e7563`, end of Beta 2). The owner's rulings are recorded in 23 (Dec 16 section) and marked **(Ish, Dec 16)** here. Everything else is a proposal.
 **Replaces:** 10 as the one-page picture of the system. 10 stays as history. Its diagram predates Lucy Control, the Mind window and the whole knowledge stack.
-**Companions:** 53 (the next-phase plan, which orders this work), 54 (the interface: the Tauri app, the Pad, the control deck). The mind's theory (perception, attention, memory, recall, learning) is 51 and its successor, written separately; this doc covers the mind only where it touches the architecture.
+**Companions:** 53 (the next-phase plan, which orders this work), 54 (the interface: the Tauri app, the Pad, the control deck). The mind's theory (perception, attention, memory, recall, learning) is 51 and 55 (the mind theory, written separately); this doc covers the mind only where it touches the architecture.
 **Laws:** 48 comes first. This doc proposes a new wording for Law 6 (§8), which only the owner can adopt.
 
 ## 1. The system today, in one page
@@ -261,7 +261,7 @@ Each has a current lean.
 3. **Where tools live:** repo, data folder or both? Lean: both; data-folder tools need hash approval.
 4. **Can a voice write a tool?** Lean: yes, as a draft or scratch tool; the owner keeps it.
 5. **Session grant defaults:** step budget and time limit? Open.
-6. **One item model across the stores**, or unify the interfaces only? Lean: interfaces first; the open loops, malleable thoughts and composite ideas argue for the item model (the mind theory doc decides).
+6. **One item model across the stores**, or unify the interfaces only? Lean: interfaces first; the open loops, malleable thoughts and composite ideas argue for the item model (55, the mind theory decides).
 7. **One Mac, or other machines as nodes later?** Open.
 8. **Is Mike mostly code with a model on call?** Lean: code routes; a small fast model speaks and judges.
 9. **How often is the picture distilled?** Lean: when the owner looks or returns, and at the end of a conversation.
