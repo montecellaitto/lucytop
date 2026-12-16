@@ -2405,7 +2405,7 @@ class MindWindow(Feed):
         self.pool.submit(job)
 
     def unmark(self):
-        """U: the owner undoes a voice's mark (rule: yes, corrected: …) on the selected Thinking line (plane/chat.unmark,
+        """U: the owner undoes a voice's mark (rule: yes, corrected: …) on the selected Thinking line (plane/chat.undo_mark,
         door mind; a voice never: VOICE_REFUSED), on the pool."""
         feed, got = self.pane_feed(self.focus), self.selection()
         jid = ((got or {}).get("item") or {}).get("journal")
@@ -2417,7 +2417,7 @@ class MindWindow(Feed):
         def job():
             import lucytop.plane.chat as lucy_chat
             try:
-                n = lucy_chat.unmark(jid, "mind")
+                n = lucy_chat.undo_mark(jid, "mind")
                 feed.message = (lucy_chat.words("unmarked", name="the voice") if n else none, not n)
             except Exception as exc:
                 feed.message = (f"{type(exc).__name__}: {exc}", True)

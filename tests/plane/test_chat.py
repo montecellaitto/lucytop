@@ -466,10 +466,10 @@ def test_a_voice_marks_the_owner_line_that_woke_it(case, monkeypatch):
     if case == "voice_undo":
         monkeypatch.setenv("LUCY_PANE", "C")
         with pytest.raises(chat.Refused):
-            chat.unmark(got["journal"])
+            chat.undo_mark(got["journal"])
         return
     if case == "rule":
         assert any("it's 148 GB, not 212" in t for t in rules)
-    assert chat.unmark(got["journal"]) == got["journal"] and chat.unmark(got["journal"]) is None
+    assert chat.undo_mark(got["journal"]) == got["journal"] and chat.undo_mark(got["journal"]) is None
     with store.connect() as db:
         assert not any("148 GB" in t for _, t in lucy_monologue._rules(db))

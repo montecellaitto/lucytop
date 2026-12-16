@@ -489,7 +489,7 @@ def voice_mark(db, key, reply):
     nothing else. corrected: the voice's own earlier stream line within the conversation's horizon (same conversation
     when both are tagged) holding those words is marked corrected by it (the librarian links it as _corrected does);
     never an owner line, the other voice's or a reading. Each mark is a line in the voice's stream (refs mark) and a
-    chat.marked event; the owner undoes it (unmark). Returns the mark, or None (none or refused)."""
+    chat.marked event; the owner undoes it (undo_mark). Returns the mark, or None (none or refused)."""
     import lucytop.knowledge.monologue as lucy_monologue
     voice = VOICE.get(key)
     said = [m for m in map(VOICE_MARK.match, str(reply or "").splitlines()) if m]
@@ -521,7 +521,7 @@ def voice_mark(db, key, reply):
     return got
 
 
-def unmark(journal_id, door="mind"):
+def undo_mark(journal_id, door="mind"):
     """U, the owner's undo of a voice's mark (VOICE_REFUSED unmark): the mark line says undone, a "You" line in the
     voice's stream (steer unmark) and a chat.unmarked event; the librarian takes a corrected link back. Returns the
     mark line's id, or None when it is not a live mark."""

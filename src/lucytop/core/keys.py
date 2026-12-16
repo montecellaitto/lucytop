@@ -61,7 +61,7 @@ VOICE_REFUSED = frozenset({"edit", "set", "window", "revert", "restore", "termin
                            "quit",   # quit (q, B40): back, and at Home's top the ⚠ quit (owner ruling)
                            "focus", "keep", "let_go", "confirm", "wrong", "ignore", "tell",
                            "refile",   # refile (J, "move line"): the owner moves their own chat line (plane/chat.refile)
-                           "unmark"})   # unmark (U): the owner undoes a voice's rule:/corrected: mark (plane/chat.unmark)
+                           "unmark"})   # unmark (U): the owner undoes a voice's rule:/corrected: mark (plane/chat.undo_mark)
 # Verbs a voice never sends on an owner-only row (the Self-modification row's o: freeze/unfreeze, plan 35 T12; a Decisions
 # row only the owner decides: LUCY_REFUSED kinds (hotfix) and stack drafts (plan 42 T5)): the console marks
 # @lucy_owner_only while such a row is selected and MCP dashboard_key refuses these (fail closed); dashboard_confirm
