@@ -3,6 +3,8 @@
 Status: target architecture, from the approved design `08_Working_State_Design.md` · Dec 11 2026
 Companion: `11_Agent_Development_Framework.md` (rules for agents building it)
 
+> **Superseded by `52_Architecture_and_Communication.md` (Dec 16)** as the one-page picture of the system and the target for the next phase (session host, tools host, Mike, communication contracts). This doc is kept as history.
+
 > **Updated by `23_Direction_Decisions.md` (Dec 13); where they conflict, 23 wins.** Lines changed for 23 are marked **(23)**. The diagram in §1 predates: Lucy Control (F8) as the master control plane (one view with sections: Decisions, Running, Activity, AI, Models·GPU, Context, Knowledge, Settings, Plans; a live leaf pane), Home's tile grid, Lucy (acts) and Luke (advises) in the AI column, the F12 global pause, the Decisions list over one action lifecycle, and opencode as a provider.
 >
 > **Superseded in part by 51 / 23 (Dec 14):** the mind's design is doc 51 (purpose: cheap emergent intelligence that reacts in real time to machine events; the mind is the intelligence, language models its voices). Luke is "Luke · plans" and leads Lucy's work (was "advises"); two numbers, accessibility and confidence, replace memory strength and maturity; the owner's forget erases the item and everything derived from it (was archive); the Laws of LucyTop (48) come first.
