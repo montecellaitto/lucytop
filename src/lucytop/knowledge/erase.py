@@ -739,7 +739,7 @@ def card(found, db=None) -> list:
         except Exception:
             pass   # no library: no marks
         mine = next((t for t in found["said"] if t in _owners(own, found["said"])), None)
-        out = ([SAID_BY_YOU+_line(mine)] if mine else [])+out+["said: "+_line(t) for t in found["said"] if t != mine]
+        out = ([SAID_BY_YOU+_line(REMEMBERED.sub("", mine))] if mine else [])+out+["said: "+_line(REMEMBERED.sub("remembered: ", t)) for t in found["said"] if t != mine]
         out += [f"line in {rel}: "+_line(t) for rel, cut in found["passages"].items() for t in cut]
         rows = sum(n for p in plans for n in p["rows"].values())
         if rows:
@@ -757,6 +757,7 @@ def card_for(items, db=None) -> list:
 
 
 SAID_BY_YOU = "you said: "
+REMEMBERED = re.compile(r"^remembered m:[0-9a-f]{6,}: ")   # the journal's line for a kept memory: no raw id on the card
 KINDS = (("memory: ", "memory", "memories"), ("summary", "summary", "summaries"), ("made from it: ", "thing made from it", "things made from it"),
          ((SAID_BY_YOU, "said: "), "earlier line", "earlier lines"), ("line in ", "page line", "page lines"))
 

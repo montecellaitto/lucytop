@@ -1168,7 +1168,7 @@ def test_scenario_12_forget_through_the_chat_door(tmp_path, settings):
         assert "summary of people/ana.md (will be rewritten without it): Ana: family notes" in win.erase_list
         assert "cites this page, kept: call Ana on Sundays" in win.erase_list
         assert win.erase_list[0].startswith("you said: ") and win.erase_list[1].startswith("In all: ")   # their words, the count, the rest
-        assert not any("idea:" in x or "m:" in x.split(": ")[0] for x in win.erase_list)
+        assert not any("idea:" in x or re.search(r"\bm:[0-9a-f]{6,}", x) for x in win.erase_list)
         with store.connect() as db:
             assert lucy_memory.get(db, mid) is not None   # nothing erased before y
         win.key("y")
