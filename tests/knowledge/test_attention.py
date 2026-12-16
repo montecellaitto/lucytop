@@ -104,16 +104,27 @@ def test_kind_and_trend_table(id, kind, meta, minutes, internals, where, glyph, 
         assert entry["label"] == entry["text"] == "Luke replied: tidy the logs"
 
 
-@pytest.mark.parametrize("text, whole, shown", [
-    ("com.apple.taskgated-helper runs pid 65938.", "com.apple.taskgated-helper", "com.apple.taskgated-helper"),  # a fact
-    ("svc is_a service · svc runs pid 12", "svc", "svc is_a service"),                       # its other facts stay
-    ("remembered m:90d6a3bedc76: State of mind of lucy", None, "State of mind of lucy"),       # an Activity row (B65)
-    ("Python lucytop.py (pid 70798) exited", None, "Python lucytop.py exited"),
-])
-def test_rows_never_show_a_raw_id_or_pid(text, whole, shown):
-    """The Mind window's In mind and Activity's rows say records and facts without a raw memory id or a pid (one
-    helper, display only; Enter and the wake packet keep the record whole)."""
-    assert lucy_attention.plain_text(text, whole) == shown
+@pytest.mark.parametrize("internals, shown", [(False, "helper"), (True, "helper runs pid 65938.")])
+def test_a_service_fact_hides_its_pid_but_in_everything(internals, shown, state, mind, monkeypatch):
+    """In mind says a service by its name, not "runs pid N"; Everything keeps the raw fact."""
+    t = time.time()
+    with mind.db:
+        mind.node("entity:svc:helper", "entity", "helper", now=t)
+    mind.inject("lucy", ["entity:svc:helper"], now=t)
+    monkeypatch.setattr(lucy_mind.Mind, "_line", lambda self, node, label: "helper runs pid 65938.")
+    got = lucy_attention.attention("lucy", internals, state=state, mind_db=mind.db, now=t)
+    assert [e["text"] for e in got.in_mind] == [shown]
+
+
+@pytest.mark.parametrize("kind, text, shown", [
+    ("finding", "remembered m:90d6a3bedc76: State of mind", "State of mind"),
+    ("reply", "I stopped pid 123", "I stopped pid 123"),                      # said: kept as said
+    ("action", "forget m:90d6a3bedc76", "forget m:90d6a3bedc76")])            # what ran: verbatim
+def test_activity_rows_leave_out_raw_memory_ids(kind, text, shown):
+    import lucytop.ui.sections.activity as lucy_activity
+    item = {"episode": "e", "at": 1.0, "source": "lucy-claude", "kind": kind, "text": text}
+    row = lucy_activity.Activity().lines({"items": [item], "now": 2.0}, 120, None)[-1][0]
+    assert row.split(kind, 1)[1].strip() == shown
 
 
 @pytest.mark.parametrize("nodes, internals, shown", [
