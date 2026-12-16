@@ -305,6 +305,15 @@ def busy(db, key):
                       (len(prefix), prefix)).fetchone() is not None
 
 
+STOPPED = "voice.stopped."   # + the voice's key: store meta, true while its pane shows its card (lucy/panes.py launch)
+
+
+def stopped(db, key):
+    """True while the voice's pane shows its card: Claude Code ended, failed, is signed out or missing."""
+    row = db.execute("SELECT value FROM meta WHERE key=?", (STOPPED+key,)).fetchone()
+    return row is not None and row[0] == "true"
+
+
 def turn_ended(db, key):
     """Positive journal evidence that the voice is between turns: it has had a turn, its newest one has ended (the Stop
     hook after the last UserPromptSubmit) and none is open. None of its turns yet, or one still open: False."""

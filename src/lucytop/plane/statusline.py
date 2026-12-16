@@ -152,8 +152,9 @@ def line(db, marks=None, wide=False, focus=None, compact=False, own=True):
     form = lucy_config.get("ui.status.voices")
     for key, voice, name in ((lucy_handoff.LUCY_KEY, "lucy", "Lucy"), (lucy_handoff.LUKE_KEY, "luke", "Luke")):
         try:
-            busy = not offline and lucy_handoff.busy(db, key)
-            what = offline or (lucy_mind.cut(focus[voice], int(form["focus_chars"])) if focus.get(voice) else "busy" if busy else "idle")
+            ended = lucy_handoff.stopped(db, key)   # its pane shows its card: neither idle nor busy
+            busy = not ended and not offline and lucy_handoff.busy(db, key)
+            what = str(form["stopped"]) if ended else offline or (lucy_mind.cut(focus[voice], int(form["focus_chars"])) if focus.get(voice) else "busy" if busy else "idle")
             voices.append(str(form["busy" if busy and focus.get(voice) else "each"]).format(name=name, what=what))
         except Exception:
             continue

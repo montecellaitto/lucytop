@@ -341,6 +341,8 @@ logs_zoom.label = "the Logs"
 
 class Home:
     """State and keys for the Home grid. tick() and key() never wait on I/O; the view loop runs the modal views."""
+    help_top = help_len = help_body = 0   # F1: its first visible line, its lines and its rows at the last draw
+
     def __init__(self, pool=None, clock=time.monotonic, samples=None, specs=None, read=read_logs):
         self.pool, self.clock, self.read = pool or ThreadPoolExecutor(max_workers=2), clock, read
         self.specs = specs or tiles()
@@ -494,6 +496,10 @@ class Home:
         if ch == "Q":                  # B40: Q quits from anywhere on Home, behind the ⚠ (detach only)
             self.ask_quit()
             return True
+        at = lucy_help.scrolled(self.help_top, ch, "home", self.help_len, self.help_body) if self.help and isinstance(ch, tuple) else None
+        if at is not None:   # the wheel scrolls F1
+            self.help_top = at
+            return True
         if isinstance(ch, tuple):   # a mouse click: an unpinned zoom returns to the grid, a pinned one stays
             if self.zoomed:
                 if not self.pinned:
@@ -502,9 +508,13 @@ class Home:
                 return self._click(ch)
             return True
         if keys.name(ch) == "F1":
-            self.help = not self.help
+            self.help, self.help_top = not self.help, 0
             return True
         if self.help:
+            at = lucy_help.scrolled(self.help_top, ch, "home", self.help_len, self.help_body)
+            if at is not None:
+                self.help_top = at
+                return True
             self.help = False
             return True
         fkey = keys.lookup("fkeys", ch) if keys.name(ch) in keys.FKEYS else None
@@ -736,7 +746,10 @@ class Home:
             out += [(t, "yellow") for t in more[1:]]   # wrapped, never cut (B56: it says what runs and what waits)
         if self.help:
             notice = keys.notice()
-            out += [(fit("  "+t, w), "norm") for t in ([notice, ""] if notice else [])+lucy_help.lines("home", w-2)][:body]
+            got = [(fit("  "+t, w), "norm") for t in ([notice, ""] if notice else [])+lucy_help.lines("home", w-2)]
+            self.help_len, self.help_body = len(got), body
+            self.help_top, got = lucy_help.window(got, self.help_top, body)
+            out += got
         elif self.zoomed:
             lines = zoom_lines(self.zoomed, self.samples, w-2, self.specs) if not _spec(self.zoomed, self.specs)["source"] else []
             self.offset, self.body_rows = max(0, min(self.offset, len(lines)-body)), body

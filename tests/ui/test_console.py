@@ -10,6 +10,7 @@ import pytest
 
 import lucytop.core.keys as keys
 import lucytop.ui.console as console
+import lucytop.ui.help as lucy_help
 import lucytop.ui.sections as sections
 from tests.ui.helpers import drive_view
 
@@ -487,3 +488,24 @@ def test_selected_row_hint_is_plain_and_never_a_question(index):
     assert not lucy_mcp.CONFIRMING.search(tip[0]) and not [r for r in c.click_map() if r[0] == 28]
     c.key(curses.KEY_F1)
     assert c.render(30, 120)[-2][1] != "dim" or not c.render(30, 120)[-2][0].strip()
+
+
+def test_help_scrolls_and_decisions_counts_open_only():
+    """F1 longer than the pane scrolls to its last line; the section list counts open decisions, not the closed ones."""
+    c, secs = make()
+    c.key(curses.KEY_F1)
+    top = console.text(c, 24, 80)
+    assert "below" in top[-2]
+    seen = set(top)
+    for _ in range(12):
+        c.key(curses.KEY_NPAGE)
+        assert c.help
+        seen |= set(console.text(c, 24, 80))
+    for want in lucy_help.lines("control", 77):
+        assert any(want.strip() in x for x in seen), want
+    c.key("G")
+    c.key("1")   # any other key closes it and acts
+    assert not c.help and c.current == 1
+    c.data[0], c.rowkeys[0] = {"open": [1], "recent": [2, 3]}, [1, 2, 3]
+    assert c._entry(0, 18)[0].endswith(" 1")
+    c.close()

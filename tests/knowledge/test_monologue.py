@@ -367,6 +367,23 @@ def test_thoughts_stream_lines(state, mind):
     assert state.execute("SELECT COUNT(*) FROM llm_calls").fetchone()[0] == 0   # never a model
 
 
+def test_thoughts_chat_says_words_not_ids_roles_or_snapshots(state, mind):
+    """Raw memory ids, {role: value} braces and state-of-mind snapshots stay in the raw lines, never in the chat."""
+    t = time.time()
+    snap = "State of mind of lucy at 2026-12-16 09:00 (a Decision approved). Working set: - disk"
+    mind.node("memory:m:0123456789ab", "memory", snap)
+    mind.node("memory:m:aaaaaaaaaaaa", "memory", "the owner backs up on Fridays")
+    with state:
+        for entered in ([snap], [snap, "disk0"]):
+            store.publish(state, "mind.working_set", "lucy", {"voice": "lucy", "entered": entered, "left": []}, commit=False)
+    lucy_monologue.note("luke", "memory:m:aaaaaaaaaaaa about backups {for: the owner, from: luke}", db=state, now=t)
+    got = lucy_monologue.thoughts(since=t-60, state=state, mind_db=mind.db, items=True)
+    chat = "\n".join(x for x, _ in lucy_monologue.chat(got))
+    assert "State of mind" not in chat and "disk0" in chat and "m:" not in chat and "{" not in chat
+    assert "a memory about backups (for the owner, from luke)" in chat or "backs up on Fridays” about backups (for the owner, from luke)" in chat
+    assert snap[:30] in "\n".join(t["line"] for t in got) and "{for: the owner" in "\n".join(t["line"] for t in got)
+
+
 def test_thoughts_cli_and_follow(state, capsys, monkeypatch):
     import argparse
     parser = argparse.ArgumentParser()

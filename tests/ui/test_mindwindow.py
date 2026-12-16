@@ -46,11 +46,13 @@ def test_bus_feed_live_filter_and_mask():
     feed.key("*")                                                         # *: every kind but the chat-hidden ones
     text = body(feed)
     assert "setting ui.leaf.debounce_ms changed" not in text              # a raw collector event: never in the chat
-    assert "mind.other" in text and "task.done" in text                   # no narrator says more: the topic and payload
-    assert SECRET not in text and "[redacted]" in text                    # payloads masked
+    assert "mind.other" in text and "task.done" in text                   # no narrator says more: the topic, never its JSON
+    assert SECRET not in text and "{" not in text
     assert text.index("mind.other") < text.index("task.done")             # oldest first
-    line = next(l for l in mw.text(feed, 20, 120) if "task.done" in l)
-    assert '"run":"r1"' in line
+    feed.raw = True
+    raw = body(feed)
+    assert '"run":"r1"' in raw and SECRET not in raw and "[redacted]" in raw   # the raw view has the payload, masked
+    feed.raw = False
     # / sets the fnmatch topic filter, typed in the pane
     feed.key("/")
     assert feed.input == "*"
@@ -64,7 +66,7 @@ def test_bus_feed_live_filter_and_mask():
     feed.event(ev(103, "mind.other", {"from": "luke"}))
     assert "HELD" in body(feed) and "+1 new" in body(feed) and body(feed).count("mind.other") == 1
     feed.key(" ")
-    assert "HELD" not in body(feed) and body(feed).count("mind.other") == 2
+    assert "HELD" not in body(feed) and "mind.other × 2" in body(feed)
     # z and c go to tmux on this pane (zoom, close it alone), off the curses thread
     calls = []
     feed.tmux = lambda *a: calls.append(a) or ("Mind" if a[0] == "display-message" else "")
@@ -604,7 +606,7 @@ def test_pane_order_and_stacking_by_width(width, mode):
 
 
 @pytest.mark.parametrize("width, state", [(200, "plain"), (140, "help"), (80, "legend"), (80, "zoom"), (60, "off"),
-                                          (200, "thinking"), (80, "offline")])
+                                          (200, "thinking"), (80, "offline"), (80, "stopped")])
 def test_header_is_always_present(width, state):
     """One line per voice on top, Lucy then Luke, in every width and state (F1, the first-open legend, a zoom); a voice
     that isn't running shows that, not a stale line; the presence dot moves on a turn's events, never a timer."""
@@ -616,6 +618,8 @@ def test_header_is_always_present(width, state):
         db.commit()
         db.close()
         tmux = lambda *a: "%1" if a[0] == "show-options" else "0"
+    if state == "stopped":   # the pane lives but shows its card (an error, signed out): never "idle"
+        tmux = lambda *a: "%1" if a[0] == "show-options" else "01"
     win = window(tmux)
     try:
         win.legend = state == "legend"
@@ -647,6 +651,8 @@ def test_header_is_always_present(width, state):
         heads = [(r, a) for r, c0, c1, a in win.click_map() if a.startswith("voice:")]
         assert heads == [(i, "voice:"+v) for i, v in enumerate(lucy_mind.VOICES)]
         assert all(out[i].strip() for i in range(len(lucy_mind.VOICES)))
+        if state == "stopped":
+            assert all(win.presence[v] == "stopped" and out[i].rstrip().endswith("stopped") for i, v in enumerate(lucy_mind.VOICES))
         if state == "off":
             assert not any("STALE" in x for x in out)
         for i, v in enumerate(lucy_mind.VOICES):   # the presence word always shows whole
@@ -1161,11 +1167,16 @@ def test_scenario_12_forget_through_the_chat_door(tmp_path, settings):
         assert any(x.startswith("summary") or "Ana lives abroad" in x for x in win.erase_list)   # what cites it, listed
         assert "summary of people/ana.md (will be rewritten without it): Ana: family notes" in win.erase_list
         assert "cites this page, kept: call Ana on Sundays" in win.erase_list
+        assert win.erase_list[0].startswith("you said: ") and win.erase_list[1].startswith("In all: ")   # their words, the count, the rest
+        assert not any("idea:" in x or "m:" in x.split(": ")[0] for x in win.erase_list)
         with store.connect() as db:
             assert lucy_memory.get(db, mid) is not None   # nothing erased before y
         win.key("y")
         settle(win)
         settle(win)
+        assert any("erased everywhere: " in x for x in mw.text(win, 24, 80))   # the result, over the panes until a key
+        win.key("j")
+        assert not win.told
     finally:
         win.close()
     with store.connect() as db:
@@ -1188,3 +1199,14 @@ def test_scenario_12_forget_through_the_chat_door(tmp_path, settings):
     with np.load(snap) as s:
         assert not [i for i in s["ids"] if mid in str(i) or "people/ana" in str(i)] and len(s["ids"]) == 2
     assert kept in lucy_stacks.read(page).body and "she visits in June" in lucy_stacks.read(page).body
+
+
+@pytest.mark.parametrize("topic, kind, who", [("action.finished", "draft", "You"), ("action.started", "model", "Tasks"),
+                                              ("action.proposed", "draft", "Luke")])
+def test_an_approved_act_never_speaks_as_its_proposer(topic, kind, who):
+    import lucytop.knowledge.monologue as lucy_monologue
+    import lucytop.plane.journal as lucy_journal
+    assert lucy_monologue.speaker(mw.chat_source(ev(1, topic, {"kind": kind}, "luke")))[0] == who
+    row = {"at": 0, "source": "lucy-claude", "kind": "approval", "episode": "e", "refs": None}
+    shown = lucy_journal.format_timeline([{**row, "text": f"{topic.split('.')[1]} {kind} #4: x"}], 0)[1]
+    assert {"You": " user ", "Tasks": " task ", "Luke": " lucy-claude "}[who] in shown

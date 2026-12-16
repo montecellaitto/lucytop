@@ -389,13 +389,21 @@ class Console:
             return None
         self.message = ("", False)
         if isinstance(ch, tuple):   # mouse: a section, a row (a second click opens it), a footer hint, the wheel
+            at = lucy_help.scrolled(self.help_top, ch, "control", self.help_len, self.help_body) if self.help else None
+            if at is not None:
+                self.help_top = at
+                return None
             return self._click(ch)
         if keys.name(ch) == "F1":
-            self.help = not self.help
+            self.help, self.help_top = not self.help, 0
             return None
         verb = keys.lookup("control", ch)
         verb = "back" if verb == "quit" else verb   # q goes back here (B40: only Home's top asks to quit)
         if self.help:
+            at = lucy_help.scrolled(self.help_top, ch, "control", self.help_len, self.help_body)
+            if at is not None:
+                self.help_top = at
+                return None
             self.help = False
             if verb == "back":
                 return None
@@ -462,6 +470,7 @@ class Console:
         self.follow()
         return None
 
+    help_top = help_len = help_body = 0   # F1: its first visible line, its lines and its rows at the last draw
     regions = ()               # click_map() of the last draw
     drawn = (0, 0, 0)          # (section list width, first body row, body rows) of the last draw
     body_len = 0               # lines in the current section's body at the last draw
@@ -679,7 +688,9 @@ class Console:
         regions = []
         if self.help:
             lines = [(t, "norm") for t in ([notice, ""] if notice else [])+lucy_help.lines("control", w-2)]
-            out += [(" "+t, s) for t, s in lines[:body]]
+            self.help_len, self.help_body = len(lines), body
+            self.help_top, lines = lucy_help.window(lines, self.help_top, body)
+            out += [(" "+t, s) for t, s in lines]
         else:
             right = self._body(bw)
             self.drawn, self.body_len = (lw, 1, body), len(right)
@@ -839,7 +850,9 @@ class Console:
 
     def _entry(self, index, lw):
         sec = self.sections[index]
-        count = len(self.rowkeys.get(index) or []) if index == 0 and index in self.data else None
+        held = self.data.get(index) if index == 0 else None   # Decisions: the open ones, never the recent closed rows
+        count = len(held["open"]) if isinstance(held, dict) and "open" in held else \
+            len(self.rowkeys.get(index) or []) if held is not None else None
         tail = f" {count}" if count else ""
         names = [n for n in (sec.name, (lucy_config.get("ui.console.short_names") or {}).get(sec.name)) if n]
         name = next((n for n in names if len(f" {index} {n}{tail}") <= lw), None)   # the short name before a cut (b2)

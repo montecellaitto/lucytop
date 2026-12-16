@@ -20,5 +20,5 @@
               │
               │
               │
- Enter shows a plain summary in the leaf (again: the raw details) · a approves
+ a approves · x rejects (each asks ⚠) · Enter shows a summary below (again: raw)
  Enter  open   Space  hold   w  ⧉ pop out   Esc  back   F1  help

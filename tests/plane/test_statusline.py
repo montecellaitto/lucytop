@@ -10,6 +10,7 @@ import pytest
 
 import lucytop.core.config as lucy_config
 import lucytop.plane.statusline as marks
+import lucytop.lucy.panes as lucy_panes
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.actions as actions
 import lucytop.plane.pause as pause
@@ -168,6 +169,10 @@ def test_status_line_values_and_colours(db, runner):
     assert "#[range=user|P]⏸ PAUSED" in text
     marks.refresh(db)
     assert options(runner[-1][0], every=True)["@lucy_status"] == text   # the same tmux call as the marks
+    lucy_panes._note_stopped("CC", True)   # Luke's pane shows its card: neither idle nor busy, whatever his last turn says
+    assert voice("Luke", "stopped") in marks.line(db) and voice("Lucy", "idle") in marks.line(db)
+    lucy_panes._note_stopped("CC", False)
+    assert voice("Luke", "busy") in marks.line(db)
 
 
 def test_refresh_on_events_only(db, runner):

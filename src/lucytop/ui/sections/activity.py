@@ -51,10 +51,10 @@ class Activity(sources.Base):
             first = items[0]
             when = time.strftime("%H:%M:%S", time.localtime(first["at"]))
             # B65: no raw session ids or hashes here (Enter shows the session whole); insider words in plain words
-            out.append(sources.pick(f"── {when}  {lucy_plain.words(first['source'])} · {len(items)} entr{'y' if len(items) == 1 else 'ies'}",
+            out.append(sources.pick(f"── {when}  {lucy_plain.words(lucy_journal.shown_source(first))} · {len(items)} entr{'y' if len(items) == 1 else 'ies'}",
                                     key == sel, w, "head"))
             import lucytop.knowledge.attention as lucy_attention   # B65: no raw memory id in a row (Enter: whole)
-            labelled = [{**item, "source": lucy_plain.words(item["source"]),   # labels only: what ran stays verbatim
+            labelled = [{**item, "source": lucy_plain.words(lucy_journal.shown_source(item)),   # labels only: what ran stays verbatim
                          "text": item["text"] if item["kind"] in ("action", "command", "output", "approval") else lucy_attention.without_ids(item["text"])}
                         for item in items]
             for line in lucy_journal.format_timeline(labelled, data["now"])[1:]:

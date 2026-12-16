@@ -1,6 +1,9 @@
 """F1 help: the key grammar (core/keys.py, ui.keys) for one scope, as plain lines the view draws in its own colours."""
+import curses
+
 import lucytop.core.config as lucy_config
 import lucytop.core.keys as keys
+import lucytop.ui.scroll as lucy_scroll
 from lucytop.core.text import fit, wrap
 
 TITLES = {"common": "every view", "home": "Home", "control": "Lucy Control", "fkeys": "F-keys"}
@@ -54,6 +57,27 @@ def empty(name, default):
     except Exception:
         text = default
     return "  "+str(text)
+
+
+def window(got, top, rows):
+    """(top, the visible lines) of a help [(text, style)] longer than its rows: the last row says what is above and below."""
+    if len(got) <= rows or rows < 2:
+        return 0, got[:rows]
+    top = max(0, min(top, len(got)-rows+1))
+    shown = got[top:top+rows-1]
+    return top, shown+[(f"… {top} above, {len(got)-top-len(shown)} below · ↑↓ PgUp/PgDn scroll · F1 closes", "norm")]
+
+
+def scrolled(top, ch, scope, total, rows):
+    """Where the help's first line goes for a moving key or the wheel (window() bounds it), or None: not a move, or it
+    all fits (the key then closes help and acts, as before)."""
+    if total <= rows:
+        return None
+    page = lucy_scroll.page(rows)
+    step = {curses.KEY_UP: -1, curses.KEY_DOWN: 1}.get(ch) if isinstance(ch, int) else lucy_scroll.rows(ch) or None
+    if step is None:
+        step = {"page_up": -page, "page_down": page, "top": -total, "bottom": total}.get(keys.navigation(scope, ch))
+    return None if step is None else max(0, min(top+step, total-rows+1))
 
 
 def lines(scope, width):

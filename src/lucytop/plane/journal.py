@@ -4,6 +4,7 @@ the collector, hooks and Control's edit history write inside their own transacti
 publishes journal.<source> ({id, kind, episode}, no text); ending an episode publishes episode.ended."""
 import atexit
 import json
+import re
 import sqlite3
 import sys
 import threading
@@ -338,6 +339,19 @@ def timeline(since, until=None, source=None, episode=None, host=None, limit=None
     return out
 
 
+_CARRIED = re.compile(r"(?:started|finished) (\w+) #\d+")
+
+
+def shown_source(item):
+    """Who an entry shows as: its source, but an approved action's start and end (stored under whoever proposed it) as
+    who carries it out (actions.carried_by: the owner's approval, or the task runner)."""
+    got = _CARRIED.match(str(item["text"] or "")) if item["kind"] == "approval" else None
+    if got is None:
+        return item["source"]
+    import lucytop.plane.actions as lucy_actions
+    return {lucy_actions.OWNER_SOURCE: "user"}.get(lucy_actions.carried_by(got.group(1)), "task")
+
+
 def format_timeline(items, now):
     """One line per entry ("14:02:11  lazy         request   is docker running"), a separator before each episode."""
     lines, current, today = [], object(), time.localtime(now)[:3]
@@ -348,7 +362,7 @@ def format_timeline(items, now):
         moment = time.localtime(item["at"])
         stamp = time.strftime("%H:%M:%S" if moment[:3] == today else "%m-%d %H:%M:%S", moment)
         text = " ".join(str(item["text"] or "").split("\n"))
-        lines.append(f"{stamp}  {item['source']:<12} {item['kind']:<9} {text}")
+        lines.append(f"{stamp}  {shown_source(item):<12} {item['kind']:<9} {text}")
     return lines
 
 

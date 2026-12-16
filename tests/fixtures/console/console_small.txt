@@ -6,5 +6,5 @@
  8          │
             │
             │
- Enter shows a plain summary in the leaf (again: the…
+ a approves · x rejects (each asks ⚠)
  Enter  open   Space  hold   Esc  back   F1  help

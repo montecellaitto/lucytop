@@ -63,6 +63,15 @@ def _local(argv):
         return True
 
 
+def _nothing():
+    """The document shown for a row that has none yet (ui.leaf.nothing), or None when it can't be written."""
+    import lucytop.ui.sources as sources
+    try:
+        return str(sources.write_view(sources.view_path("leaf", "nothing"), str(lucy_config.get("ui.leaf.nothing"))))
+    except Exception:
+        return None
+
+
 class Live:
     """A live pane command for the leaf (not a document): what a section's Enter returns to run, e.g., the bus feed
     (Running → Event bus, `lucytop.py --mind-pane bus`). Leaf.live(argv) shows it."""
@@ -106,8 +115,10 @@ class Leaf:
     def _show(self):
         with self.lock:
             path, self.timer = self.wanted, None
-            if path is None or not os.path.exists(path):   # a row whose document isn't written yet
+            if path is None:
                 return
+            if not os.path.exists(path):   # a row whose document isn't written yet: never the previous row's
+                path = _nothing() or path
             again, self.shown = path == self.shown, path
         if again:   # the same document, reloaded in place by leaf --watch: its local flag worked out again
             try:

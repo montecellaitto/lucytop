@@ -43,6 +43,12 @@ def speaker(a, by=None) -> tuple:
     return head or "task", "task"
 
 
+def carried_by(kind) -> str:
+    """Who carries out an approved action, for display (Happening, Activity): the owner's door that approved it
+    (AT_ONCE kinds), else the task runner. The stored started/finished rows keep the proposer's source."""
+    return OWNER_SOURCE if kind in AT_ONCE else "task"
+
+
 class Action(NamedTuple):
     id: int
     kind: str

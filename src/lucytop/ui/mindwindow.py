@@ -128,9 +128,26 @@ class Feed:
     def set_filter(self, text):
         return "no filter here"
 
+    help_top = help_len = help_body = 0   # F1: its first visible line, its lines and its rows at the last draw
+
+    def help_scroll(self, ch):
+        """↑↓, PgUp/PgDn, g/G and the wheel scroll an F1 longer than its rows; True when ch did."""
+        import lucytop.ui.help as lucy_help
+        at = lucy_help.scrolled(self.help_top, ch, "mind", self.help_len, self.help_body)
+        self.help_top = self.help_top if at is None else at
+        return at is not None
+
+    def help_lines(self, got, rows):
+        import lucytop.ui.help as lucy_help
+        self.help_len, self.help_body = len(got), rows
+        self.help_top, got = lucy_help.window([(t, "norm") for t in got], self.help_top, rows)
+        return got
+
     # ---- keys (curses thread: no I/O; tmux calls go to the pool)
     def key(self, ch):
         if ch is None:
+            return None
+        if self.help and isinstance(ch, tuple) and self.help_scroll(ch):
             return None
         if isinstance(ch, tuple):
             return None if self.input is not None else self._click(ch)
@@ -138,7 +155,9 @@ class Feed:
             return self._type(ch)
         self.message = ("", False)
         if keys.name(ch) == "F1":
-            self.help = not self.help
+            self.help, self.help_top = not self.help, 0
+            return None
+        if self.help and self.help_scroll(ch):
             return None
         verb = keys.lookup("mind", ch)
         verb = "back" if verb == "quit" else verb   # q goes back here (B40: only Home's top asks to quit)
@@ -390,7 +409,7 @@ class Feed:
             import lucytop.ui.help as lucy_help
             notice = keys.notice()
             got = ([notice, ""] if notice else [])+lucy_help.lines("mind", w-2)
-            out += [(" "+fit(t, w-2), "norm") for t in got[:body]]
+            out += [(" "+fit(t, w-2), s) for t, s in self.help_lines(got, body)]
         else:
             if self.error is not None:
                 got = [(fit(f"unavailable — {self.error}", w), "red")]
@@ -731,11 +750,13 @@ def kind_of(e):
 
 
 def sentence(e):
-    """One plain sentence for an event (the narrators; masked, capped); the topic when no narrator says anything."""
+    """One plain sentence for an event (the narrators; masked, capped); the topic when no narrator says anything,
+    never its JSON (Enter and the raw view show that)."""
     import lucytop.knowledge.grammar as lucy_grammar
     topic, payload = str(e.get("topic") or ""), e.get("payload")
     record = {k: v for k, v in (payload.items() if isinstance(payload, dict) else ()) if v not in (None, "", [], {})}
-    record.update(topic=topic, last=topic.rsplit(".", 1)[-1], payload=short(payload, 80))
+    record.update(topic=topic, last=topic.rsplit(".", 1)[-1])
+    record.pop("payload", None)   # a narratives copy that still says ${payload} falls back to the topic
     record.setdefault("source", str(e.get("source") or ""))
     parts, said = topic.split("."), topic
     try:
@@ -775,6 +796,9 @@ def chat_source(e):
     """Who an event speaks as in the Bus chat: ui.mind_chat.topic_speakers' first topic pattern that matches (the
     librarian's summary lines speak as the Collector), else its publisher."""
     topic = str(e.get("topic") or "")
+    if topic in ("action.started", "action.finished"):   # stored under the proposer: the approval carries it out, not they
+        import lucytop.plane.actions as lucy_actions
+        return lucy_actions.carried_by((e.get("payload") or {}).get("kind") if isinstance(e.get("payload"), dict) else None)
     for pattern, who in (lucy_config.get("ui.mind_chat.topic_speakers") or {}).items():
         if fnmatch.fnmatchcase(topic, str(pattern)):
             return str(who)
@@ -1093,7 +1117,7 @@ class ThoughtsFeed(Picks, Feed):
         import lucytop.knowledge.monologue as lucy_monologue
         from lucytop.core.text import fold_repeats
         got = [x if isinstance(x, dict) else {"said": str(x), "line": str(x)} for x in self.shown()]
-        got = [x for x in got if self.internals or not x.get("internal")]
+        got = [x for x in got if not x.get("raw_only") and (self.internals or not x.get("internal"))]
         out = [{"id": (lucy_monologue.speaker(t.get("who"))[0], t.get("said")), "t": t, "n": n, "since": since if n > 1 else None}
                for t, n, since in fold_repeats(got, key=lambda t: (lucy_monologue.speaker(t.get("who"))[0], t.get("said")),
                                                when=lambda t: t.get("at"))]
@@ -2095,6 +2119,7 @@ class MindWindow(Feed):
     key() and render() do no I/O."""
     kind = LAYOUT
     erase_list, erase_top = (), 0   # forget's ⚠ card: the lines it lists (scrolled by erase_top) while it shows
+    told = ()                       # what forget did, shown over the panes until a key
     patterns = ("*",)
 
     def __init__(self, tmux=None, pane=None, voice=None):
@@ -2210,6 +2235,8 @@ class MindWindow(Feed):
                 shown.fail(exc)
         if topic in PRESENCE:
             self.presence_event(e)
+        elif time.monotonic()-self.presence_at >= float(lucy_config.get("ui.control.refresh_seconds")):
+            self.presence_soon()   # a voice that stops publishes nothing: any event, this far apart, looks again
         if topic in ("llm.offline", "llm.online", "llm.call"):   # B48: any call's outcome can change offline.state()
             self.offline = read_offline()
         self.bump()
@@ -2228,6 +2255,11 @@ class MindWindow(Feed):
         voice = {lucy_handoff.LUCY_KEY: "lucy", lucy_handoff.LUKE_KEY: "luke"}.get(key[1] if len(key) > 2 and key[0] == "lucy-claude" else None)
         if voice in self.pulse:
             self.pulse[voice] = not self.pulse[voice]
+        self.presence_soon()
+
+    presence_at = 0.0   # when the voices' states were last read (monotonic)
+
+    def presence_soon(self):
         with self.lock:
             if self.queued:
                 return
@@ -2242,6 +2274,7 @@ class MindWindow(Feed):
             self.queued = False
         if not self.presence_reads:
             return
+        self.presence_at = time.monotonic()
         keys_ = {"lucy": lucy_handoff.LUCY_KEY, "luke": lucy_handoff.LUKE_KEY}
         got = {}
         db = None
@@ -2253,12 +2286,14 @@ class MindWindow(Feed):
             for v in self.voices:
                 try:
                     pane = str(self.tmux("show-options", "-qv", "-t", "main", lucy_handoff.VOICES[keys_[v]]) or "").strip()
-                    dead = str(self.tmux("display-message", "-p", "-t", pane, "#{pane_dead}") or "").strip() if pane else "1"
+                    dead = str(self.tmux("display-message", "-p", "-t", pane, "#{pane_dead}#{@lucy_card}") or "").strip() if pane else "1"
                 except Exception:
                     got[v] = "unknown"
                     continue
-                if dead != "0":
+                if dead[:1] != "0":
                     got[v] = "off"
+                elif dead != "0":   # its card shows (lucy/panes.py): it ended, whatever its last turn says
+                    got[v] = "stopped"
                 else:
                     try:
                         got[v] = "thinking" if db is not None and lucy_handoff.busy(db, keys_[v]) else "idle"
@@ -2305,6 +2340,11 @@ class MindWindow(Feed):
             if not isinstance(ch, tuple):
                 keys.answer(card, ch)
             return None
+        if self.told:   # forget's result: any key or click puts it away (and nothing else)
+            self.told = ()
+            return None
+        if self.help and isinstance(ch, tuple) and self.help_scroll(ch):
+            return None
         if isinstance(ch, tuple):
             return None if feed.input is not None or self.tell.text is not None else self._click(ch)
         if self.tell.text is not None:   # the talk-back line takes every key until Enter or Esc
@@ -2316,7 +2356,9 @@ class MindWindow(Feed):
         self.seen_legend()
         self.message = ("", False)
         if keys.name(ch) == "F1":
-            self.help = not self.help
+            self.help, self.help_top = not self.help, 0
+            return None
+        if self.help and self.help_scroll(ch):
             return None
         verb = keys.lookup("mind", ch)
         if self.help:
@@ -2589,8 +2631,9 @@ class MindWindow(Feed):
                 found = lucy_erase.find(what)
                 if not found["items"] and not found["passages"] and not found["said"]:
                     raise ValueError(f"nothing found to forget for “{found['what']}”")
-                self.erase_list, self.erase_top = tuple(lucy_erase.card(found)), 0   # listed whole before the y
-                self.confirm = keys.Confirm(f"Forget “{found['what']}” everywhere: the {len(self.erase_list)} lines "
+                lines = lucy_erase.card(found)   # listed whole before the y, under their count in words
+                self.erase_list, self.erase_top = (*lines[:1], lucy_erase.counted(lines), *lines[1:]), 0
+                self.confirm = keys.Confirm(f"Forget “{found['what']}” everywhere: all that is "
                                             "listed above?", lambda: self.pool.submit(lambda: act(found)))
             except Exception as exc:
                 feed.message = (lucy_plain.say(exc, "mind"), True)
@@ -2600,9 +2643,9 @@ class MindWindow(Feed):
         def act(found):
             import lucytop.knowledge.erase as lucy_erase
             try:
-                feed.message = (lucy_erase.erase_found(found, by="owner-chat"), False)
+                self.told = (f"Forget “{found['what']}”: "+lucy_erase.erase_found(found, by="owner-chat"), "", "any key returns")
             except Exception as exc:
-                feed.message = (lucy_plain.say(exc, "mind"), True)
+                self.told = (f"Forget “{found['what']}” failed: "+str(lucy_plain.say(exc, "mind")), "", "any key returns")
             feed.bump()
             self.bump()
         self.pool.submit(read)
@@ -2721,7 +2764,7 @@ class MindWindow(Feed):
             look = (setting("presence") or {}).get(state) or {}
             dot = str(look.get("pulse") if state == "thinking" and self.pulse.get(v) and look.get("pulse") else look.get("dot") or "·")
             role = v if look.get("tone") == "voice" else str(look.get("tone") or "dim")
-            line = self.feeds["attention"].header(v) if state != "off" else None
+            line = self.feeds["attention"].header(v) if state not in ("off", "stopped") else None
             name = _voice_words(v)["name"]
             text = line or name
             word = presence_word(state, self.offline)
@@ -2754,14 +2797,17 @@ class MindWindow(Feed):
             notice = keys.notice()
             got = [str(t) for t in setting("legend") or ()]
             got = [x for t in got for x in flow(t, max(1, W-2))]+[""]+([notice, ""] if notice else [])+lucy_help.lines("mind", W-2)
-            for i, t in enumerate(got[:max(0, lay["footer"]-lay["top"])]):
-                put(lay["top"]+i, 1, t, "norm", W-2)
+            for i, (t, style) in enumerate(self.help_lines(got, max(0, lay["footer"]-lay["top"]))):
+                put(lay["top"]+i, 1, t, style, W-2)
+        elif self.told:   # what the owner's y on forget's card did, whole, until a key
+            for i, t in enumerate([x for t in self.told for x in flow(t, max(1, W-2))][:max(0, lay["footer"]-lay["top"])]):
+                put(lay["top"]+i, 1, t, "yellow" if i == 0 else "norm", W-2)
         elif self.confirm is not None and self.erase_list:   # forget's ⚠ card: every item it erases, ↑/↓ PgUp/PgDn scroll
             room = max(1, lay["footer"]-lay["top"]-1)
             items = self.erase_list
             self.erase_top = max(0, min(self.erase_top, len(items)-room+(1 if len(items) > room else 0)))
             shown = items[self.erase_top:self.erase_top+(room if len(items) <= room else room-1)]
-            put(lay["top"], 1, elide(f"⚠ will erase ({len(items)} lines, ↑/↓ scroll; y erases, any other key cancels):",
+            put(lay["top"], 1, elide("⚠ will erase (y erases, any other key cancels · ↑/↓ scroll):",
                                      W-2, "end"), "yellow", W-2)
             for i, t in enumerate(shown):
                 put(lay["top"]+1+i, 1, elide(t, W-2, "end"), "norm", W-2)

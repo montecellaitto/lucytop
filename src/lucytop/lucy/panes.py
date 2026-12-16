@@ -825,6 +825,7 @@ def launch(key):
     B41: the card has an input line; a typed question is kept, never discarded by the retry: Enter on an empty line
     retries, and the kept question starts the voice's conversation once it runs."""
     kept = ""
+    _note_stopped(key, False)   # a card left by a killed pane
     while True:
         cli = lucy_config.claude_cli()
         code, last = (127, "") if not cli else (_launch(key, cli, kept), "")
@@ -847,6 +848,7 @@ def launch(key):
             before = signal.signal(signal.SIGWINCH, redraw)
         except (ValueError, OSError, AttributeError):   # not the main thread, or no SIGWINCH
             before = None
+        _note_stopped(key, True)
         _mark_card(True)   # `?` and handoffs see the card, never type into it (plane/handoff.type_into)
         try:
             while True:
@@ -859,12 +861,31 @@ def launch(key):
                 print(flowed("  "+str(words["kept"]).replace("$name", name).replace("$text", kept)), flush=True)
         finally:
             _mark_card(False)
+            _note_stopped(key, False)
             if before is not None:
                 signal.signal(signal.SIGWINCH, before)
         print("\x1b[H\x1b[2J", end="", flush=True)   # a retry starts on a clean pane: no banner or card twice (B41)
 
 
 CARD_OPTION = "@lucy_card"   # pane option set while a voice's pane shows its card
+
+
+def _note_stopped(key, on):
+    """The voice's card shows (on) or went: the store's mark the status line reads (handoff.stopped), refreshed at once.
+    Best effort; never makes a store."""
+    import lucytop.plane.handoff as lucy_handoff
+    import lucytop.plane.statusline as lucy_statusline
+    import lucytop.plane.store as lucy_store
+    try:
+        if not lucy_store.path().exists():
+            return
+        with lucy_store.connect() as db:
+            if on == lucy_handoff.stopped(db, key):
+                return
+            lucy_store._set_meta(db, lucy_handoff.STOPPED+key, bool(on))
+            lucy_statusline.refresh(db)
+    except Exception:
+        pass
 
 
 def _mark_card(on):

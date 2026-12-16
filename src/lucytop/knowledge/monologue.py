@@ -1410,7 +1410,7 @@ def chat(items, width=None, last=None):
     """Thoughts ({at, who, said}, oldest first) as chat lines [(text, style)]; last: the speaker shown just before
     (a following batch continues under the same name)."""
     out = []
-    for g in fold(items, lambda it: (speaker(it.get("who"))[0], it.get("said"))):
+    for g in fold([it for it in items if not it.get("raw_only")], lambda it: (speaker(it.get("who"))[0], it.get("said"))):
         name, style = speaker(g["item"].get("who"))
         out.append((chat_line("" if name == last else name, g["item"].get("at"), g["item"].get("said"), g["n"], width), style))
         last = name
@@ -1515,6 +1515,8 @@ def _gather_items(state, mind_db, since, voice, cursors, limit):
             came, went = ([str(x) for x in p.get(k) or () if not _internal_label(x)] for k in ("entered", "left"))
             import lucytop.knowledge.attention as lucy_attention   # a record (an error, a remembered memory) in words, as Attention says it
             words = lambda labels: ", ".join(dict.fromkeys(lucy_attention.episode_text(None, x) for x in labels))
+            bare = (came or went) and not [x for x in came+went if not SNAPSHOT.search(x)]   # only snapshots moved
+            came, went = ([x for x in xs if bare or not SNAPSHOT.search(x)] for xs in (came, went))
             out.append((at, _thought(at, p.get("voice"), "; ".join(s for s in said if s), "working set",
                                      said=_diary("working_set", None, entered=words(came), left=words(went)),
                                      internal=not came and not went, nodes=came+went)))
@@ -1555,7 +1557,29 @@ def _gather_items(state, mind_db, since, voice, cursors, limit):
                                              internal=by not in (*STREAMS, "owner"))))
         except sqlite3.Error:
             pass
+    seen = lucy_mind.Mind(db=mind_db).cloud_node if mind_db is not None else (lambda n: False)
+    for _, t in out:   # the chat: a snapshot of a state of mind stays in the raw view; raw ids and roles in words
+        if SNAPSHOT.search(t["said"]) or any(SNAPSHOT.search(str(_label(mind_db, n))) for n in t.get("nodes") or ()
+                                             if t["where"] != "working set"):
+            t["raw_only"] = True
+        t["said"] = _in_words(t["said"], mind_db, seen)
     return out
+
+
+SNAPSHOT = re.compile(r"State of mind of \w+ at \d{4}-")   # knowledge/snapshot.py text_of
+_MEMORY_ID = re.compile(r"\b(?:memory:)?m:[0-9a-f]{6,}\b")
+_ROLES = re.compile(r"\s*\{(\w+: [^{}]*)\}")
+
+
+def _in_words(text, mind_db, seen):
+    """A thought's sentence without raw memory ids (the memory's own words, or "a memory" when it has none here or no
+    cloud model may see it) and without the compact form's {role: value} braces."""
+    def memory(m):
+        node = "memory:"+m.group(0).removeprefix("memory:")
+        label = str(_label(mind_db, node)) if seen(node) else node
+        return "a memory" if label == node else f"“{_cap(clean(label, None, False), 60)}”"
+    text = _MEMORY_ID.sub(memory, str(text))
+    return _ROLES.sub(lambda m: " ("+", ".join(f"{k} {v}" for k, _, v in (p.partition(": ") for p in m.group(1).split(", ")))+")", text)
 
 
 def _label(mind_db, node):
@@ -1624,6 +1648,7 @@ def follow(stop, voice=None, since=None, say=print, poll=None, raw=True):
                     cursors["edges"] = mind_db.execute("SELECT COALESCE(MAX(rowid), 0) FROM edges").fetchone()[0]
                     cursors["closed"] = time.time()
             got = [t for _, t in sorted(_gather_items(state, mind_db, start, voice, cursors, limit), key=lambda t: t[0])]
+            got = got if raw else [t for t in got if not t.get("raw_only")]
             if raw:
                 for t in got:
                     say(t["line"])

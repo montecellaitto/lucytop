@@ -422,7 +422,7 @@ sources:
     say: "some events were missed (older than the bus keeps)"
   bus:
     prose: true
-    say: ["${topic}: ${payload}", "${topic}"]
+    say: "${topic}"   # never the payload: raw JSON is the raw view's and Enter's
   # The librarian's readable lines of collector activity for the Bus chat (knowledge/digest.py compose; owner: "the
   # collector announces on bus but librarian writes summaries"). One window's change rows are grouped by job, label
   # group (a label's first part: "Listening · postgres (412)" -> listening; a label of one part has none) and kind

@@ -1,6 +1,7 @@
 """The leaf pane in Lucy Control (plan 36 T8; design 28 §4.5): follows the selected row's document, debounced; less -R
 when leaf is missing; edits saved through lucy_settings by the stable-save watch; w opens a new terminal window."""
 import threading
+from pathlib import Path
 
 import lucytop.core.config as lucy_config
 import lucytop.lucy.settings as lucy_settings
@@ -136,3 +137,16 @@ def test_missing_leaf_pane_is_healed_rate_limited(settings):
     clock[0] = 6.0
     settle(c)
     assert calls == [1, 1]
+
+
+def test_a_row_without_a_document_never_keeps_the_last_rows(tmp_path, settings):
+    settings(**{"ui.leaf.debounce_ms": 1})
+    lucy_config.data_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmux, doc = LeafTmux(), tmp_path/"a.md"
+    doc.write_text("a approve")
+    leaf = leafpane.Leaf(tmux=tmux, which=lambda tool: "/bin/leaf")
+    for path in (doc, tmp_path/"unwritten.md"):
+        leaf.follow(path)
+        leaf.flush()
+    shown = Path(tmux.respawns()[-1][-1])
+    assert shown != doc and shown.read_text().strip() == lucy_config.get("ui.leaf.nothing")

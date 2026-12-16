@@ -706,7 +706,8 @@ def _strings(payload):
 
 def card(found, db=None) -> list:
     """The ⚠ card's lines: every item the erase removes, one line each (memories with what cites them, the owner's
-    earlier lines and experience items, page lines), then the matches left out. Never fewer than it erases."""
+    earlier lines and experience items, page lines), then the matches left out. Never fewer than it erases. The
+    owner's own sentence comes first when the erase takes one."""
     plans = [plan(found["items"], texts=found["said"], db=db)] if found["items"] or found["said"] else []
     plans += [plan(["stack:"+rel], passages=cut, db=db) for rel, cut in found["passages"].items()]   # a passage's erase
     own = lucy_store.open_db() if db is None else db   # also takes the page's gists and memories quoting it: listed too
@@ -721,7 +722,7 @@ def card(found, db=None) -> list:
                     out.append(f"summary of {rel} (will be rewritten without it): " if mid in p.get("rewrite", ()) else
                                ("summary" if mid in p["summaries"] else "memory")+": ")
                     out[-1] += _line(r[0] if r else mid)
-        out += ["derived: "+_line(ref) for ref in dict.fromkeys(r for p in plans for r in p["derived"])]
+        out += ["made from it: "+_line(text) for text in _derived([r for p in plans for r in p["derived"]])]
         for p in plans:   # what cites the page but not the passage: named, kept
             for mid in p.get("kept", ()):
                 r = own.execute("SELECT text FROM memories WHERE id=?", (mid,)).fetchone()
@@ -737,7 +738,8 @@ def card(found, db=None) -> list:
                 kdb.close()
         except Exception:
             pass   # no library: no marks
-        out += ["said: "+_line(t) for t in found["said"]]
+        mine = next((t for t in found["said"] if t in _owners(own, found["said"])), None)
+        out = ([SAID_BY_YOU+_line(mine)] if mine else [])+out+["said: "+_line(t) for t in found["said"] if t != mine]
         out += [f"line in {rel}: "+_line(t) for rel, cut in found["passages"].items() for t in cut]
         rows = sum(n for p in plans for n in p["rows"].values())
         if rows:
@@ -752,6 +754,43 @@ def card(found, db=None) -> list:
 def card_for(items, db=None) -> list:
     """card() for explicit items (Lazy's `forget <id>`, Knowledge's F): every item the erase removes, one line each."""
     return card({"items": list(items), "said": [], "passages": {}, "left_out": []}, db)
+
+
+SAID_BY_YOU = "you said: "
+KINDS = (("memory: ", "memory", "memories"), ("summary", "summary", "summaries"), ("made from it: ", "thing made from it", "things made from it"),
+         ((SAID_BY_YOU, "said: "), "earlier line", "earlier lines"), ("line in ", "page line", "page lines"))
+
+
+def counted(lines) -> str:
+    """One line in words for a card's lines: "In all: 2 memories, 1 earlier line, and their history"."""
+    out = []
+    for head, one, many in KINDS:
+        n = sum(x.startswith(head) for x in lines)
+        if n:
+            out.append(f"{n} {one if n == 1 else many}")
+    return "In all: "+", ".join(out)+", and their history" if out else "In all: nothing"
+
+
+def _owners(db, texts):
+    """Those of texts the owner wrote (the journal's user lines and what they asked Lazy), read by exact text."""
+    return {t for t in texts if db.execute("SELECT 1 FROM journal WHERE text=? AND (source='user' OR (source='lazy' AND "
+                                           "kind IN ('request', 'command'))) LIMIT 1", (t,)).fetchone()}
+
+
+def _derived(refs):
+    """What each derived ref says: a mind node's words (an idea, a label), else its kind; never its raw id."""
+    import lucytop.knowledge.mind as lucy_mind
+    out, mdb = [], lucy_mind.read_only()
+    try:
+        for ref in dict.fromkeys(refs):
+            row = mdb.execute("SELECT label FROM nodes WHERE id=?", (ref,)).fetchone() if mdb is not None else None
+            kind = str(ref).partition(":")[0]
+            said = str(row[0]) if row and row[0] and row[0] != ref else ""
+            out.append(f"{kind}, {said}" if said else f"{kind} (its words are gone)")
+        return out
+    finally:
+        if mdb is not None:
+            mdb.close()
 
 
 def _line(text):
@@ -774,8 +813,10 @@ def erase_found(found, *, by) -> str:
     done = []
     if found["items"] or found["said"]:
         got = erase(found["items"], by=by, texts=found["said"])
-        done.append(f"{len(got['memories'])} memories, {len(found['said'])} lines and items")
+        n, said = len(got["memories"]), len(found["said"])
+        done += [f"{n} memor{'y' if n == 1 else 'ies'}"] if n else []
+        done += [f"{said} earlier line{'' if said == 1 else 's'}"] if said else []
     for rel, lines in found["passages"].items():
         erase(["stack:"+rel], by=by, passages=lines)
-        done.append(f"{len(lines)} lines in {rel}")
+        done.append(f"{len(lines)} line{'' if len(lines) == 1 else 's'} in {rel}")
     return "erased everywhere: "+", ".join(done) if done else "nothing to erase"

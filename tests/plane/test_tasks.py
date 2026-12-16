@@ -540,3 +540,21 @@ def test_offline_reads_in_plain_words(db, case):
         down = {"up": False, "base": "http://127.0.0.1:1234", "error": "no server at http://127.0.0.1:1234 (ConnectionRefusedError)"}
         said = lucy_model_jobs.server_value(down)
         assert "not running" in said and "Error" not in said
+
+
+def test_held_events_over_the_input_cap_keep_the_newest(setup, db):
+    """Held batches join one run; past the profile's max_in_bytes the newest that fit are sent, the rest counted."""
+    r, gw = setup({"log_summary": base()}, [SUMMARY])
+    for i in range(9):
+        lucy_store.publish(db, "logs.batch", "collector", {"lines": [{"id": i, "text": "lorem ipsum "*1250}]}, limit=20000)
+    run = tasks.queue(db, "log_summary", "event:held", event=1)
+    with db:
+        db.execute("UPDATE tasks SET input=json_set(input, '$.events', json(?)) WHERE id=?",
+                   (json.dumps([x[0] for x in db.execute("SELECT id FROM events WHERE topic='logs.batch'")]), run))
+    r.cursor = db.execute("SELECT MAX(id) FROM events").fetchone()[0]
+    step(r, db)
+    sent, cap = gw.calls[0], lucy_llm.profile("log_summary")["max_in_bytes"]
+    got = [b["lines"][0]["id"] for b in sent["payload"]["input"]]
+    assert got and got == list(range(9-len(got), 9)) and sent["payload"]["left_out"] == 9-len(got) > 0
+    assert len(sent["prompt"].encode())+len(json.dumps(sent["payload"], ensure_ascii=False).encode()) <= cap
+    assert len(tasks._get(db, run)["input"]["events"]) == len(got)   # the run names only what it read

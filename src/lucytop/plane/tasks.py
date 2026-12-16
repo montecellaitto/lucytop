@@ -269,15 +269,33 @@ def _after(name):
     return getattr(importlib.import_module(module), func)
 
 
-def _input(db, body):
-    """The run's data for the model: its input, or the payloads of the events that triggered it (oldest first)."""
+def _input(db, body, room=None):
+    """The run's data for the model: its input, or the payloads of the events that triggered it (oldest first). room:
+    the bytes they may take; past it the newest that fit are kept (the newest one always), body["events"] then names
+    only those, and left_out says how many older ones were not sent (in the payload and in the run's input)."""
     if "input" in body:
         return {"input": body["input"]}
     ids = [int(i) for i in body.get("events") or []]
     if not ids:
         return {}
-    rows = db.execute(f"SELECT payload FROM events WHERE id IN ({','.join('?'*len(ids))}) ORDER BY id", ids).fetchall()
-    return {"input": [_decode(r[0]) for r in rows]}
+    rows = db.execute(f"SELECT id, payload FROM events WHERE id IN ({','.join('?'*len(ids))}) ORDER BY id", ids).fetchall()
+    got, kept, size = [(r[0], _decode(r[1])) for r in rows], [], 0
+    for i, value in reversed(got):
+        size += len(lucy_store.mask_text(json.dumps(value, ensure_ascii=False))[0].encode())+2
+        if room is not None and kept and size > room:
+            break
+        kept.insert(0, (i, value))
+    if len(kept) < len(got):
+        body["events"], body["left_out"] = [i for i, _ in kept], int(body.get("left_out") or 0)+len(got)-len(kept)
+    out = {"input": [value for _, value in kept]}
+    return {**out, "left_out": body["left_out"]} if body.get("left_out") else out
+
+
+def _room(d, prompt, context, body):
+    """The bytes the profile's max_in_bytes leaves for a run's event payloads beside its prompt, context and messages."""
+    import lucytop.llm.gateway as lucy_llm
+    rest = json.dumps({"context": context, "input": [], "left_out": 10**6, "messages": body.get("messages") or []}, ensure_ascii=False)
+    return int(lucy_llm.profile(d["profile"])["max_in_bytes"])-sum(len(lucy_store.mask_text(t)[0].encode()) for t in (prompt, rest))
 
 
 def _decode(text):
@@ -897,19 +915,23 @@ class Runner:
 
     def _call(self, db, r, d, now):
         body = r["input"]
-        context, data = _context(d), _input(db, body)
+        laws = lucy_config.prompt(d["laws"])+"\n\n" if d.get("laws") else ""   # a task that speaks as the librarian carries the laws' short header first (owner-only)
+        prompt, context = laws+lucy_config.prompt_layers(d["prompt"])["effective"], _context(d)
+        data = _input(db, body, _room(d, prompt, context, body))
         if not body.get("calls") and self._gate(db, r, d, data.get("input", context), now):
             return
         body["calls"] = int(body.get("calls") or 0)+1
-        prompt = _trial_prompt(db, r, d, body) or lucy_config.prompt_layers(d["prompt"])["effective"]
-        if d.get("laws"):   # a task that speaks as the librarian carries the laws' short header first (owner-only)
-            prompt = lucy_config.prompt(d["laws"])+"\n\n"+prompt
+        trial = _trial_prompt(db, r, d, body)
+        if trial:
+            prompt = laws+trial
+            data = _input(db, body, _room(d, prompt, context, body))
         payload = json.dumps({"context": context, **data, "messages": body.get("messages") or []}, ensure_ascii=False)
         with db:
             self._set(db, r["id"], state="running", started=r["started"] or now, input=body)
             _event(db, "task.started", r["id"], r["name"], calls=body["calls"])
             if body["calls"] == 1:
-                lucy_journal.record_now(db, "task", "request", f"{r['name']} started ({body.get('trigger')})", key=r["id"])
+                lucy_journal.record_now(db, "task", "request", f"{r['name']} started ({body.get('trigger')})"
+                                        + (f", {body['left_out']} older batches left out (over the input cap)" if body.get("left_out") else ""), key=r["id"])
         newest = db.execute("SELECT COALESCE(MAX(id),0) FROM actions").fetchone()[0]   # request_tool asks come after it
         self.inflight[r["id"]] = (_start(d, r["id"], prompt, payload), newest)
 

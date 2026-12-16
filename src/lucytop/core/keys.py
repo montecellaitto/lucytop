@@ -15,7 +15,7 @@ VERBS = {"open": "open / zoom", "back": "back", "quit": "back (at the top of Hom
          "run": "run / test / load", "stop": "stop / unload", "approve": "approve", "always_allow": "always allow (this kind)",
          "reject": "reject", "diff": "diff", "versions": "versions", "undo": "undo (restore a version)", "find": "find",
          "ask": "ask Lucy", "hold": "hold (freeze refresh)", "window": "open in a new terminal window",
-         "pin": "pin (a zoomed tile; a memory)", "forget": "forget (archive, never delete)", "section": "sections", "zoom": "zoom this pane (again: back)",
+         "pin": "pin (a zoomed tile; a memory)", "forget": "forget: erase it everywhere (a Stacks page: archive it)", "section": "sections", "zoom": "zoom this pane (again: back)",
          "close": "close this pane (the others stay)", "focus": "focus (the voice on the selected thing; the Mind graph on a thing)",
          "revert": "revert (a self-modified version; a Stacks change)", "restore": "restore a self-modification checkpoint",
          "make_set": "add this page to a set (a new set when the name is new)",
@@ -33,7 +33,7 @@ VERBS = {"open": "open / zoom", "back": "back", "quit": "back (at the top of Hom
          "keep": "keep in mind (the selected thing)", "let_go": "let go (set aside, never deletes)",
          "confirm": "confirm (an idea: your statement)", "wrong": "wrong (an idea: your statement against it)",
          "ignore": "ignore this kind (attenuated for this voice, never deleted)",
-         "tell": "tell the voice (typed into its input, you press Enter there)",
+         "tell": "say something to both voices (@lucy or @luke: one)",
          "refile": "move your chat line into a conversation of its own (it was filed in the wrong one)",
          "unmark": "undo a voice's mark on your line (rule: yes, corrected: …)",
          "voice": "voice: Lucy / Luke (the Mind window)", "detail": "detail: Calm / Normal / Everything"}

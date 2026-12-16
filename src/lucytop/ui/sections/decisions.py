@@ -18,7 +18,7 @@ import lucytop.ui.sources as sources
 
 class Decisions(sources.Base):
     name, index = "Decisions", 0
-    verbs = ('open', 'approve', 'reject', 'edit', 'ask')   # the verbs its rows act on: the console's footer hints (a click runs the key)
+    verbs = ('approve', 'reject', 'open', 'edit', 'ask')   # a and x first: a narrow footer drops the others before them; the verbs its rows act on: the console's footer hints (a click runs the key)
 
     def __init__(self):
         super().__init__()
@@ -122,7 +122,7 @@ def _done_words(a, which="approve_does", plain=False):
     """What approving a does (approve_does) or did (done), in words by kind (ui.decisions; {draft}: a draft's kind);
     plain: the wording in plain words before {draft} is filled (B45)."""
     does = _words(which)
-    text = str(does.get(a.kind) or does.get("other") or "")
+    text = str(does.get(f"{a.kind}:{(a.payload or {}).get('kind')}") or does.get(a.kind) or does.get("other") or "")
     return (lucy_plain.words(text) if plain else text).format(draft=(a.payload or {}).get("kind") or "change")
 
 
