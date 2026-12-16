@@ -1,10 +1,12 @@
 """Light and heavy model actions (models/actions.py), the catalog and ALLOWED, and the task runner carrying out
 approved standalone model actions. Fakes only: the fake HTTP server, a fake memory reading, no real process is
 started or signalled."""
+import contextlib
 import json
 import os
 import shlex
 import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -157,7 +159,7 @@ def test_server_start_fixed_argv_only(fake, db, monkeypatch):
     log, rec = shlex.quote(str(folder/"ollama.log")), shlex.quote(str(folder/"ollama.start"))
     assert a.payload["command"] == (
         f"nohup ollama serve >>{log} 2>&1 </dev/null & disown; "
-        f"printf 'pid=%s\\nlstart=%s\\nargv0=%s\\nport=%s\\nref=%s\\n' \"$!\" \"$(ps -o lstart= -p $!)\" ollama {port} {token} >{rec}")
+        f"printf 'pid=%s\\nlstart=%s\\nargv0=%s\\nport=%s\\nref=%s\\n' $! \"$(ps -o lstart= -p $! )\" ollama {port} {token} >{rec}")
     assert folder.is_dir() and (folder.stat().st_mode & 0o777) == 0o700
     typed = []
     monkeypatch.setattr(lucy_mcp, "lazy_put", lambda text: typed.append(text) or "OK")
@@ -170,6 +172,34 @@ def test_server_start_fixed_argv_only(fake, db, monkeypatch):
 
 
 LSTART = "Mon Dec 14 10:00:00 2026"
+
+
+@pytest.mark.slow
+def test_start_command_runs_in_an_interactive_zsh(tmp_path):
+    """The whole line as Lazy runs it, history expansion on, with stand-ins for ollama, ps and nohup (the real one
+    needs a login console): "$!" once left the shell at dquote> and no server started."""
+    tools_dir = tmp_path/"tools"
+    tools_dir.mkdir()
+    for name, body in (("ollama", 'echo "args $*"; exec /bin/sleep 20'), ("nohup", 'exec "$@"'), ("ps", f'echo "$*" >{tmp_path}/ps; echo "{LSTART}    "')):
+        (tools_dir/name).write_text(f"#!/bin/sh\n{body}\n")
+        (tools_dir/name).chmod(0o755)
+    line = model_actions.start_command("ollama", "ollama", 11434, "t0k3n")
+    p = subprocess.run(["/bin/zsh", "-fi"], input=f"setopt bang_hist\necho earlier\n{line}\necho NEXT\n", capture_output=True, text=True,
+                       timeout=15, cwd=tmp_path, env={"HOME": str(tmp_path), "PATH": f"{tools_dir}:/usr/bin:/bin", "TERM": "dumb"})
+    rec = model_actions._read_record("ollama")
+    try:
+        assert "NEXT" in p.stdout.splitlines() and "dquote>" not in p.stderr and "event not found" not in p.stderr, p.stderr
+        assert rec and {k: rec[k] for k in ("lstart", "argv0", "port", "ref")} == {
+            "lstart": LSTART, "argv0": "ollama", "port": 11434, "ref": "t0k3n"}
+        os.kill(rec["pid"], 0)   # the recorded pid is the stand-in, alive after the shell left
+        assert (tmp_path/"ps").read_text().split() == ["-o", "lstart=", "-p", str(rec["pid"])]
+        log, end = lucy_config.data_dir()/"models"/"ollama.log", time.monotonic()+5
+        while not log.read_text() and time.monotonic() < end:   # the stand-in starts in the background
+            time.sleep(.02)
+        assert log.read_text() == "args serve\n"
+    finally:
+        with contextlib.suppress(TypeError, ProcessLookupError):   # no record, or already gone
+            os.kill(rec["pid"], signal.SIGKILL)
 
 
 def started(db, pid, port, server="ollama", token="t0k3n", lstart=LSTART, argv0="ollama"):

@@ -633,3 +633,6 @@ Trap: "history of tab" came back empty; use "contents". Do not pipe a send and a
 - The wake packet's "What woke you" says who or what woke you, then any recorded outage (the librarian down, or the model unreachable: each only as recorded), the few notable changes in words, the conversation so far, the owner's focus, and "Since your last turn (last turn N ago)": what the owner, the other voice and the librarian said meanwhile, the owner's steering and the events count.
 - An item marked "old: re-check before acting" is past its half-life: read it again (`summary`, `changes`, `read_pane`) before you act on it. "nothing close in meaning" means the items are only the nearest, not matches.
 - "💡" lines in the librarian's stream are the librarian's ideas: unconfirmed hypotheses with a `because:`. Use them as leads, never as facts; the owner confirms or rejects them in the Mind window (C/W).
+
+### Find or use a general script or tool (the Toolbox)
+The owner keeps general scripts in a private Toolbox folder; ask them where it is if you don't know. Read its tools/README.md (the index), then that tool's README.md, then run its run.sh --help. To add one, follow the Toolbox's own README.md. Trap: my shell is sandboxed, so `ps` is refused and screen recording probably is too; give the owner the exact command to run in Lazy (F5).

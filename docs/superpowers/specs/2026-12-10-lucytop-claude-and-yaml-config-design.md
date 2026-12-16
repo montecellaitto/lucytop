@@ -63,7 +63,7 @@ the same YAML files.
 
 ## Constraints
 
-- Python 3.13 from `/Users/ismaelmontecel/code/venv` (`python3` on `PATH`; LucyTop starts children with
+- Python 3.13 from the owner's virtual environment (`python3` on `PATH`; LucyTop starts children with
   `sys.executable`). PyYAML 6.0.3 and the `mcp` Python SDK are already installed there. Add a
   `requirements.txt` listing `pyyaml` and `mcp`. *(Builder-check decision.)* PyYAML is required everywhere:
   if it's missing, LucyTop exits with a one-line message, not a traceback. `mcp` is checked only in

@@ -166,14 +166,15 @@ def _record_path(server):
 def start_command(server, kind, port, token):
     """The one line handed to Lazy: the fixed argv under nohup, detached and disowned (it outlives Lazy's pane), its
     output in <data>/models/<id>.log; then the owner's own shell writes the start record <data>/models/<id>.start
-    (0700 folder): pid, the process's start time (ps -o lstart=), argv0, port and the start action's ref."""
+    (0700 folder): pid, the process's start time (ps -o lstart=), argv0, port and the start action's ref. A space
+    follows every $!: Lazy is an interactive zsh, whose history expansion takes !" and !) and breaks the line."""
     argv = servers.START.get(kind)
     if argv is None:
         raise ValueError(_text(f"start not supported by {server} (kind {kind or 'unknown'})"))
     base = folder()
     log, rec = shlex.quote(str(base/(server+".log"))), shlex.quote(str(_record_path(server)))
     return (f"nohup {shlex.join(argv)} >>{log} 2>&1 </dev/null & disown; "
-            f"printf 'pid=%s\\nlstart=%s\\nargv0=%s\\nport=%s\\nref=%s\\n' \"$!\" \"$(ps -o lstart= -p $!)\" "
+            f"printf 'pid=%s\\nlstart=%s\\nargv0=%s\\nport=%s\\nref=%s\\n' $! \"$(ps -o lstart= -p $! )\" "
             f"{shlex.quote(argv[0])} {int(port)} {token} >{rec}")
 
 

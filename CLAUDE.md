@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-LucyTop is a macOS terminal dashboard (Python curses + tmux) with an AI shell (Lazy Terminal) and a LucyTop-aware Claude pane (Lucy Claude). Local git repo, no remote; work on `main` unless told otherwise.
+LucyTop is a macOS terminal dashboard (Python curses + tmux) with an AI shell (Lazy Terminal) and a LucyTop-aware Claude pane (Lucy Claude). Git repo with a private GitHub remote (`origin`); work on `main` unless told otherwise, push only when the owner asks, and never commit local information (home paths, host names, account names, private folders).
 
 ## Commands
 
