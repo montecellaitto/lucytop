@@ -256,6 +256,30 @@ Metacognition is the mind watching and steering itself. Nelson and Narens split 
 
 **Mike knows about itself.** Its monitoring signal is its own track record: re-routes, corrections of the picture, approvals you rejected. The librarian’s signals tell Mike how the automatic mode is doing; Mike’s own record tells you how the deliberate mode is doing.
 
+## Kinds of input from you
+
+**What you type is one of thirteen kinds (Ish), and the kind decides who handles it, what memory it becomes, and whether it costs usage.** They fall into five groups.
+
+| Group | Kind (Ish) | Example | Handled by | Becomes | Usage |
+|---|---|---|---|---|---|
+| **Do** | Shell command | `du -sh ~/Library/Caches` | Lazy Terminal, on your Enter | An act on the bus, with its outcome | None |
+| **Do** | The essence of a shell command (a lazy command) | “show what’s eating disk” | Lazy drafts the command; your Enter runs it | Same as above, plus the draft | A small call |
+| **Work** | Instructions that need planning | “move my backups to the NAS and keep them in sync” | Luke | A planned loop with steps | A Luke turn |
+| **Work** | Instructions to act | “restart Docker” | Lucy | An open loop until done, then an outcome | A Lucy turn |
+| **Work** | Taskings | “research standing desks by Friday” | Mike sends it out and pulls it back | A tracked loop on the task list; results to the Stacks | Whoever does it |
+| **Shape the mind** | Prompts | A prompt for a voice or a tool | The voice it’s for; kept in the prompt catalog if you keep it | Know-how | Only when run |
+| **Shape the mind** | Context | “the NAS is in the closet, on the 10G switch” | Filed by arithmetic | Ideas in the graph; the Stacks if important | None |
+| **Shape the mind** | Meta prompts: prompts that make prompts from context, or metacognitive prompts | “write a prompt for summarising my mail” | Mike, with the librarian | A drafted prompt or a change to how the mind thinks, applied on your yes (Law 8) | A turn |
+| **Control LucyTop** | Internal directions: commands to LucyTop itself | “pause”, “forget that”, “switch to Focus” | Owner doors and the UI, never a voice | A Decision or a setting change on the bus | None |
+| **Converse** | Questions about what’s going on | “what are you all doing?” | Mike, from front of mind, open loops and recall | Nothing new unless it opens a loop | A small Mike turn, or none if code can answer |
+| **Converse** | Answers about what’s going on | Your reply to a question a voice asked once | The voice that asked | An owner idea with full confidence; closes the question | None |
+| **Converse** | Discussion | Thinking out loud with Mike | Mike, and any voice that ignites | Ideas, links and composites | Mike’s turns |
+| **Converse** | Other | Anything that fits none of the above | Mike asks once | Whatever it turns out to be | A small Mike turn |
+
+**How the kind is decided (guess).** Arithmetic first, Mike only when unsure, and you can always say. The shape of the text catches most cases for free: shell syntax, a leading `@luke`, a door word like “pause”. Next, the nearest kind by meaning, compared against your own past lines whose kind is known. Only a line that is still unclear goes to Mike, who asks once. You can mark the kind yourself with a prefix or a key, and every correction teaches the classifier (Law 7). This is the cheap part of Mike’s routing, as the architecture review already said: code does the common case.
+
+*(The routing chart for these kinds is in the source artifact's reference diagrams. The Beta 3 plan builds this in M5 (56); the architecture's view is 52 §5.2.)*
+
 ## Recall walks the idea graph: one activation equation
 
 Attention and recall are the same computation at two speeds. ACT-R, the most tested cognitive architecture for memory, gives each item an activation made of two parts: how useful it has been (base level) and what is spreading to it from whatever is in mind now.

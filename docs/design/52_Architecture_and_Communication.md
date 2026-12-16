@@ -123,13 +123,15 @@ Every message, on the bus or direct, has the same envelope:
           state.changed | wake | recall.query | recall.decided | recall.hits | memory.state |
           exec.out | app.in | decide | forget | pause
   cause:  id                     # the message that led to this one
-  conversation?, loop?, refs[]   # what it belongs to and points at (lineage)
+  intent?, conversation?, loop?, refs[]   # intent: the input kind of an owner line (§5.2)
   rev?, prev?                    # for malleable items: revision and the one it replaces
   confidence?, local_only,
   body }
 ```
 
 `from` names the function, not only the process (`collector:storage`, `librarian:mind_loop`, `session:mike`). Bus events already carry a topic and journal entries a source; the gaps are recall requests, MCP tool calls, gateway calls and handoffs, which get the same tag where they are already journaled or accounted.
+
+**Input kinds.** Every line the owner types carries its kind in the envelope's `intent` field: `shell`, `lazy`, `plan`, `act`, `task`, `prompt`, `context`, `meta`, `internal`, `question`, `answer`, `discussion` or `other`. The kind decides the route (§5.2), and the system map shows each line's hop from Mike to where it went.
 
 ### 3.3 Invariants (any implementation must pass them)
 1. **The owner's words travel verbatim.** Only an owner door emits `say`, and every `deliver` carries the owner's text unchanged.
@@ -243,6 +245,29 @@ Mike can ask its automatic side for a re-index, a recap, a hypothesis test or at
 | 7 | Overlap with Luke | Mike decides which role takes something; Luke decides how, and still hands steps to Lucy |
 
 Also: Lucy's and Luke's own streams stay visible so Mike never becomes a curtain; Mike reads the Stacks' `models/owner` pages as guesses, never orders; `@lucy` and `@luke` still reach a voice directly; 51's simulated day is re-run with Mike in front and scored on right role, verbatim words, cost and owner corrections.
+
+### 5.2 What the owner types, and where it goes (Ish, Dec 16)
+Everything the owner types arrives at Mike first, and the first thing Mike does is decide what kind of input it is. The owner named the kinds; the routing is a proposal.
+
+| Kind | Example | Goes to | Model used? |
+|---|---|---|---|
+| Shell command | `du -sh ~/Library` | The owner's terminal in the dock, run as typed. Mike only hears it on the bus | No |
+| The essence of a shell command (a Lazy command) | “what’s eating my disk” | Lazy’s router (rules → learned shortcut → model) proposes the command; the owner's Enter runs it | Only if no rule or shortcut fits |
+| Instructions that need planning (Luke-like) | “work out how to move my photos to the NAS” | Luke makes a plan (a planned loop); Lucy carries out the steps | Yes |
+| Instructions to act (Lucy-like) | “empty Downloads” | Lucy, inside a grant; anything irreversible goes to Approvals | Yes |
+| Taskings | “research Tauri plugins by Friday”, “every Monday tidy Desktop” | Mike opens a task (a tracked loop with an owner and a cue) and it shows on the task list | Only to assign it if unclear |
+| Prompts | a prompt to run as written | The voice or task the owner names, verbatim; kept in the prompt catalog if the owner saves it | Yes |
+| Context | “the NAS is offline this week” | No voice turn. Filed as the owner's memory at full confidence; it raises what it touches in the graph | No |
+| Meta prompts | “write a prompt that summarizes my week”; “how are you deciding what to look at?” | Prompt-making: Mike drafts the prompt on the Pad, saving it is a Decision. Metacognitive: Mike answers from its own record and the librarian’s signals | Yes |
+| Internal directions (to LucyTop itself) | “pause Lucy”, “open the system map”, “Initiative low” | The daemon, as a command. Mike shows the exact command; anything at an owner door (approve, forget, the Laws, Initiative) waits for the owner's key | Only if no rule fits |
+| Questions about what’s going on | “what’s Lucy doing?” | Mike answers from its picture, the task list and the system map | Usually not |
+| Answers about what’s going on | the owner's reply to a voice’s question | The voice that asked, by the question’s id | No |
+| Discussion | “I’m thinking we should…” | Mike; other voices join by ignition; ideas form on the graph | Yes |
+| Other | anything unclear | Mike asks one short question, or treats it as discussion | Maybe |
+
+**How Mike classifies (guess).** Cheapest first, like everything else: explicit prefixes win (`$` shell, `@lucy`, `@luke`, `/` internal), then rules (shell syntax, as Lazy detects today; known LucyTop commands), then a small classifier over embeddings, and a model only when unsure. The kind is shown on the Say line before it goes (“→ Luke · planning”), one key corrects it, and corrections teach the classifier.
+
+The theory's view of the same kinds (what memory each becomes, what it costs) is in 55, "Kinds of input from you". The Beta 3 plan builds and tests this in M5 (56).
 
 ## 6. Computer control (§B)
 
