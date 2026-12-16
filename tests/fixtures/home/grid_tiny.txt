@@ -1,8 +1,8 @@
  Home  LIVE                                    
-▸ Compute & p… CPU       ███░░░░░░░░░░░   23.0%
-▸ Machine & v… hardware               Sampling…
-▸ Network & l… Route     —                     
-▸ Storage & m… Capacity             Unavailable
-▸ Running app… Front                           
-▸ Users & ser… Account                Sampling…
+▸ Compute…     CPU       ███░░░░░░░░░░░   23.0%
+▸ Machine…     hardware               Sampling…
+▸ Network…     Route     —                     
+▸ Storage…     Capacity             Unavailable
+▸ Running…     Front                           
+▸ Users…       Account                Sampling…
  Enter Zoom   D Dashboard   M Monitor

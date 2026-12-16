@@ -366,7 +366,7 @@ def test_hook_in_process_is_bounded(monkeypatch, settings):
     t = time.monotonic()
     payload = json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": "held"})
     assert lucy_panes.journal_hook("C", io.BytesIO(payload.encode()), out) == 0
-    assert time.monotonic()-t < 1.6 and prompt_context(out.getvalue()) == lucy_monologue.NOTICE
+    assert time.monotonic()-t < 1.6 and lucy_monologue.DOWN in prompt_context(out.getvalue())   # doc 51: the hook builds a keyword packet that says so
     hold.rollback()
     hold.close()
     assert col("SELECT text FROM journal") == []

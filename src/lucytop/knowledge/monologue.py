@@ -572,7 +572,7 @@ def _ask(e):
                                                     for a in ask if isinstance(a, dict))) if ask else ""
 
 
-def _since(db, voice, since, now, mind_db=None, own=False):
+def _since(db, voice, since, now, mind_db=None, own=False, placed=None):
     """(title, lines) of "Since your last turn" (plan 44 T4c, two clocks; ToM 7): what the voice heard in the streams
     after since (the owner, the other voice, the librarian's 💡 ideas; its own lines and its own pane's prompts left
     out, unless own: a fresh voice, which holds no transcript of them), the newest context.since.lines within
@@ -583,7 +583,8 @@ def _since(db, voice, since, now, mind_db=None, own=False):
                                      "json_extract(refs, '$.task') IS NULL AND (json_extract(refs, '$.voice') IS NOT NULL OR "
                                      "json_extract(refs, '$.pane') IS NOT NULL))) AND +at>?",   # unmigrated shared rows alike
                                  (STREAM, SHARED, float(since)), 4*int(since_setting("lines")))
-             if own or _said_by(e) != voice and not (e.get("door") == "pane" and voice in (e.get("to") or ()))]
+             if (own or _said_by(e) != voice and not (e.get("door") == "pane" and voice in (e.get("to") or ())))
+             and e["id"] not in (placed or ())]   # a line another section placed is not placed again
     lines, room = [], int(since_setting("bytes"))
     for e in heard[:int(since_setting("lines"))]:   # newest first, whole lines
         line = f"{_stamp(e['at'])} {speaker(_said_by(e))[0]}: {thread_tag(e)}{clean(e['text'].split(chr(10))[0], int(setting('line_chars')), False)}{_ask(e)}"
@@ -591,6 +592,8 @@ def _since(db, voice, since, now, mind_db=None, own=False):
             break
         lines.append(line)
         room -= len(line.encode())+1
+        if placed is not None:
+            placed.add(e["id"])
     out = list(reversed(lines))
     if len(heard) > len(lines):
         out.insert(0, _since_words("earlier", n=len(heard)-len(lines)))
@@ -787,7 +790,7 @@ def _notable(state, mind_db, since, now, back=False):
     return lines
 
 
-def _last_lines(state, prompt, since, now, vectors):
+def _last_lines(state, prompt, since, now, vectors, placed=None):
     """The owner back after hours: the last line of each conversation since (plane/chat.py grouping), whole, the
     voices' own lines too; the waking line left out."""
     import lucytop.plane.chat as lucy_chat
@@ -799,6 +802,7 @@ def _last_lines(state, prompt, since, now, vectors):
     except Exception:
         return []
     last = sorted((lines[c["lines"][-1]] for c in convs.values() if c["lines"]), key=lambda x: (x["at"], x["id"]))
+    (placed if placed is not None else set()).update(x["id"] for x in last)
     return [f"last in its conversation: {_stamp(x['at'])} {speaker(x['who'])[0]}: {clean(x['text'], int(since_setting('bytes')), False)}" for x in last]
 
 
@@ -823,7 +827,7 @@ def _renamed(mind_db, since, now):
     return out
 
 
-def _conversation(state, prompt, now, vectors):
+def _conversation(state, prompt, now, vectors, placed=None):
     """The last two lines before the waking line of the live conversation it belongs to (plane/chat.py grouping, by
     meaning when vectors(texts) gives the fast space, else by time and people), whatever their similarity; else []."""
     import lucytop.plane.chat as lucy_chat
@@ -841,12 +845,13 @@ def _conversation(state, prompt, now, vectors):
         if c["closed"] or woke not in [x["id"] for x in mine]:
             continue
         before = [x for x in mine if x["id"] != woke][-2:]
+        (placed if placed is not None else set()).update(x["id"] for x in before)
         return [f"the conversation so far: {_stamp(x['at'])} {speaker(x['who'])[0]}: {clean(x['text'], int(setting('line_chars')), False)}"
                 for x in before]
     return []
 
 
-def _woke(state, voice, prompt, since, now, marks, mind_db=None, fresh=False, down=None, vectors=None):
+def _woke(state, voice, prompt, since, now, marks, mind_db=None, fresh=False, down=None, vectors=None, placed=None):
     """(title, lines) of "What woke you" (doc 51 mechanism 9): who or what woke the voice (its text is the prompt
     itself, never repeated here), the owner's standing focus and keeps, and what it heard since its last confirmed
     turn (_since); fresh (a new, resumed or compacted session) or with no confirmed turn: the last
@@ -861,7 +866,7 @@ def _woke(state, voice, prompt, since, now, marks, mind_db=None, fresh=False, do
     out += _outages(state, start, down)
     out += _notable(state, mind_db, start, now, back)
     out += _renamed(mind_db, start, now)
-    out += _last_lines(state, prompt, start, now, vectors) if back else _conversation(state, prompt, now, vectors)
+    out += _last_lines(state, prompt, start, now, vectors, placed) if back else _conversation(state, prompt, now, vectors, placed)
     if marks and marks.get("focus"):
         out.append(lucy_attention.words("attention.context.focus", voice, item=marks["focus"]["item"]))
     keep = [clean(a.get("item"), 120, False) for a in (marks or {}).get("keep") or () if a.get("item")]
@@ -871,7 +876,7 @@ def _woke(state, voice, prompt, since, now, marks, mind_db=None, fresh=False, do
     fresh = fresh or not since   # a new session or no confirmed turn: the voice holds no transcript of the lately
     since = min(now-float(since_setting("window_hours"))*3600 if fresh else since, start)
     if since:
-        caught, lines = _since(state, voice, since, now, mind_db, own=fresh)
+        caught, lines = _since(state, voice, since, now, mind_db, own=fresh, placed=placed)
         if lines:
             title += f"; {caught[0].lower()+caught[1:]}" if caught else ""
             out += lines
@@ -1067,7 +1072,11 @@ def _woke_row(state, prompt, now):
     return next((i for i, t in rows if said and said in " ".join(str(t or "").split()).casefold()), None)
 
 
-def _nearest(voice, prompt, search, now, state, marks):
+ARROW_HEAD = re.compile(r"^→ \w+: ")   # an addressed owner line's head (plane/chat.py ARROW)
+WAKING_WORDS = 3   # an item of at least this many words found whole in what woke the voice is that waking item
+
+
+def _nearest(voice, prompt, search, now, state, marks, placed=()):
     """The nearest few items in meaning to what woke the voice (doc 51 mechanisms 3, 6 and 9): one fused recall over
     raw items (the librarian's search, local view, near-duplicates folded into one with a count), diverse (at most context.packet.per_kind of one kind), at most
     context.packet.k; each item its why line (source, when, how sure, calibrated match strength) and its ORIGINAL text,
@@ -1087,9 +1096,11 @@ def _nearest(voice, prompt, search, now, state, marks):
     except Exception:   # a search that failed or ran out of time: one short line, the turn goes on
         return [DOWN], [], True
     got = got if isinstance(got, dict) else {"hits": got}
-    woke = _woke_row(state, prompt, now)
+    woke, said = _woke_row(state, prompt, now), " ".join(cue(prompt).split()).casefold()
+    waking = lambda h: h.get("journal") in placed or (woke is not None and h.get("journal") == woke) or \
+        len(str(h.get("text") or "").split()) >= WAKING_WORDS and " ".join(ARROW_HEAD.sub("", str(h.get("text"))).split()).casefold() in said
     hits = [h for h in got.get("hits") or () if isinstance(h, dict) and isinstance(h.get("id"), str) and not _let_go(h, marks)
-            and (woke is None or h.get("journal") != woke)]   # the line that woke the voice is in "woke"
+            and not waking(h)]   # what woke the voice (its line, its idea, its words) and lines placed above are in "woke"
     if about_owner:   # principle 4: asked about themselves, the owner's own words and memories come first
         hits.sort(key=lambda h: {"stays": 0, True: 1}.get(h.get("owner"), 2))
     mine = [i for i, h in enumerate(hits) if h.get("kind") == "line" and h.get("who") == "owner"]
@@ -1200,8 +1211,8 @@ def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, 
         import lucytop.knowledge.attention as lucy_attention
         marks = lucy_attention.marks(state, voice)   # the owner's steering, read at the turn's start: never mid-turn
         blind = marks is None   # unreadable: fail closed, never a packet that ignores the owner's let-go or focus
-        done = {}
-        title, lines = _woke(state, voice, prompt, since, now, marks, mind_db, fresh, down, vectors)
+        done, shown = {}, set()   # journal ids of the lines "What woke you" placed: never placed again
+        title, lines = _woke(state, voice, prompt, since, now, marks, mind_db, fresh, down, vectors, shown)
         done["woke"], used_ = _fill(title, lines, min(left, int(since_setting("bytes"))+2*int(setting("line_chars"))))
         left -= used_
         done["waits"], used_ = _fill(*_waits(state, voice, now), left)
@@ -1209,7 +1220,7 @@ def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, 
         done["pause"], used_ = _fill("Pause", [_paused(state)], left)
         left -= used_
         entries, got, _ = ([lucy_attention.words("attention.context.unavailable", voice)], [], False) if blind else \
-            _nearest(voice, prompt, search, now, state, marks)
+            _nearest(voice, prompt, search, now, state, marks, shown)
         rules, room, kept = _rules(state, [p["id"] for p in got]), left//RULES_SHARE, []
         for _, line in rules:   # principle 4: the owner's standing rules, like the Laws, in every packet
             if sum(len(x.encode())+3 for x in kept)+len(line.encode())+3 > room:
@@ -1502,8 +1513,10 @@ def _gather_items(state, mind_db, since, voice, cursors, limit):
             said = [f"now holding {', '.join(p['entered'])}" if p.get("entered") else "",
                     f"let go of {', '.join(p['left'])}" if p.get("left") else ""]
             came, went = ([str(x) for x in p.get(k) or () if not _internal_label(x)] for k in ("entered", "left"))
+            import lucytop.knowledge.attention as lucy_attention   # a record (an error, a remembered memory) in words, as Attention says it
+            words = lambda labels: ", ".join(dict.fromkeys(lucy_attention.episode_text(None, x) for x in labels))
             out.append((at, _thought(at, p.get("voice"), "; ".join(s for s in said if s), "working set",
-                                     said=_diary("working_set", None, entered=", ".join(came), left=", ".join(went)),
+                                     said=_diary("working_set", None, entered=words(came), left=words(went)),
                                      internal=not came and not went, nodes=came+went)))
         elif not voice:
             if topic == "dream.step":

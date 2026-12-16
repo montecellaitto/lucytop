@@ -831,7 +831,7 @@ def overview(screen,args,read_key,open_view=None):
                 title = f" {ORDER.index(i)+1} {TITLES[i] if cw>=29 else SHORT[i]} "
                 if name=="apps":
                     partial=any(v=="Running*" for _,v in rows)
-                    title=" 7 Apps"+(" (partial)" if partial else "")+" "
+                    title=title.rstrip()+(" (partial)" if partial else "")+" "   # the tile's name too (b2 #9)
                 title=(" ▾" if single else " ▸")+title.rstrip()+stale_note(samples,PANELS[name][1])+" "
                 put(top,left,tl+bar*(cw-2)+tr,cw,edge)
                 put(top,left+2,title,cw-4,edge | c.A_UNDERLINE | (c.A_REVERSE if active else 0))
@@ -840,8 +840,7 @@ def overview(screen,args,read_key,open_view=None):
                     summary=summaries[name]
                     if len(summary)>cw-6 and name=="resources" and " · " in summary:
                         summary=summary.split(" · ",1)[1]
-                    if len(summary)>cw-6:
-                        summary=summary[:max(1,cw-7)]+"…"
+                    summary=fit(summary,max(1,cw-6))
                     put(top+ch-1,left+2," "+summary+" ",cw-4,colors[2]|c.A_BOLD|c.A_REVERSE)
                 count = f" {pos+1}–{pos+capacity}/{len(lines)} "
                 if len(lines)>capacity and len(count)<=cw-4 and (name not in summaries or cw>len(summaries[name])+22):

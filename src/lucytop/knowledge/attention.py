@@ -93,21 +93,47 @@ def words(source, voice, **record):
     return lucy_grammar.say(source, rec)
 
 
+RAW_ID = re.compile(r"\b(?:remembered )?m:[0-9a-f]{8,}\b:?")   # a memory's id inside a journal record
+PID = re.compile(r"\bpid \d+", re.I)   # a fact naming a process id ("<service> runs pid 65938.")
+
+
+def without_ids(text):
+    """A record without its raw memory ids (display only: the record, Enter and the packet keep it whole)."""
+    return RAW_ID.sub("", str(text or "")).strip() or str(text or "")
+
+
+def fact_text(line, label):
+    """A thing's facts ("a · b") without those that name a pid; none left: its name. Display only, as above."""
+    return " · ".join(f for f in str(line or "").split(" · ") if not PID.search(f)).strip() or label
+
+
 def episode_text(node_id, label):
     """An episode thing as a sentence (narratives `attention.episode.*`, as Thinking narrates): "Lucy replied: …",
-    "Luke was asked: …", "You said: …"; another source keeps its label. The mind's label is "<source> <kind>: <text>"."""
+    "Luke was asked: …", "You said: …"; another record says its kind in words (`attention.episode.<kind>`, an error) or
+    its text alone, raw memory ids left out. The mind's label is "<source> <kind>: <text>"; the Mind window's header,
+    focus, In mind and Thinking say records through here (display only: the wake packet reads the labels as stored)."""
+    if internal(node_id, label):   # a raw internal (an LLM call record, a pid's process) as the focus: said in words
+        return words("attention.episode.internal", "") or label
     got = re.match(r"(\S+) (\w+): (.*)", str(label or ""), re.S)
     if not got:
         return label
     source, kind, text = got.groups()
+    text = without_ids(text)   # a record's raw memory id ("remembered m:02f2…: …") is never said
     parts = str(node_id or "").removeprefix("episode:").split("|")
     if source == "user":
         said = words("attention.episode.owner", "", text=text)
     elif source == "lucy-claude" and len(parts) > 1 and parts[1] in lucy_monologue.PANES:
         said = words(f"attention.episode.{kind}", lucy_monologue.PANES[parts[1]], text=text)
-    else:
-        said = ""
-    return said or label
+    else:   # another record: its kind in words when the narratives have them (an error), else its text alone
+        said = words(f"attention.episode.{kind}", "", text=text) if kind not in ("reply", "request") else ""
+    return said or text
+
+
+def now_words(current):
+    """A voice's mind.now as the Mind window says it (header, focus, the graph's centre): a record or a raw internal in
+    words (episode_text), anything else as stored."""
+    ref, what = current.get("ref"), current.get("what")
+    return episode_text(ref, what) if str(ref or "").startswith("episode:") or internal(ref, what) else what
 
 
 def title(key, voice):
@@ -343,7 +369,7 @@ def _plan(state, voice):
 def _focus(state, mind_db, voice, mark, now, current=None):
     out = []
     if current:   # plan 44 T5: mind.now leads the card, as it leads the header, so the two always agree
-        out.append({"kind": "now", "text": words("attention.focus.now", voice, what=current["what"]), "at": current.get("at"),
+        out.append({"kind": "now", "text": words("attention.focus.now", voice, what=current["said"]), "at": current.get("at"),
                     "ref": current.get("ref"), "pending": False})
     act = mark["focus"]
     if act:
@@ -361,13 +387,15 @@ def _focus(state, mind_db, voice, mark, now, current=None):
     task = lucy_monologue.open_focus(state, voice, now) if state is not None else None
     if task:
         last = task[1][-1]
-        out.append({"kind": "task", "text": words("attention.focus.task", voice, task=lucy_monologue.clean(task[0], None, False),
-                                                  last=lucy_monologue.clean(last["text"].split("\n")[0], None, False)),
+        name, step = lucy_monologue.clean(task[0], None, False), lucy_monologue.clean(last["text"].split("\n")[0], None, False)
+        out.append({"kind": "task", "text": words("attention.focus.task", voice, task=name, last=None if step in name else step),
                     "at": last["at"], "ref": None, "pending": False})
     plan = _plan(state, voice) if state is not None else None
     if plan:
         out.append({"kind": "plan", "text": words("attention.focus.plan", voice, **plan), "at": plan["at"], "ref": None,
                     "pending": False})
+    seen = set()   # the same sentence twice (the task's name as its step, mind.now as the task) says it once
+    out = [f for f in out if not (f["text"].casefold() in seen or seen.add(f["text"].casefold()))]
     if not out:
         out.append({"kind": "empty", "text": words("attention.focus.empty", voice), "at": None, "ref": None, "pending": False})
     return out[:max(1, _n("focus_max"))]
@@ -415,7 +443,7 @@ def attention(voice, include_internals=False, *, state=None, mind_db=None, now=N
             a, t = acts.get(i["id"]) or (None, None)
             label = episode_text(i["id"], i["label"]) if kind == "episode" else i["label"]
             entry = {"id": i["id"], "kind": kind, "glyph": glyph(kind), "trend": trend(a, t, now), "label": label,
-                     "text": label if kind == "episode" else i["line"] or i["label"], "kept": bool(i.get("kept")), "routine": routine(i["id"], kind, meta, voice)}
+                     "text": label if kind == "episode" else (i["line"] or i["label"]) if include_internals else fact_text(i["line"], i["label"]), "kept": bool(i.get("kept")), "routine": routine(i["id"], kind, meta, voice)}
             if kind == "hypothesis":
                 s, c = _evidence(mind_db, i["id"])
                 ideas.append({"id": i["id"], "glyph": entry["glyph"], "trend": entry["trend"],
@@ -431,6 +459,8 @@ def attention(voice, include_internals=False, *, state=None, mind_db=None, now=N
                     prow, _ = _node(mind_db, p)
                     if prow:
                         concepts.append({"id": p, "glyph": glyph("concept"), "text": prow[1]})
+        seen = set()   # two records with the same words (one task's error twice) are one line
+        listed = [e for e in listed if not (e["text"].casefold() in seen or seen.add(e["text"].casefold()))]
         plain = [e for e in listed if not e["routine"] or e["kept"]]
         quiet = [e for e in listed if e["routine"] and not e["kept"]][:_n("routine_most")]
         in_mind = sorted(plain, key=lambda e: not e["kept"])+quiet
@@ -461,10 +491,12 @@ def attention(voice, include_internals=False, *, state=None, mind_db=None, now=N
                 seen.add(a["text"].casefold())
                 set_aside.append(a)
         current = mind.now_of(voice) if mind else None   # plan 44 T4d: mind.now first in the voice's line (and T5: the card's)
+        if current:   # a record said in words (display only: mind.now stays as stored)
+            current = {**current, "said": now_words(current)}
         focus = _focus(state, mind_db, voice, mark, now, current)
         said = [at for _, at, topic, _, _ in recent if topic == lucy_monologue.stream_topic(voice)]
         working = mark["focus"]["item"] if mark["focus"] else next((f["text"] for f in focus if f["kind"] == "task"), None)
-        header = words("attention.header", voice, now=current["what"] if current else None, working=working, count=str(len(listed)),
+        header = words("attention.header", voice, now=current["said"] if current else None, working=working, count=str(len(listed)),
                        ago=_ago(now-said[-1]) if said else None)
         return Attention(focus=focus, in_mind=in_mind[:_n("in_mind")], total=len(listed),
                          brought_back=back[:_n("brought_back")], ideas=ideas[:_n("ideas")], concepts=concepts[:_n("concepts")],

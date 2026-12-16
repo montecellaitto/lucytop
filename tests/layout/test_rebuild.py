@@ -372,3 +372,20 @@ def test_column_and_lazy_headers_hold_at_the_top(server, monkeypatch, width):
     for pane, name in ((lucy, "Lucy"), (lazy, "Lazy")):
         shown = t.fmt(pane, t("show-options", "-gv", "pane-border-format")).strip()
         assert shown.startswith(name) and len(shown) <= int(t.fmt(pane, "#{pane_width}")), (pane, shown)
+
+
+@pytest.mark.parametrize("pressed, now, selected", [
+    ("@1", "@1", True),        # nothing moved: Mind is shown
+    ("@1", "@2", False),       # F8 within the Python start (B2-R1): the keypress window counts, not the one at start
+    (None, "@2", True),        # no id passed (Knowledge's row): the window at start
+])
+def test_mind_window_compares_the_keypress_window(monkeypatch, pressed, now, selected):
+    calls = []
+    monkeypatch.setattr(app, "_active_window", lambda: now)
+    monkeypatch.setattr(app, "_locked", lambda name, wait, fn: {"window": "%9"})
+    monkeypatch.setattr(app, "main_call", lambda *a: calls.append(a) or "")
+    monkeypatch.setattr(app, "bind_pause", lambda: None)
+    monkeypatch.setattr(app.lucy_statusline, "refresh_soon", lambda: None)
+    app.mind_window(shown=pressed)
+    assert (("select-window", "-t", "main:Mind") in calls) == selected
+    assert "#{window_id}" in app.mind_action()

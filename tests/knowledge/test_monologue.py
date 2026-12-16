@@ -440,12 +440,14 @@ def test_mind_loop_rewrites_views_on_thought_events(state, monkeypatch):
         loop.join(10)
 
 
-@pytest.mark.parametrize("case", ["why", "weak", "slots", "kept_local", "let_go", "diverse", "summary", "down", "unreadable_marks"])
+@pytest.mark.parametrize("case", ["why", "weak", "slots", "kept_local", "let_go", "diverse", "summary", "down", "unreadable_marks",
+                                  "waking"])
 def test_wake_packet_nearest_items(case, state, settings):
     """doc 51 mechanisms 3, 6 and 9: the nearest items each say why they are there (source, when, how sure, calibrated
     strength on strong and fair only; none of either: one line says so), in their original text; a kept-local item never shows its text or title; the owner's let-go items
     stay out; at most context.packet.per_kind of a kind; a summary rides on its sources as a pointer; with finding by
-    meaning down the packet says not found means not sure; unreadable steering marks: no items (fail closed)."""
+    meaning down the packet says not found means not sure; unreadable steering marks: no items (fail closed); what woke
+    the voice never comes back as its own nearest item."""
     import lucytop.knowledge.attention as lucy_attention
     import lucytop.knowledge.memory as lucy_memory
     now = time.time()
@@ -467,6 +469,7 @@ def test_wake_packet_nearest_items(case, state, settings):
                       hit("line:2", "line", who="lucy", text="zqweak", strength="weak"),
                       hit("line:3", "line", who="owner", text="no, it's zqdropbox, not Spotlight", strength="weak"),
                       hit("line:4", "line", who="lucy", text="zqfair", strength="fair")],
+            "waking": [hit("line:5", "line", who="owner", text="→ Lucy: zqwake the disk now"), hit("line:6", "line", text="zqother")],
             "down": [], "unreadable_marks": [hit("man:ls", "manual")]}[case]
     if case == "let_go":
         lucy_attention.steer("lucy", "let_go", "zqgone", db=state)
@@ -475,7 +478,7 @@ def test_wake_packet_nearest_items(case, state, settings):
             state.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (f"{lucy_attention.MARKS}.lucy", "{not json"))
     settings(**{"context.packet.per_kind": 2})
     placed = []
-    got = lucy_monologue.build("lucy", "a cue", state=state, now=now, placed=placed,
+    got = lucy_monologue.build("lucy", "zqwake the disk now" if case == "waking" else "a cue", state=state, now=now, placed=placed,
                                search=lambda q, k: {"hits": hits, "down": case == "down"})
     items = got.split("Nearest in meaning")[1]
     if case == "why":
@@ -500,6 +503,8 @@ def test_wake_packet_nearest_items(case, state, settings):
         assert "zqalone" in items and "a summary of man:far" in items                     # alone: points to its source
     elif case == "down":
         assert lucy_monologue.DOWN in items
+    elif case == "waking":
+        assert "zqwake" not in items and "zqother" in items
     else:
         assert "man:ls" not in items and lucy_attention.words("attention.context.unavailable", "lucy") in items
 
@@ -605,7 +610,9 @@ def test_back_after_hours_gets_last_lines_whole_and_also_changed(state):
     lucy_monologue.note("lucy", long, db=state, now=now-60)
     state.execute("INSERT INTO changes (host, job, at, kind, label, before, after) VALUES (?, 'zqjob', ?, 'changed', 'zqlabel', '1', '2')",
                   (store.local_host(), now-30))
-    assert any(long in x and "Lucy" in x for x in lucy_monologue._last_lines(state, "hi", now-120, now, None))
+    placed = set()
+    assert any(long in x and "Lucy" in x for x in lucy_monologue._last_lines(state, "hi", now-120, now, None, placed))
+    assert not any("zqend" in x for x in lucy_monologue._since(state, "luke", now-120, now, own=True, placed=placed)[1])   # placed once
     assert any("also changed" in x and "zqlabel" in x for x in lucy_monologue._notable(state, None, now-120, now, back=True))
     assert not any("zqlabel" in x for x in lucy_monologue._notable(state, None, now-120, now))
 

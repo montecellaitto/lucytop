@@ -104,6 +104,49 @@ def test_kind_and_trend_table(id, kind, meta, minutes, internals, where, glyph, 
         assert entry["label"] == entry["text"] == "Luke replied: tidy the logs"
 
 
+@pytest.mark.parametrize("internals, shown", [(False, "helper"), (True, "helper runs pid 65938.")])
+def test_a_service_fact_hides_its_pid_but_in_everything(internals, shown, state, mind, monkeypatch):
+    """In mind says a service by its name, not "runs pid N"; Everything keeps the raw fact."""
+    t = time.time()
+    with mind.db:
+        mind.node("entity:svc:helper", "entity", "helper", now=t)
+    mind.inject("lucy", ["entity:svc:helper"], now=t)
+    monkeypatch.setattr(lucy_mind.Mind, "_line", lambda self, node, label: "helper runs pid 65938.")
+    got = lucy_attention.attention("lucy", internals, state=state, mind_db=mind.db, now=t)
+    assert [e["text"] for e in got.in_mind] == [shown]
+
+
+@pytest.mark.parametrize("kind, text, shown", [
+    ("finding", "remembered m:90d6a3bedc76: State of mind", "State of mind"),
+    ("reply", "I stopped pid 123", "I stopped pid 123"),                      # said: kept as said
+    ("action", "forget m:90d6a3bedc76", "forget m:90d6a3bedc76")])            # what ran: verbatim
+def test_activity_rows_leave_out_raw_memory_ids(kind, text, shown):
+    import lucytop.ui.sections.activity as lucy_activity
+    item = {"episode": "e", "at": 1.0, "source": "lucy-claude", "kind": kind, "text": text}
+    row = lucy_activity.Activity().lines({"items": [item], "now": 2.0}, 120, None)[-1][0]
+    assert row.split(kind, 1)[1].strip() == shown
+
+
+@pytest.mark.parametrize("nodes, internals, shown", [
+    ([("episode:task|a", "task action: llm memory_judge claude/default in=10194B out=0B 29ms failed")], False, []),  # an LLM call record
+    ([("entity:applications:x", "Python  lucytop.py  PID 70798")], False, []),                        # a process entity by label
+    ([("entity:applications:x", "Python  lucytop.py  PID 70798")], True, ["Python  lucytop.py  PID 70798"]),   # Everything: shown
+    ([("episode:task|e1", "task error: mind_reflect failed"), ("episode:task|e2", "task error: mind_reflect failed")], False,
+     ["a failure: mind_reflect failed"]),                                                               # in words, once
+    ([("episode:lucy-claude|x", "lucy-claude finding: remembered m:02f2fa71afd3: State of mind")], False, ["State of mind"]),
+])
+def test_attention_hides_records_and_raw_ids_by_default(nodes, internals, shown, state, mind):
+    """Calm and Normal (include_internals False) never list an LLM call record or a process entity, say a record in
+    words without its raw id, and list the same words once."""
+    t = time.time()
+    with mind.db:
+        for id, label in nodes:
+            mind.node(id, "episode" if id.startswith("episode:") else "entity", label, now=t)
+    mind.inject("lucy", [id for id, _ in nodes], now=t)
+    got = lucy_attention.attention("lucy", internals, state=state, mind_db=mind.db, now=t)
+    assert [e["text"] for e in got.in_mind] == shown
+
+
 @pytest.mark.parametrize("case", ["focus", "keep", "let_go", "unreadable", "plan", "listen", "no_nudge"])
 def test_steering_and_listening(case, state, mind, settings):
     """steer: one "You" line in the voice's stream and one mind.steer act from the owner, nothing deleted, honoured

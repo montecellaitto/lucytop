@@ -1042,7 +1042,7 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
     fading: 0.5               # ▼ once it is under this share
     event_scan: 2000          # newest bus events (and journal entries) read for your steering, what was set aside and the voice's last thought
     internal: ["process:*"]   # node ids (fnmatch) that are raw internals (pids, their co-occurrences): hidden unless internals are asked for
-    internal_labels: ["pid *", "* (pid *)"]   # labels (fnmatch) of raw internals, for what was set aside (known by label only)
+    internal_labels: ["pid *", "* (pid *)", "* PID [0-9]*", "*llm * in=*B out=*B *"]   # labels (fnmatch) of raw internals (a pid's process, an LLM call record): hidden in Attention, what was set aside and Thinking's focus moves unless internals are asked for (T Everything)
     routine_jobs: [cpu, memory, gpu, storage, network, interface_details]   # collector jobs whose things are routine: attenuated (listed after the rest)
     routine_most: 2           # routine things listed at most
     pronouns: {lucy: {she: she, her: her}, luke: {she: he, her: his}}   # how the sentences (narratives attention.*) speak of each voice: ${she}, ${her}

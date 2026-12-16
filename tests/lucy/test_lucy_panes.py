@@ -120,7 +120,7 @@ def test_voice_card_instead_of_dead_pane(cause, typed, tmp_path, monkeypatch, ca
     monkeypatch.setattr(lucy_config, "claude_cli", lambda: None if cause == "missing" else "/bin/true")
     firsts = []
     monkeypatch.setattr(lucy_panes, "_launch", lambda key, cli, first="": firsts.append(first) or (0 if cause == "exited" else 1))
-    monkeypatch.setattr(lucy_panes, "last_line", lambda skip=(): "boom token=" + "s"*30)
+    monkeypatch.setattr(lucy_panes, "last_line", lambda skip=(): "Please run /login" if cause == "signin" else "boom token=" + "s"*30)
     answers = iter(([typed] if typed else [])+["", None])   # (a question,) Enter on an empty line (retry), then no terminal
     monkeypatch.setattr(lucy_panes, "_ask", lambda prompt: next(answers))
     marks = []
@@ -134,6 +134,21 @@ def test_voice_card_instead_of_dead_pane(cause, typed, tmp_path, monkeypatch, ca
     if cause != "missing":
         assert firsts == ["", typed]   # the kept question starts the next run, the retry never drops it
     assert not typed or out.count(typed) >= 1   # said back as kept (wrapped at words, B60)
+
+
+@pytest.mark.parametrize("cli, code, last, want", [
+    (None, 127, "", "missing"),                                   # absent: not on PATH nor in claude.search_paths
+    ("/x/claude", 127, "", "missing"),                            # found but could not be run
+    ("/x/claude", 1, "Not logged in · Please run /login", "signin"),   # what it said: signed out
+    ("/x/claude", 1, "fake claude", "error"),                     # it said something else: that, never a sign-in guess
+    ("/x/claude", 1, "", "signin"),                               # silent, and no local sign-in found
+    ("/x/claude", 0, "", "exited"),
+])
+def test_voice_card_cause_absent_vs_signed_out(cli, code, last, want, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for name in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    assert lucy_panes.why_stopped(cli, code, last) == want
 
 
 class ArgsTests(unittest.TestCase):

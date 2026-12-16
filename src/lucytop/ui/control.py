@@ -191,7 +191,10 @@ def setting_label(entry,most=None):
     short=re.split(r"; | \(|: | — ",desc,maxsplit=1)[0].rstrip(".") if desc else entry["path"].rsplit(".",1)[-1].replace("_"," ")
     most=most or int((lucy_config.get("ui.settings.words") or {}).get("label_max") or 70)
     area=f"{setting_area(entry)} › "
-    return area+lucy_layout.elide(short[:1].upper()+short[1:],max(6,most-len(area)),"end")
+    short=short[:1].upper()+short[1:]
+    if len(short)>max(6,most-len(area)) and len(short.split(" ")[0])+1>max(6,most-len(area)):   # no whole first word after
+        return lucy_layout.elide(short,max(6,most),"end")   # the area: the label alone (the leaf names the area)
+    return area+lucy_layout.elide(short,max(6,most-len(area)),"end")
 
 
 def settings_lines(entries,width,filter="",selected=0):

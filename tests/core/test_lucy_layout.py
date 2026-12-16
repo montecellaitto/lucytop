@@ -81,3 +81,21 @@ def test_key_bar_drops_hints_by_priority_never_truncates(width):
     assert all(d[1] <= k[1] for d in dropped for k in kept if k[0] != "F1 help")
     bar = key_bar(hints, width)
     assert bar.split("  ") == [h[0] for h in kept] and (cells(bar) <= width or kept == [("F1 help", 0)])
+
+
+import pytest
+
+
+@pytest.mark.parametrize("text, width, want", [
+    ("Connections › Display list = a list of 17 (Enter shows it)", 18, "Connections…"),     # never mid-word
+    ("last never  today 0/20 runs", 21, "last never  today…"),                              # a number goes whole
+    ("free + inactive 4.0 GB of 48.0 GB", 21, "free + inactive…"),                          # ... with its unit
+    ("Lucy · now: disk cleanup · 12 in mind · idle", 34, "Lucy · now: disk cleanup…"),       # a field with a number: whole
+    ("Compute & processes", 15, "Compute…"),                                                 # no separator left hanging
+    ("held lucy 1, luke 3 · 0 notes today", 21, "held lucy 1, luke…"),                     # a number never ends a cut
+    ("› ebook2audiobook-kokoro-ebook2  running", 30, "› ebook2audiobook-kokoro…"),           # a long name: at a part
+    ("short", 10, "short"),
+])
+def test_fit_cuts_at_words_never_numbers(text, width, want):
+    from lucytop.core.text import elide, fit
+    assert fit(text, width) == want and elide(text, width, "end") == want and len(want) <= width

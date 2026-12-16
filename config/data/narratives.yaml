@@ -511,6 +511,12 @@ sources:
   attention.episode.request: # {text}: a prompt the voice was given
     prose: true
     say: "${name} was asked: ${text}"
+  attention.episode.error:   # {text}: an error a task or a voice recorded (the record's "task error:" in words)
+    prose: true
+    say: "a failure: ${text}"
+  attention.episode.internal:   # a raw internal (an LLM call record, a pid's process) as a voice's focus: its words (T Everything shows it as stored)
+    prose: true
+    say: "background work"
   attention.episode.owner:   # {text}: the owner's own line
     prose: true
     say: "You said: ${text}"
