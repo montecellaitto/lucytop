@@ -1,7 +1,7 @@
 # 53 · Plan: the next phase (after Beta 2)
 
-**Status:** PLAN, Dec 16. From the owner's roadmap session of Dec 16 ("LucyTop roadmap: what's next and how to get there"). The owner's rulings are in 23 (Dec 16 section) and marked **(Ish, Dec 16)** here.
-**Design it orders:** 52 (architecture and communication contracts) and 54 (interface). Section references like 52 §4 point there. The mind's theory is 51 and 55 (written separately); this plan only orders that work.
+**Status:** PLAN, Dec 16 (synced late Dec 16 with the roadmap's memory and computer-control updates). From the owner's roadmap session of Dec 16 ("LucyTop roadmap: what's next and how to get there"). The owner's rulings are in 23 (Dec 16 section) and marked **(Ish, Dec 16)** here.
+**Design it orders:** 52 (architecture and communication contracts) and 54 (interface). Section references like 52 §4 point there. The mind's theory is 51 and 55; this plan only orders that work. **56 turns it into milestones** (M0–M10, each ending at a user test point) for Claude Code to implement (§12).
 **No dates.** They depend on how much time the owner puts in each week. Each phase ends at a measurable gate.
 
 ## 1. Summary
@@ -40,7 +40,7 @@ Beta 2 (Dec 14–16) has a working mind, spread across ~23k lines in `knowledge/
 | **Mike** | Rules 1–7 agreed (52 §5.1); Law 6 decided | Routing, tasks, one approval queue | First voice on the new runtime | Distilled picture with lineage |
 | **Recall, memory** | Evaluation set of 100–200 questions | Attention as the wake-packet budget | Recall walks the idea graph | Consolidation checked by evals |
 | **Leaving tmux** | tmux stays as is | Session host, PTYs, typed socket API | Tauri: the Pad, the deck, terminal, tasks | Window modes, system map |
-| **Computer control** | **Tools folder; then tools any time** | Hands helper; `observe` on two apps | Session grants, per-app tiers | Complete control: any app, shell, OS |
+| **Computer control** | **Tools folder; then tools any time** | Route ladder and app cards; Peekaboo behind our names | Session grants, per-app tiers | Complete control: any app, shell, OS |
 | **Gate to next** | Baseline recorded | Replay matches golden | Evals beat the baseline | Soak audit clean |
 
 Phase 1 is the critical one: Mike, the Pad, the control deck, the Tauri app and computer control all call the mind's API and the session host, so those must exist before any of them grows past a first version. The tools folder is the exception: it starts in Phase 0, because reusable tools are what the owner found most useful, and Phase 1 turns its draft format into the real one.
@@ -84,13 +84,16 @@ Start by measuring: today nobody can say whether a change to recall or attention
 
 1. **An evaluation set.** 100–200 questions from the owner's real use, each with the items that should come back and the right answer. Recall metrics (hit rate at 5, MRR), answer accuracy, "don't know" calibration, tokens per answer. Attention metrics from replay: false wakes per day, surprises handled without a voice, how often the owner's steering corrected the working set. Run on every change, like the tests.
 2. **Recall.** A current small local embedder through the existing `knowledge.embedder` switch; vectors in SQLite with `sqlite-vec` beside FTS5; query rewriting for short owner lines; parent-and-child chunks; **recall that walks the idea graph** (from the nearest ideas, follow `part_of`, `predicts`, `supports`, `similar` for a bounded number of hops, each result returned with its path); a small local cross-encoder rerank over the top 20.
-3. **Memory.** Layers with clear jobs (working, episodic, semantic, procedural, and the Stacks as the owner-curated library); consolidation scored on the evaluation set before it is kept; daily and durable notes as views over the store, so forget still means gone.
-4. **Attention.** The wake packet's token budget is the attention resource the working set competes for; surprise thresholds and τ learnt per stream within owner-set bounds; why each item is in mind shown in every client.
+3. **The bus is long-term memory; the graph is its present (55).** Every graph change is a bus event first and replaying the bus rebuilds the graph. Three levels: the bus (everything), the graph (current), the Stacks (saved for later); recall always returns the raw bus lines, never a summary in their place. A memory is an idea; memory is the set of stores.
+4. **Seen once, known (52 §6.3).** Every look is filed with a fingerprint; recall comes before looking; change arrives by events, not polling; the cheapest rung first (52 §3.4 retrieval decision). Each memory keeps its gist, its associations (`related`) and its provenance (`source`), a pointer rather than a copy.
+5. **Open loops.** Tracked work is an idea with a `commitment` and a cue that brings it back (55: front of mind, tracked, planned); a plan quiets a loop until its cue fires.
+6. **Memory.** Layers with clear jobs (working, episodic, semantic, procedural, and the Stacks as the owner-curated library); consolidation scored on the evaluation set before it is kept; daily and durable notes as views over the store, so forget still means gone.
+7. **Attention.** The wake packet's token budget is the attention resource the working set competes for; surprise thresholds and τ learnt per stream within owner-set bounds; why each item is in mind shown in every client.
 
 The theory behind these (why walking the graph, what consolidation means) belongs to 55, the mind theory.
 
 ## 8. Computer control
-Computer control enters through the tools layer (52 §4) and is approved as bounded session grants (52 §6). Borrow patterns from OpenClaw and Open Interpreter, not their code. 39's ladder still applies: app CLI first, then Accessibility, then keys, then clicks, and every act is followed by an observe step.
+Computer control enters through the tools layer (52 §4) and is approved as bounded session grants through Mike (52 §6). It reaches apps by the route ladder (52 §6.1, decided Dec 16): the app's own interface, then scripting, then the accessibility tree, then browser control, then screen and vision; every act leaves through Execution out and is followed by an observe step.
 
 **Scope: complete control (Ish, Dec 16).** The end state is that a voice can do anything the owner can do on the Mac. What limits it is the owner's policy, not a fixed list. Only a small floor stays in code: a voice never operates the owner's doors (it can't answer LucyTop's confirmations or the macOS authentication dialogs), never handles secrets, and F12 always wins.
 
@@ -100,23 +103,26 @@ Computer control enters through the tools layer (52 §4) and is approved as boun
 | Open Interpreter (now a Rust agent forked from Codex; the Python `computer` API lives on in a community fork) | Native per-command sandboxing on macOS; the `computer` API's shape (display, mouse, keyboard, clipboard, os) | Running model-written code directly; screenshot-and-click as the default |
 
 What to build:
-1. **The tools folder, first** (52 §4). From then on any capability can be added as a tool whenever it is needed. Tool outputs open in the Pad with lineage to the run; anything captured from the screen is `local_only` by default.
-2. **The hands helper**, `LucyHands.swift` (39 called it LucyControl.swift; renamed so it doesn't collide with the Lucy Control screen). A fixed verb set (`observe`, `ax-find`, `ax-act`, `key`, `click`, `capture`, `ocr`) holding no policy. Compiled on demand like the other Swift helpers.
-3. **Each verb is a tool**, graded `heavy` by a floor in code, with per-app tiers the owner sets. They start cautious (browser read-only, Terminal through Lazy, finance apps asked every time) and the owner can raise any app to full control. Enforced in code; only the owner changes them.
-4. **Bounded session grants.** The owner approves a session once: this app, this goal, at most N steps, these tiers. F12 ends it. Heavy steps inside it still ask.
-5. **Perception in the mind.** The front app and idle time become low-cost surprise streams, kept `local_only`. Accessibility tree first, screenshots on demand.
+1. **The tools folder, first** (52 §4). From then on any capability can be added as a tool whenever it is needed. Tool outputs open in the Pad with lineage to the run. The route tool families (`app.cli`, `app.script`, `ax.see`/`ax.act`, `browser.*`, `screen.see`/`input.*`) are tools like any other.
+2. **The route ladder with app cards** (52 §6.1). Each app's card in the catalog holds the routes that work for it, the owner's tier and learned recipes; a recipe that works becomes a skill and replays without a model.
+3. **Borrow, build if needed (Ish, Dec 16).** Peekaboo (MIT, the Mac tool OpenClaw uses) behind LucyTop's own tool names. One signed helper holds the macOS permissions and refuses synthetic input into LucyTop's door windows. Our own helper (`LucyHands.swift`) only where Peekaboo falls short; the earlier fixed verb set is dropped.
+4. **Bounded session grants through Mike.** The owner approves a session once in Mike's queue: goal, apps, allowed routes, step budget, time. Send, delete, pay and settings changes are asked every time. F12 ends it.
+5. **Private by default (Ish, Dec 16).** A LucyTop browser with its own profile; nothing from the screen goes to Claude unless the owner grants vision; background windows first, asking before taking the foreground. The front app and idle time become low-cost surprise streams in the world record, kept `local_only`.
+6. **Insight** (52 §6.2, 54 §3.2): a live view of any window LucyTop works in, structure and steps by default, the picture only on request; pause, take over and hand back are owner keys.
 
-First milestone once the tools folder works: `observe` on Finder and Safari, read-only, with before and after observations in the journal.
+First milestone once the tools folder works: the structured routes (CLI and scripting) on two apps, read-only, with before and after observations in the journal.
 
 ## 9. The tools folder and catalogs
 A tool is more than a skill and less than a full program, and lives in `tools/<name>/` with a `tool.yaml` (52 §4).
 - **Built once, early:** the folder format, the loader into `llm/tools.py`, the tools host (subprocess, timeout, scratch folder, outputs to `<data>/artifacts/`), approval by folder hash, and grade floors in code (screen, input or network means `heavy`). Starts in Phase 0, finished in Phase 1.
 - **Made at any time after that:** the owner, Lucy or Luke make a tool whenever a need comes up. Small, changeable, chainable, throwaway; never waiting for a phase. A voice's tool is a draft until the owner approves its hash.
-- **Examples, not a list:** screen recording, the hands verbs, a log digester or a one-off report are all just tools. None is scheduled here.
+- **Examples, not a list:** screen recording, an app route, a log digester or a one-off report are all just tools. None is scheduled here.
 - **One catalog for tools, skills and prompts** (52 §4.1), versioned through `stackgit`, found by meaning, shown in the Catalog instrument. Built-ins in the repo; the owner's and the voices' in the data folder. Skills a voice may revise; prompts stay drafts the owner applies. Lands with the tools folder in Phase 1.
 
 ## 10. Open questions for the owner
-- [ ] Law 6: adopt "Mike, the Interface, listens, discerns and referees; Luke plans; Lucy acts; the librarian reflects"? It gates Mike's Phase 2.
+- [ ] Law 6: adopt "Mike, the consciousness, listens, discerns and referees; Luke plans; Lucy acts; the librarian remembers and reflects" (52 §8)? It gates Mike's Phase 2 and milestone M5.
+- [ ] Is "Beta 3" the right name for the release in 56?
+- [ ] An Apple developer certificate for signing the helper and the app, or unsigned on the owner's Mac only?
 - [ ] Which tool to make first, to prove the folder works?
 - [ ] Who writes the first 100 evaluation questions, and from which weeks of real use?
 - [ ] One Mac, or should the session host allow other machines as nodes later?
@@ -128,3 +134,15 @@ Architecture questions with a lean already are in 52 §9; interface questions in
 - OpenClaw overview: https://agentic-ai.readthedocs.io/en/latest/AgentPlatforms/openclaw/
 - Lessons from OpenClaw's architecture: https://dev.to/ialijr/lessons-from-openclaws-architecture-for-agent-builders-1j93
 - Open Interpreter README: https://raw.githubusercontent.com/openinterpreter/open-interpreter/main/README.md
+
+## 12. From roadmap to milestones (56)
+56 is the implementation plan for this roadmap, released as **Beta 3** (Beta 2 shipped Dec 14). Its eleven milestones follow the phases above, and each ends at a user test point where the owner says go or no-go:
+
+| Phase | Milestones (56) |
+|---|---|
+| 0 Measure, tools | M0 Baseline and evaluation harness · M1 Tools folder and tool host |
+| 1 Mind and Mike | M2 Message contracts · M3 Idea model (graph = fold of bus) · M4 Recall walks the idea graph · M5 Session host, voices and Mike |
+| 2 Off tmux, app | M6 Daemon API and owned terminals · M7 Tauri app and control deck · M8 The Pad and catalogs |
+| 3 Hands, soak | M9 Complete computer control · M10 Soak and release |
+
+M5 is the turning point: after it the owner talks to Mike and the voices no longer need tmux panes. Anything after M5 can slip to a later beta without breaking what shipped.
