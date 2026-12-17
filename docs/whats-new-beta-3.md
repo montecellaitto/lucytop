@@ -77,4 +77,8 @@ What Lucy and Luke have in mind is now ideas only. Processes, ports and apps hav
 
 `python3 lucytop.py --recall "your question"` shows how LucyTop found each answer. Follow the links from the first match to a related idea, and look for the strength label before relying on it.
 
+To continue from any hop, add `--via ID1 ID2` to your next question, ending with the idea you chose. Recall also looks for relevant words from the other voice in that conversation. To keep the path, use `python3 lucytop.py --ideas new "The permit belongs in the cobalt locker" --about job:shipping --via ID1 ID2` with your own claim, subject and IDs. Otherwise the path stays temporary.
+
+New ideas that share a subject and words can get a weak “similar” link. Its log entry points back to the new idea.
+
 A focus change can bring related ideas to mind before a voice asks. LucyTop reuses a file it already checked if it hasn’t changed. The default search uses MiniLM and needs no Ollama installation.
