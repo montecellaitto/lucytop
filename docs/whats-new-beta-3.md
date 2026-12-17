@@ -24,3 +24,4 @@ You can make a small program once, approve it, and then you, Lucy, Luke, backgro
 - Nothing checks that a tool declared everything it needs, so read the code before you approve it.
 - Your tools are in `<data folder>/tools/`. What each run printed and made is in `<data folder>/artifacts/`.
 - `memory-by-app` comes built in.
+- Lucy Control now restarts itself after LucyTop's code changes, once you're not typing or answering anything. A failed approval shows in red.
