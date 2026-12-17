@@ -48,8 +48,9 @@ Paths are under `src/lucytop/` unless they start with `config/`, `tests/`, `docs
 **Goal:** a standing benchmark, so every later change to the mind can be judged.
 
 - **Scope:** turn doc 51’s 16 moments and a recorded real day of the bus into a replay benchmark. Add an evaluation set of owner questions with expected items and answers. Report recall hit rate at 5, mean reciprocal rank, “don’t know” calibration, false wakes per day, surprises handled without a voice, and model turns per useful outcome.
-- **Files:** `knowledge/evals.py` (new), `tests/knowledge/replay/` (extend), `config/data/evals/questions.yaml` (new), `cli.py` (`--evals run|report`).
+- **Files:** `knowledge/evals.py` (new), `knowledge/replay.py` and `replay_machine.py` (moved from `tests/knowledge/replay/`), `knowledge/replay_real.py` (new), `config/data/evals/` (the simulated days and made-up example questions), `config/data/schemas/evals.yaml` (new), `cli.py` (`--evals run|report|rebaseline|record|status`).
 - **Acceptance tests:** the replay is deterministic (two runs, same report); `--evals report` writes `<data>/evals/baseline.json`; the questions file validates against a schema.
+- **As built:** the owner's questions, the recorded day and the frozen library are in `<data>/evals/`, never in the repo, and the owner's forget reaches them (23, Dec 16). Each part runs in its own process on a scratch HOME with a fixed clock and seeded ids. No model is called: an expected item is found by its ref or a phrase, and "don't know" means no hit is strong or fair. "Model turns per useful outcome" is read from the recording, not from this code, because a replay runs no model. M3's migration changes item ids, so questions should expect phrases, not refs. The simulated machine day already has no false wakes, so M10's target has to be judged on the recorded day.
 - **User test point:** Ish writes or approves the first 30 questions and reads the baseline report. Go when the numbers look like a fair picture of today.
 
 #### M1. Tools folder and tool host
