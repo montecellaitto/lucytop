@@ -46,6 +46,7 @@ from collections import OrderedDict, deque
 from typing import NamedTuple
 
 import lucytop.core.config as lucy_config
+import lucytop.storage.message as lucy_message
 
 Z90 = 1.2815515655446004   # a normal's p90 in standard deviations: the p10-p90 band is mean ± Z90·sd
 WARMUP = 5                 # readings before a stream's prediction is trusted (a norm prior counts as warm)
@@ -67,7 +68,7 @@ PINS = ("surprise_rate", "surprise_floor", "surprise_attend", "surprise_raise", 
 # Topics the mind or a voice makes itself: never an event-rate stream (no loop from its own output). Stream lines are
 # counted as lines:<speaker>, collector readings as changes:<job>.
 OWN_TOPICS = ("mind.", "idea.", "initiative.", "librarian.", "dream.", "bus.", "selfmod.", "signals.", "chat.",
-              "stream.", "journal.", "state.changed.")
+              "stream.", "journal.", "state.changed.", *lucy_message.QUIET)
 OWN_SOURCES = ("lucy", "luke", "lucy-claude", "librarian", "ideas", "initiative", "mind")
 
 

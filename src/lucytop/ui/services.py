@@ -496,7 +496,8 @@ def _record(by, label, domain, action, outcome, extra=None):
         with lucy_store.connect() as db:
             lucy_store.publish(db, "service.action", source, {"label": label, "domain": domain, "action": action,
                                                               "ok": outcome.ok, "changed": outcome.changed,
-                                                              "state": outcome.state, "text": outcome.text, **(extra or {})})
+                                                              "state": outcome.state, "text": outcome.text, **(extra or {})},
+                               src={"control": "owner:control", "dashboard": "owner:control", "habit": "librarian:habits"}.get(by, "tools:service_control"))
     except Exception:
         pass
 

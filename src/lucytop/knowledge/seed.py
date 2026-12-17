@@ -24,6 +24,7 @@ import yaml
 import lucytop.core.config as lucy_config
 import lucytop.knowledge.stacks as lucy_stacks
 import lucytop.plane.store as lucy_store
+import lucytop.storage.message as lucy_message
 
 PAGES = lucy_config.ROOT/"config"/"data"/"stacks"/"seed"
 MEMORIES = lucy_config.ROOT/"config"/"data"/"memory"/"seed.yaml"
@@ -94,7 +95,7 @@ def seed_pages(door, db):
         with db:
             db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (META+rel, json.dumps({"sha": sha, "seed": _sha(data)})))
             lucy_store.publish(db, "stack.write", "owner", {"by": "Owner", "ref": rel[:-3], "kind": rel.split("/")[0],
-                                                             "why": "seed"}, commit=False)
+                                                             "why": "seed"}, commit=False, src=lucy_message.door("install"))
     return out
 
 

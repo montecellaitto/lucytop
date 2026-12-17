@@ -295,7 +295,7 @@ def probes(db=None, now=None, refresh=False) -> list:
 
 def _recall(query, k):
     import lucytop.knowledge.recall as lucy_recall
-    return lucy_recall.recall(query, k=k)
+    return lucy_recall.recall(query, k=k, quiet=True)
 
 
 class Woken(Exception):

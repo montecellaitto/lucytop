@@ -492,7 +492,7 @@ def deliver(tmux=None):
         if mark is None or mark["cap"] > 0:
             import lucytop.plane.chat as lucy_chat
             with db:   # the delivery mark (plan 44 T4b): her UserPromptSubmit hook never takes it for the owner's words
-                lucy_chat.mark(db, LUCY_KEY, text)
+                lucy_chat.mark(db, LUCY_KEY, text, event["id"], "handoff")
     if mark is not None and mark["cap"] == 0:
         _settle(event["id"], "expired", "Lucy's initiative level is 0: a handoff made on Luke's own initiative is dropped")
         return "quiet level"
@@ -580,7 +580,7 @@ def result(id, step, state, text, *, sender):
             i = lucy_store.publish(db, "plan.result", NAMES[pane], {"handoff": int(id), "plan": name, "step": n,
                                                                     "state": state, "text": text, "from": NAMES[pane],
                                                                     **({"thread": thread} if thread else {})},
-                                   commit=False)
+                                   commit=False, cause=int(id))
             lucy_journal.record_now(db, "lucy-claude", "reply", f"plan result #{id} step {n}: {state} {text}".rstrip(),
                                     key=pane, refs={"pane": pane, "event": i, "handoff": int(id), "plan": name})
             _set_state(db, name, n, state)

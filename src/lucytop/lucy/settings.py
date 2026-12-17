@@ -11,6 +11,7 @@ import yaml
 
 import lucytop.core.config as lucy_config
 import lucytop.plane.store as lucy_store
+import lucytop.storage.message as lucy_message
 
 MAX_PROMPT_CHARS = 20000
 # plan 42: Initiative and Stacks settings are the owner's: never changed from a voice's server (LUCY_PANE set) nor
@@ -165,7 +166,15 @@ def _drop_leaf(tree, dotted):
     return True
 
 
-def _record(db, kind, body, text, topic, payload, keys=None, also=None, committed=None):
+def _src(by=None):
+    """Who changed a setting: self-modification, else the owner, at a door (a voice's pane: the prompt they answered there)."""
+    import lucytop.knowledge.selfmod as lucy_selfmod
+    if by is not None and by not in lucy_selfmod.OWNER_DOORS:
+        return "librarian:selfmod"
+    return lucy_message.speaker("lucy-prompt" if os.environ.get("LUCY_PANE") else by or "control")
+
+
+def _record(db, kind, body, text, topic, payload, keys=None, also=None, committed=None, by=None):
     """One versions row (the newest is the active one), one control journal row, one event.
     keys: for settings, the "<file>:<dotted>" keys this change touched, so undo reverts only those.
     also(db): more writes in the same transaction (guarded self-modification records its version there); then the event
@@ -185,11 +194,11 @@ def _record(db, kind, body, text, topic, payload, keys=None, also=None, committe
         journal(db, text, at=now)
         if also is not None:
             also(db)
-            lucy_store.publish(db, topic, "control", payload, commit=False)
+            lucy_store.publish(db, topic, "control", payload, commit=False, src=_src(by))
     if committed is not None:
         committed["done"] = True
     if also is None:
-        lucy_store.publish(db, topic, "control", payload)
+        lucy_store.publish(db, topic, "control", payload, src=_src(by))
 
 
 def journal(db, text, kind="setting", at=None):
@@ -276,7 +285,7 @@ def set_value(key, value, by=None, also=None):
         with lucy_store.connect() as db:
             _record(db, "settings", json.dumps(lucy_store.mask(current)), f"{key} = {value}" + (" (self-modification)" if by else ""),
                     "settings.changed", {"key": key, "value": value, **({"by": by} if by else {})}, [key], also=also,
-                    committed=committed)
+                    committed=committed, by=by)
     except BaseException:
         if by is not None and not committed:
             _store(before)
@@ -418,7 +427,7 @@ def undo():
             if len(rows) > 1:
                 db.execute("UPDATE versions SET active=1 WHERE rowid=?", (rows[-2]["rowid"],))
             journal(db, "settings undone")
-        lucy_store.publish(db, "settings.changed", "control", {"key": "undo", "value": None})
+        lucy_store.publish(db, "settings.changed", "control", {"key": "undo", "value": None}, src=_src())
     return {"overrides": restored}
 
 
@@ -632,7 +641,7 @@ def set_prompt(name, text, by=None, also=None):
         with lucy_store.connect() as db:
             _record(db, f"prompt:{name}", text, f"prompt {name} changed" + (" (self-modification)" if by else ""),
                     "settings.changed", {"key": f"prompt:{name}", "chars": len(text), **({"by": by} if by else {})}, also=also,
-                    committed=committed)
+                    committed=committed, by=by)
     except BaseException:
         if by is not None and not committed:
             _put_prompt(name, old)
@@ -648,7 +657,7 @@ def selfmod_restore(values, prompts, note, *, by, also=None):
     sm = _selfmod_scope()
     if by not in sm.OWNER_DOORS:   # going back is the owner's act: never a model, a voice or a task
         raise ValueError(f"only the owner may revert or restore self-modification, not {by!r}")
-    return _selfmod_back(values, prompts, note, also)
+    return _selfmod_back(values, prompts, note, also, by)
 
 
 def selfmod_rollback(name, version, evidence, *, also=None):
@@ -684,7 +693,7 @@ def _rollback_note(name):
     return f"self-modification: {name} rolled back (watch)"
 
 
-def _selfmod_back(values, prompts, note, also):
+def _selfmod_back(values, prompts, note, also, by="selfmod"):
     """selfmod_restore's and selfmod_rollback's write: all checked first, then all written, or none."""
     values, prompts = dict(values or {}), dict(prompts or {})
     checked, texts = {}, {}
@@ -730,7 +739,7 @@ def _selfmod_back(values, prompts, note, also):
                 if also is not None:
                     also(db)
                 lucy_store.publish(db, "settings.changed", "control", {"key": "selfmod", "keys": keys,
-                                                                        "prompts": sorted(texts)}, commit=False)
+                                                                        "prompts": sorted(texts)}, commit=False, src=_src(by))
             committed = True   # files, versions, action and event all in: nothing after this rolls the files back
     except BaseException:
         if not committed:

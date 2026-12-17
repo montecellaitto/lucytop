@@ -69,7 +69,7 @@ stack:           {family: control, lane: durable, from: [owner, session, librari
 
 # Plumbing: how the parts ask each other for things, and how they are doing ----------------------------------------------
 recall.query:    {family: plumbing, lane: durable, from: [any], to: "librarian:recall", ask: true}
-recall.decided:  {family: plumbing, lane: durable, from: [librarian, session, owner, lazy, tasks, lucytop], to: all}   # the asker itself, when the librarian is down
+recall.decided:  {family: plumbing, lane: durable, from: [librarian, tools]}   # tools: looked up in the asker's own process, when the librarian is down
 tool.call:       {family: plumbing, lane: durable, from: [session, tasks], to: tools, ask: true}
 tool.result:     {family: plumbing, lane: durable, from: [tools]}
 idea.strong:     {family: plumbing, lane: durable, from: [librarian], to: all}   # until M3 says it as idea.form

@@ -657,7 +657,7 @@ bus:                          # the event bus (<data folder>/bus.sock, run by th
     - {kind: stream, name: Stream, style: dim, topics: [stream.*, focus.*, mind.monologue]}   # the voices' own streams and task focus: the Thoughts pane's, never the Bus chat's (chat_hidden)
     - {kind: thought, name: Thought, style: dim, topics: [mind.working_set, mind.share, mind.now, mind.surprise, mind.forecast, mind.forecast_hit, mind.episode, dream.*]}   # plan 44 T3: focus moves, shares and dreaming are thoughts: the Thinking pane says them in the speaker's diary voice, never the Happening chat (chat_hidden)
     - {kind: mind, name: Mind, style: norm, topics: [mind.*, dream.*, selfmod.*]}
-    - {kind: collector, name: Collector, style: grey, topics: [state.changed.*, summary.*, logs.batch, store.*, journal.*, episode.ended, knowledge.*, settings.changed, chat.queued]}
+    - {kind: collector, name: Collector, style: grey, topics: [state.changed.*, summary.*, logs.batch, store.*, journal.*, episode.ended, knowledge.*, settings.changed, chat.queued, tool.*, recall.*, deliver, response, utterance, observe]}   # M2: what a turn is made of is on the log (--bus tail), not in the chat
     - {kind: other, name: Event, style: dim, topics: ["*"]}
   error_values: [error, failed, timeout, unavailable, refused]   # an event whose payload state or outcome starts with one of these is an Error, whatever its topic
   collapse_window: 4          # --thoughts' chat folds a line saying what one of its last this-many lines says into that line (× n), moved down to the newest; the Mind window (F10) folds every repeat instead (× n since HH:MM, plan 44 T3)

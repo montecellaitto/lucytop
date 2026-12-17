@@ -43,6 +43,7 @@ import yaml
 import lucytop.core.config as lucy_config
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as lucy_store
+import lucytop.storage.message as lucy_message
 
 DIR, SCHEMA = "config/data/init", "config/data/schemas/init.yaml"
 PREFIX, CHAIN_PREFIX = "init.", "init_"
@@ -382,7 +383,7 @@ def request(db, name, by):
     name, _ = plan(name)
     with db:
         lucy_journal.record_now(db, DOORS.get(by, "user"), "request", f"init {name} asked ({by})", refs={"init": name})
-    lucy_store.publish(db, TOPIC, by, {"name": name, "by": by})
+    lucy_store.publish(db, TOPIC, by, {"name": name, "by": by}, src=lucy_message.speaker(by, "init"))
     return name
 
 

@@ -41,6 +41,7 @@ import lucytop.knowledge.lineage as lucy_lineage
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as lucy_store
 import lucytop.storage.db as lucy_db
+import lucytop.storage.message as lucy_message
 
 DOORS = ("lazy", "control", "cli", "owner-chat")   # the owner's doors (plane/actions.DOORS without lucy-prompt)
 MIN_NEEDLE = 12          # shortest erased text matched inside other rows (shorter ones only as whole values)
@@ -142,7 +143,7 @@ def _citing(db, rel, passages):
     text = " ".join(passages)
     want = meaning(text)
     try:
-        strong = {h.get("cite", "")[len(MEMORY):] for h in lucy_recall.recall(text, kinds=["memory"], k=FIND_K, local=True)
+        strong = {h.get("cite", "")[len(MEMORY):] for h in lucy_recall.recall(text, kinds=["memory"], k=FIND_K, local=True, quiet=True)
                   if h.get("strength") in TAKEN}
     except Exception:
         strong = set()
@@ -652,7 +653,7 @@ def erase(items, *, by, passages=(), texts=(), now=None, db=None, mind_db=None, 
             lucy_journal.record_now(db, "user" if by != "control" else "control", "action", tombstone(target, by, now),
                                     refs={"forgotten": target, "by": by, "at": round(now, 3)})
             lucy_store.publish(db, "knowledge.erased", "owner", {"forgotten": target, "by": by, "at": round(now, 3),
-                                                                 "memories": len(erased)}, commit=False)
+                                                                 "memories": len(erased)}, commit=False, src=lucy_message.door(by))
         mind = _mind(p, now, mind_db)
         stacks = None
         for rel in p["pages"]:
@@ -716,7 +717,7 @@ def find(what, k=FIND_K) -> dict:
         return out
     items, pages, docs = [], [], []
     try:
-        hits = lucy_recall.recall(what, k=k, local=True)
+        hits = lucy_recall.recall(what, k=k, local=True, quiet=True)
     except Exception:
         hits = []
     for h in hits:

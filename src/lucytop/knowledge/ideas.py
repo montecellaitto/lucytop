@@ -28,6 +28,7 @@ import lucytop.core.config as lucy_config
 import lucytop.knowledge.lineage as lucy_lineage
 import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
+import lucytop.storage.message as lucy_message
 
 BY = "ideas"                 # meta by of an idea made here
 LABEL_CHARS = 160            # longest idea text kept on its node
@@ -83,12 +84,14 @@ class Ideas:
     def __init__(self, mind, similar=None):
         self.mind, self.similar = mind, similar
         self.heard, self.surprises, self.last = [], [], None
+        self.led = {}   # heard, surprise: the newest message of each, which the next ideas answer
 
-    def hear(self, speaker, text):
-        """A stream line of a voice or the owner (never the librarian's own: no idea from an idea)."""
+    def hear(self, speaker, text, event=None):
+        """A stream line of a voice or the owner (never the librarian's own: no idea from an idea); event: its message."""
         text = mask(text).strip()
         if text and speaker != "librarian":
             self.heard = (self.heard+[(speaker, text)])[-HEARD_MAX:]
+            self.led["heard"] = event
 
     def surprise(self, why, voice=None, **detail):
         """A surprise heard (detail: a machine surprise's stream, value, expected, z, felt and wake, doc 51)."""
@@ -97,8 +100,8 @@ class Ideas:
             self.surprises = (self.surprises+[(voice, why)])[-HEARD_MAX:]
             try:   # plan 44 T5: the voice's next stream line is expanded (monologue.surprised); a machine surprise is for both;
                    # with wake true it is Initiative's machine event (plane/initiative.py TOPICS)
-                lucy_store.publish(self.mind.state(), "mind.surprise", voice or "librarian",
-                                   {"voice": voice, "why": why, **{k: mask(v) if isinstance(v, str) else v for k, v in detail.items()}})
+                self.led["surprise"] = lucy_store.publish(self.mind.state(), "mind.surprise", voice or "librarian",
+                                   {"voice": voice, "why": why, **{k: mask(v) if isinstance(v, str) else v for k, v in detail.items()}}, src="librarian:surprise")
             except Exception:
                 pass
 
@@ -118,6 +121,11 @@ class Ideas:
         room = min(int(setting("per_window")), int(setting("per_hour"))-made_since(self.mind.db, wall-3600))
         if room <= 0:
             return []
+        led, self.led = self.led, {}
+        with lucy_message.work(led.get("heard") or led.get("surprise"), why=None if led.get("heard") or led.get("surprise") else "what was heard made an idea"):
+            return self._made(heard, surprises, wall, room)
+
+    def _made(self, heard, surprises, wall, room):
         made = []
         for text, cites, because in self._candidates(heard, surprises, wall):
             if len(made) >= room:

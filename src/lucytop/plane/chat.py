@@ -52,10 +52,12 @@ import lucytop.plane.handoff as lucy_handoff
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
+import lucytop.storage.message as lucy_message
 
 OWNER = "owner"          # the owner's stream: bus topic stream.owner, speaker You (ui.mind_chat.speakers)
 UNSURE = "owner?"        # a pane prompt the hook could not tell from a delivery: You?, dim, data
 TOPIC = "stream.owner"
+UNSURE_TOPIC = "stream.unsure"   # and its lines' topic: not the owner's proven words
 DOORS = ("mind", "cli", "pane")   # the only writers of stream.owner: the Mind line, --say, a prompt typed into a voice pane
 VOICES = ("lucy", "luke")
 KEY = {"lucy": lucy_handoff.LUCY_KEY, "luke": lucy_handoff.LUKE_KEY}
@@ -109,8 +111,13 @@ def _clean(text, most=None):
 
 def _table(db):
     db.execute("CREATE TABLE IF NOT EXISTS chat_out(id INTEGER PRIMARY KEY, at REAL, thread INTEGER, key TEXT, kind TEXT, "
-               "text TEXT, state TEXT, done_at REAL, note TEXT)")
-    db.execute("CREATE TABLE IF NOT EXISTS delivery_marks(id INTEGER PRIMARY KEY, at REAL, key TEXT, digest TEXT, used REAL)")
+               "text TEXT, state TEXT, done_at REAL, note TEXT, event)")
+    db.execute("CREATE TABLE IF NOT EXISTS delivery_marks(id INTEGER PRIMARY KEY, at REAL, key TEXT, digest TEXT, used REAL, event, of TEXT)")
+    for table, columns in (("chat_out", ("event",)), ("delivery_marks", ("event", "of TEXT"))):   # from before M2: what a line carries
+        have = {r[1] for r in db.execute(f"PRAGMA table_info({table})")}
+        for column in columns:
+            if column.split()[0] not in have:
+                db.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
 
 
 # -- the delivery mark ---------------------------------------------------------------------------------------------
@@ -119,14 +126,23 @@ def digest(text):
     return hashlib.sha256(_one_line(text).encode()).hexdigest()
 
 
-def mark(db, key, text):
+def mark(db, key, text, event=None, of=None):
     """Record that LucyTop is about to type text into a voice's pane (a handoff, a chat delivery, an initiative nudge):
     the pane's UserPromptSubmit hook then knows it for a delivery, never the owner's words. Inside the caller's
     transaction. The one "LucyTop typed this" mechanism (42x44): a digest of the exact text, honoured once, within
     chat.mark_seconds; an initiative turn also needs its turn mark's nonce at the text's start (initiative.on_prompt
-    asks marked() only when the nonce matches, so a replayed or forged line begins nothing)."""
+    asks marked() only when the nonce matches, so a replayed or forged line begins nothing). event, of: the message it
+    carries (an outbox id) and what that is (say, response, handoff, wake, note), for plane/turns.py."""
     _table(db)
-    return db.execute("INSERT INTO delivery_marks(at, key, digest) VALUES(?,?,?)", (time.time(), key, digest(text))).lastrowid
+    return db.execute("INSERT INTO delivery_marks(at, key, digest, event, of) VALUES(?,?,?,?,?)", (time.time(), key, digest(text), event, of)).lastrowid
+
+
+def used(db, key, prompt, since):
+    """The mark row {id, event, of} marked() took for this prompt since a time, or None (the owner typed it)."""
+    _table(db)
+    row = db.execute("SELECT id, event, of FROM delivery_marks WHERE key=? AND digest=? AND used>=? ORDER BY used DESC LIMIT 1",
+                     (key, digest(prompt), since)).fetchone()
+    return dict(zip(("id", "event", "of"), row)) if row else None
 
 
 def unmark(db, i):
@@ -350,8 +366,10 @@ def loops(db, vectors, now=None, after=0, read=None):
         th = tag(c["id"], c["topic"])
         text = " / ".join(f"{NAME.get(x['who'], 'the owner')}: {x['text']}" for x in run).replace("[", "(").replace("]", ")")
         with db:
-            _queue(db, lucy_handoff.LUKE_KEY, "loop", words("loop_ask", topic=th["topic"], exchanges=text), c["id"])
-            lucy_store.publish(db, "chat.loop", "librarian", {"thread": th, "why": "hint", "turn": turn}, commit=False)
+            event = lucy_store.publish(db, "chat.loop", "librarian", {"thread": th, "why": "hint", "turn": turn}, commit=False,
+                                       cause=lucy_message.line(db, conv[-1]["id"]))
+            with lucy_message.work(event):
+                _queue(db, lucy_handoff.LUKE_KEY, "loop", words("loop_ask", topic=th["topic"], exchanges=text), c["id"])
         caught.append(c["id"])
     return newest, caught
 
@@ -402,7 +420,8 @@ def _circles(conv, vectors):
 
 
 def _owner_line(db, text, to, door, unsure=False, thread=None, new=None, ask=None, at=None):
-    """One line in the owner's stream (journal source user, refs voice owner, monologue stream) and its bus event.
+    """One line in the owner's stream (journal source user, refs voice owner, monologue stream) and its bus event: (the
+    journal id, the event id). A You? line is not the owner's word for it: an utterance on UNSURE_TOPIC, from the pane.
     thread: the tag() of the conversation it joins; new: the name of the one it starts (its id is this line's journal
     id); ask: the conversations it could belong to ({topic, last}), so the voice asks once; at: when it was said."""
     refs = {"voice": OWNER, "monologue": "stream", "from": UNSURE if unsure else OWNER, "to": list(to), "door": door,
@@ -411,8 +430,11 @@ def _owner_line(db, text, to, door, unsure=False, thread=None, new=None, ask=Non
     if new is not None:   # the line starts its conversation: tagged with its own id
         refs["thread"] = tag(entry, new)
         db.execute("UPDATE journal SET refs=? WHERE id=?", (json.dumps(lucy_store.mask(refs)), entry))
-    lucy_store.publish(db, TOPIC, OWNER, {**refs, "text": text, "journal": entry}, commit=False)
-    return entry
+    body = {**refs, "text": text, "journal": entry}
+    if unsure:
+        return entry, lucy_store.publish(db, UNSURE_TOPIC, OWNER, body, commit=False, src=f"pane:{to[0]}", cause=lucy_store.publish(
+            db, "observe", "lucytop", {"why": "a line in a voice's pane that looks typed by LucyTop but isn't proven to be"}, commit=False, src="lucytop:hook"))
+    return entry, lucy_store.publish(db, TOPIC, OWNER, body, commit=False, src=lucy_message.door(door))
 
 
 def _asked(line):
@@ -464,21 +486,23 @@ def say(text, door, *, tmux=None):
             t = _thread(db)
             if go and t and t.get("state") == "open":   # the owner settles the thread: the line first, then the note
                 thread = t["id"]
-                entry = _owner_line(db, shown, to, door, thread=tag_of(db, thread), at=at)
-                for v in to:
-                    _queue(db, KEY[v], "owner", OWNER_HEAD+body, thread)
-                settled = _settle(db, t, (go.group(1) or "").lower())
+                entry, event = _owner_line(db, shown, to, door, thread=tag_of(db, thread), at=at)
+                with lucy_message.work(event):
+                    for v in to:
+                        _queue(db, KEY[v], "owner", OWNER_HEAD+body, thread)
+                    settled = _settle(db, t, (go.group(1) or "").lower())
                 return {"to": list(to), "journal": entry, "thread": thread, "settled": settled}
-            entry = _owner_line(db, shown, wake, door, thread=tag(conv["id"], conv["topic"]) if conv else None,
-                                new=None if conv else name(body), ask=ask, at=at)
+            entry, event = _owner_line(db, shown, wake, door, thread=tag(conv["id"], conv["topic"]) if conv else None,
+                                       new=None if conv else name(body), ask=ask, at=at)
             thread = conv["id"] if conv else entry
             if len(wake) > 1 and not (t and t.get("id") == thread and t.get("state") == "open"):
                 if t:
                     _drop(db, t["id"])
                 _save_thread(db, {"id": thread, "at": time.time(), "to": wake, "state": "open", "spoke": [],
                                   "plans": {}, "authors": {}, "last": {}})
-            for v in wake:
-                _queue(db, KEY[v], "owner", OWNER_HEAD+body, thread)
+            with lucy_message.work(event):
+                for v in wake:
+                    _queue(db, KEY[v], "owner", OWNER_HEAD+body, thread)
     return {"to": wake, "journal": entry, "thread": thread, "settled": None}
 
 
@@ -542,7 +566,7 @@ def undo_mark(journal_id, door="mind"):
                                     refs={"voice": voice, "pane": lucy_monologue.PANE_OF[voice], "monologue": lucy_monologue.STREAM,
                                           "from": OWNER, "steer": "unmark", "item": int(journal_id)})
             lucy_store.publish(db, "chat.unmarked", OWNER, {"voice": voice, "by": door, "journal": int(journal_id), **got},
-                               commit=False)
+                               commit=False, src=lucy_message.door(door))
     return int(journal_id)
 
 
@@ -562,7 +586,7 @@ def refile(journal_id, door="mind"):
             refs.pop("ask", None)
             db.execute("UPDATE journal SET refs=? WHERE id=?", (json.dumps(refs), int(journal_id)))
             lucy_store.publish(db, "chat.filed", OWNER, {"journal": int(journal_id), "by": door, "thread": refs["thread"]},
-                               commit=False)
+                               commit=False, src=lucy_message.door(door))
     return int(journal_id)
 
 
@@ -594,15 +618,23 @@ def prompted(db, key, prompt, text):
     head = _clean(lucy_monologue.head(text))
     if not head:
         return None
-    return _owner_line(db, f"→ {NAME[voice]}: {head}", (voice,), "pane", unsure=unsure)
+    entry, event = _owner_line(db, f"→ {NAME[voice]}: {head}", (voice,), "pane", unsure=unsure)
+    import lucytop.plane.turns as lucy_turns
+    lucy_turns.put(db, key, event, ask=not unsure)
+    return entry
 
 
 # -- delivery (plane/handoff.py's rules) --------------------------------------------------------------------------
 
+OF = {"owner": "say", "relay": "response"}   # what a queued line carries, by its kind; any other is LucyTop's own note
+
+
 def _queue(db, key, kind, text, thread, state="pending"):
+    """Queue a line for a pane, with the message it carries: what the running work answers (message.work)."""
     _table(db)
-    i = db.execute("INSERT INTO chat_out(at, thread, key, kind, text, state) VALUES(?,?,?,?,?,?)",
-                   (time.time(), thread, key, kind, _one_line(lucy_store.mask_text(text)[0]), state)).lastrowid
+    now = lucy_message.current()
+    i = db.execute("INSERT INTO chat_out(at, thread, key, kind, text, state, event) VALUES(?,?,?,?,?,?,?)",
+                   (time.time(), thread, key, kind, _one_line(lucy_store.mask_text(text)[0]), state, now and now.cause)).lastrowid
     if state == "pending":
         lucy_store.publish(db, "chat.queued", "lucytop", {"key": key, "kind": kind, "id": i, "thread": tag_of(db, thread)},
                            commit=False)
@@ -674,7 +706,7 @@ def deliver(key, tmux=None):
             got = db.execute("UPDATE chat_out SET state='delivering', done_at=? WHERE id=? AND state='pending'",
                              (time.time(), i)).rowcount
             if got == 1:
-                mark(db, key, text)
+                mark(db, key, text, db.execute("SELECT event FROM chat_out WHERE id=?", (i,)).fetchone()[0], OF.get(kind, "note"))
             db.execute("COMMIT")
         except BaseException:
             db.execute("ROLLBACK")
@@ -790,10 +822,11 @@ def _agreed(db, t, plan, by, author):
     t.update(state="agreed", agreed={"plan": plan, "by": by, "author": author})
     _drop(db, t["id"])
     _narrate(db, words("agreed", plan=plan))
-    lucy_store.publish(db, "chat.agreed", "lucytop", {"thread": tag_of(db, t["id"]), "plan": plan, "by": by, "author": author},
-                       commit=False)
+    event = lucy_store.publish(db, "chat.agreed", "lucytop", {"thread": tag_of(db, t["id"]), "plan": plan, "by": by, "author": author},
+                               commit=False, src=None if by == OWNER else f"session:{by}")
     who = "the owner" if by == OWNER else NAME.get(by, by)
-    _queue(db, lucy_handoff.LUKE_KEY, "notice", words("to_luke", plan=plan, who=who), t["id"])
+    with lucy_message.work(event):
+        _queue(db, lucy_handoff.LUKE_KEY, "notice", words("to_luke", plan=plan, who=who), t["id"])
 
 
 def _settle(db, t, choice):
@@ -848,7 +881,7 @@ def _close(db, cid, how, what):
     _drop(db, cid, kinds=("relay", "close", "loop"))
     _narrate(db, words(how, what=what))
     lucy_store.publish(db, "chat.closed", "lucytop", {"thread": tag_of(db, cid) or tag(cid, ""), "how": how, "what": what},
-                       commit=False)
+                       commit=False, src="session:luke")
     return "closed"
 
 
@@ -862,7 +895,7 @@ def _merge(db, a, b):
     if src is None or into is None or src == into:
         return None
     lucy_store.publish(db, "chat.merged", "librarian", {"from": tag_of(db, src) or tag(src, a), "into": tag_of(db, into) or tag(into, b),
-                                                        "by": "luke"}, commit=False)
+                                                        "by": "luke"}, commit=False, src="session:luke")
     return "merged"
 
 

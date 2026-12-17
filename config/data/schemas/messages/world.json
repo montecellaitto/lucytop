@@ -143,7 +143,8 @@
     "after": {},
     "source": {
      "type": "string"
-    }
+    },
+    "decision": {}
    },
    "required": [
     "action",

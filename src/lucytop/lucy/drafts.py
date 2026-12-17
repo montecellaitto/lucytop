@@ -19,6 +19,7 @@ import lucytop.core.config as lucy_config
 import lucytop.lucy.settings as lucy_settings
 import lucytop.plane.store as lucy_store
 import lucytop.plane.summary as lucy_summary
+import lucytop.storage.message as lucy_message
 
 KINDS = ("prompt", "setting", "file", "spec", "stack")
 CHANGED = "Changed since this draft — ask Lucy again"
@@ -141,11 +142,11 @@ def _prune():
                 pass
 
 
-def _journal(text, topic, payload):
+def _journal(text, topic, payload, by):
     with lucy_store.connect() as db:
         with db:
             lucy_settings.journal(db, text, kind="action")
-        lucy_store.publish(db, topic, "control", payload)
+        lucy_store.publish(db, topic, "control", payload, src=lucy_message.speaker(by, "drafts"), item=f"draft:{payload['id']}")
 
 
 def create(kind, target, text, why, source="lucy-control", run=None):
@@ -173,7 +174,7 @@ def create(kind, target, text, why, source="lucy-control", run=None):
     except BaseException:
         path.unlink(missing_ok=True)
         raise
-    _journal(f"draft {kind} {target}: {meta['why']}", "draft.created", {"id": draft_id, "kind": kind, "target": target})
+    _journal(f"draft {kind} {target}: {meta['why']}", "draft.created", {"id": draft_id, "kind": kind, "target": target}, source)
     return _read(path)
 
 
@@ -275,7 +276,7 @@ def reject(draft_id, by="control"):
 def carry(draft_id, verb, by="control"):
     """The apply ("apply") or reject ("reject") itself; actions.decide calls it once the draft's action is decided, by
     the door that decided it (control, lazy or cli: journaled as is)."""
-    return _apply(draft_id, by) if verb == "apply" else _reject(draft_id)
+    return _apply(draft_id, by) if verb == "apply" else _reject(draft_id, by)
 
 
 def _apply(draft_id, by="control"):
@@ -319,7 +320,7 @@ def _apply(draft_id, by="control"):
         os.replace(claimed, draft.path)
         raise
     _journal(f"draft applied {draft.kind} {draft.target}: {draft.why}", "draft.applied",
-             {"id": draft.id, "kind": draft.kind, "target": draft.target, "door": by})
+             {"id": draft.id, "kind": draft.kind, "target": draft.target, "door": by}, by)
     said = f"Applied draft {draft.id}: {draft.kind} {draft.target}"
     if folds and folds[0]:
         said += _archive_folded(draft, by)
@@ -351,14 +352,14 @@ def _archive_folded(draft, by="control"):
     return f"; archived {lucy_stacks.ref(fold)} (kept as {lucy_stacks.ref(dest)})"
 
 
-def _reject(draft_id):
+def _reject(draft_id, by="control"):
     draft = load(draft_id)
     try:
         _move(draft.path, "rejected")
     except FileNotFoundError:
         raise ValueError(f"no open draft {draft_id}") from None
     _journal(f"draft rejected {draft.kind} {draft.target}: {draft.why}", "draft.rejected",
-             {"id": draft.id, "kind": draft.kind, "target": draft.target})
+             {"id": draft.id, "kind": draft.kind, "target": draft.target}, by)
     return f"Rejected draft {draft.id}: {draft.kind} {draft.target}"
 
 
@@ -401,5 +402,5 @@ def revise(draft_id, text):
         raise ValueError(f"no open draft {draft_id}")
     lucy_config.write_private(Path(draft.path), "---\n"+yaml.safe_dump(meta, allow_unicode=True, sort_keys=False)+"---\n"+text+"\n")
     _journal(f"draft revised {draft.kind} {draft.target}: {draft.why}", "draft.revised",
-             {"id": draft.id, "kind": draft.kind, "target": draft.target})
+             {"id": draft.id, "kind": draft.kind, "target": draft.target}, "control")
     return f"revised draft {draft.id}: {draft.kind} {draft.target}"

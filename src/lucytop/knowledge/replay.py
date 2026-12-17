@@ -41,6 +41,7 @@ import lucytop.plane.chat as lucy_chat
 import lucytop.plane.initiative as lucy_initiative
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as lucy_store
+import lucytop.storage.message as lucy_message
 
 DATA = lucy_config.ROOT/"config"/"data"/"evals"
 DAY = DATA/"day.yaml"
@@ -201,6 +202,10 @@ class Replay:
 
     # -- records ------------------------------------------------------------------------------------------------------
     def apply(self, rec, default_at):
+        with lucy_message.work(why=f"the replayed day: {rec['kind']}"):
+            self._apply(rec, default_at)
+
+    def _apply(self, rec, default_at):
         at = stamp(self.day0, rec.get("at"), default_at)
         self.clock.set(at)
         kind = rec["kind"]
@@ -219,7 +224,7 @@ class Replay:
                     refs = {"voice": "owner", "monologue": "stream", "from": "owner", "to": list(to), "door": "mind"}
                     with db:
                         entry = lucy_journal.record_now(db, "user", "finding", shown, refs=refs, at=at)
-                        lucy_store.publish(db, lucy_chat.TOPIC, "owner", {**refs, "text": shown, "journal": entry}, commit=False)
+                        lucy_store.publish(db, lucy_chat.TOPIC, "owner", {**refs, "text": shown, "journal": entry}, commit=False, src="owner:mind")
                     if at >= self.day0 and self.server is not None:   # delivered today: a turn of each voice, its hook
                         self.settle()                                    # asking its packet for the delivered line
                         for v in to:
@@ -521,7 +526,7 @@ class Replay:
         elif how in EVALS:
             ok, detail = EVALS[how](self, c, m)
         elif how == "keyword_notice":
-            lucy_recall.recall(c["query"], local=True)
+            lucy_recall.recall(c["query"], local=True, quiet=True)
             ok, detail = lucy_recall.notice() == lucy_recall.NOTICE, f"notice: {lucy_recall.notice()!r}"
         else:
             return {**out, "result": "n/a", "detail": "not evaluable by today's code"}
@@ -738,11 +743,11 @@ def _loop_not_strengthened(rp, c, m):
 def _f12_stops(rp, c, m):
     """With F12 on, the night's consolidation does nothing; off again, as before."""
     import lucytop.plane.pause as lucy_pause
-    lucy_pause.on(rp.state, "owner")
+    lucy_pause.on(rp.state, "cli")
     try:
         done = rp.lib.dream(rp.kdb, lambda: False)
     finally:
-        lucy_pause.off(rp.state, "owner")
+        lucy_pause.off(rp.state, "cli")
     night = getattr(rp, "night", None)
     return bool(night) and not done, f"the night's steps {night or 'none'}; while paused {done or 'none'}"
 

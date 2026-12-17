@@ -29,6 +29,7 @@ import lucytop.core.config as lucy_config
 import lucytop.knowledge.memory as lucy_memory
 import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
+import lucytop.storage.message as lucy_message
 
 STATES = ("awake", "dreaming", "waiting")
 STEPS = ("coalesce", "fragment", "stacks_index", "stacks_merge", "stacks_gist", "stacks_cohere", "stacks_concepts",
@@ -259,7 +260,8 @@ class Dreamer:
                 if name in self.ran or self.stop():
                     continue
                 self.ran.add(name)
-            result = getattr(self, "_"+name)(db)
+            with lucy_message.work(why=f"the machine was idle ({name})"):
+                result = getattr(self, "_"+name)(db)
             if result:
                 self._publish(db, "dream.step", {"name": name, "result": str(result)})
                 return name

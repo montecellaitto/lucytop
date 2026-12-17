@@ -24,8 +24,9 @@ FIELDS = ("src", "dst", "cause", "conversation", "loop", "intent", "item", "rev"
 UNRECORDED = "cause not recorded"   # the observe a message hangs from when nothing said what led to it
 VOICES = ("lucy", "luke", "mike")
 SOURCES = {"lucy-claude": "session:lucy", "lucytop": "session:host", "ideas": "librarian:ideas", "task": "tasks",
-           "dashboard": "lucytop:dashboard", "summary": "collector:summary"}   # today's source -> component[:function]
+           "reader": "lucytop", "dashboard": "lucytop:dashboard", "summary": "collector:summary"}   # today's source -> component[:function]
 EVERYONE = "all"
+QUIET = ("tool.", "recall.", "deliver", "response", "utterance", "observe")   # how the work gets done: never news to the mind
 
 
 class Refused(ValueError):
@@ -104,6 +105,23 @@ def sender(topic, source):
     say = (kind.function if kind else {})
     function = next((f for p, f in say.items() if fnmatch.fnmatchcase(topic, p)), None) or topic.split(".")[0]
     return name if function == name else f"{name}:{function}"
+
+
+NAMED = {"lucy-control": "session:lucy", "lucy-claude": "session:lucy", "mind": "librarian:mind", "dream": "librarian:dream", "dreaming": "librarian:dream", "selfmod-trial": "librarian:selfmod",
+         "chain": "tasks:chain", "user": f"{OWNER}:cli", "dashboard": f"{OWNER}:control", OWNER: f"{OWNER}:control"}
+
+
+def speaker(source, function="host"):
+    """component:function for a name the code keeps for who did something (an action's or a draft's source, a by): a
+    voice, an owner door, task:<name>, librarian."""
+    head, _, rest = str(source or "unknown").lower().partition(":")
+    if head in VOICES:
+        return f"session:{head}"
+    if head in NAMED:
+        return NAMED[head]
+    if head in DOORS:
+        return f"{OWNER}:{head}"
+    return f"{SOURCES.get(head, head)}:{rest or function}"
 
 
 def door(name):
@@ -188,6 +206,11 @@ def carried(fn):
     return lambda *a, **kw: context.run(fn, *a, **kw)
 
 
+def cause_now(db):
+    """What the running work answers, as a kept message; made now when the work only has a why. None: nothing is known."""
+    return lead(db, None, "")[0]
+
+
 def lead(db, kind, src, cause=None):
     """(cause, conversation) for a message about to be published: the given cause, else the work's. A cause that isn't
     kept is followed back to what led to it. (None, …) when nothing is known: the relay says so on the log."""
@@ -225,11 +248,22 @@ def _kept(db, cause, steps=8):
         if given.get("cause") is None:
             if not kind.root:
                 return None
-            made = lucy_store.publish(db, "observe", "lucytop:clock", {"why": row[0], "event": cause}, commit=False)
+            with work():   # it starts something: never itself the answer to the work that led here
+                made = lucy_store.publish(db, "observe", "lucytop:clock", {"why": row[0], "event": cause}, commit=False)
             db.execute("UPDATE events SET envelope=? WHERE id=?", (json.dumps({**given, "cause": made}), cause))
             return made
         cause, steps = given["cause"], steps-1
     return cause
+
+
+def line(db, entry):
+    """The message that carried a line of a stream, by the line's journal id; None for one long gone."""
+    row = db.execute("SELECT id FROM events WHERE id>(SELECT MAX(id) FROM events)-? AND (topic GLOB 'stream.*' OR topic GLOB 'focus.*') AND "
+                     "json_valid(payload) AND json_extract(payload, '$.journal')=? ORDER BY id DESC LIMIT 1", (LINES, entry)).fetchone()
+    return row and row[0]
+
+
+LINES = 20000   # how far back line() looks, in outbox rows
 
 
 def about(db, item, topics=("*",)):

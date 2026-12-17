@@ -13,6 +13,7 @@ import lucytop.plane.statusline as lucy_statusline
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
+import lucytop.storage.message as lucy_message
 
 KINDS = ("draft", "tool", "model", "command", "rollback", "shortcut", "optimizer", "memory", "service", "erase", "newtool")   # service: B16 (ui/services.py);
 # erase: doc 51 ruling (a), a voice asks the owner to forget something everywhere (knowledge/erase.py)
@@ -110,17 +111,21 @@ def listing(db, states=OPEN, kinds=None, limit=200):
     return [_row(r) for r in db.execute(sql+" ORDER BY created DESC, id DESC LIMIT ?", (*args, int(limit)))]
 
 
-def _log(db, a, verb, source, payload=None, bus=None):
-    """Inside the caller's transaction: the action.<verb> event (from bus, else source) and one journal approval entry."""
+def _log(db, a, verb, source, payload=None, bus=None, by=None):
+    """Inside the caller's transaction: the action.<verb> event (from bus, else source) and one journal approval entry.
+    Every step after the request answers the newest one before it, so a decision points at what was asked."""
+    item = f"action:{a.id}"
+    src = lucy_message.door(by) if by in DOORS else "lucytop:actions" if verb in ("expired", "stale") else lucy_message.speaker(a.source, "proposals")
     lucy_store.publish(db, f"action.{verb}", bus or source, {"id": a.id, "kind": a.kind, "risk": a.risk, "state": a.state,
-                                                              "title": a.title, **(payload or {})}, commit=False)
+                                                              "title": a.title, **(payload or {})}, commit=False, src=src, item=item,
+                       cause=None if verb in ("proposed", "recorded") else lucy_message.about(db, item, ("action.*",)))
     lucy_journal.record_now(db, source, "approval", f"{verb} {a.kind} #{a.id}: {a.title}", refs={"action": a.id})
 
 
 def _said(db, a, verb, by=None, payload=None):
     """_log as whoever did it (speaker(): the owner door, else the proposer)."""
     bus, source = speaker(a, by)
-    _log(db, a, verb, source, payload, bus=bus)
+    _log(db, a, verb, source, payload, bus=bus, by=by)
 
 
 def _check(kind, risk, by=None):
@@ -334,7 +339,12 @@ def _command_text(a):
 
 def _carry(db, a):
     """Run an approved draft/optimizer/command/shortcut/memory action now (start -> finish); ValueError (failed) when it
-    cannot."""
+    cannot. What it publishes answers the decision."""
+    with lucy_message.work(lucy_message.about(db, f"action:{a.id}", ("action.*",))):
+        return _carried(db, a)
+
+
+def _carried(db, a):
     check = _check_for(db, a)
     if not (_begin(db, a.id, check) if a.kind in OWNER else start(db, a.id, check)):
         raise _moved(db, a.id) if get(db, a.id).state != "approved" else ValueError(WAITING)

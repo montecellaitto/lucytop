@@ -64,7 +64,9 @@ import lucytop.storage.db as lucy_db
 import lucytop.core.text as lucy_layout
 import lucytop.knowledge.stacks as lucy_stacks
 import lucytop.plane.bus as lucy_bus
+import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as lucy_store
+import lucytop.storage.message as lucy_message
 
 NOTICE = "keyword search only — the librarian isn't running"
 LATE = "keyword search only — the librarian's answer passed its deadline"   # design 37 R2 (knowledge.recall_deadline)
@@ -956,11 +958,13 @@ def ask(message, wait, path=None):
         s.close()
 
 
-def recall(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=False, local=False):
+def recall(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=False, local=False, quiet=False, src=None):
     """Hits for query (see the module doc), from the librarian within knowledge.recall_wait, else keywords only.
     rerank: Lucy's and Luke's own recall only (tasks and routing never set it). local: True only for a caller whose
-    every route is local (gateway.local_profile); else every hit cloud_ok refuses is dropped (the cloud boundary)."""
-    req = request(query, kinds, k, since, agent, expand, rerank, local)
+    every route is local (gateway.local_profile); else every hit cloud_ok refuses is dropped (the cloud boundary).
+    The question, how it was answered and what was found go on the machine bus once the answer is back (said()), from
+    src (default: the voice agent, else LucyTop); quiet: never (what the owner looks up to forget, LucyTop measuring itself)."""
+    req, began = request(query, kinds, k, since, agent, expand, rerank, local), time.monotonic()
     reply = ask(req, float(setting("recall_wait")))
     hits = reply.get("hits") if reply else None
     if isinstance(hits, list) and all(isinstance(h, dict) for h in hits):
@@ -969,7 +973,38 @@ def recall(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=Fal
     else:
         _state.notice = NOTICE
         hits = fallback(req)
-    return hits if local else cloud_safe(hits)
+    hits = hits if local else cloud_safe(hits)
+    if not quiet and lucy_store.path().is_file():   # a look never makes the store
+        src = src or (f"session:{agent}" if agent in lucy_message.VOICES else "lucytop:recall")
+        body, notice, ms = {"query": req["query"], "k": req["k"], **({"kinds": list(req["kinds"])} if req["kinds"] else {})}, _state.notice, ms_since(began)
+        answers = lucy_message.current() or lucy_message.Work(why="LucyTop looked something up")
+
+        def write(db):
+            with lucy_message.work(like=answers):
+                said(db, body, src, hits, notice, ms)
+        lucy_journal.later(write)
+    return hits
+
+
+RUNGS = {"": ("meaning and words", "the librarian answered"), LATE: ("words", "meaning took too long"),
+         UNEMBEDDED: ("words", "the librarian has no model for meaning"), NOTICE: ("words", "the librarian did not answer")}
+
+
+def ms_since(began):
+    return round((time.monotonic()-began)*1000, 1)
+
+
+def said(db, body, src, hits, notice, ms):
+    """One look into memory on the machine bus, inside the caller's transaction: recall.query from src (body), then
+    recall.decided (which way of looking answered, and its cost) and the response: what was found, by id, never its text."""
+    by = "tools:recall" if notice == NOTICE else "librarian:recall"   # looked up in the asker's own process when it is down
+    rung, why = RUNGS.get(notice or "", RUNGS[""])
+    found = [{"id": str(h["id"]), **({"strength": h["strength"]} if isinstance(h.get("strength"), str) else {}),
+              **({"local_only": True} if h.get("local_only") else {})} for h in hits]
+    kept = {"local_only": True} if any(h.get("local_only") for h in found) else {}
+    query = lucy_store.publish(db, "recall.query", src, body, commit=False, src=src)
+    lucy_store.publish(db, "recall.decided", by, {"rung": rung, "why": why, "ms": ms, "hits": len(found)}, commit=False, src=by, cause=query)
+    lucy_store.publish(db, "response", by, {"status": "answered", "hits": found, "origin": rung}, commit=False, src=by, cause=query, **kept)
 
 
 def similar(texts, wait):
@@ -1218,7 +1253,7 @@ def run_cli(args, out=None):
         import lucytop.knowledge.librarian as lucy_librarian
         return lucy_librarian.run_cli(args.knowledge, out)
     try:
-        hits = recall(args.recall, args.kinds, max(1, min(k_max(), int(args.k))))
+        hits = recall(args.recall, args.kinds, max(1, min(k_max(), int(args.k))), src="owner:cli")
     except ValueError as exc:
         print(f"recall: {exc}", file=sys.stderr)
         return 2

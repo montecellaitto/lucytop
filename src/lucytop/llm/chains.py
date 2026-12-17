@@ -47,6 +47,7 @@ import lucytop.plane.actions as lucy_actions
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
+import lucytop.storage.message as lucy_message
 
 ROLES = ("lucy", "luke", "task")
 DIRECT = {"task": ("read",), "lucy": ("read", "light"), "luke": ("read", "light")}   # run inline; others: a Decision
@@ -965,7 +966,7 @@ class _Run:
                 self.note(where, "approval", f"tool {name} waits on decision #{aid}")
                 raise _Halt("waiting", f"waits on decision #{aid}", where, aid)
             else:
-                out = _tools.dispatch(name, args, role=role)
+                out = self.call(name, args)
                 self.limits(where)
                 self.note(where, "action", f"tool {name} {json.dumps(args, default=str, ensure_ascii=False)[:200]} → "
                                            f"{out[:160]}")
@@ -973,6 +974,15 @@ class _Run:
             raise ValueError(f"{name}: {out}")
         if s.get("as"):
             self.vars[s["as"]] = out
+
+    def call(self, name, args, aid=None):
+        """One step's tool through dispatch, on the machine bus as the chain's: it answers the decision that allowed it
+        (aid), else what started the run."""
+        import lucytop.plane.turns as lucy_turns
+        now = lucy_message.current()
+        return lucy_turns.called(name, args, lambda: _tools.dispatch(name, args, role=self.chain.role), src=f"tasks:{self.chain.name}",
+                                 lead=(lambda db: lucy_message.about(db, f"action:{aid}", ("action.*",))) if aid else
+                                 lambda db: lucy_message.cause_now(db) if now is not None else None)
 
     def alone(self, name, args, grade, where):
         """An approved habit's step that can be undone, run without asking: a command as its exact argv (shell-free,
@@ -985,7 +995,7 @@ class _Run:
             if out is None:   # the live re-check failed: asked, as any other service act
                 return None
         else:
-            out = _tools.dispatch(name, args, role=self.chain.role)
+            out = self.call(name, args)
         self.limits(where)
         self.note(where, "action", f"tool {name} {json.dumps(args, default=str, ensure_ascii=False)[:200]} (habit) → "
                                    f"{out[:160]}")
@@ -1024,7 +1034,7 @@ class _Run:
             if lucy_actions.get(self.db, aid).state == "approved":
                 raise _Halt("waiting", f"decision #{aid} approved; waits for resume", where, aid)
             raise _Halt("rejected", f"decision #{aid} {lucy_actions.get(self.db, aid).state}", where)
-        out = _tools.dispatch(name, a.payload.get("args") or {}, role=self.chain.role)
+        out = self.call(name, a.payload.get("args") or {}, aid)
         ok = not out.startswith("Error")
         lucy_actions.finish(self.db, aid, ok, result_ref=self.run_id, note="" if ok else out[:200])
         self.note(where, "action", f"tool {name} (decision #{aid}) → {out[:160]}")
@@ -1143,7 +1153,7 @@ class Call:
 
     def __init__(self, chain, inputs, run_id, resume=None):
         self.stop, self.result = threading.Event(), None
-        self.thread = threading.Thread(target=self._work, args=(chain, inputs, run_id, resume), daemon=True,
+        self.thread = threading.Thread(target=lucy_message.carried(self._work), args=(chain, inputs, run_id, resume), daemon=True,
                                        name=f"lucytop-chain-{run_id}")
         self.thread.start()
 
@@ -1259,7 +1269,7 @@ def save(db, a) -> str:
                     json.dumps({"hash": digest(chain), "action": a.id, "role": chain.role,
                                 **({"habit": habit} if isinstance(habit, dict) else {})})))
         lucy_settings.journal(db, f"shortcut {chain.name} approved (#{a.id})")
-    lucy_store.publish(db, "chain.saved", "control", {"name": chain.name, "action": a.id})
+    lucy_store.publish(db, "chain.saved", "control", {"name": chain.name, "action": a.id}, item=f"chain:{chain.name}")
     return f"saved shortcut ★ {chain.name}"
 
 

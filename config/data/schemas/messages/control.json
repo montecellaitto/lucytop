@@ -229,7 +229,10 @@
      ]
     },
     "by": {
-     "type": "string"
+     "type": [
+      "string",
+      "integer"
+     ]
     },
     "text": {
      "type": [
@@ -362,7 +365,10 @@
     "target": {
      "type": "string"
     },
-    "why": {}
+    "why": {},
+    "door": {
+     "type": "string"
+    }
    },
    "required": [
     "id",
@@ -396,6 +402,16 @@
      "items": {
       "type": "string"
      }
+    },
+    "by": {
+     "type": "string"
+    },
+    "chars": {
+     "type": "integer"
+    },
+    "changed": {},
+    "moved_from": {
+     "type": "string"
     }
    },
    "examples": [
