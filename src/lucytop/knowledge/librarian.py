@@ -316,7 +316,7 @@ class Librarian:
         self.first_done, self.halted, self.beats = threading.Event(), False, 0
         self.on_recall = None             # (agent, hits) -> None: the mind (Task 10) injects what an agent recalled
         self.read = {}                    # {journal id of a waking line: the newest reading its wake packet placed} (chat.loops)
-        self.mind = None                  # the mind loop (knowledge/mind.py Loop) while run() runs
+        self.mind = None                  # the mind loop (knowledge/mind Loop) while run() runs
         self.parent = os.getppid()
         self.reason = ""
         self._db, self._sent, self._totals = None, float("-inf"), {}

@@ -1122,6 +1122,12 @@
   "write_graph_view",
   "write_view"
  ],
+ "lucy_mind_loop.py": [
+  "Loop",
+  "METRIC_ROWS",
+  "OPEN_KEY",
+  "SPACE_KEY"
+ ],
  "lucy_monologue.py": [
   "DONE",
   "FENCE",

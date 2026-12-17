@@ -63,7 +63,8 @@ lucy_memory.py: src/lucytop/knowledge/memory.py      # new in plan 29 Task 8: fl
 lucy_dream.py: src/lucytop/knowledge/dream.py        # new in plan 29 Task 9: dreaming, idle upkeep that wakes on activity
 lucy_librarian.py: src/lucytop/knowledge/librarian.py  # new in plan 29 Task 7: the librarian process (scope librarian): indexing, the engine snapshot, the recall socket
 lucy_recall.py: src/lucytop/knowledge/recall.py  # new in plan 29 Task 7: recall() (hybrid RRF search) and its keyword-only fallback
-lucy_mind.py: src/lucytop/knowledge/mind.py  # new in plan 29 Task 10: the state of mind (mind.sqlite3: perceptions, links, activation, working sets)
+lucy_mind.py: src/lucytop/knowledge/mind/__init__.py  # new in plan 29 Task 10: the state of mind (mind.sqlite3: perceptions, links, activation, working sets)
+lucy_mind_loop.py: src/lucytop/knowledge/mind/loop.py  # Beta 3 M3: the mind loop, out of mind.py
 lucy_monologue.py: src/lucytop/knowledge/monologue.py  # new in plan 29 Task 11: monologues, the working memory in every turn, the stream of consciousness
 lucy_digest.py: src/lucytop/knowledge/digest.py  # new in mind2: the librarian's readable collector lines for the Bus chat
 lucy_attention.py: src/lucytop/knowledge/attention.py  # new in plan 44 T1: the readable mind (attention, the owner's steering)

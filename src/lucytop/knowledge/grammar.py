@@ -21,7 +21,7 @@
   taken from a record is masked (store.mask_text) and capped before it leaves this module; records, statements, path
   depth and term length are bounded (MAX_*).
 - The mappings are data (narratives(); format config/data/schemas/narratives.yaml): every narrator, the way a relation
-  reads in a sentence (be, verbs), the state of mind's perceptions of collector jobs (perceive rules, knowledge/mind.py)
+  reads in a sentence (be, verbs), the state of mind's perceptions of collector jobs (perceive rules, knowledge/mind)
   and the phrasing of the catalog's and the recipes' statements (tool_statements, recipe_statements build the records
   only); a `prose: true` source is plain sentences with ${path}s (the norms' rule text, knowledge/norms.py). A personal copy <data folder>/narratives.yaml wins as a whole when valid; a broken one is refused with its
   reasons (narratives_status) and the shipped file keeps working. Narratives always exist (I1): without any mapping a

@@ -41,7 +41,7 @@ sources:
         say: "container:${name} is_a container {label: ${name}}"
   collector.inventory: *reading
   collector.accounts: *reading
-  # The state of mind perceives a job through its `perceive` rules (knowledge/mind.py perceive), applied to each row
+  # The state of mind perceives a job through its `perceive` rules (knowledge/mind perceive), applied to each row
   # in order (or to each structured record when the job keeps them and its `.records` source has rules):
   # `<id> is_a <type> {label, ref, weak, <meta>}` declares an entity (weak: true: its label never replaces a known one;
   # a whole-number meta value is kept as a number), `<id> <relation> <id>` a structural edge (a fact from the collector,

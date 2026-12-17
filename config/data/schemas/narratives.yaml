@@ -25,7 +25,7 @@ source:                     # the keys of one source (its name: letters, digits,
   graph: {type: graph}      # true, or {name: <property>}: nodes and relationships (labels -> is_a, types -> the relation)
   from: {type: text}        # the source role of a graph's statements
   roles_from: {type: text}  # a record field holding a mapping: each of its keys becomes one more role
-  perceive: {type: rules}   # the state of mind's perceptions of a collector job (knowledge/mind.py perceive)
+  perceive: {type: rules}   # the state of mind's perceptions of a collector job (knowledge/mind perceive)
 rule:                       # one perceive rule, applied to each row (or record) in order
   match: {type: regexmap}   # column -> regex: the row is perceived only when each fully matches; named groups join the row
   find: {type: finds}       # name -> {in: <field>, re: <regex>}: every match's named groups, as the array ${name[].group}

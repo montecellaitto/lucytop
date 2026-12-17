@@ -323,7 +323,7 @@ def _reader(name):
 
 
 def test_scope_tunables_are_what_the_code_reads():
-    source = "\n".join(p.read_text(encoding="utf-8") for p in (lucy_config.ROOT/"src/lucytop/knowledge").glob("*.py")
+    source = "\n".join(p.read_text(encoding="utf-8") for p in (lucy_config.ROOT/"src/lucytop/knowledge").rglob("*.py")
                        if p.name != "selfmod.py")
     for name in lucy_selfmod.SCOPE["tunables"]:
         parts = name.split(".")
