@@ -433,6 +433,9 @@ def library(kdb, engines, job) -> set:
         for batch in _batches(needles):
             rows |= set(kdb.execute(f"SELECT rowid, id, hash FROM chunks WHERE {_like_any('text', batch)}", batch).fetchall())
         lucy_library._drop_chunks(kdb, sorted(rows))
+        lucy_library.drop_items(kdb, [MEMORY+m for m in job.get("memories") or ()])
+        for batch in _batches(needles):
+            kdb.execute(f"DELETE FROM fingerprints WHERE {_like_any('summary', batch)} OR {_like_any('key', batch)}", batch+batch)
         for batch in _batches(docs):
             kdb.execute(f"DELETE FROM docs WHERE id IN ({','.join('?'*len(batch))})", batch)
         for batch in _batches(needles):   # a doc whose title or meta held it
@@ -506,7 +509,7 @@ def serve(librarian, key):
             kdb.close()
         librarian.dirty |= set(librarian.engines)
         librarian.save_snapshots(force=True)
-        _files(job, gone, skip=set(librarian.engines))   # spaces it holds no engine for (keyword-only: every one)
+        _files(job, gone)   # legacy caches can still exist after the vec0 migration
         n = len(gone)
         with db:
             db.execute("DELETE FROM meta WHERE key=?", (JOB+str(key),))

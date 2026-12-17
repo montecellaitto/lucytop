@@ -545,15 +545,16 @@ def _wait(by):
 
 def _search(eng, lock, by, *args):
     """eng.search(*args) under the lock; None when the lock is not had before by (on _clock; None: no bound)."""
+    nearest = getattr(eng, "nearest", eng.search)
     if lock is None:
-        return eng.search(*args)
+        return nearest(*args)
     if by is None:
         with lock:
-            return eng.search(*args)
+            return nearest(*args)
     if not lock.acquire(timeout=_wait(by)):
         return None
     try:
-        return eng.search(*args)
+        return nearest(*args)
     finally:
         lock.release()
 

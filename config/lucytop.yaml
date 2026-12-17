@@ -827,6 +827,7 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   sweep_hours: 24             # hours between the librarian's full re-check of every indexer (unchanged sources are skipped cheaply)
   progress_seconds: 5         # at most one knowledge.progress event per this many seconds (each indexer's final count is always sent)
   access_flush_seconds: 30    # seconds between the librarian's batched last_access updates for recalled chunks
+  vector_idle_seconds: 60    # idle read-only nearest-neighbour worker exits
   recall_candidates: 50       # hits each leg of recall (vectors, keywords) brings to the fusion
   query_terms: 8              # most keyword terms of one recall query (stop words dropped)
   rrf_k: 60                   # reciprocal rank fusion constant: score = sum of 1/(rrf_k + rank)

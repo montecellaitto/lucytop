@@ -1,5 +1,4 @@
-"""sqlite-vec, the vector tables inside SQLite (57 §10). M4 moves the vectors into them; until then, and wherever the
-extension can't load, they are searched with numpy (knowledge/engine.py)."""
+"""Transactional sqlite-vec indexes and their read-only worker (57 §10)."""
 import sqlite3
 
 
@@ -20,3 +19,107 @@ def load(db):
         return db.execute("SELECT vec_version()").fetchone()[0], None
     except sqlite3.Error as exc:
         return None, str(exc)
+
+
+def table(model, related=False):
+    import hashlib
+    return ("related_" if related else "vec_")+hashlib.sha256(model.encode()).hexdigest()[:24]
+
+
+def put(db, model, dim, rows, related=False):
+    """Maintain the exact index in the transaction writing its authoritative rows."""
+    if not db.vec:
+        db.execute("INSERT OR REPLACE INTO meta VALUES('vec.dirty','1')")
+        return
+    name = table(model, related)
+    db.execute(f"CREATE VIRTUAL TABLE IF NOT EXISTS {name} USING vec0(item TEXT PRIMARY KEY, "
+               f"embedding float[{int(dim)}] distance_metric=cosine)")
+    for key, v in rows:
+        db.execute(f"DELETE FROM {name} WHERE item=?", (key,))
+        db.execute(f"INSERT INTO {name} VALUES(?,?)", (key, v))
+
+
+def remove(db, rows):
+    for model, key, related in rows:
+        if db.vec:
+            db.execute(f"DELETE FROM {table(model, related)} WHERE item=?", (key,))
+        else:
+            db.execute("INSERT OR REPLACE INTO meta VALUES('vec.dirty','1')")
+
+
+def rebuild(db):
+    for model, dim in db.execute("SELECT DISTINCT model,dim FROM vecs UNION SELECT model,dim FROM item_vecs").fetchall():
+        for related in (False, True):
+            name = table(model, related)
+            db.execute(f"DROP TABLE IF EXISTS {name}")
+            if not related:
+                put(db, model, dim, db.execute("SELECT hash,vec FROM vecs WHERE model=?", (model,)))
+            put(db, model, dim, db.execute("SELECT item,vec FROM item_vecs WHERE model=? AND (space='related')=?", (model, related)), related)
+    db.execute("DELETE FROM meta WHERE key='vec.dirty'")
+
+
+def serve():
+    """Read-only child. No model, daemon connection, or access to the caller's writer."""
+    import json
+    import select
+    import sys
+    from lucytop.storage.db import connect
+    db = connect(sys.argv[1], "knowledge", "ro", .05)
+    if not load(db)[0]:
+        return
+    while select.select([sys.stdin], [], [], float(sys.argv[2]))[0]:
+        line = sys.stdin.readline()
+        if not line:
+            break
+        model, related, vector, k = json.loads(line)
+        try:
+            rows = db.execute(f"SELECT item, distance FROM {table(model, related)} WHERE embedding MATCH ? AND k=? "
+                              "ORDER BY distance", (bytes.fromhex(vector), k)).fetchall()
+        except sqlite3.Error:
+            rows = None
+        print(json.dumps(rows), flush=True)
+
+
+class Worker:
+    """One pipe per engine, serialized by the librarian's engine lock."""
+    process = None
+
+    def __init__(self, path):
+        self.path = path
+
+    @property
+    def pid(self):
+        return self.process and self.process.pid
+
+    def close(self):
+        if self.process:
+            p, self.process = self.process, None
+            if p.poll() is None:
+                p.terminate()
+            p.wait()
+            p.stdin.close()
+            p.stdout.close()
+
+    def query(self, model, vector, k, related=False):
+        import json
+        import select
+        import subprocess
+        import sys
+        from pathlib import Path
+        from lucytop.core import config
+        try:
+            if not self.process or self.process.poll() is not None:
+                self.close()
+                self.process = subprocess.Popen([sys.executable, "-c", "from lucytop.storage.vec import serve; serve()",
+                                                  self.path, str(config.get("knowledge.vector_idle_seconds"))],
+                                                 cwd=Path(__file__).resolve().parents[2], stdin=subprocess.PIPE,
+                                                 stdout=subprocess.PIPE, text=True)
+            p = self.process
+            p.stdin.write(json.dumps([model, related, vector.tobytes().hex(), k])+"\n")
+            p.stdin.flush()
+            if select.select([p.stdout], [], [], float(config.get("knowledge.recall_deadline")))[0]:
+                return json.loads(p.stdout.readline())
+        except (OSError, ValueError):
+            pass
+        self.close()
+        return None

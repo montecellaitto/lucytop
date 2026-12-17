@@ -387,9 +387,12 @@ class Librarian:
             import lucytop.knowledge.erase as lucy_erase
             lucy_erase.pending(self)
             return
-        self.engine = self.engines["fast"] = self._snapshot("fast", self.embedder.model, self.embedder.dim)
+        self.engine = self.engines["fast"] = lucy_engine.NumpyEngine(self.embedder.model, self.embedder.dim)
         if lucy_spaces.served(kdb, "long") and self.long is None:   # recall searches it (bounded by its query_wait)
             self.long = lucy_spaces.load("long")                     # from the start; it embeds only on long_ready
+        for item, vec, at in kdb.execute("SELECT item,vec,at FROM item_vecs WHERE space='fast' AND model=?",
+                                                 (self.engine.model,)):
+            self.engine.add([item], [np.frombuffer(vec, np.float32)], [{"kind": "memory", "at": at}])
         self.sync(kdb)
         try:   # recall's calibrated strength from the start (doc 51 mechanism 6), then refreshed with the access flush
             self.calibrate(kdb)
@@ -397,17 +400,6 @@ class Librarian:
             self.report("calibration", exc)
         import lucytop.knowledge.erase as lucy_erase   # doc 51: an erase owed from before (no librarian then) is done now
         lucy_erase.pending(self)
-
-    def _snapshot(self, space, model, dim):
-        """A space's engine from its snapshot (another model or a damaged file: an empty one, rebuilt by sync)."""
-        engine, path = lucy_engine.NumpyEngine(model, dim), lucy_spaces.snapshot(space)
-        if path.is_file():
-            try:
-                engine.load(path)
-            except (ValueError, OSError) as exc:
-                self.report(f"snapshot load ({space})", exc)
-                engine = lucy_engine.NumpyEngine(model, dim)
-        return engine
 
     def _long_engine(self, kdb):
         """The long space's engine once its model's dimension is known (its first answer or a stored vector)."""
@@ -417,7 +409,7 @@ class Librarian:
         if not dim:
             return None
         self.long.dim = int(dim)
-        self.engines["long"] = self._snapshot("long", self.long.model, int(dim))
+        self.engines["long"] = lucy_engine.NumpyEngine(self.long.model, int(dim))
         return self.engines["long"]
 
     def sync(self, kdb, save=True):
@@ -443,9 +435,16 @@ class Librarian:
             sql, args = ("" if not longs else f" AND c.kind NOT IN ({','.join('?'*len(longs))})"), longs
         else:
             sql, args = f" AND c.kind IN ({','.join('?'*len(longs)) or 'NULL'})", longs
-        want = {lucy_recall.engine_id(c, h): c for c, h in
-                kdb.execute("SELECT c.id, c.hash FROM chunks c JOIN vecs v ON v.hash=c.hash AND v.model=? LEFT JOIN docs d ON "
-                            f"d.id=c.doc WHERE {_NOT_ACTIVE_MEMORY}"+sql, (model, *args))}
+        if kdb.vec and not engine.worker:
+            from lucytop.storage.vec import Worker
+            engine.worker = Worker(kdb.execute("PRAGMA database_list").fetchone()[2])
+        chunks, want = {}, {}
+        for c, h in kdb.execute("SELECT c.id, c.hash FROM chunks c JOIN vecs v ON v.hash=c.hash AND v.model=? LEFT JOIN docs d ON "
+                            f"d.id=c.doc WHERE {_NOT_ACTIVE_MEMORY}"+sql, (model, *args)):
+            eid = lucy_recall.engine_id(c, h)
+            want[eid] = c
+            chunks.setdefault(h, []).append(eid)
+        engine.chunks = chunks
         with self.lock:   # memories' vectors (memory:<id>) are kept by knowledge/memory.py index(), not here
             have = {i for i in engine.ids() if not i.startswith(lucy_recall.MEMORY)}
         gone, new = have-set(want), sorted(set(want)-have)
@@ -468,7 +467,8 @@ class Librarian:
 
     def _save(self, space):
         """A space's engine changed: its snapshot is saved by save_snapshots() (design 37 R3), never after each batch."""
-        self.dirty.add(space)
+        if not getattr(self.engines.get(space), "worker", None):
+            self.dirty.add(space)
 
     def save_snapshots(self, force=False):
         """Save the changed spaces' snapshots (a private 0600 temp file, fsynced, then renamed) at most every
@@ -478,7 +478,7 @@ class Librarian:
         saved = []
         for space in sorted(self.dirty):
             engine = self.engines.get(space) or (self.engine if space == "fast" else None)
-            if engine is None:
+            if engine is None or engine.worker:
                 continue
             try:
                 with self.lock:
@@ -1164,7 +1164,7 @@ class Librarian:
         import lucytop.knowledge.memory as lucy_memory
         size = self.batch()
         with self.lock:
-            added = lucy_memory.index(self._state(), self.engine, self.embedder, self.clock(), limit=size)
+            added = lucy_memory.index(self._state(), self.engine, self.embedder, self.clock(), limit=size, kdb=kdb)
         if added:
             self._save("fast")
         return added+self.candidates(kdb)
@@ -1538,6 +1538,9 @@ class Librarian:
                 self.save_snapshots(force=True)   # at shutdown: what changed since the last save
             except Exception as exc:
                 self.report("snapshot save", exc)
+            for engine in self.engines.values():
+                if engine.worker:
+                    engine.worker.close()
             kdb.close()
             gone.set()
             keeper.join(lucy_config.number("knowledge.stop_wait", 5))

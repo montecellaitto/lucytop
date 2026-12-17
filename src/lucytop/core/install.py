@@ -1108,6 +1108,9 @@ def upgrade(ctx, door="cli"):
         return 1
     step_settings(ctx, rec)
     step_venv(ctx, rec)
+    import lucytop.knowledge.library as library
+    if not ctx.check and library.path().is_file():
+        library.connect().close()   # additive index migration, after the verified backup
     step_commands(ctx, rec, upgrade=True)
     step_swift(ctx, rec)
     if ctx.mac and not ctx.check:

@@ -34,6 +34,40 @@ def unit_rows(vecs):
 
 
 class NumpyEngine:
+    worker = None
+
+    def nearest(self, vec, k, filters):
+        """Recall through vec0. Expand shared hashes to chunks, preserving the serving space and its filters."""
+        if not self.worker:
+            return self.search(vec, k, filters)
+        query, ok = unit_rows([vec])
+        if not ok[0]:
+            return []
+        if query.shape[1] != self.dim:
+            raise ValueError("wrong query dimension")
+        limit = k
+        while limit <= 4096:  # sqlite-vec's maximum k
+            rows = self.worker.query(self.model, query[0], limit)
+            if rows is None:
+                break
+            hits = []
+            for key, distance in rows:
+                for item in self.chunks.get(key, (key,)):
+                    if item not in self._row:
+                        continue
+                    meta = self.meta(item)
+                    if filters.get("kinds") is not None and meta["kind"] not in filters["kinds"]:
+                        continue
+                    if filters.get("since") is not None and meta["at"] < filters["since"]:
+                        continue
+                    if any(filters.get(x) is not None and meta[x] != filters[x] for x in ("archived", "hard")):
+                        continue
+                    hits.append((item, 1-distance))
+            if len(hits) >= k or len(rows) < limit:
+                return hits[:k]
+            limit *= 2
+        return self.search(vec, k, filters)
+
     def __init__(self, model, dim):
         self.model, self.dim = str(model), int(dim)
         self.rejected = 0   # rows refused by add() and load() (not finite or zero norm) since this engine was made
