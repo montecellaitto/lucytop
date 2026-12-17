@@ -1,11 +1,13 @@
 # 52 · Architecture and communication contracts (next phase)
 
-**Status:** DESIGN, Dec 16 (synced late Dec 16 with the architecture doc's purpose sentence, named blocks, app ladder, Insight and §I, and with 55; Dec 17: one response per ask (§3.2) and the interface, front and back (§10, the architecture doc's §J)). Written from the owner's working session of Dec 16 (the "LucyTop architecture (v1)" review of `main` at `24e7563`, end of Beta 2). The owner's rulings are recorded in 23 (Dec 16 section) and marked **(Ish, Dec 16)** here. Everything else is a proposal.
+**Status:** DESIGN, Dec 16 (synced late Dec 16 with the architecture doc's purpose sentence, named blocks, app ladder, Insight and §I, and with 55; Dec 17: one response per ask (§3.2), the interface, front and back (§10, the architecture doc's §J), and storage and memory (§11, its §K)). Written from the owner's working session of Dec 16 (the "LucyTop architecture (v1)" review of `main` at `24e7563`, end of Beta 2). The owner's rulings are recorded in 23 (Dec 16 section) and marked **(Ish, Dec 16)** here. Everything else is a proposal.
 **Replaces:** 10 as the one-page picture of the system. 10 stays as history. Its diagram predates Lucy Control, the Mind window and the whole knowledge stack.
 **Companions:** 53 (the next-phase plan, which orders this work), 54 (the interface: the Tauri app, the Pad, the control deck). The mind's theory (perception, attention, memory, recall, learning) is 51 and 55 (the theory of the mind); this doc covers the mind only where it touches the architecture. 56 is the Beta 3 implementation plan (milestones M0–M10 with user test points).
 **Laws:** 48 comes first. This doc proposes a new wording for Law 6 (§8), which only the owner can adopt.
 
 ## 1. The system today, in one page
+
+**The frame (Ish, Dec 17): a universal control plane.** LucyTop exists to operate, observe and understand the whole machine and every app on it, as the PRD (`Universal_Meta_Controller_PRD.md`) says. The mind serves that: it makes control more reliable, cheaper and smarter over time, and every choice in this doc is judged by it. The record is exact so every act can be audited and undone; the bus is durable so every act traces back to its cause; recall comes before looking so familiar control gets faster and needs fewer model turns; the Laws and the owner's doors govern reach, not hard-coded limits; and ordinary work never requires talking to a model (the terminal, Lazy and the deck work without one).
 
 **Purpose (Ish, Dec 16, replaces 51's).** "A mind of linked ideas that you and your voices share. It notices what matters on the machine cheaply and all the time, thinks in words only when it is worth the usage, and gets better at both." 51's version (cheap, emergent intelligence; local arithmetic all the time, language models as voices called only when needed) still describes the silent chamber. 55 holds the theory behind it: the bus is long-term memory, the graph is its present (a fold of the bus), and the Stacks keep what is saved for later.
 
@@ -279,7 +281,7 @@ The theory's view of the same kinds (what memory each becomes, what it costs) is
 - **Perception:** structured first (the app's own interface, scripting, the accessibility tree), the front app and idle time as cheap surprise streams in the world record (not the idea graph), the screen only last (§6.1). Everything seen on screen is `local_only` by default.
 - **Effectors:** the shell, files, settings, app CLIs and URL schemes, AppleScript, JXA and Shortcuts, accessibility actions, browser control, and synthetic mouse and keys. Each is a tool (§4); acting is graded `heavy` by a floor in code unless a session grant covers it. Every act leaves through Execution out (§3.4).
 - **Per-app tiers are the owner's settings**, not code limits ("Terminal: ask every time", "Mail: never send without me"). They start cautious and only the owner changes them.
-- **Session grants, approved through Mike.** A multi-step task is approved once in Mike's queue as a bounded session: goal, apps, allowed routes, step budget, time. Inside it reversible steps run; send, delete, pay and settings changes are asked every time (Law 1); F12 ends it at once. Every step is journaled with a before-and-after snapshot, which feeds outcomes. This replaces "one act, one Decision".
+- **Session grants, approved through Mike.** A multi-step task is approved once in Mike's queue as a bounded session: goal, apps, allowed routes, time, and a spend gauge the owner turns up or down (a dial, not a hard cap; Ish, Dec 17). Inside it reversible steps run; send, delete, pay and settings changes are asked every time (Law 1); F12 ends it at once. Every step is journaled with a before-and-after snapshot, which feeds outcomes. This replaces "one act, one Decision".
 - **Borrowed patterns:** Open Interpreter's lesson (let a voice write one small script that does many steps, not one model turn per click); OpenClaw's gateway that owns sessions and tools, skills loaded by name, approval policy outside the model, and one signed helper holding the macOS permissions.
 
 ### 6.1 How it reaches every app: the route ladder (decided, Ish, Dec 16)
@@ -295,7 +297,7 @@ Each app offers some routes and not others. Use the most structured route the ap
 
 - **App cards** in the catalog (§4.1) hold, per app, the routes that work, the owner's tier and learned recipes. A recipe that works becomes a skill and replays without a model.
 - **Grades.** Looking is light. Acting is heavy unless a session grant covers it. Routes 1 and 2 know the verb, so send, delete, pay and settings changes are caught and asked every time. Route 5 can't tell what a click means, so it runs only inside a session grant.
-- **The ladder is also the budget plan:** script many steps per turn, cache accessibility trees, use on-device OCR before an image, replay recipes. Mike counts a session's spend against its step budget and shows it.
+- **The ladder is also the budget plan:** script many steps per turn, cache accessibility trees, use on-device OCR before an image, replay recipes. Mike shows a session's spend on its gauge and nudges the dial, never stops it on a fixed number.
 - **Claude Code's own computer use** only runs in an interactive session, not with `claude -p`, so the headless voices (§2.1) need LucyTop's own effector.
 
 **Decided (Ish, Dec 16):**
@@ -346,7 +348,7 @@ Each has a current lean.
 2. **The protocol** between daemon and clients? Lean: one typed protocol over a Unix socket and WebSocket.
 3. **Where tools live:** repo, data folder or both? Lean: both; data-folder tools need hash approval.
 4. **Can a voice write a tool?** Lean: yes, as a draft or scratch tool; the owner keeps it.
-5. **Session grant defaults:** step budget and time limit? Open.
+5. **Session grant defaults:** settled (Ish, Dec 17): no hard caps; a grant has a time and a spend gauge the owner turns.
 6. **One item model across the stores?** Settled by 55: a memory is an idea of one shape (text with revisions, kind, author, refs, links, accessibility, confidence, validity, lineage, commitment, related, source, `local_only`); the stores are where memories live. The Beta 3 plan builds it in M3.
 7. **One Mac, or other machines as nodes later?** Open.
 8. **Is Mike mostly code with a model on call?** Lean: code routes; a small fast model speaks and judges.
@@ -392,3 +394,133 @@ The owner's interface rulings of Dec 17 from the design work (canvas board 8 and
 - **Front.** No Generate button on the mind graph. New ideas appear as they form, marked with their author.
 - **Back.** As 55 decides: ideas form naturally out of the stream, never on a command or a trigger. Arithmetic forms ideas all the time (surprises, bridges, links that keep co-occurring), and every voice turn leaves its ideas behind. Arithmetic ideas are marked, low-confidence, paced by a dial rather than capped (no hard caps, Ish), and fade unless used. Event: `idea`.
 - **Stores.** The bus, and the graph as its fold.
+
+## 11. Storage and memory: a data architecture (§K; Ish, Dec 17)
+The owner, plainly: everything runs on SQLite with nothing optimized, the bus is a temp file, and there is no robust memory and storage plan. Read against `main`, that is right. This section is the plan; 56 places it in M1b, M2–M6 and M10.
+
+### 11.1 Light by default (Ish, Dec 17)
+LucyTop is open source and meant to be universal, like OpenClaw and Open Interpreter, so everything here must run on an ordinary laptop that isn't the owner's:
+- **No servers.** Storage is SQLite files and git; nothing else to install or keep running.
+- **No new required dependencies.** The base install uses what LucyTop already needs (Python's `sqlite3`, numpy, onnxruntime for the small embedder). Anything bigger (an ANN index, document parsers, Ollama and its models) is an optional extra, off by default.
+- **Tiered by detected hardware.** At first run the models manager reads memory, GPU and disk and suggests a tier; the default is the smallest (tier 0), and bigger models are opt-in from the Models view.
+- **Any machine.** Paths, sockets and the backup folder come from the platform layer, so the same layout works on macOS and Linux (Windows later). macOS-only parts (the accessibility helper, ScreenCaptureKit) sit behind it with a Linux equivalent or a clean "not available".
+- **Checked in code.** A structure test fails if the base install gains a required dependency or a required server.
+
+### 11.2 What the code does today
+- **Six SQLite files**, each opened fresh for every short operation (31 `connect` sites). WAL and a busy timeout are set; nothing else is tuned, and each open re-runs the schema check.
+- **The bus is not durable.** It is the `events` table in `state.sqlite3`, kept for 2 days or 10,000 rows (`history.events_days`, `events_keep`), and third in the store budget's eviction order. `bus.sock` can fall back to `$TMPDIR`. The mind's long-term memory is a rolling two-day buffer.
+- **Memory shares a file with machine state.** `memories`, `memory_links`, `lineage`, `journal` and `episodes` live in `state.sqlite3` beside `history` and `metrics`, under one eviction order, so a busy collector can evict the mind's record.
+- **Payloads are untyped JSON text** with few indexes (none on `events.topic`, none on `journal` beyond time).
+- **Vectors** are one numpy matrix in RAM (384-dim MiniLM, exact), saved by rewriting the whole `.npz`; that snapshot is their only durable home.
+- **No backups.** `audit.py` runs `integrity_check`; nothing copies the data anywhere.
+
+### 11.3 Options weighed
+| Option | Verdict |
+|---|---|
+| **SQLite, done properly** (WAL, tuned, one writer per file, typed tables, split by lifetime) | **Recommended** for every store: standard library, multi-process readers, FTS5, one file per store to back up |
+| NATS JetStream | Not now: a separate server for one user on one machine. The envelope keeps the door open |
+| DuckDB | Optional later, read-only, for dashboards over closed bus segments |
+| LMDB | No: no SQL or FTS |
+| sqlite-vec | Watch; adopt when its ANN indexes are stable |
+| SQLite's own vec1 | Watch |
+| LanceDB (embedded) | Only if image or screen embeddings arrive in bulk |
+| **Numpy in RAM, vectors stored as SQLite rows** | **Recommended now**, with an HNSW cache past ~250k vectors (an optional extra, e.g. usearch) |
+
+### 11.4 One engine, split by lifetime
+Every store stays SQLite, but each memory level gets its own file, one writer in the daemon, and its own retention and backup rule. Today's problems come from mixing lifetimes in one file, not from SQLite.
+
+| Memory level | File | Writer | Kept | Rebuildable from |
+|---|---|---|---|---|
+| The bus (long-term) | `bus/bus-YYYY-MM.sqlite3`, one segment a month; closed months read-only | The daemon's bus service | Forever, until the owner's forget | Nothing: **irreplaceable** |
+| The graph (the present) | `mind.sqlite3` | The librarian | While accessible | The bus (replay) |
+| Front of mind, working sets | RAM in the daemon, snapshot in `mind.sqlite3` | The librarian | Live | The bus |
+| The Stacks | `stacks/` git repo | Owner, voices, librarian (authored commits) | Forever (git) | Nothing: **irreplaceable** |
+| World record | `state.sqlite3` (latest, history, changes, metrics, actions, tasks) | The collector | Today's retention rules | Partly (history is not) |
+| World index and library | `knowledge.sqlite3` (documents, chunks, FTS5, fingerprints, vectors) | The librarian | While the source exists | Files, the bus and the Stacks |
+| Know-how | `catalog/` git repo, indexed in `knowledge.sqlite3` | Owner, voices (drafts) | Forever (git) | Nothing: **irreplaceable** |
+| Settings, Laws, prompts | `config/` (versioned) | Owner | Forever | Nothing: **irreplaceable** |
+
+**One storage layer.** A single `lucytop/storage/` module opens every file the same way and keeps connections open: WAL, `synchronous=NORMAL` (safe with WAL: a power cut can lose only the last commits, never corrupt), `mmap_size` 256 MB, `cache_size` 64 MB, `temp_store=MEMORY`, `foreign_keys=ON`, a busy timeout and `STRICT` tables. Each file has one writer thread that batches inserts into one transaction every ~50 ms; everyone else opens read-only. The schema check runs once at start.
+
+### 11.5 The durable bus
+- **Schema.** `events(id INTEGER PRIMARY KEY, at REAL, kind TEXT, src TEXT, dst TEXT, cause INTEGER, conversation TEXT, loop TEXT, intent TEXT, rev INTEGER, prev INTEGER, local_only INTEGER, body BLOB)`: the envelope's routing fields as typed columns, the body as SQLite JSONB. Indexes on `(kind, id)`, `(cause)`, `(conversation, id)`, `(src, id)`; FTS5 over body text; `refs(event, target)` and `tombstones(id, at)` beside it.
+- **Ids** are one global sequence across segments, so a subscriber resumes by id as `bus.sock` does today, and a chain (§10.6) is a walk over `cause`.
+- **Delivery.** The daemon appends, then fans out in process to subscribers and to the Tauri app; a client that falls behind reads from the file. `bus.sock` lives in the data folder (the `$TMPDIR` fallback only for path length, pointing at the same log).
+- **What goes on it.** The mind's traffic: the owner's lines, voice lines, ideas and revisions, links, loops, surprises, acts and outcomes, responses. Routine `state.changed` readings stay in the world record (55).
+- **Forget** deletes the rows and everything in their lineage, leaves a tombstone, and rewrites that month's segment (`VACUUM`) so the words are really gone.
+- **Size (guess, to measure).** About 10k events a day at ~1 KB: ~10 MB a day, ~3.6 GB a year before compression.
+
+### 11.6 The graph as a fold of the bus
+`mind.sqlite3` holds `ideas` (kind, current text, rev, author, accessibility, confidence, valid_from, valid_to, commitment, pinned, local_only), `idea_revisions`, `links` (src, dst, type, weight, confidence, validity), `refs` (into the world record), `related` (context embeddings by id) and `folded_to` (the last bus id applied). Every change comes from a bus event, so a crash replays from `folded_to` and a full rebuild replays the bus. The walk runs on an adjacency held in RAM (guess: a sparse matrix); SQLite is where it is kept, not where it is walked. Today's `memories` and `memory_links` move here as ideas, with their lineage.
+
+### 11.7 Embeddings and the index
+- **Vectors become rows:** `vectors(item, space, model, dim, vec BLOB, at, PRIMARY KEY(item, space))` in `knowledge.sqlite3`; each embed is one insert, and the `.npz` becomes an optional fast-start cache.
+- **Search stays exact in RAM** until it stops being fast enough, then an HNSW index file is built beside it as a rebuildable cache. Int8 quantization cuts RAM with little loss (guess, to test on the evals).
+- **Seen once.** `fingerprints(key, kind, fp, seen_at, summary, source)` holds every look (§6.3), so "do I already know this?" is one indexed lookup.
+- **Hybrid stays:** FTS5 and vectors fused by rank, then the graph walk.
+
+### 11.8 Backup and recovery
+- **Nightly snapshot** of every SQLite file with `VACUUM INTO` into `backups/YYYY-MM-DD/`; keep 7 daily, 4 weekly, 12 monthly. Closed bus segments are copied once and kept forever. The git repos are already history; a private remote is the owner's choice.
+- **Off the machine** (the owner's choice): the backup folder can sit where Time Machine or another drive picks it up. Continuous replication of the bus (guess: Litestream) is possible later.
+- **Restore order:** config, then the Stacks and catalog, then bus segments, then replay the graph, then rebuild the index and vectors. Only the irreplaceable stores need a backup to survive; everything else is rebuilt.
+- **A drill.** The audit restores last night's snapshot to a temp folder each week, runs `integrity_check` and a replay, and reports on the deck.
+
+### 11.9 Performance targets (measured on the replay and evaluation harnesses)
+| Path | Target |
+|---|---|
+| Bus append, batched | p99 under 5 ms; 2,000 events a second sustained |
+| Bus to the screen | under 50 ms (one frame batch) |
+| Exact lookup or fingerprint check | under 2 ms |
+| Recall end to end (100k ideas, 500k chunks) | p50 under 50 ms, p95 under 150 ms |
+| Graph walk, 2 to 3 hops | under 30 ms |
+| Daemon cold start | under 2 s |
+| Rebuild the graph from a year of bus | under 5 minutes |
+| Nightly snapshot | under 30 s |
+| Disk, everything | under 5 GB a year (guess) |
+
+### 11.10 Migration from today's files
+Each step is reversible and ships alone; the replay harness proves nothing changed in behaviour.
+1. **Storage layer:** one module, tuned pragmas, kept connections; the 31 `connect` sites move to it. No schema change.
+2. **Backups first:** nightly `VACUUM INTO` and the weekly drill, before any data moves.
+3. **The durable bus:** create `bus/`; dual-write every event to the old `events` table and the new log; move `bus.sock` and its subscribers to the log; then stop writing the old table, seeding the log with what it still holds.
+4. **Split lifetimes:** move `memories`, `memory_links`, `journal`, `episodes`, `lineage` and conversations out of `state.sqlite3` (memories into the graph, the record parts onto the bus); the store budget then only ever evicts machine state.
+5. **Vectors as rows:** write rows on every embed; load from rows at start; keep the `.npz` as a cache.
+6. **The graph as a fold:** new `ideas`, `links` and `folded_to` tables; machine entities leave the graph as refs; memories migrate as ideas; verified by replay.
+7. **Later, when measured:** segment compression, the HNSW cache, read-only DuckDB over closed segments.
+
+### 11.11 Pipelines: in-house, Haystack-shaped (Ish asked, Dec 17)
+The work is real pipelines (parse, chunk, embed, fingerprint, file; seed, walk, rerank, gist; cluster, compose, word). LangChain/LangGraph is a heavy, fast-changing dependency centred on model APIs; LlamaIndex brings its own stores and index model, competing with the bus, the graph and the ladder; Haystack 2 fits best but is still a second framework around a mind whose rules (Laws, `local_only`, provenance, one writer) must hold at every step. **Recommendation:** extend `llm/chains.py` into a typed pipeline runner: each process a declared graph of steps, each step a component with typed inputs and outputs, each run journaled on the bus so the system map and the replay harness see it. Borrow libraries, not a framework (document parsing as an optional extra, chunkers, the rerankers and embedders below); Haystack can run inside one step if it proves useful.
+
+### 11.12 Local models for background work (Ish, Dec 17)
+Claude Code on the owner's subscription stays the voices' engine. Background work runs on local models only as far as the machine allows: tier 0 is the default and needs nothing extra; bigger tiers are opt-in from the Models view and come through Ollama. Model tags are from listings of Nov–Dec 2026 and need checking (guess).
+
+| Job | Tier 0, default (any laptop, 8 GB) | Tier 1, opt-in (~16 GB) | Tier 2, opt-in (32 GB and up) |
+|---|---|---|---|
+| Embeddings | MiniLM, 384 dims (built in, onnxruntime) | Qwen3-Embedding 0.6B | Qwen3-Embedding 4B |
+| Reranking | none (fusion by rank only) | Qwen3-Reranker 0.6B | Qwen3-Reranker 4B |
+| Gists, idea wording, consolidation | arithmetic templates; voices reword when they speak | a small Qwen (~4B or less) | Qwen3.5 9B, or the Qwen3 30B mixture-of-experts |
+| Classifying input kinds (§5.2) | rules plus an embedding classifier | same | same |
+| Local vision (§6) | the OS's own OCR where there is one | Qwen3.5 9B if it fits | same, larger |
+
+No local LLM is needed for LucyTop to work: tier 0 does the silent chamber in arithmetic and leaves words to the voices. **Changing the embedder is a new space,** not an overwrite (`knowledge/spaces.py`): it fills in the background when idle, and recall switches when it is complete and the evals say it is better. **RAM is the budget** the way usage is for Claude: an opted-in model stays loaded only while used, unloads on idle, and heavy jobs (re-embedding, consolidation) run when the owner is away or the Mac is on power (guess).
+
+**Installing and managing local models (§10.4).** *Find:* the `models/` collector job already detects Ollama and other servers and reads GPU and memory; if Ollama isn't installed, the Models view offers to install it, an act through execution out that needs the owner's yes. *Pull:* a heavy tool (gigabytes), approved once, progress in the Reply, the model's digest recorded. *Profiles:* `config/` names a model per job (embed, rerank, gist, classify, vision) with fallbacks (MiniLM stays the embedder fallback), pinned by digest, because a silently updated embedder would corrupt a vector space; changing it opens a new space. *Run:* load on demand, unload on idle, health and memory on the Models view and the system map.
+
+### 11.13 How it plugs into the code
+Nothing here is a rewrite. Each piece replaces the inside of a module that exists and keeps its interface.
+
+| Module today | What changes inside | What stays the same for callers |
+|---|---|---|
+| `plane/store.py` `_open` / `connect` | Delegates to `lucytop/storage/`: kept connections, tuned pragmas, schema checked once, one writer thread per file | `with store.connect() as db:` |
+| `plane/store.py` `publish(db, topic, source, payload)` | A shim: builds an envelope (topic → kind, source → src, the caller's cause if given) and appends to the durable bus; during migration it writes both | The signature; every publisher works unchanged |
+| `plane/bus.py` Server | Tails the bus log instead of `events`; same JSON-lines protocol and resume by id; `bus.gap` only marks a forgotten range; the socket in the data folder | Every subscriber, `--bus tail` |
+| `plane/journal.py` | Entries become bus events (kind `journal.*`); the `journal` table becomes a derived view | Journal readers |
+| `plane/collector.py`, the store budget | Writes only the world record; `state.changed.<job>` goes in process to live views and the librarian; only surprises reach the durable bus; eviction can't touch memories | Jobs, readers, the summary |
+| `knowledge/mind.py` | Storage-layer connections; `ideas`, `idea_revisions`, `links`, `refs`, `related`, `folded_to`; a fold loop applies bus events; machine entities become refs; activation in RAM, snapshotted | `Mind` methods used by attention, monologue, the wake packet |
+| `knowledge/librarian.py` | A full bus member hosting the pipeline runner (filing, indexing, fingerprinting, consolidation, re-embedding) | `recall.sock` and its API |
+| `knowledge/engine.py`, `spaces.py` | Vectors as rows; loaded from rows at start; `.npz` only a cache; a new space for the Qwen embedder | `NumpyEngine.search` |
+| `knowledge/recall.py` | The ladder and `recall.decided`; every hit carries `origin`; fingerprint check before any look | `recall(query, …)`, plus origin |
+| `llm/chains.py` | Grows into the typed pipeline runner | Existing declarative chains |
+| `llm/gateway.py`, `models/` | Model profiles from `config/`; the models manager adds install, pull, load and unload as tools | Profiles by role |
+
+**The daemon and the voice loop.** The daemon's processes stay: the collector (with the bus service), the task runner, the librarian, and the session host (56 M5), each owning the writer for its files. The session host writes every voice turn's streamed JSON (said, thought, called, returned) onto the bus as typed events with `cause`, so the bus, not Claude Code's session files, is the record of what the voices did; Claude Code's files are kept only to resume a session. Hooks and the wake packet keep calling `recall.sock`. Execution out and application in (§3.4) are the tools host's two doors onto the bus.
