@@ -1,6 +1,6 @@
 # 52 · Architecture and communication contracts (next phase)
 
-**Status:** DESIGN, Dec 16 (synced late Dec 16 with the architecture doc's purpose sentence, named blocks, app ladder, Insight and §I, and with 55). Written from the owner's working session of Dec 16 (the "LucyTop architecture (v1)" review of `main` at `24e7563`, end of Beta 2). The owner's rulings are recorded in 23 (Dec 16 section) and marked **(Ish, Dec 16)** here. Everything else is a proposal.
+**Status:** DESIGN, Dec 16 (synced late Dec 16 with the architecture doc's purpose sentence, named blocks, app ladder, Insight and §I, and with 55; Dec 17: one response per ask (§3.2) and the interface, front and back (§10, the architecture doc's §J)). Written from the owner's working session of Dec 16 (the "LucyTop architecture (v1)" review of `main` at `24e7563`, end of Beta 2). The owner's rulings are recorded in 23 (Dec 16 section) and marked **(Ish, Dec 16)** here. Everything else is a proposal.
 **Replaces:** 10 as the one-page picture of the system. 10 stays as history. Its diagram predates Lucy Control, the Mind window and the whole knowledge stack.
 **Companions:** 53 (the next-phase plan, which orders this work), 54 (the interface: the Tauri app, the Pad, the control deck). The mind's theory (perception, attention, memory, recall, learning) is 51 and 55 (the theory of the mind); this doc covers the mind only where it touches the architecture. 56 is the Beta 3 implementation plan (milestones M0–M10 with user test points).
 **Laws:** 48 comes first. This doc proposes a new wording for Law 6 (§8), which only the owner can adopt.
@@ -117,11 +117,12 @@ Every message, on the bus or direct, has the same envelope:
 { id, at,
   from:   component[:function]   # mike, lucy, luke, librarian, owner, collector, tools, pad
   to:     component | topic      # a direct recipient, or a bus topic
-  kind:   say | reply | ask | deliver | assign | handoff | result | propose | agree |
+  kind:   say | reply | response | ask | deliver | assign | handoff | result | propose | agree |
           escalate | request | tool.call | tool.result | action.proposed | action.decided |
           pad.show | pad.edit | pad.input | thought | idea | observe | loop.changed |
           state.changed | wake | recall.query | recall.decided | recall.hits | memory.state |
-          exec.out | app.in | decide | forget | pause
+          exec.out | app.in | decide | forget | pause |
+          act | system.topology | system.map | state.changed.models   # §10
   cause:  id                     # the message that led to this one
   intent?, conversation?, loop?, refs[]   # intent: the input kind of an owner line (§5.2)
   rev?, prev?                    # for malleable items: revision and the one it replaces
@@ -132,6 +133,8 @@ Every message, on the bus or direct, has the same envelope:
 `from` names the function, not only the process (`collector:storage`, `librarian:mind_loop`, `session:mike`). Bus events already carry a topic and journal entries a source; the gaps are recall requests, MCP tool calls, gateway calls and handoffs, which get the same tag where they are already journaled or accounted.
 
 **Input kinds.** Every line the owner types carries its kind in the envelope's `intent` field: `shell`, `lazy`, `plan`, `act`, `task`, `prompt`, `context`, `meta`, `internal`, `question`, `answer`, `discussion` or `other`. The kind decides the route (§5.2), and the system map shows each line's hop from Mike to where it went.
+
+**One response per ask (Ish, Dec 17: one standard place to receive a response).** Every ask (`say`, `deliver`, `assign`, `handoff`, `recall.query`, `tool.call`) gets exactly one `response` back to the asker. Its `cause` is the ask's id, so no new field is needed. Its body is {status: working | answered | needs_you | failed, answer (gist first), origin (memory, rung, voice, source), changes (acts, each with its undo ref), next (what is needed, linking the Approvals item), more (a Pad target)}. Later updates to the same ask are revisions of that one response (`rev`, `prev`), never new messages. Today's `reply`, `result`, `tool.result` and `recall.hits` stay as the steps underneath, and the asker's response is assembled from them. When the asker is the owner, Mike assembles the response from what the voices return, and it lands in the Reply, the one place the interface gives answers (§10.1, 54 §12).
 
 ### 3.3 Invariants (any implementation must pass them)
 1. **The owner's words travel verbatim.** Only an owner door emits `say`, and every `deliver` carries the owner's text unchanged.
@@ -351,3 +354,41 @@ Each has a current lean.
 10. **Can a voice point the Pad while the owner works in it?** Lean: it offers while the owner is typing or editing, and shows directly otherwise; it never switches the owner's window mode.
 11. **Which perception comes first** for computer control? Lean: the structured routes and the front app; the screen only on demand, and to Claude only with the vision grant.
 12. **Signing:** does the owner have an Apple developer certificate for the helper and the app, or does Beta 3 run unsigned on the owner's Mac only? Open (56).
+
+## 10. The interface, front and back (§J; Ish, Dec 17)
+The owner's interface rulings of Dec 17 from the design work (canvas board 8 and the system map board), and what each needs from the Tauri app (front) and from the daemon, its events and its stores (back). 54 §12 draws them. The client talks to the daemon over one local API: requests for actions, and one subscription stream for events (guess: a WebSocket on a local socket, §9 question 2). Anything marked (guess) is a proposal.
+
+### 10.1 The Reply: one place every answer lands
+- **Front.** One Reply slot directly above the Say line, in the same place in every mode, a pill in the status strip in Glance. Open answers stack there. Each shows the status, the ask, the answer first, where it came from, what changed with undo, what is needed from the owner (the same item as in Approvals), and one link to more on the Pad. It updates in place.
+- **Back.** Kind `response` (§3.2). A response assembler in the session host keys on the ask's id (`cause`), folds `reply`, `result`, `tool.result` and `recall.hits` into it, and publishes each change as a revision. API: subscribe to open responses; `undo` on a change sends its undo ref through execution out.
+- **Stores.** Every revision is a bus event. A `responses` table in `state.sqlite3` holds the current state of each, for fast reload.
+
+### 10.2 Say and Reply from any app
+- **Front.** A small always-on-top overlay window with Say and the Reply, opened by a global hotkey or the menu-bar item, over whatever app the owner is in (guess: Tauri's global-shortcut and tray). It closes without taking focus from that app.
+- **Back.** The same `say` as anywhere else, plus a `refs` entry for where the owner was: the front app and window, and, only if the owner allows it, the selected text, taken through application in. Nothing new in the daemon.
+- **Stores.** None new. What the overlay captured is `local_only`.
+
+### 10.3 Deck tiles that act
+- **Front.** A tile's full view carries action buttons (bring an app to the front, Wi-Fi on or off). A pressed button shows working until the reading confirms the change, and its answer lands in the Reply.
+- **Back.** Each button is a catalog tool, declared by the tile with its grade. A press is the owner's own act, so it goes straight to execution out with the owner as the initiator; a heavy one first shows its Approvals item for one confirm. The result comes back through application in, and the collector's next `state.changed.<job>` updates the tile. API: `act {tool, args}`.
+- **Stores.** The act is an action row in `state.sqlite3` with its before and after, like any act.
+
+### 10.4 Local models: controls and connections
+- **Front.** A Models view on the control deck: each provider (the Claude Code subscription, Ollama, OpenAI-compatible servers) with its state, loaded models, GPU memory, and buttons to load or unload a model and start or stop a server; profiles that say which model serves which kind of task; the `local_only` switch. Each provider is also a node on the system map, wired to the task runner and the session host.
+- **Back.** A models manager in the daemon (`plane/models.py`, 56 M6), built on today's `models/` collector job (local servers and GPU) and the `llm/` adapters. Load, unload, start and stop are tools through execution out. Profiles are read by the gateway, which already enforces `local_only`. Events: `state.changed.models`, plus provider up or down on the bus.
+- **Stores.** Providers and profiles in `config/`; model state in `state.sqlite3`; usage per provider in the existing call accounting.
+
+### 10.5 Insight, wired to tasks
+- **Front.** Every running task with a window opens Insight from the task list; Insight is also a node on the system map, fed by application in. Structure and steps by default, the picture only when the owner asks (§6.2).
+- **Back.** Each step through execution out and application in carries its task id, so Insight is a filtered view of that task's steps plus the window's accessibility structure. API: subscribe to a task's Insight; pause, take over, hand back and capture are owner-door requests.
+- **Stores.** The steps are in the journal with their task id. Window frames are never stored.
+
+### 10.6 The system map, from live structure
+- **Front.** Drawn like the architecture, with apps, execution paths, local models and Insight always wired in. Wires route around boxes, never through or behind them (orthogonal routing; guess: a layered layout engine such as ELK). The timeline groups events into chains: one ask through to its response is one line that opens. Every diagram scrolls and zooms, with less detail when zoomed out.
+- **Back.** The daemon publishes `system.topology` (processes, their functions, stores, apps in use, providers, Insight sessions) whenever it changes, read from what is actually running, plus the `system.map` counts a few times a second. Chains come free from the envelope: every message names its `cause`, so a chain is a walk from an ask to its `response`.
+- **Stores.** None new. Chains are derived from the bus.
+
+### 10.7 Ideas form on their own
+- **Front.** No Generate button on the mind graph. New ideas appear as they form, marked with their author.
+- **Back.** As 55 decides: ideas form naturally out of the stream, never on a command or a trigger. Arithmetic forms ideas all the time (surprises, bridges, links that keep co-occurring), and every voice turn leaves its ideas behind. Arithmetic ideas are marked, low-confidence, paced by a dial rather than capped (no hard caps, Ish), and fade unless used. Event: `idea`.
+- **Stores.** The bus, and the graph as its fold.
