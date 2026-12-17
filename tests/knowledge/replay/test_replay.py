@@ -8,7 +8,7 @@ import time
 import pytest
 
 from tests.knowledge.replay.conftest import embedder
-from tests.knowledge.replay import harness
+import lucytop.knowledge.replay as harness
 
 pytestmark = [pytest.mark.real_tools("git"), pytest.mark.replay]
 

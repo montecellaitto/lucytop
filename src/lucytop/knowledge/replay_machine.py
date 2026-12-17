@@ -22,17 +22,14 @@ import json
 import math
 import re
 import time
-from pathlib import Path
 
+import lucytop.knowledge.replay as harness
 import lucytop.plane.actions as lucy_actions
 import lucytop.plane.collector as lucy_collector
-import lucytop.plane.initiative as lucy_initiative
 import lucytop.plane.store as lucy_store
 import lucytop.ui.services as lucy_services
 
-from tests.knowledge.replay import harness
-
-DAY = Path(__file__).with_name("machine_day.yaml")
+DAY = harness.DATA/"machine_day.yaml"
 VOICES = harness.VOICES
 
 
@@ -329,20 +326,6 @@ class MachineDay(harness.Replay):
         self.settle()
 
     # -- the score ------------------------------------------------------------------------------------------------------
-    def events(self):
-        rows = self.state.execute("SELECT id, at, topic, source, payload FROM events ORDER BY id").fetchall()
-        return [{"id": r[0], "at": r[1], "topic": r[2], "source": r[3], "payload": json.loads(r[4] or "null")} for r in rows]
-
-    def wakes(self, events):
-        nudgers = [lucy_initiative.Nudger(v) for v in VOICES if lucy_initiative.level(v, self.state) > 0]
-        out = []
-        for e in events:
-            who = [n.voice for n in nudgers if n.wanted(e)]
-            if who:
-                out.append({"at": e["at"], "topic": e["topic"], "voices": who,
-                            "stream": str((e.get("payload") or {}).get("stream") or "")})
-        return out
-
     def _has_outcomes(self):
         return bool(self.state.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='outcomes'").fetchone())
 

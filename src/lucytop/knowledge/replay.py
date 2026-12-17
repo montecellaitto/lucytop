@@ -2,19 +2,29 @@
 and 16 moments (day.yaml) replayed into a scratch data folder, then, at each wake, the packet the woken voice gets
 (monologue.context through the librarian's socket, as the pane hook asks for it) checked for each must-have item.
 
-Deterministic: a fake clock (time.time) carries the day's times; the librarian runs in this process with the fake
-embedder (tests/knowledge/conftest.py FakeEmbedder), its recall socket answering the context request; the mind loop's
+(Beta 3 M0: moved here from tests/knowledge/replay so `lucytop --evals` runs it too, always in a child process with a
+scratch data folder: knowledge/evals.py. The days are config/data/evals/day.yaml and machine_day.yaml.)
+
+Deterministic: a fake clock (time.time) carries the day's times and deterministic() seeds every random id; the librarian
+runs in this process with a fake embedder (HashEmbedder) or the installed MiniLM, its recall socket answering the context request; the mind loop's
 cycle and the librarian's upkeep run synchronously between events (settle()). No network, no model, no real data
 folder. Score: hits over must-have items, per moment and in total; a missed item says why (where it lives, whether the
 library holds it, whether recall finds it for the cue). Behaviour checks today's code can evaluate are pass/fail, the
 rest "n/a" with 51c's words."""
+import contextlib
 import fnmatch
 import hashlib
+import itertools
 import json
+import os
+import re
+import secrets
 import sqlite3
 import time
+import unicodedata
 from pathlib import Path
 
+import numpy as np
 import yaml
 
 import lucytop.core.config as lucy_config
@@ -32,8 +42,55 @@ import lucytop.plane.initiative as lucy_initiative
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as lucy_store
 
-DAY = Path(__file__).with_name("day.yaml")
+DATA = lucy_config.ROOT/"config"/"data"/"evals"
+DAY = DATA/"day.yaml"
 VOICES = ("lucy", "luke")
+DIM = 384
+
+
+class HashEmbedder:
+    """Deterministic stand-in for MiniLM: each normalised token is hashed (sha256) into one of 384 buckets with a sign,
+    the buckets are summed and the row made unit length, so texts sharing tokens get similar vectors. A text without
+    tokens gets the hash of its whole normalised text. Same Embedder shape: model, dim, embed(texts) -> float32 rows."""
+    model, dim = "fake-384", DIM
+
+    def __init__(self):
+        self.calls = []
+
+    def _row(self, text):
+        norm_text = unicodedata.normalize("NFKC", str(text)).casefold()
+        vec, tokens = np.zeros(DIM, dtype=np.float32), re.findall(r"\w+", norm_text) or [norm_text]
+        for token in tokens:
+            digest = hashlib.sha256(token.encode("utf-8")).digest()
+            vec[int.from_bytes(digest[:4], "big") % DIM] += 1.0 if digest[4] & 1 else -1.0
+            vec[int.from_bytes(digest[5:9], "big") % DIM] += 0.5 if digest[9] & 1 else -0.5
+        norm = float(np.linalg.norm(vec))
+        return vec/norm if norm else np.full(DIM, 1/np.sqrt(DIM), dtype=np.float32)
+
+    def embed(self, texts):
+        texts = list(texts)
+        self.calls.append(texts)
+        return np.array([self._row(t) for t in texts], dtype=np.float32).reshape(len(texts), DIM)
+
+
+@contextlib.contextmanager
+def deterministic():
+    """Every random id and sample the replayed code draws comes from a fixed sequence, so two replays of the same input
+    are the same to the byte. Only for a replay's own process: ids made under it are predictable."""
+    count, real = itertools.count(), (secrets.token_hex, os.urandom, np.random.default_rng)
+
+    def draw(n):
+        seed, out = next(count), b""
+        while len(out) < n:
+            out += hashlib.sha256(f"replay {seed} {len(out)}".encode()).digest()
+        return out[:n]
+    secrets.token_hex = lambda n=32: draw(n or 32).hex()
+    os.urandom = draw
+    np.random.default_rng = lambda seed=None: real[2](0 if seed is None else seed)
+    try:
+        yield
+    finally:
+        secrets.token_hex, os.urandom, np.random.default_rng = real
 
 
 def load(path=DAY):
@@ -380,6 +437,21 @@ class Replay:
     def woken(self, queued):
         rows = self.state.execute("SELECT key FROM chat_out WHERE id>? AND kind='owner'", (queued,)).fetchall()
         return sorted({lucy_chat.VOICE.get(k) for (k,) in rows if lucy_chat.VOICE.get(k)})
+
+    # -- what would wake a voice ---------------------------------------------------------------------------------------
+    def events(self):
+        rows = self.state.execute("SELECT id, at, topic, source, payload FROM events ORDER BY id").fetchall()
+        return [{"id": r[0], "at": r[1], "topic": r[2], "source": r[3], "payload": json.loads(r[4] or "null")} for r in rows]
+
+    def wakes(self, events):
+        nudgers = [lucy_initiative.Nudger(v) for v in VOICES if lucy_initiative.level(v, self.state) > 0]
+        out = []
+        for e in events:
+            who = [n.voice for n in nudgers if n.wanted(e)]
+            if who:
+                out.append({"at": e["at"], "topic": e["topic"], "voices": who,
+                            "stream": str((e.get("payload") or {}).get("stream") or "")})
+        return out
 
     # -- why an item was missed ---------------------------------------------------------------------------------------
     def _where(self, needle):

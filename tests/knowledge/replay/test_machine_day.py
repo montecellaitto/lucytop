@@ -4,11 +4,12 @@ fails the suite. The test asserts only that the day ran; it writes <tmp>/machine
 import json
 import os
 import time
+from pathlib import Path
 
 import pytest
 
 from tests.knowledge.replay.conftest import embedder
-from tests.knowledge.replay import machine
+import lucytop.knowledge.replay_machine as machine
 
 pytestmark = [pytest.mark.real_tools("git"), pytest.mark.replay]
 
@@ -50,7 +51,7 @@ def form(label):
 def test_machine_day_labels_are_real():
     """Every row label the day writes (streams and episodes) has a counterpart in the captured real shapes of its
     job(s), so the day never again tests labels no collector job writes."""
-    shapes = machine.harness.load(machine.DAY.with_name("real_shapes.yaml"))["jobs"]
+    shapes = machine.harness.load(Path(__file__).with_name("real_shapes.yaml"))["jobs"]
     real = lambda jobs: {form(r[0]) for job in jobs for r in (shapes.get(job) or {}).get("rows") or ()}
     data = machine.load()
     written = [([s["job"]], r[0]) for s in data["streams"] for r in s.get("rows") or ()]

@@ -66,6 +66,10 @@ lucy_stackgit.py: src/lucytop/knowledge/stackgit.py  # new in plan 42 Task 2: St
 lucy_stacktidy.py: src/lucytop/knowledge/stacktidy.py  # new in plan 42 Task 9: dreaming tidies the Stacks (index pages, stack_merge drafts, gists, cohere, concept pages, set drafts)
 lucy_seed.py: src/lucytop/knowledge/seed.py  # new in plan 42 Task 12: the owner's seed pages and memories (install and upgrade, an owner door; never over an edit)
 lucy_explain.py: src/lucytop/knowledge/explain.py  # new in plan 46 Task 4: the explainer (every self-tuning outcome in one sentence: the librarian's stream, the bus, the Stacks journal)
+lucy_evals.py: src/lucytop/knowledge/evals.py  # new in Beta 3 M0: the evaluation harness (--evals): questions, recordings, runs, the baseline
+lucy_replay.py: src/lucytop/knowledge/replay.py  # Beta 3 M0: doc 51's day replayed (was tests/knowledge/replay/harness.py)
+lucy_replay_machine.py: src/lucytop/knowledge/replay_machine.py  # Beta 3 M0: the machine day (was tests/knowledge/replay/machine.py)
+lucy_replay_real.py: src/lucytop/knowledge/replay_real.py  # new in Beta 3 M0: a recorded real day replayed
 lucy_signals.py: src/lucytop/knowledge/signals.py  # new in plan 46 Task 1: the mind's signals with baselines and targets, the need-curve log and its fit
 lucy_norms.py: src/lucytop/knowledge/norms.py  # new in plan 35 Task 6: norms, per-job baselines from the collector's history (no model)
 lucy_snapshot.py: src/lucytop/knowledge/snapshot.py  # new in plan 35 Task 5: state-of-mind snapshots on notable events

@@ -44,6 +44,7 @@ MAX_NEEDLES = 500        # texts and refs one erase matches at most
 ROUNDS = 8               # closure rounds at most (derived of derived ...)
 KEEP = ("memories", "memory_links", "lineage", "meta", "latest", "history", "changes", "metrics", "demand", "heartbeat",
         "cursors", "hosts", "llm_calls", "versions", "sqlite_sequence")   # handled apart, or exact machine records
+EVALS = "erase.evals."   # state meta: the evaluation copies (knowledge/evals.py) an erase still owes, until done
 JOB = "erase.job."       # state meta: the library and vectors part an erase still owes (texts and ids), until done
 PAGE_NEEDLES = 200       # paragraphs of an erased page matched elsewhere at most
 MEMORY = "memory:"
@@ -318,7 +319,7 @@ def _scrub_meta(db, needles, erased):
                     db.execute("DELETE FROM meta WHERE key=?", (key,))
                 lucy_memory._set_meta(db, lucy_memory.DIRTY, True)
             continue
-        if key.startswith(JOB) or not any(n in str(value) for n in needles):
+        if key.startswith((JOB, EVALS)) or not any(n in str(value) for n in needles):
             continue
         got = lucy_memory._loads(value, None)
         if isinstance(got, dict):
@@ -493,6 +494,23 @@ def pending(librarian):
         db.close()
     for key in keys:
         serve(librarian, key)
+    db = lucy_store.open_db()
+    try:
+        evals(db)
+    finally:
+        db.close()
+
+
+def evals(db, now=None):
+    """Every erase the evaluation copies still owe, done on each file under <data folder>/evals (knowledge/evals.py forget)."""
+    for key, value in db.execute("SELECT key, value FROM meta WHERE key LIKE ?", (EVALS+"%",)).fetchall():
+        import lucytop.knowledge.evals as lucy_evals
+        try:
+            lucy_evals.forget(json.loads(value), now)
+        except OSError:   # still owed: done at the next erase or librarian start
+            continue
+        with db:
+            db.execute("DELETE FROM meta WHERE key=?", (key,))
 
 
 def finish(db, key, wait=None):
@@ -567,6 +585,10 @@ def erase(items, *, by, passages=(), texts=(), now=None, db=None, mind_db=None, 
             docs = [MEMORY+m for m in erased]+["stack:"+r for r in p["pages"] if not p["passages"]]
             db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (JOB+key, json.dumps(
                 {"memories": ids, "docs": docs, "needles": p["needles"]})))
+            if (lucy_config.data_dir()/"evals").is_dir():   # Beta 3 M0: the frozen copies forget too
+                db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (EVALS+key, json.dumps(
+                    {"memories": ids, "derived": list(p["derived"]), "pages": list(p["pages"]), "passages": list(p["passages"]),
+                     "docs": docs, "needles": p["needles"]})))
             lucy_journal.record_now(db, "user" if by != "control" else "control", "action", tombstone(target, by, now),
                                     refs={"forgotten": target, "by": by, "at": round(now, 3)})
             lucy_store.publish(db, "knowledge.erased", "owner", {"forgotten": target, "by": by, "at": round(now, 3),
@@ -590,6 +612,7 @@ def erase(items, *, by, passages=(), texts=(), now=None, db=None, mind_db=None, 
         else:
             where = finish(db, key)
         _views(p["needles"], tombstone(target, by, now))
+        evals(db, now)
         return {**p, "done": {"rows": rows, "mind": mind, "library": where, "stacks": stacks}}
     finally:
         if own:
