@@ -103,12 +103,12 @@ def messages(log, after=0, top=None):
     return got
 
 
-def fold(log, folder=None, db=None):
-    """Apply what the log has and the graph hasn't; how many messages."""
+def fold(log, folder=None, db=None, top=None):
+    """Apply what the log has (up to id top) and the graph hasn't; how many messages."""
     if db is None:
         with opened(folder) as db:
-            return fold(log, db=db)
-    n, top = 0, log.last()
+            return fold(log, db=db, top=top)
+    n, top = 0, log.last() if top is None else top
     if folded_to(db) >= top:
         return 0
     while True:

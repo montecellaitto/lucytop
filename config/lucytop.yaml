@@ -1007,7 +1007,7 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   journal_window: 20000       # newest journal entries the stream and focus readers look through (an id range: never the whole history); a focus older than this reads closed
   note_chars: 400             # longest note() entry kept (masked first); longer ones are cut with …
   focus_idle_hours: 8         # a focus with no entry for this many hours closes (as note(voice, "done", task) does) and becomes experience; a conversation with no line for this long is over (plane/chat.py)
-  loops:                      # repo only: what an open loop says when its cue brings it back to mind (knowledge/mind/loops.py)
+  loops:                      # what an open loop says when its cue brings it back to mind (knowledge/mind/loops.py)
     back: "⏰ back in mind: ${claim} (${why})"
     time: "you set it for ${at}"
     stream: "${stream} moved"

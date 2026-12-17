@@ -576,7 +576,7 @@ def _compact(db):
     import lucytop.knowledge.mind as lucy_mind
     try:
         lucy_store.compact(db)
-        for file, profile in ((lucy_mind.path(), "mind"), (lucy_config.data_dir()/"knowledge.sqlite3", "knowledge")):
+        for file, profile in ((lucy_config.data_dir()/"journal.sqlite3", "journal"), (lucy_mind.path(), "mind"), (lucy_config.data_dir()/"knowledge.sqlite3", "knowledge")):
             if file.is_file():
                 with contextlib.closing(lucy_db.connect(file, profile, "rw")) as other:
                     if profile == "knowledge":

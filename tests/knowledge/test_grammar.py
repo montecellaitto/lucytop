@@ -2,6 +2,7 @@
 (optional), the compact notation, match, may_act, and the narrators over records and rows. Pure code: no model, no
 network, no store; the files read are the repo's config/data/narratives.yaml and, for the override tests, a scratch
 copy in the scratch data folder."""
+import contextlib
 import sqlite3
 import time
 
@@ -221,13 +222,11 @@ def test_narrate_rows_mapping_roles():
     assert (first.subj, first.rel, first.obj, first.of, first.in_, first.from_, first.status) == \
         ("Battery", "is", "85% charging", "power", "local", "collector", "fact")
     assert g.may_act(first) and len(got) == 2
-    # The journal's real columns (store.SCHEMA) give roles: who logged what, where, when, from which entry.
-    db = sqlite3.connect(":memory:")
-    db.row_factory = sqlite3.Row
-    db.executescript(store.SCHEMA)
-    db.execute("INSERT INTO journal(id,at,host,source,kind,episode,text,refs) VALUES(12,1765600000.5,'local','lazy',"
-               "'command',NULL,'ls -la',NULL)")
-    rows = db.execute("SELECT * FROM journal").fetchall()
+    # The journal's real columns give roles: who logged what, where, when, from which entry.
+    with contextlib.closing(store.open_db()) as db, db:
+        db.execute("INSERT INTO record.journal(id,at,host,source,kind,episode,text,refs) VALUES(12,1765600000.5,'local','lazy',"
+                   "'command',NULL,'ls -la',NULL)")
+        rows = db.execute("SELECT * FROM journal").fetchall()
     st, = g.narrate_rows(rows, g.narratives("journal"))
     assert (st.subj, st.rel, st.obj, st.in_, st.from_, st.when) == \
         ("lazy", "logged", "command ls -la", "local", "journal#12", "1765600000.5")
@@ -348,9 +347,10 @@ def test_narratives_cover_collector_jobs_journal_and_catalog():
         assert name in sources, name
     # Every template is in the compact form; every named column is a real column of its source.
     db = sqlite3.connect(":memory:")
-    db.executescript(store.SCHEMA)
     db.executescript(lazy_baseline_catalog_schema())
-    columns = {t: [r[1] for r in db.execute(f"PRAGMA table_info({t})")] for t in ("journal", "examples", "advice")}
+    columns = {t: [r[1] for r in db.execute(f"PRAGMA table_info({t})")] for t in ("examples", "advice")}
+    with contextlib.closing(store.open_db()) as state:
+        columns["journal"] = [r[1] for r in state.execute("PRAGMA record.table_info(journal)")]
     columns["changes"] = ["at", "job", "kind", "label", "before", "after"]   # readers.changes()' SELECT
     for name, entry in sources.items():
         if isinstance(entry, dict) and entry.get("prose"):

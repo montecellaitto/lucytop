@@ -15,6 +15,8 @@ _END = re.compile(r"(?<=[.!?])[\"')\]]*\s+(?=[\"'(\[]*[A-Z0-9])|\s*;\s+|\n+")
 _SHORT = re.compile(r"(?:\b(?:e\.g|i\.e|etc|vs|approx|no|Mr|Ms|Dr|St|a\.m|p\.m)|\b[A-Z])\.$")
 _BARE = re.compile(r"\b(?:node|idea|memory|episode|entity|event|job|process|m)[:#]\s*[0-9a-f]{3,}\b|(?<![\w.])#\d+\b|\b[0-9a-f]{12,}\b|\bpids?\s*[:#]?\s*\d+", re.I)
 
+_LEANS = re.compile(r"(?:(?:it|its|they|their|he|she|and|but|which|so(?! far))\b|(?:this|that|these|those) (?:is|are|was|were|will|would|can|means?|does|do|did|has|have|had)\b)", re.I)
+
 
 def claims(text):
     """The claims of a text, each in its own words."""
@@ -49,6 +51,8 @@ def unreadable(text):
         return "it doesn't say anything yet: write it as a sentence"
     if hit := _BARE.search(text):
         return f"'{hit.group(0)}' means nothing by itself: name the thing in words, and put the id in what it is about"
+    if hit := _LEANS.match(text):
+        return f"it starts with '{hit.group(0)}', which leans on something said before: name what it is about"
     return None
 
 

@@ -528,6 +528,10 @@
 "lucytop.yaml:mind.inject_form": {"type": "choice", "choices": ["add", "saturating"], "desc": "How an input raises a node's activation: add (min(1, a + gain)) or saturating (a + gain x (1 - a))", "apply": "live"}
 "lucytop.yaml:mind.line_chars": {"type": "int", "min": 40, "max": 2000, "desc": "Characters of one working-set line", "apply": "live"}
 "lucytop.yaml:mind.context_bytes": {"type": "int", "min": 512, "max": 65536, "desc": "Most bytes of the wake packet a voice gets each turn", "apply": "live"}
+"lucytop.yaml:mind.loops.back": {"type": "str", "max_length": 200, "desc": "The line an open loop says when its cue brings it back to mind (${claim}, ${why})", "apply": "live"}
+"lucytop.yaml:mind.loops.time": {"type": "str", "max_length": 200, "desc": "Why, for a time cue (${at})", "apply": "live"}
+"lucytop.yaml:mind.loops.stream": {"type": "str", "max_length": 200, "desc": "Why, for a stream cue (${stream})", "apply": "live"}
+"lucytop.yaml:mind.loops.heard": {"type": "str", "max_length": 200, "desc": "Why, for a words cue (${heard})", "apply": "live"}
 "lucytop.yaml:mind.now.margin": {"type": "float", "min": 0, "max": 1, "desc": "Hysteresis: a new focus replaces a voice's current focus only when its activation beats it by this much", "apply": "live"}
 "lucytop.yaml:mind.now.kept_local": {"type": "str", "max_length": 80, "desc": "What a focus on a kept-local page (or its terms) reads as everywhere a cloud model can see", "apply": "live"}
 "lucytop.yaml:mind.now.owner_chars": {"type": "int", "min": 20, "max": 600, "desc": "Longest owner line kept as a voice's current focus", "apply": "live"}

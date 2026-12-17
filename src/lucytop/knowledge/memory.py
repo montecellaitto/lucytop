@@ -250,7 +250,8 @@ def idea_of(id, text, form, *, src, sources=(), hints=None, history=(), about=No
     """A memory as the body of idea.form: the text is the claim when it is one, else a short form of it (said)."""
     import lucytop.knowledge.mind.policy as lucy_policy
     hints = hints or {}
-    claim = text if lucy_policy.single(text) and text == " ".join(text.split()) else lucy_policy.short(text)
+    claim = text if lucy_policy.single(text) and text == " ".join(text.split()) else \
+        lucy_policy.short(text.strip().partition("\n")[0] if form == "snapshot" else text)
     meta = {k: v for k, v in {"hints": hints, "history": list(history), **more.pop("meta", {})}.items() if v}
     wants = src.startswith("owner") and _matches(text, "ask_patterns")
     return {"id": id, "claim": claim, **({"said": True} if claim != text else {}), "kind": lucy_policy.kind_of(text, form, wants),
@@ -260,11 +261,12 @@ def idea_of(id, text, form, *, src, sources=(), hints=None, history=(), about=No
 
 
 def _parts(db, text, body, src, given):
-    """The single claims of a text that makes several, each an idea of its own, part of it."""
+    """The single claims of a text that makes several, each an idea of its own, part of it; one that can't be read by itself
+    stays in the whole's words only."""
     import lucytop.knowledge.mind.api as lucy_ideas
     import lucytop.knowledge.mind.policy as lucy_policy
-    found = [c for c in lucy_policy.claims(text) if len(c) <= lucy_policy.CLAIM_CHARS] if body["kind"] == "composite" and body["memory"] != "index" else []
-    if len(found) < 2:
+    found = [c for c in lucy_policy.claims(text) if not lucy_policy.unreadable(c)] if body["kind"] == "composite" and body["memory"] != "index" else []
+    if not found:
         return
     ids = []
     for claim in found[:lucy_config.number("memory.max_statements", MAX_STATEMENTS)]:

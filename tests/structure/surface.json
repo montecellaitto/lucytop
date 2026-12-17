@@ -3344,7 +3344,8 @@
  "lucy_mind_carry.py": [
   "waiting",
   "one",
-  "all"
+  "all",
+  "up_to_date"
  ],
  "lucy_graph.py": [
   "SCHEMA",
@@ -3358,6 +3359,19 @@
   "path"
  ],
  "lucy_beside.py": [
-  "attach"
+  "attach",
+  "late"
+ ],
+ "lucy_mind_loops.py": [
+  "parse",
+  "due",
+  "fire",
+  "listing",
+  "cue_text"
+ ],
+ "lucy_mind_cli.py": [
+  "add_flags",
+  "wanted",
+  "run_cli"
  ]
 }

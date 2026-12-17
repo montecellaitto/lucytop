@@ -201,3 +201,35 @@ def test_old_memories_show_before_and_after_they_are_brought_over(db):
     assert dump["state"] == "dormant" and dump["text"] == "State of mind of lucy at 10:00." and "process 13" in dump["words"]
     assert lucy_memory.get(db, "m:cccccccccccc")["status"] == "archived" and db.execute("SELECT COUNT(*) FROM main.memories").fetchone()[0] == 3
     same_as_replay(db)
+
+
+def test_the_audit_replays_the_log_and_sees_a_graph_that_was_touched(db):
+    import lucytop.plane.audit as lucy_audit
+    new(db, "The disk slows down when Photos syncs")
+    check = lambda: next(r for r in lucy_audit.run(0) if r.name == "ideas")
+    assert check().status == lucy_audit.PASS, check()
+    with graph.opened() as g, g:
+        g.execute("UPDATE ideas SET confidence=1.0")
+    assert check().status == lucy_audit.FAIL
+
+
+def test_what_a_dead_process_left_is_folded_by_the_next_look(db, monkeypatch):
+    monkeypatch.setattr(ideas, "settle", lambda db: False)   # it died between its commit and the fold
+    id = new(db, "The disk slows down when Photos syncs")
+    assert ideas.get(db, id) is None
+    monkeypatch.undo()
+    assert carry.up_to_date(db) == (0, True) and ideas.get(db, id)["text"].startswith("The disk")
+
+
+@pytest.mark.parametrize("claim, fine", [("It doesn't lift the owner's doors", False), ("This means the disk is full", False), ("And the disk is full too", False),
+                                         ("This Mac has two disks", True), ("Italy is warm in June", True), ("So far the disk holds up", True)])
+def test_a_claim_that_leans_on_what_came_before_is_refused(claim, fine):
+    assert (policy.unreadable(claim) is None) == fine
+
+
+def test_a_memory_of_several_claims_is_split_only_where_each_reads_by_itself(db):
+    with db:
+        id = lucy_memory.remember("The owner decides at an owner door. It never moves. Luke plans and leads the work.", db=db, source="luke")
+    parts = [ideas.get(db, l["src"])["text"] for l in ideas.get(db, id)["links"] if l["type"] == "part_of"]
+    assert sorted(parts) == ["Luke plans and leads the work.", "The owner decides at an owner door."]
+    assert "It never moves" in lucy_memory.get(db, id)["text"]

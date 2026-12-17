@@ -9,6 +9,7 @@ from collections import deque
 
 import lucytop.core.config as lucy_config
 import lucytop.knowledge.mind as lucy_mind
+import lucytop.knowledge.mind.carry as lucy_carry
 import lucytop.knowledge.mind.loops as lucy_loops
 import lucytop.plane.store as lucy_store
 import lucytop.storage.message as lucy_message
@@ -613,6 +614,7 @@ class Loop(threading.Thread):
 
     def _upkeep(self):
         self._step("signals", self._day)
+        lucy_carry.up_to_date(self.mind.state())
         self.mind.prune()
         with self.mind.db:
             self.mind.cap_hypotheses()
@@ -631,6 +633,7 @@ class Loop(threading.Thread):
     def _start(self):
         import lucytop.plane.bus as lucy_bus
         self.mind = lucy_mind.Mind(similar=self.similar)
+        lucy_carry.up_to_date(self.mind.state())
         import lucytop.knowledge.ideas as lucy_ideas
         self.ideas = lucy_ideas.Ideas(self.mind, self.similar)
         after = self.mind.state().execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]

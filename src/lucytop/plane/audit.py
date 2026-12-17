@@ -247,6 +247,28 @@ def _stacks(name, module, function):
     return run
 
 
+def check_ideas(ctx):
+    """The graph is what the log says, and every idea in it hangs on something and says where it came from."""
+    import lucytop.storage.graph as lucy_graph
+    import lucytop.storage.log as lucy_log
+    folder = lucy_config.data_dir()
+    if ctx["state"] is None or not lucy_graph.path(folder).is_file():
+        return Result("ideas", SKIP, ["no ideas yet"])
+    with closing(lucy_db.connect(lucy_graph.path(folder), "mind", "ro", 2.0)) as db, closing(lucy_db.plain(":memory:")) as again:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='ideas'").fetchone():
+            return Result("ideas", SKIP, ["no ideas yet"])
+        again.row_factory = sqlite3.Row
+        lucy_graph.create(again)
+        db.execute("BEGIN")   # one moment of the graph
+        n, upto = db.execute("SELECT COUNT(*) FROM ideas").fetchone()[0], lucy_graph.folded_to(db)
+        lucy_graph.fold(lucy_log.Log(folder), db=again, top=upto)
+        bad = [] if lucy_graph.dump(db) == lucy_graph.dump(again) else ["the graph is not what replaying the log makes"]
+        bad += [f"{r[0]} hangs on nothing" for r in db.execute(
+            "SELECT id FROM ideas i WHERE source='[]' OR NOT EXISTS (SELECT 1 FROM refs WHERE idea=i.id) AND NOT EXISTS "
+            "(SELECT 1 FROM links WHERE src=i.id OR dst=i.id) LIMIT 10")]
+    return Result("ideas", FAIL if bad else PASS, bad or [f"{n} ideas, the same as the log replayed to #{upto}"])
+
+
 def check_backup(ctx):
     import lucytop.storage.backup as lucy_backup
     if not lucy_config.get("backup.enabled"):
@@ -260,6 +282,7 @@ CHECKS = (
     Check("freezes", "no view frame or key over ui.freeze_ms", check_freezes),
     *(Check(f"integrity {n}", f"PRAGMA integrity_check on {n}", _integrity(n))
       for n in ("state.sqlite3", "journal.sqlite3", "mind.sqlite3", "knowledge.sqlite3")),
+    Check("ideas", "the graph of ideas is the log replayed, and every idea is anchored", check_ideas),
     Check("backup", "a backup from the last two days, and the last restore drill passed", check_backup),
     *(Check(n, t, _stacks(n, m, f)) for n, t, m, f in STACKS),
 )

@@ -5,6 +5,7 @@ import json
 
 import lucytop.knowledge.memory as lucy_memory
 import lucytop.knowledge.mind.api as lucy_ideas
+import lucytop.storage.beside as lucy_beside
 import lucytop.storage.message as lucy_message
 
 SRC = "lucytop:carry"
@@ -37,6 +38,13 @@ def all(db):
         with db:
             _carry(db, ids)
     return len(ids)
+
+
+def up_to_date(db):
+    """What was left undone, by a process that died or a pane with older code: its memories and journal lines brought over,
+    and the graph up to the log."""
+    lucy_beside.late(db)
+    return all(db), lucy_ideas.settle(db)
 
 
 def _carry(db, ids):

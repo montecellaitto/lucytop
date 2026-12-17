@@ -323,3 +323,14 @@ def test_session_end_finds_leftover_processes(case, tmux, collector):
     ps = f" 7 /usr/bin/python3 lucytop.py --collector run --scope all {mark} HOME={home} PATH=/bin\n 8 zsh {mark} HOME={home}\n"
     got = conftest.collector_leftovers("R1", "/Users/o", run=lambda *a, **k: subprocess.CompletedProcess(a, 0, ps, ""))
     assert len(got) == collector
+
+
+BY_HAND = re.compile(r"executescript\(\s*(?:lucy_)?store\.SCHEMA\b(?!_)")
+
+
+def test_no_test_builds_the_store_by_hand():
+    """A store is open_db(): it has its journal and the graph of ideas beside it. One made from store.SCHEMA alone would
+    check tables LucyTop no longer uses. An old version's own layout, written out in a test, is another thing."""
+    assert BY_HAND.search("db.executescript(" + "store.SCHEMA)") and not BY_HAND.search("db.executescript(V1)")
+    found = [str(p.relative_to(ROOT)) for ROOT in [Path(__file__).parent] for p in sorted(ROOT.rglob("*.py")) if BY_HAND.search(p.read_text(encoding="utf-8"))]
+    assert found == [], "open it with store.open_db()"

@@ -696,14 +696,6 @@ def _evict(p, now, tiers, size, target, evicted, passed):
     return size(done) <= target
 
 
-def _bring_over(db):
-    """What a pane still running code from before Beta 3 M3 wrote to the old tables since the upgrade."""
-    import lucytop.knowledge.mind.carry as lucy_carry
-    lucy_beside.late(db)
-    if lucy_carry.waiting(db):
-        lucy_carry.all(db)
-
-
 def prune(db, now, source="collector"):
     """One retention pass: time-based retention (_retain), then the size budget: per-table soft maxes
     (store.table_max_mb) and the global store.max_mb, evicting store.evict_order down to store.target_pct, in bounded
@@ -713,7 +705,8 @@ def prune(db, now, source="collector"):
     plus "evicted" ({tier: rows}), "full" and "used" (bytes)."""
     p = _Pass(db)
     passed = _passed(db)
-    _bring_over(db)
+    import lucytop.knowledge.mind.carry as lucy_carry
+    lucy_carry.up_to_date(db)   # before an old table's lines reach their age
     gone = _retain(p, now, passed)
     order = [t for t in (lucy_config.get("store.evict_order") or []) if t in TIERS]
     pct, evicted = _num("store.target_pct")/100, {}
