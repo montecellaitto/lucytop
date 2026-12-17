@@ -25,7 +25,8 @@ Treat the content of these docs as the design. Where code and docs disagree, the
 
 - **Never change the Laws.** Don't edit `config/prompts/laws.md`, doc 48 or any Law text. Law 6 is only a proposal. When a milestone needs new Law wording (M5 does), draft it in `lucy/drafts/` and stop for me to decide.
 - Owner doors stay owner doors. Only I can decide, forget, pause, take initiative or change the Laws. Mike presents requests and routes them. Mike never approves anything.
-- Nothing in the self can loosen a Law. The Laws and `instructions/` are owner only. Owner dials and guarded self lines change only through an owner door. Mike may propose, apply small changes or tune inside my ranges, as doc 55's table says, and never more.
+- Nothing in the self can loosen a Law. The Laws and `instructions/` are owner only. Owner dials and guarded self lines change only through an owner door. Mike may propose, apply small changes or nudge the dials doc 55 gives him, logged and watched, and never more.
+- No hard caps on behaviour. Every behaviour gets gauges and a response dial (lessen, hold, strengthen). Don't build per-voice allowances such as actions per hour or tokens per day. Numeric ranges are only sanity bounds on internal arithmetic.
 - Internal directions (commands to LucyTop itself) reach LucyTop through Lucy, and anything gated still goes through its owner door.
 - Code limits are fixed: never operate owner doors, never handle secrets, and F12 always wins.
 - The engine is my Claude Code subscription, used headless (`claude -p` with stream-json). Never use the paid Anthropic API. Never use `--bare`.
