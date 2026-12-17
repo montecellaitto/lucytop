@@ -74,3 +74,7 @@ This is the method layer behind doc 60, kept apart so none of it leaks into the 
 - **Lenses:** only three passes ran, and only one of them was blinded.
 - **Wargame:** none was run.
 - **Effect measures:** they are set in 60 §7 but not yet assessed. The first assessment is at the M3 test point.
+
+## Later ruling (Dec 17, 02:49Z)
+
+Ish chose "Build all of it now, on" on the architecture thread's card (57 §17 Q5). This overturns the review's lightest-form recommendation for murmur, the scored scheduler, PPR and per-idea context vectors (finding 14). Doc 60 §3.10 now lists them as built now, each with dials and gauges, and the M0 harness tunes them instead of gating them. The recommendation was the analyst's; the choice was the owner's, as the method requires.

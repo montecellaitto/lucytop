@@ -30,7 +30,7 @@ Each finding names where it is and what fixes it. Severity is the harm if it shi
 | 11 | **(Settled: circuit breakers, §3.9.)** **"No hard caps" could be read as "delete the safety budgets".** The kickoff prompt says build no allowances. 52's invariant 8 says every channel has a size and rate cap. Today's code relies on `initiative.CAPS`, `chat.RELAY_BUDGET` and `ideas.per_hour`. With four headless voices and Lucy able to act, removing all of them invites voice-to-voice loops that burn the subscription and act unattended. | 56a, 56 M5, 57 §1 rule 7, 52 §3.3 | High | Medium | §8, question 1 |
 | 12 | **Values disagree.** Front-of-mind capacity was about 4 in 55 and at most three in 54 (now settled: a dial, §3.9). Arithmetic ideas are "rate-capped" in 55 and "paced by a dial, not capped" in 52 and 56. | 54, 55, 52 §10.7 | Medium | High | §3.9 |
 | 13 | **The wake packet is one block of text.** It's assembled in bytes, section by section, so a voice re-reads paragraphs every turn. It can't point at an idea, ask for more of one, or see why an item is there. | CLAUDE.md "The wake packet"; 52 §2.1 | Medium | High | §3.2 |
-| 14 | **Weight against "light".** Subscriptions with modes and filters, a scoring scheduler, a context-mean vector per idea, personalised PageRank, monthly segments joined by `ATTACH` (SQLite allows 10 by default), and a target of 2,000 events a second against an estimate of 10,000 a day. Each may be right, but none is measured yet. | 57 §5, §5b, §10, §11; 52 §11.9 | Medium | High | §3.10 |
+| 14 | **Weight against "light".** Subscriptions with modes and filters, a scoring scheduler, a context-mean vector per idea, personalised PageRank, monthly segments joined by `ATTACH` (SQLite allows 10 by default), and a target of 2,000 events a second against an estimate of 10,000 a day. Each may be right, but none is measured yet. Ish ruled (Dec 17, 57 §17 Q5) that murmur, the scored scheduler, PPR and per-idea context vectors are built now and on, each with its dials and gauges. | 57 §5, §5b, §10, §11; 52 §11.9 | Medium | High | §3.10 |
 | 15 | **The SQLite floor.** JSONB needs SQLite 3.45 and STRICT needs 3.37, while many Linux Pythons link an older system SQLite. "Any laptop" breaks at install. | 57 §3, §5 | Medium | High | §3.6 |
 | 16 | **Too many homes for the same thing.** Storage is in 52 §11 and 57. The interface back end is in 52 §10 and 54 §12. A PRD (`Universal_Meta_Controller_PRD.md`, Dec 10) predates the mind and Mike, and the new PRD and TRD are being written beside it. Numbering already collided once. | docs/design | Medium | High | §6 |
 | 17 | **The frame.** The owner's concrete complaints were that memory shares an eviction budget with machine state and that nothing is backed up. Both are fixed by one milestone. The design that arrived is a full event-sourced pub/sub with a scheduler. The owner asked for the conversational pub/sub **(Ish)**, so it stays, but it must earn each piece by measurement (§3.10). | 52 §11, 57 | Medium | — | §3.10, §7 |
@@ -54,7 +54,7 @@ An idea is **one claim, readable on its own, tied to what it is about, who said 
 | `links` | Typed edges: `part_of`, `supports`, `contradicts`, `predicts`, `refines`, `about`, `similar`, `answers`. Each link carries its own `author`, `cause`, `confidence` and validity |
 | `confidence`, `accessibility`, `valid_from`/`valid_to`, `lineage`, `commitment`, `local_only` | As in 55 |
 | **`may_act`** | Derived, never stored by hand: true only for a confirmed claim whose source is the collector, an index of machine state, or the owner. Kept from today's grammar of thought. **Confidence never grants acting** |
-| `related` | As 55: the context it was formed in. Store the **ids** of what was in context now (cheap). The per-idea context vector waits until the evals show it helps recall (§3.10) |
+| `related` | As 55: the context it was formed in. Store the **ids** of what was in context now (cheap). Also keep a per-idea context vector from the start, so recall can use it to trigger related memories (Ish, Dec 17: built now, on; §3.10) |
 
 **Signals are not ideas.** Arithmetic notices a lot: a counter moves, a reading departs from its norm a little, two things co-occur. Those are **signals**. They raise activation and show on the deck, but they don't become ideas until they can pass the bar above: one readable claim, anchored, sourced. The narratives (`config/data/narratives.yaml`) are how arithmetic words a signal into an idea. If no narrative fits, it stays a signal. This is what keeps the graph free of "💡 node 4412 co-occurs with job storage".
 
@@ -174,19 +174,21 @@ The owner's forget leaves nothing of the words **(Ish, ruling (a))**, and the re
 - **Pacing.** Arithmetic idea formation, consolidation and recall breadth are **dials** (lessen, hold, strengthen) with gauges, as the owner ruled. 55's "rate-capped" becomes "paced by a dial". **Circuit breakers, not caps (Ish, Dec 17).** No allowance per voice (no actions per hour, no tokens per day). A breaker watches for a loop: voice turns, relays or acts that add no new idea, link or outcome. When one trips, it pauses that loop, not the whole system, and tells the owner what tripped and why, with a resume. Its sensitivity is a dial with gauges. Message size bounds stay. Today's `initiative.CAPS`, `chat.RELAY_BUDGET` and `ideas.per_hour` stay in place until the breakers that replace them are built and tested; then they become the breakers' starting dials.
 - **Bounds that are not behaviour.** Bytes per message, hops per walk and items per packet are fixed sanity bounds. A message over its bound is refused, never cut (invariant 8, reworded: "every channel has a size bound").
 
-### 3.10 Light: what earns its place
+### 3.10 Light, and what gets built now
 
-The owner wants the conversational pub/sub first-class **(Ish)**. It stays, in its lightest form, and each heavier piece waits for a measurement on the M0 evaluation harness.
+The owner wants the conversational pub/sub first-class **(Ish)**. **Ish ruled on Dec 17 (57 §17 Q5): "Build all of it now, on."** Murmur, Mike's scored turn scheduler, the personalised PageRank walk and the per-idea context vectors are built in their milestones and run from the start. None of them waits for the M0 evaluations. Each one comes with its dials and gauges (no caps, §3.9), and the evaluations then tune the dials instead of deciding whether a piece exists.
 
-| Piece | Now | Grows into, when measured |
+| Piece | Built now, on | Dial (lessen or strengthen) and gauges |
 |---|---|---|
 | Topics (`conv/`, `idea/`, `task/`, `voice/`, `kind/`) | Indexed queries on the log's typed columns | — |
-| Subscriptions | Defaults in `config/` plus `sub`/`unsub` messages; hear and speak | A `murmur` mode (arithmetic acting for a voice, authored `librarian:* for: <voice>`) when a voice's "this concerns me" tags measurably help routing |
-| Who speaks next | Code rules: the owner's asks first, then whoever was addressed, then the loop's owner, one speaker per conversation at a time | Mike's scored scheduler, when the rules route wrong on the replayed days |
-| The walk | Spread one or two hops from the fused hits over typed links | Personalised PageRank, when it beats one-hop spread on recall@5 |
-| `related` | Context ids at formation | A context vector per idea, when it raises recall |
+| Subscriptions | Defaults in `config/` plus `sub`/`unsub` messages. All three modes from the start: hear, **murmur** (arithmetic acting for a voice: tag, propose a link, set a cue; authored `librarian:* for: <voice>`; never a model call) and speak | Murmur relevance dial per voice; gauges: murmurs per voice, how many the voice later kept or undid |
+| Who speaks next | **Mike's scored scheduler**, one speaker per conversation at a time. Every choice is recorded as a `schedule` message with its inputs, so replay reproduces it (§3.8). The code rules (the owner's asks first, then whoever was addressed, then the loop's owner) stay as hard ordering above the score and as the fallback when the scheduler is down | Weight dials for the score's terms; gauges: re-routes by Ish, turns that added nothing (they feed the circuit breakers, §3.9) |
+| The walk | **Personalised PageRank** over typed links, seeded from the fused hits, front of mind and the working set, damped by hops and fan-out | Damping and reach dials; gauges: recall@5 against one-hop spread on the M0 harness, walk time against the 30 ms budget |
+| `related` | Context ids **and** a context vector per idea, written at formation in `item_vecs` | Weight of `related` in recall; gauge: recall with and without it |
 | Throughput target | 50 durable messages a second, p99 commit under the batch window plus 10 ms | Higher when traffic says so |
-| Vector index | Exact search over vectors stored as rows | An ANN index, past measured size |
+| Vector index | Exact search over vectors stored as rows | An ANN index (`ann` extra), past measured size |
+
+The sanity bounds of §3.9 still hold (bytes per message, hops per walk, items per packet), and the M0 harness still reports on each piece at every milestone, so a piece that hurts shows up as a number Ish can act on.
 
 ### 3.11 With the recommended stack (study of Dec 17)
 
@@ -294,4 +296,5 @@ flowchart LR
 2. **Law 6 wording.** Still proposed only (52 §8), and M5 needs it.
 3. **Forget and copies off this machine.** Accept that forget can't reach Time Machine or another disk, or encrypt each backup segment with a key kept here so forget can destroy it. Recommended: accept it plainly for Beta 3 and decide encryption with the backup milestone.
 4. **Front-of-mind capacity**: settled (Ish): a dial with gauges (§3.9).
-5. **The stack per layer.** Waits for the stack study. Recommended: whatever wins must meet §3.3 to §3.8 as written; if it does, nothing in this doc changes.
+5. **The stack per layer**: settled by the stack study and Ish's rulings (§3.11; 59 §7). It meets §3.3 to §3.8 as written.
+6. **Murmur, the scored scheduler, PPR and context vectors**: settled (Ish, Dec 17, 57 §17 Q5): built now and on, with dials and gauges (§3.10).

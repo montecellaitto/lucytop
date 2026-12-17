@@ -55,6 +55,7 @@ These are the things that pulled earlier sessions off course. If your milestone 
 - The mind graph holds ideas only; machine things and events go in the world record. A memory is an idea; "memory" means the stores.
 - Nothing between participants goes around the bus.
 - Light: the only server of LucyTop's own is lucyd. The base install adds only `sqlite-vec` (pinned). Everything else is a pyproject extra installed only after I say yes: `local` (managed Ollama), `ann` (usearch), `ingest` (haystack-ai, telemetry off before import), `team` (nats-py; SQLite per machine synced over NATS, never Postgres). A 16 GB machine runs a local model only when I ask. Model servers are managed with leases, never built. Tier 0, with no local LLM, must always work, on macOS and Linux.
+- Build the whole conversational pub/sub and recall, on from the start (Ish, Dec 17): murmur, Mike's scored turn scheduler, the personalised PageRank walk and a context vector per idea, each in its milestone with its dials and gauges (60 §3.10). Don't stub one out as "wait until measured"; the evals tune the dials.
 - Never touch my live session: scratch `LUCYTOP_SOCKET`, `HOME` and `PATH`, and `LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test`. Never load, unload or restart my real launchd services.
 - Upgrade in place: every migration keeps a backup, preserves lineage, and is tested on a copy of real data.
 
