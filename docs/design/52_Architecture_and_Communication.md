@@ -108,7 +108,7 @@ Two kinds of channel. Most messages are **published on the bus**, so anyone who 
 | 6 | Anyone ↔ Pad | Direct | Out: `pad.show`, `pad.edit`. In: `pad.input`, published on the bus | On request |
 | 7 | Owner → owner doors | UI keys, CLI | `decide`, `forget`, `pause`, `initiative`, `laws` | Only the owner |
 | 8 | Owner doors → tools host | Store and bus | `action.decided` releases or cancels; `pause` stops everything | When the owner decides |
-| 9 | Every component ↔ bus | `bus.sock` over `events` | `thought`, `idea` (with revision), `observe`, `loop.changed`, `state.changed`, tool and action events | All the time |
+| 9 | Every component ↔ bus | `bus.sock` over `events` | `idea.*` (form, revise, link, commit…), `utterance`, `observe` (durable); `state.changed` (live lane, not on the log); tool and action events. Kinds and lanes: 60 §3.3, §3.4 | All the time |
 | 10 | Bus ↔ perception and attention | The librarian subscribes | In: everything. Out: `wake` (voice, why, surprise) and attention changes | Within Initiative and the usage budget; never while paused |
 | 11 | Voices ↔ memory and recall | Direct: `recall.sock` | `recall.query` → hits, each with its path, strength and `local_only` | During a turn, bounded |
 
@@ -156,9 +156,9 @@ The system map has to show where work leaves LucyTop, where results come back, a
 |---|---|---|
 | **Execution out** | The one way acts leave LucyTop for the machine and the world: the shell, app routes (§6.1), synthetic input, the browser, anything sent. Every act passes its grade or grant check here and is journaled with a before-and-after snapshot. Nothing changes the world another way. | `exec.out` |
 | **Application in** | The one way results and observations come back from apps and tools: tool output, accessibility snapshots, app events, fetched pages, Insight's structure. Each is fingerprinted and filed by the librarian (seen once, known, §6.3) before a voice uses it. Collector readings keep their own path. | `app.in` |
-| **Librarian on the bus** | The librarian is a full bus member, not only a socket behind recall. It hears everything and publishes `thought`, `idea`, `observe` and `recall.hits`. `recall.sock` stays the fast path, but every query and answer is also put on the bus, so the map sees it. | (all) |
+| **Librarian on the bus** | The librarian is a full bus member, not only a socket behind recall. It hears everything and publishes `idea.*`, `observe`, `recall.decided` and the asker's `response` (60 §3.3). `recall.sock` stays the fast path, but every query and answer is also put on the bus, so the map sees it. | (all) |
 | **Retrieval decision** | Inside the librarian: the function that decides which rung of the recall ladder answers (exact record → full text → vectors → graph walk → source pointer → look at the machine → a model) and why. | `recall.decided` {query, rung, why, cost, hit} |
-| **Memory state** | One block per store of memories (a memory is an idea; these are where memories live), showing what it holds now: the bus (long-term: everything heard and done), the graph (the present: live ideas, episodes, conversations, open loops), front of mind and each voice's working set, the Stacks (saved for later), the world record and index, and know-how (tools, skills, prompts). These follow 55's levels. Every recall answer carries its `origin` (the store, the rung, the memory and its provenance), so the UI can say where it came from. | `memory.state`, `origin` on `recall.hits` |
+| **Memory state** | One block per store of memories (a memory is an idea; these are where memories live), showing what it holds now: the bus (long-term: everything heard and done), the graph (the present: live ideas, episodes, conversations, open loops), front of mind and each voice's working set, the Stacks (saved for later), the world record and index, and know-how (tools, skills, prompts). These follow 55's levels. Every recall answer carries its `origin` (the store, the rung, the memory and its provenance), so the UI can say where it came from. | `memory.state` (a live view), `origin` on the recall `response` |
 
 ### 3.5 Formalizing it (proposal)
 - The envelope and each `kind` become JSON Schema files under `config/data/schemas/messages/`.
@@ -363,7 +363,7 @@ The owner's interface rulings of Dec 17 from the design work (canvas board 8 and
 
 ### 10.1 The Reply: one place every answer lands
 - **Front.** One Reply slot directly above the Say line, in the same place in every mode, a pill in the status strip in Glance. Open answers stack there. Each shows the status, the ask, the answer first, where it came from, what changed with undo, what is needed from the owner (the same item as in Approvals), and one link to more on the Pad. It updates in place.
-- **Back.** Kind `response` (§3.2). A response assembler in the session host keys on the ask's id (`cause`), folds `reply`, `result`, `tool.result` and `recall.hits` into it, and publishes each change as a revision. API: subscribe to open responses; `undo` on a change sends its undo ref through execution out.
+- **Back.** Kind `response` (§3.2). A response assembler in the session host keys on the ask's id (`cause`), folds the steps underneath (`tool.result`, `recall.decided`; `reply`, `result` and `recall.hits` are retired names, 60 §3.3) into it, and publishes each change as a revision. API: subscribe to open responses; `undo` on a change sends its undo ref through execution out.
 - **Stores.** Every revision is a bus event. A `responses` table in `state.sqlite3` holds the current state of each, for fast reload.
 
 ### 10.2 Say and Reply from any app
