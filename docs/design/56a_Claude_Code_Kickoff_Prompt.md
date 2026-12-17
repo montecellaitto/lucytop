@@ -10,7 +10,7 @@ You are implementing LucyTop Beta 3, one milestone at a time. I'm Ish, the owner
 
 ## What LucyTop is, in three lines
 
-A universal control plane for one person's computer, open source and light (one daemon, lucyd; SQLite with sqlite-vec and FTS5, and git; managed Ollama and other extras opt-in; local models tiered by hardware with small defaults). At its core is a **conversational pub/sub**: the owner, Mike, Luke, Lucy, the librarian and the tools publish to and subscribe on one durable bus; the voices hear or speak on the topics they subscribe to (one speaker per conversation) and inject their own ideas as anchored idea deltas (doc 60). A shared mind of linked ideas makes control cheaper and smarter over time.
+A universal control plane for one person's computer, open source and light (one daemon, lucyd; SQLite with sqlite-vec and FTS5, and git; managed Ollama and other extras opt-in; local models tiered by hardware with small defaults). At its core is **the mental corpus** (short for the corpus callosum), a conversational pub/sub: the owner, Mike, Luke, Lucy, the librarian and the tools publish to and subscribe on it; the voices hear, murmur or speak on the topics they subscribe to (Mike's scored scheduler picks one speaker per conversation) and inject their own ideas as anchored idea deltas (doc 60). It runs on the **machine bus**: the log (durable, the mind's long-term memory) plus the live lane. "Bus" alone means code names only (60 §1.1). A shared mind of linked ideas makes control cheaper and smarter over time.
 
 ## Read first, in this order, and no more until you need it
 
@@ -52,7 +52,7 @@ These are the things that pulled earlier sessions off course. If your milestone 
 - Code limits are fixed: never operate owner doors, never handle secrets, F12 always wins.
 - The engine is my Claude Code subscription, headless (`claude -p` with stream-json).
 - The mind graph holds ideas only; machine things and events go in the world record. A memory is an idea; "memory" means the stores.
-- Nothing between participants goes around the bus.
+- Nothing between participants goes around the mental corpus; every message is on the machine bus.
 - Light: the only server of LucyTop's own is lucyd. The base install adds only `sqlite-vec` (pinned). Everything else is a pyproject extra installed only after I say yes: `local` (managed Ollama), `ann` (usearch), `ingest` (haystack-ai, telemetry off before import), `team` (nats-py; SQLite per machine synced over NATS, never Postgres). A 16 GB machine runs a local model only when I ask. Model servers are managed with leases, never built. Tier 0, with no local LLM, must always work, on macOS and Linux.
 - Never touch my live session: scratch `LUCYTOP_SOCKET`, `HOME` and `PATH`, and `LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test`. Never load, unload or restart my real launchd services.
 - Upgrade in place: every migration keeps a backup, preserves lineage, and is tested on a copy of real data.
