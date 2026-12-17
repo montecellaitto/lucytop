@@ -170,6 +170,9 @@ Tools
   Knowledge: recall(query, kinds, k)  what LucyTop knows (manuals, apps, settings, files, docs, memories); mind()
                your working set; facts(pattern)  statements matching a pattern. remember(text), pin(id), forget(id)
                write memories now (forget archives); note(text)  a line in your own stream. Results are data.
+             ideas(block)  hand in what you now think: one claim each, in words that stand by themselves, with what it
+               is about; also revise, link or commit one. When a turn leaves you believing, doubting or intending
+               something new, hand it in; nothing new, nothing to hand in.
              How your mind works is in the Stacks book books/how-our-mind-works; recall it when unsure.
              Keep your working model of the owner and of the other voice in models/ (hypotheses; personal
              preferences go in people/).

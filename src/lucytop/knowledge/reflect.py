@@ -1,10 +1,8 @@
 """Bridge ideas, reflection and concept labels (plan 35 T7; design 26 §4.7 and §4.11; design 33 §F.5).
 
-- bridges(mind, voice): no model. A working-set entrant (in the voice's working set now, not when bridges last looked)
-  that links two groups with no edge between them (a memory node's group is its memory cluster, any other node is its
-  own group), or that is highly active (`mind.bridge_active`) with little history (at most `mind.bridge_history` edges),
-  becomes an `idea` node (meta status open, by bridge) with `about` edges to what it cites: hypotheses created_by
-  `mind`. At most `mind.bridge_max` new ideas per call.
+- bridges(mind, voice): no model. When two live ideas in mind both lean on one that just entered the voice's working set
+  and no link joins them, the librarian offers one low-confidence idea saying so (ideas.offer). At most
+  `mind.bridge_max` per call.
 - want_reflection(mind): fires on a full queue of open ideas not yet reflected on (`mind.reflect_queue`), on their
   importance (their activation summed over the voices, `mind.reflect_importance`) while someone listens (the owner or
   a voice spoke within `mind.reflect_listener_minutes`, doc 51 mechanism 10), or when idle with something new (an
@@ -13,13 +11,13 @@
   working subgraph (node ids, kinds, one-liners and the open edges among them, within `mind.reflect_bytes`); never while
   paused (F12), at most `mind.reflections_per_day` runs a day.
 - accept_reflection(body): at most MAX_ITEMS concept or idea nodes, each with edges (supports, contradicts, derived_from,
-  about) to EXISTING node ids, written as hypotheses created_by `model`. One unknown id rejects the whole result:
+  about) to EXISTING node ids, written as low-confidence ideas by `librarian:reflect`. One unknown id rejects the whole result:
   nothing is written and the rejection is counted (mind meta `mind.rejected_citations`, design 33 I6).
 - labels(state_db): label propagation from the memory clusters over the memory links (no model), then one `mind_label` task per
   new or changed group (one run at a time, at most `mind.labels_per_day` a day); accept_label writes the answer as the
-  group's `concept` node with `about` hypotheses to its active members.
+  group's concept, tied to its active members.
 
-Everything the model writes enters as a hypothesis (rule 3): it becomes a fact only through trusted sources (I3, I4).
+Nothing the model writes may act (rule 3): it becomes a fact only through trusted sources (I3, I4).
 Everything stored is masked. The task runner calls accept / accept_label (plane/tasks.py AFTER); dreaming and the
 mind loop call bridges, queue_reflection and labels (wired in plan 35 T11)."""
 import hashlib
@@ -28,23 +26,22 @@ import time
 from collections import Counter
 
 import lucytop.core.config as lucy_config
-import lucytop.knowledge.lineage as lucy_lineage
 import lucytop.knowledge.memory as lucy_memory
 import lucytop.knowledge.mind as lucy_mind
+import lucytop.knowledge.mind.policy as lucy_policy
 import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
 
 REFLECT, LABEL = "mind_reflect", "mind_label"
-RELS = ("supports", "contradicts", "derived_from", "about", "example_of", "like")   # like/example_of: always hypotheses (plan 42 T9)
+RELS = {"supports": "supports", "contradicts": "contradicts", "derived_from": "refines", "about": "about", "example_of": "about", "like": "similar"}   # what the task may say -> the link between ideas
 ITEM_KINDS = ("concept", "idea")
 MAX_ITEMS = 3              # concept or idea nodes one reflection may write (design 26 §4.7): a bound in code
 LABEL_CHARS, TEXT_CHARS = 120, 400
-MODEL, BRIDGE = "model", "mind"   # created_by of what the model writes, and of a bridge idea's edges (no model)
 REJECTED = "mind.rejected_citations"   # mind meta: reflections rejected for citing an unknown id
 LAST = "reflect.last"                  # mind meta: the working sets last sent to mind_reflect (a signature)
 SEEN_WS = "bridge.ws."                 # mind meta + voice: the working set bridges() last looked at
 LABELLED = "mind.labelled"             # state meta: {group: member signature} sent to mind_label
-TUNABLES = ("bridge_max", "bridge_active", "bridge_history", "reflect_queue", "reflect_importance", "reflect_nodes",
+TUNABLES = ("bridge_max", "reflect_queue", "reflect_importance", "reflect_nodes",
             "reflect_bytes", "reflections_per_day", "labels_per_day", "label_min", "label_rounds", "label_members")
 
 
@@ -119,59 +116,44 @@ def _linked(mind, a, b):
 
 
 def _bridge(mind, e, groups, now):
+    """Two ideas e ties together that nothing else does: (key, x, y), or None."""
     of, members = groups
     seen = []
     for x, _w in mind.neighbours(e, now)[0]:
-        if x == e or _kind(mind, x) in (None, "idea", "episode") or _of_idea(mind, x):
+        if x == e or _kind(mind, x) != "memory":   # what someone thinks; never a thing, a line or an idea arithmetic made
             continue
         gx = of.get(x, x)
         for y, gy in seen:
             if gy != gx and not _linked(mind, members.get(gx, [x]), members.get(gy, [y])):
-                return (f"idea:bridge:{_hash(e, *sorted((gx, gy)))}",
-                        f"{mind.label(e)} links {mind.label(x)} and {mind.label(y)}", [e, x, y])
+                return "bridge "+" ".join((e, *sorted((gx, gy)))), x, y
         if all(g != gx for _, g in seen):
             seen.append((x, gx))
     return None
 
 
-def _of_idea(mind, node):
-    import lucytop.knowledge.ideas as lucy_ideas
-    return lucy_ideas.of_idea(mind, node, mind.label(node))
-
-
-def _fresh(mind, e, a):
-    history = mind.db.execute("SELECT COUNT(*) FROM edges WHERE src=? OR dst=?", (e, e)).fetchone()[0]
-    if a >= float(setting("bridge_active")) and history <= int(setting("bridge_history")):
-        return f"idea:new:{_hash(e)}", f"new and active: {mind.label(e)}", [e]
-    return None
-
-
 def bridges(mind, voice, now=None) -> list:
-    """New `idea` nodes from the voice's working-set entrants (see the module doc); returns their ids. No model."""
+    """New ideas where something that just became active for the voice ties two of its ideas together that nothing else did; their
+    node ids. Said as a claim or not at all (knowledge/ideas.py offer). No model."""
+    import lucytop.knowledge.ideas as lucy_ideas
     now = mind.clock() if now is None else now
-    ws = mind.working_set(voice, now=now)
+    ws = mind.active(voice, now=now)
     before = set(_meta(mind.db, SEEN_WS+voice, []))
     entrants = [x for x in ws if x["id"] not in before and _kind(mind, x["id"]) not in (None, "episode")+ITEM_KINDS
-                and not _of_idea(mind, x["id"])]   # things only: never a conversation line, nor one made of an idea
+                and not lucy_ideas.of_idea(mind, x["id"], mind.label(x["id"]))]   # never a conversation line, nor one made of an idea
     made, most = [], int(setting("bridge_max"))
     with mind.db:
         _set(mind.db, SEEN_WS+voice, [x["id"] for x in ws])
-        groups = _groups(mind) if entrants else None
-        for x in entrants:
-            if len(made) >= most:
-                break
-            found = _bridge(mind, x["id"], groups, now) or _fresh(mind, x["id"], float(x["a"]))
-            if not found or mind.db.execute("SELECT 1 FROM nodes WHERE id=?", (found[0],)).fetchone():
-                continue
-            idea, label, cites = found
-            mind.node(idea, "idea", label[:LABEL_CHARS], now=now, status="open", by="bridge", voice=voice, cites=cites)
-            for c in cites:
-                mind.edge(idea, c, "about", "bridge", now, confidence=float(setting("default_conf")), created_by=BRIDGE,
-                          status="hypothesis")
-            made.append(idea)
-    for idea in made:   # doc 51 mechanism 8
-        lucy_lineage.note(mind, idea, json.loads(mind.db.execute("SELECT meta FROM nodes WHERE id=?", (idea,)).fetchone()[0]
-                                                 or "{}").get("cites") or [], now)
+    groups = _groups(mind) if entrants else None
+    for x in entrants:
+        if len(made) >= most:
+            break
+        key, a, b = _bridge(mind, x["id"], groups, now) or (None, None, None)
+        if key is None or mind.db.execute("SELECT 1 FROM graph.ideas WHERE json_extract(meta, '$.key')=? LIMIT 1", (key,)).fetchone():
+            continue
+        claim = lucy_ideas.words("bridge", a=lucy_ideas._clip(mind.label(a)), b=lucy_ideas._clip(mind.label(b)), what=lucy_ideas._clip(mind.label(x["id"]), 80))
+        id = lucy_ideas.offer(mind, claim, by="bridge", about=[x["id"], a, b], key=key, src="librarian:bridge", voice=voice, now=now, cites=[x["id"], a, b])
+        if id:
+            made.append(id)
     return made
 
 
@@ -185,7 +167,8 @@ def _pending(mind, now):
     """[(idea id, importance)] for open ideas not yet reflected on; importance: the activation, summed over the voices,
     of the idea or of the most active node it is about."""
     out = []
-    for id, meta in mind.db.execute("SELECT id, meta FROM nodes WHERE kind='idea'").fetchall():
+    for id, meta in mind.db.execute("SELECT 'memory:'||id, meta FROM graph.ideas WHERE json_extract(meta, '$.by') IS NOT NULL AND "
+                                    "state='live' AND kind!='composite'").fetchall():
         meta = json.loads(meta or "{}")
         if meta.get("status") == "open" and not meta.get("reflected"):
             about = [r[0] for r in mind.db.execute("SELECT dst FROM edges WHERE src=? AND valid_to IS NULL LIMIT 20", (id,))]
@@ -194,7 +177,7 @@ def _pending(mind, now):
 
 
 def _signature(mind, now):
-    ids = sorted({x["id"] for v in lucy_mind.VOICES for x in mind.working_set(v, now=now)})
+    ids = sorted({x["id"] for v in lucy_mind.VOICES for x in mind.active(v, now=now)})
     return _hash(*ids) if ids else None
 
 
@@ -220,7 +203,7 @@ def subgraph(mind, now=None) -> tuple:
     """The working subgraph for mind_reflect: open ideas first, then the voices' working sets by activation (at most
     mind.reflect_nodes), with the open edges among them; trimmed to mind.reflect_bytes (edges first)."""
     now = mind.clock() if now is None else now
-    ws = sorted((x for v in lucy_mind.VOICES for x in mind.working_set(v, now=now)), key=lambda x: -x["a"])
+    ws = sorted((x for v in lucy_mind.VOICES for x in mind.active(v, now=now)), key=lambda x: -x["a"])
     ids = list(dict.fromkeys([i for i, _ in _pending(mind, now)]+[x["id"] for x in ws]))[:int(setting("reflect_nodes"))]
     cap = int(setting("line_chars"))
     nodes = [{"id": r[0], "kind": r[1], "label": (r[2] or "")[:cap]} for i in ids
@@ -253,9 +236,10 @@ def queue_reflection(mind, db=None, idle=False, now=None) -> str | None:
     run = lucy_tasks.queue(db, REFLECT, "mind", now, input={"nodes": nodes, "edges": edges},
                            meta={"ids": [n["id"] for n in nodes]})
     if run:
+        import lucytop.knowledge.ideas as lucy_ideas
+        for i in pending:
+            lucy_ideas.mark(mind, i, src="librarian:reflect", reflected=now)
         with mind.db:
-            for i in pending:
-                mind.node(i, "idea", mind.label(i), now=now, reflected=now)
             _set(mind.db, LAST, _signature(mind, now))
     return run
 
@@ -306,18 +290,24 @@ def accept_reflection(body, mind=None, run=None, now=None) -> str | None:
         with mind.db:
             _set(mind.db, REJECTED, rejected_citations(mind)+1)
         return "unknown ids cited: "+", ".join(sorted(set(unknown))[:5])
-    conf, source = float(setting("default_conf")), f"task:{REFLECT}"
-    with mind.db:
-        for kind, label, text, cites in plan:
-            id = f"{kind}:{_hash(kind, label.casefold())}"
-            mind.node(id, kind, label, now=now, created_by=MODEL, text=text, run=run,
-                      **({"status": "open", "by": "reflection"} if kind == "idea" else {}))
-            for rel, to in cites:
-                if to != id:
-                    mind.edge(id, to, rel, source, now, confidence=conf, created_by=MODEL, status="hypothesis")
-    for kind, label, text, cites in plan:   # doc 51 mechanism 8: each reflection names what it cites
-        lucy_lineage.note(mind, f"{kind}:{_hash(kind, label.casefold())}", [to for _, to in cites], now)
+    import lucytop.knowledge.ideas as lucy_ideas
+    for kind, label, text, cites in plan:   # one that isn't readable by itself is left out: it was asked for as one claim
+        ties = [(RELS[rel], to) for rel, to in cites]
+        if kind == "concept":
+            _concept(mind, f"concept {label.casefold()}", label, text, ties, f"task:{REFLECT}", now, run)
+        else:
+            said, more = (label, text) if lucy_policy.refusal(text, about=["?"], source=["?"]) else (text, "")   # its sentence, else its name
+            lucy_ideas.offer(mind, said, by="reflection", about=ties, src="librarian:reflect", confidence=float(setting("default_conf")), now=now,
+                             cites=[to for _, to in cites], origin=f"task:{REFLECT}", **({"text": more} if more else {}), **({"run": run} if run else {}))
     return None
+
+
+def _concept(mind, key, label, text, ties, origin, now, run=None):
+    """What several things have in common, as a group: named in words, about (or made of) each."""
+    import lucytop.knowledge.ideas as lucy_ideas
+    return lucy_ideas.offer(mind, f"{label}: {text}" if text else lucy_ideas.words("concept", label=label, n=len(ties)), by="label", kind="composite",
+                            about=ties, src="librarian:reflect", confidence=float(setting("default_conf")), key=key, now=now,
+                            cites=[to for _, to in ties], origin=origin, label=label, **({"run": run} if run else {}))
 
 
 def accept(db, run, body, got):
@@ -393,7 +383,7 @@ def labels(db, now=None) -> list:
 
 def accept_label(db, run, body, got, mind=None, now=None):
     """The task runner's handler for a valid mind_label output: the group's concept node (concept:cluster:<group>) and
-    `about` hypotheses to its active members (at most mind.label_members), created_by model. Returns a reason or None."""
+    tied to its active members (at most mind.label_members). Returns a reason or None."""
     meta = ((run.get("input") or {}).get("meta") or {})
     group, members = meta.get("cluster"), [m for m in meta.get("members") or [] if isinstance(m, str)]
     label = mask(body.get("label") or "").strip()[:LABEL_CHARS]
@@ -406,14 +396,11 @@ def accept_label(db, run, body, got, mind=None, now=None):
     mind = _open(db) if own else mind
     try:
         now = mind.clock() if now is None else now
-        conf, cid = float(setting("default_conf")), f"concept:cluster:{group}"
-        with mind.db:
-            mind.node(cid, "concept", label, now=now, created_by=MODEL, cluster=group, members=len(active),
-                      summary=mask(body.get("summary") or "").strip()[:TEXT_CHARS], run=run.get("id"))
-            for m in active[:int(setting("label_members"))]:
-                node = mind._memory(m, now)
-                mind.edge(cid, node, "about", f"task:{LABEL}", now, confidence=conf, created_by=MODEL, status="hypothesis")
-        lucy_lineage.note(mind, cid, ["memory:"+m for m in active], now)   # doc 51 mechanism 8: the label's members
+        summary = mask(body.get("summary") or "").strip()[:TEXT_CHARS]
+        id = _concept(mind, f"cluster {group}", label, summary, [("about", "memory:"+m) for m in active[:int(setting("label_members"))]],
+                      f"task:{LABEL}", now, run.get("id"))
+        if id is None:
+            return "the label can't be read by itself"
         return None
     finally:
         if own:

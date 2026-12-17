@@ -2,7 +2,7 @@
 
 On a NOTABLE event (in code: a focus closed, an approved Decision, an episode that ended in an error, the owner's pin)
 snapshot(voice, reason) keeps what the voice had in mind at that moment: its working set (mind.working_set) and its
-focus (the open one, or the named task's) become ONE memory of form `snapshot` written through memory.remember (rule 2
+focus (the open one, or the named task's) become ONE memory of form `snapshot`, dormant from the start, written through memory.remember (rule 2
 of design 33 §F.5: the core is written only through core operations), source the voice, with an `about` link to every
 memory the working set cites (memory nodes and their pointers, resolved through supersedes). The text is masked by
 remember and cut at `mind.snapshot_chars`; at most `mind.snapshots_per_day` snapshots are written per (local) day, the
@@ -91,4 +91,4 @@ def snapshot(voice, reason, *, mind_db, state, task=None, now=None) -> str | Non
     if not items and not focus:
         return None
     links = [(mid, "about") for mid in _cited(state, items)]
-    return lucy_memory.remember(text_of(voice, reason, items, focus, now), FORM, False, voice, links, db=state, now=now)
+    return lucy_memory.remember(text_of(voice, reason, items, focus, now), FORM, False, voice, links, db=state, now=now, state="dormant")   # a list of what was in mind, not a thought: found, never in mind itself

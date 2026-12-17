@@ -1819,7 +1819,7 @@ def cli_main():
     import lucytop.plane.journal as lucy_journal, lucytop.plane.bus as lucy_bus, lucytop.plane.pause as lucy_pause
     import lucytop.models.jobs as lucy_model_jobs
     import lucytop.plane.audit as lucy_audit, lucytop.plane.tokens as lucy_tokens, lucytop.knowledge.evals as lucy_evals, lucytop.plane.toolhost as lucy_toolhost, lucytop.storage.backup as lucy_backup
-    import lucytop.knowledge.recall as lucy_recall, lucytop.knowledge.mind as lucy_mind, lucytop.knowledge.monologue as lucy_monologue
+    import lucytop.knowledge.recall as lucy_recall, lucytop.knowledge.mind as lucy_mind, lucytop.knowledge.mind.thoughts as lucy_thoughts
     lucy_config.use_tmux()
     lucy_plane.add_flags(parser)
     lucy_journal.add_flags(parser)
@@ -1834,7 +1834,7 @@ def cli_main():
     lucy_summary.add_flags(parser)
     lucy_recall.add_flags(parser)
     lucy_mind.add_flags(parser)
-    lucy_monologue.add_flags(parser)
+    lucy_thoughts.add_flags(parser)
     import lucytop.plane.chat as lucy_chat
     import lucytop.knowledge.mind.cli as lucy_ideas_cli
     lucy_chat.add_flags(parser)
@@ -1918,8 +1918,8 @@ def cli_main():
         raise SystemExit(lucy_summary.run_cli(args))
     if lucy_recall.wanted(args):
         raise SystemExit(lucy_recall.run_cli(args))
-    if lucy_monologue.wanted(args):
-        raise SystemExit(lucy_monologue.run_cli(args))
+    if lucy_thoughts.wanted(args):
+        raise SystemExit(lucy_thoughts.run_cli(args))
     if args.stacks:
         raise SystemExit(stacks_cli(args.stacks,args.door))
     if args.initiative:

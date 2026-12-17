@@ -435,7 +435,7 @@ def proposals(db):
 def test_auto_small_kept_without_decision(db, engine, fake_embedder):
     """A small novel item is kept as it is: no model call, no Decision; soft, source auto with provenance, never pinned,
     normal decay, masked, journaled and narrated from config/data/narratives.yaml (a thought in --thoughts)."""
-    import lucytop.knowledge.monologue as lucy_monologue
+    import lucytop.knowledge.mind.thoughts as lucy_thoughts
     text = f"the owner moved the photo library to the Ark disk token={SECRET}"
     assert memory.candidate(item(engine, fake_embedder, "j1", text), db=db, engine=engine) == "remembered"
     (row,) = memory.listing(db)
@@ -448,7 +448,7 @@ def test_auto_small_kept_without_decision(db, engine, fake_embedder):
     said, refs = db.execute("SELECT text, refs FROM journal WHERE source='librarian' AND kind='finding'").fetchone()
     assert said.startswith("remembered: the owner moved") and f"(small, {row['id']})" in said and SECRET not in said
     assert json.loads(refs)["memory"] == row["id"] and json.loads(refs)["monologue"] == "narrator"
-    assert any("remembered: the owner moved" in t for t in lucy_monologue.thoughts(state=db, mind_db=None))
+    assert any("remembered: the owner moved" in t for t in lucy_thoughts.thoughts(state=db, mind_db=None))
     assert memory.auto_recent(db, 0)[0]["id"] == row["id"]
     assert db.execute("SELECT COUNT(*) FROM events WHERE topic='memory.auto'").fetchone()[0] == 1
 

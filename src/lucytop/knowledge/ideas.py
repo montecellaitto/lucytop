@@ -8,30 +8,38 @@ cycle. No timer of its own: step() runs only with something heard, and at most o
 (a line after a quiet spell runs at once, a burst coalesces into the next window).
 
 Each run makes at most `ideas.per_window` ideas, and at most `ideas.per_hour` in any hour, with no model:
-- a surprise first ("not what I expected: …", because: surprise …), so fewer surprises mean fewer ideas;
-- an analogy: the fast space's nearest docs and memories to the window's lines (the librarian's similar(), the same
-  kNN recall uses), past `ideas.min_similar`; a hit recall(local=False) would drop (recall.cloud_safe: a kept-local
-  page, a local-only doc or memory) never reaches a voice;
-- a bridge idea the mind already made (knowledge/reflect.py bridges) and no one was told about yet;
-- what the mind anticipates next for the voice that spoke (Mind.anticipate's open tier).
-Each becomes an `idea` node (meta status open, by ideas, because) whose `about` edges are hypotheses (never may_act),
-heard by both voices (Mind.listen as the librarian: it reaches their working sets, so the Mind window lists it under
-Ideas, unconfirmed, for C/W), and one line in the librarian's stream ("💡 … (because: …)"). Masked throughout. F12
+- a surprise of the machine, in the words the narratives give it. One idea per kind of surprise: when it comes again, that idea
+  is revised and comes back to mind, never a second one;
+- a link that keeps coming back: what was active again and again just before something surprised (Mind.associate);
+- an analogy: the fast space's nearest memories to the window's lines, past `ideas.min_similar`; a hit recall(local=False)
+  would drop (recall.cloud_safe: a local-only memory) never reaches a voice;
+- a bridge the mind noticed (knowledge/reflect.py bridges) and no one was told about yet;
+- what a voice's line claims, when the voice handed in no idea of its own (Beta 3 M3: marked as the librarian's, for that voice).
+What can't be said as one claim a person can read by itself (knowledge/mind/policy.py) stays a signal: it moves attention and
+forms nothing. Each idea formed is an `idea.form` message (offer()): marked (meta by, because), unsure, about the things or
+ideas it names, fading fast unless used (`ideas.half_life_days`); both voices hear it (Mind.listen as the librarian) and it is
+one line in the librarian's stream ("💡 … (because: …)"). It never lets anything act (policy.may_act). Masked throughout. F12
 (pause source task) stops it: what was heard meanwhile is dropped. The optional model line is the existing reflection
 task (reflect.queue_reflection: its own novelty gate, budget and F12), queued after the rule ideas are out."""
-import hashlib
 import json
+import re
 import sqlite3
 import time
 
 import lucytop.core.config as lucy_config
-import lucytop.knowledge.lineage as lucy_lineage
+import lucytop.knowledge.mind.api as lucy_api
+import lucytop.knowledge.mind.policy as lucy_policy
+import lucytop.knowledge.mind.world as lucy_world
 import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
 import lucytop.storage.message as lucy_message
 
 BY = "ideas"                 # meta by of an idea made here
-LABEL_CHARS = 160            # longest idea text kept on its node
+MADE = (BY, "link", "reply")   # ... and of the others step() makes
+WHO = {"owner": "the owner", "lucy": "Lucy", "luke": "Luke"}
+TURN = 900                   # seconds back a voice's own idea counts as this turn's
+LABEL_CHARS = 160            # longest label of a memory quoted in an idea
+_ABOUT_ME = re.compile(r"(?:I|I'm|I'll|I've|I'd|we|we're|let me|let's|you|your|ok|okay|yes|no|done|sure)\b", re.I)   # what a voice says of itself or to you: no claim about a thing
 HEARD_MAX = 20               # newest heard lines kept between runs
 
 
@@ -66,16 +74,52 @@ def of_idea(mind, node=None, label=None, who=None):
 LINES = ("line", "act", "episode")   # conversation: an analogy or a bridge never goes through one (doc 51)
 
 
-def _id(text, now):
-    """An idea's id: its text and the local day, so "likely next: X" may be said again another day."""
-    day = time.strftime("%Y-%m-%d", time.localtime(now))
-    return "idea:fly:"+hashlib.sha256(f"{day}\n{text}".encode()).hexdigest()[:16]
+def offer(mind, text, /, *, by, about, because="", src="librarian:ideas", confidence=None, voice=None, key=None, now=None, cites=(), kind=None, origin=None, **meta):
+    """Form an idea arithmetic or a task made: its node id, or None when it is nothing a person could read by itself, was said
+    today, or was called wrong. about: node ids it is tied to, or (link type, id). key: what it stands for (a kind of surprise): an idea with
+    that key is revised and comes back instead of a second one. It starts unsure and fades fast."""
+    state, now = mind.state(), mind.clock() if now is None else now
+    text = mask(" ".join(str(text).split())).strip()
+    text = text[:1].upper()+text[1:]
+    ties = [a if isinstance(a, tuple) else ("about", a) for a in dict.fromkeys(about) if a]
+    anchors = [{"link": {"type": t, "to": a[len("memory:"):]}} if a.startswith("memory:") else {"ref": a[:400]} for t, a in ties]
+    source = [lucy_policy.origin(origin or key or ties[0][1])] if ties else []
+    kind = kind or ("question" if text.endswith("?") else "claim")
+    conf = float(lucy_config.get("memory.confidence_prior")["auto"] if confidence is None else confidence)
+    if not text or lucy_policy.refusal(text, kind, anchors, source, conf):
+        return None
+    old = key and state.execute("SELECT id, text, state, uses, json_extract(meta, '$.status') FROM graph.ideas WHERE json_extract(meta, '$.key')=? "
+                                "ORDER BY bus_first DESC LIMIT 1", (key,)).fetchone()
+    if (old and old[4] == "contradicted") or state.execute(
+            "SELECT 1 FROM graph.ideas WHERE text=? AND (json_extract(meta, '$.status')='contradicted' OR created>=?) LIMIT 1",
+            (text, now+1 if key else now-86400)).fetchone():
+        return None   # the owner called it wrong, or it was said today
+    try:
+        if old:
+            lucy_api.revise(state, old[0], text if text != old[1] else None, src=src, uses=old[3]+1, access=1.0, last_use=now, state="live", at=now,
+                            meta={"because": mask(because), "told": None})
+            have = {d for (d,) in state.execute("SELECT dst FROM graph.links WHERE src=? AND valid_to IS NULL", (old[0],))}
+            for t, a in ties:   # a group that gained a member
+                if a.startswith("memory:") and a[len("memory:"):] not in have:
+                    lucy_api.link(state, old[0], t, a[len("memory:"):], src=src, confidence=conf, at=now)
+            return "memory:"+old[0]
+        return "memory:"+lucy_api.form(state, text, src=src, about=anchors, source=source, kind=kind,
+                                       confidence=conf, at=now, memory=None if kind == "composite" else "hypothesis", half_life=float(setting("half_life_days")), made_from=[str(c)[:400] for c in cites][:50],
+                                       meta={"by": by, "status": "open", "because": mask(because), "cites": len(list(cites)), **({"key": key} if key else {}), **meta},
+                                       **({"for": voice} if voice else {}))
+    except lucy_api.Refused:   # what it is about is gone
+        return None
+
+
+def mark(mind, id, src="librarian:ideas", **meta):
+    """Note something on an idea (told, reflected); its words stay."""
+    lucy_api.revise(mind.state(), id.removeprefix("memory:"), src=src, meta=meta)
 
 
 def made_since(mind_db, since):
     """Ideas made here since (wall clock)."""
-    return mind_db.execute("SELECT COUNT(*) FROM nodes WHERE kind='idea' AND json_extract(meta, '$.by')=? AND created>=?",
-                           (BY, since)).fetchone()[0]
+    return mind_db.execute("SELECT COUNT(*) FROM nodes WHERE kind='idea' AND json_extract(meta, '$.by') IN (?,?,?) AND created>=?",
+                           (*MADE, since)).fetchone()[0]
 
 
 class Ideas:
@@ -97,7 +141,7 @@ class Ideas:
         """A surprise heard (detail: a machine surprise's stream, value, expected, z, felt and wake, doc 51)."""
         why = mask(why).strip()
         if why:
-            self.surprises = (self.surprises+[(voice, why)])[-HEARD_MAX:]
+            self.surprises = (self.surprises+[(voice, why, detail)])[-HEARD_MAX:]
             try:   # plan 44 T5: the voice's next stream line is expanded (monologue.surprised); a machine surprise is for both;
                    # with wake true it is Initiative's machine event (plane/initiative.py TOPICS)
                 self.led["surprise"] = lucy_store.publish(self.mind.state(), "mind.surprise", voice or "librarian",
@@ -127,10 +171,10 @@ class Ideas:
 
     def _made(self, heard, surprises, wall, room):
         made = []
-        for text, cites, because in self._candidates(heard, surprises, wall):
+        for claim, about, because, more in self._candidates(heard, surprises, wall):
             if len(made) >= room:
                 break
-            got = self._write(text, cites, because, wall)
+            got = self._write(claim, about, because, wall, **more)
             if got:
                 made.append(got)
         if made:
@@ -143,20 +187,45 @@ class Ideas:
 
     # -- the candidates (no model) --------------------------------------------------------------------------------
     def _candidates(self, heard, surprises, now):
-        # each candidate carries its own real cause or none: only an analogy comes from what was heard (or the
-        # surprise when nothing was); a bridge (made earlier from perception) and the anticipated next never borrow it
-        surprised = words("because_surprise", why=surprises[-1][1]) if surprises else ""
-        for voice, why in surprises[-1:]:
-            yield words("surprise", what=why), [], surprised
-        lines = " ".join(t for _, t in heard[-3:]) or " ".join(w for _, w in surprises[-3:])
-        cue = words("because_heard", who=heard[-1][0], line=heard[-1][1][:80]) if heard else surprised
-        for node, label in self._analogies(lines):
-            yield words("analogy", what=label), [node] if node else [], cue
+        """(the claim, what it is about, because, more) of each idea that could be formed now, the likeliest first. Each carries its
+        own cause or none: only an analogy and a voice's own words come from what was heard."""
+        machine = [(why, d) for voice, why, d in surprises if voice is None and _thing(d.get("stream"))]   # how busy the bus or a stream is moves attention only
+        for why, d in machine[-1:]:
+            yield why, [_thing(d["stream"])], words("because_surprise", why=why), \
+                {"by": BY, "key": str(d.get("kind") or d["stream"])}
+        if machine:
+            for a, b, claim in self._links():
+                yield claim, [a, b], words("because_link"), {"by": "link", "key": f"link {a} {b}"}
+        if heard:
+            who, line = heard[-1][0], heard[-1][1]
+            because = words("because_heard", who=who, line=line[:80])
+            for node, label in self._analogies(" ".join(t for _, t in heard[-3:])):
+                if node:
+                    yield words("analogy", what=_clip(label), who=WHO.get(who, who), line=_clip(line)), [node], because, {"by": BY}
+            if who in ("lucy", "luke") and (claim := self._claim(who, line, now)):
+                yield claim, ["person:"+who], because, {"by": "reply", "voice": who, "src": "librarian:extract"}
         for node, label in self._bridges(now):
-            yield words("bridge", what=label), [node], ""
-        speaker = next((s for s, _ in reversed(heard) if s in ("lucy", "luke")), "lucy")
-        for node, label in self._anticipated(speaker):
-            yield words("next", what=label), [node], ""
+            yield None, [node], "", {"label": label}
+
+    def _links(self):
+        """What keeps coming just before a surprise (Mind.associate's learnt links), said as a claim: from a thing with a name of its
+        own, active now, that predicts few things (one that is always there predicts everything and says nothing)."""
+        db, out = self.mind.db, []
+        rows = db.execute("SELECT e.src, e.dst, a.label, b.label FROM main.edges e JOIN main.nodes a ON a.id=e.src JOIN main.nodes b ON b.id=e.dst "
+                          "WHERE e.kind='predicts' AND e.valid_to IS NULL AND mind_decay(e.weight, e.seen, ?)>=? AND json_extract(a.meta, '$.type') "
+                          "IN ('program', 'service', 'container', 'project', 'volume') AND e.dst LIKE 'job:%' AND EXISTS (SELECT 1 FROM "
+                          "activation x WHERE x.node=e.src) ORDER BY e.weight DESC LIMIT 20", (self.mind.clock(), float(setting("link_least")))).fetchall()
+        for a, b, name, what in rows:
+            if db.execute("SELECT COUNT(*) FROM main.edges WHERE src=? AND kind='predicts' AND valid_to IS NULL AND weight>=?",
+                          (a, float(setting("link_least")))).fetchone()[0] <= int(setting("link_most")):
+                out.append((a, b, words("link", a=_clip(name), b=what)))
+        return out
+
+    def _claim(self, voice, line, now):
+        """The first claim of a voice's line that reads by itself, unless the voice handed in an idea itself lately."""
+        if self.mind.state().execute("SELECT 1 FROM graph.ideas WHERE author LIKE ? AND updated>=? LIMIT 1", (f"session:{voice}%", now-TURN)).fetchone():
+            return None
+        return next((c for c in lucy_policy.claims(line) if not c.endswith("?") and not _ABOUT_ME.match(c) and not lucy_policy.unreadable(c)), None)
 
     def _analogies(self, text):
         if not text or self.similar is None:
@@ -224,46 +293,46 @@ class Ideas:
                                     "AND created>=? ORDER BY created DESC LIMIT 2", (since-3600,)).fetchall()
         return [(id, label) for id, label in rows]
 
-    def _anticipated(self, voice):
-        try:
-            rows = self.mind.db.execute("SELECT a.ref, n.label FROM anticipated a JOIN nodes n ON n.id=a.ref WHERE a.voice=? "
-                                        "AND a.used=0 ORDER BY a.score DESC LIMIT 1", (voice,)).fetchall()
-        except Exception:
-            return []
-        return [(ref, label) for ref, label in rows if not of_idea(self.mind, ref, label)]
-
     # -- out ------------------------------------------------------------------------------------------------------
-    def _write(self, text, cites, because, now):
+    def _write(self, claim, about, because, now, by=BY, label=None, **more):
+        """Form it (or tell one the mind formed already: claim None), let both voices hear it, and say it in the librarian's stream."""
         import lucytop.knowledge.monologue as lucy_monologue
-        text = mask(text)[:LABEL_CHARS]
-        id = _id(text, now)
-        db = self.mind.db
-        if not text or text.count(MARK) > 1 or db.execute("SELECT 1 FROM nodes WHERE id=?", (id,)).fetchone():
-            return None   # said already today: never repeated; quoting another idea: never
-        if db.execute("SELECT 1 FROM nodes WHERE kind='idea' AND label=? AND json_extract(meta, '$.by')=? AND "
-                      "json_extract(meta, '$.status')='contradicted' LIMIT 1", (text, BY)).fetchone():
-            return None   # the owner called it wrong (W): never said again
-        cites = [c for c in dict.fromkeys(cites) if c and db.execute("SELECT 1 FROM nodes WHERE id=?", (c,)).fetchone()]
-        with db:
-            self.mind.node(id, "idea", text, now=now, status="open", by=BY, because=mask(because), cites=cites)
-            for c in cites:
-                self.mind.edge(id, c, "about", BY, now, confidence=float(lucy_config.get("mind.default_conf")),
-                               created_by="mind", status="hypothesis")
-                if c.startswith("idea:bridge:") or c.startswith("idea:new:"):
-                    meta = json.loads(db.execute("SELECT meta FROM nodes WHERE id=?", (c,)).fetchone()[0] or "{}")
-                    db.execute("UPDATE nodes SET meta=? WHERE id=?", (json.dumps({**meta, "told": now}), c))
-        lucy_lineage.note(self.mind, id, cites, now)   # doc 51 mechanism 8: what the idea was made from
+        if claim is None:
+            id, text = about[0], label
+            mark(self.mind, id, told=now)
+        else:
+            if MARK in claim:
+                return None   # quoting another idea
+            id = offer(self.mind, claim, by=by, about=about, because=because, now=now, cites=about, **more)
+            if id is None:
+                return None
+            text = lucy_world.said(self.mind.db, id) or claim
         self.mind.listen("librarian", [id])   # everyone hears it: both voices' activation, so Attention lists it
+        if by == "reply":
+            return id, text, because   # the voice just said it: no need to say it again
         said = because.removeprefix(words("because_surprise", why=""))   # a surprise idea says its surprise once
-        lucy_monologue.note("librarian", f"{text} ({words('because', why=because)})" if because and said not in text else text,
+        line = words("line", what=text)   # an analogy quotes the line it came from, and a surprise is its own reason
+        lucy_monologue.note("librarian", f"{line} ({words('because', why=because)})" if because and by != BY and said.casefold() not in text.casefold() else line,
                             writer="librarian", db=self.mind.state(), now=now)
-        if len(cites) >= int(setting("strong_cites")):   # 42x44: a strong idea is an Initiative event (initiative.TOPICS)
+        if len(about) >= int(setting("strong_cites")):   # 42x44: a strong idea is an Initiative event (initiative.TOPICS)
             try:
                 st = self.mind.state()
                 own = not st.in_transaction   # as monologue.note: a caller's open transaction is the caller's to commit
-                lucy_store.publish(st, "idea.strong", BY, {"id": id, "text": text, "cites": len(cites)}, commit=False)
+                lucy_store.publish(st, "idea.strong", BY, {"id": id, "text": text, "cites": len(about)}, commit=False)
                 if own:
                     st.commit()
             except Exception:
                 pass
         return id, text, because
+
+
+def _clip(text, most=110):
+    """A quoted thing's words, short enough for a claim, without the full stop that would end it."""
+    text = " ".join(str(text).split()).rstrip(".!?; ")
+    return (text if len(text) <= most else text[:most-1].rstrip()+"…").replace(". ", ", ").replace("; ", ", ")
+
+
+def _thing(stream):
+    """What a stream is about, as a thing: its job."""
+    parts = str(stream or "").split(":")
+    return "job:"+parts[1] if len(parts) > 1 and parts[0] in ("changes", "metric", "gone", "space") and parts[1] else None

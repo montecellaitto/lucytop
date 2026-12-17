@@ -46,6 +46,7 @@ import math
 import os
 import re
 import secrets
+import sqlite3
 import time
 from contextlib import contextmanager
 
@@ -279,7 +280,7 @@ def _parts(db, text, body, src, given):
 
 
 def _insert(db, text, form, *, pinned=False, explicit=False, sources=(), now, uses=0, successes=0, failures=0,
-            strength=None, history=(), hints=None, confidence=None, half_life=None, made_from=(), door=None, by=None):
+            strength=None, history=(), hints=None, confidence=None, half_life=None, made_from=(), door=None, by=None, state=None):
     """One active memory inside the caller's transaction (text and sources masked): accessibility (the strength column)
     memory.access_initial unless given, its half-life memory.access_half_life_days (explicit_half_life_days for an
     explicit one) unless given, confidence the prior of its sources unless given. made_from: the refs it was derived from
@@ -295,7 +296,7 @@ def _insert(db, text, form, *, pinned=False, explicit=False, sources=(), now, us
                    confidence=min(1.0, max(0.0, prior(sources) if confidence is None else float(confidence))), at=now, last_use=now,
                    access=float(_cfg("access_initial")) if strength is None else float(strength), uses=int(uses), pinned=bool(pinned),
                    half_life=float(half_life or _cfg("explicit_half_life_days" if explicit else "access_half_life_days")),
-                   made_from=lucy_lineage.refs(PREFIX+"new", made_from),
+                   made_from=lucy_lineage.refs(PREFIX+"new", made_from), **({"state": state} if state else {}),
                    meta={"explicit": bool(explicit), "successes": int(successes), "failures": int(failures)})
     _publish(db, text, src, src if src.partition(":")[0] in ("owner", "session", "librarian") else "librarian:memory", body)
     return body["id"]
@@ -324,10 +325,10 @@ def _form(form):
 
 
 def remember(text, form="episode", pinned=False, source="owner", links=(), *, ask=None, db=None, now=None,
-             statements=(), door=None) -> str:
+             statements=(), door=None, state=None) -> str:
     """The owner's (or a voice's on the owner's word) memory, written at once: masked, explicit, journaled kind finding.
     links: (dst, kind) pairs or {to, kind} dicts. ask: the memory_asks row this answers. statements: its formal face,
-    compact lines kept in hints["statements"] (masked; design 32 §4). Returns the new id."""
+    compact lines kept in hints["statements"] (masked; design 32 §4). state "dormant": kept to be found, never in mind. Returns the new id."""
     text, form = _text(text), _form(form)
     now = time.time() if now is None else now
     hints = {"statements": [_clean(s) for s in statements][:lucy_config.number("memory.max_statements", MAX_STATEMENTS)]} if statements else {}
@@ -335,7 +336,7 @@ def remember(text, form="episode", pinned=False, source="owner", links=(), *, as
         hints.update(said=time.strftime("%Y-%m-%d", time.localtime(now)), **({"about": a} if (a := _about(text, statements)) else {}))
     with _db(db) as d:
         with d:
-            id = _insert(d, text, form, pinned=pinned, explicit=True, sources=[source], now=now, hints=hints or None, door=door)
+            id = _insert(d, text, form, pinned=pinned, explicit=True, sources=[source], now=now, hints=hints or None, door=door, state=state)
             for l in links:
                 dst, kind = (l.get("to"), l.get("kind")) if isinstance(l, dict) else l
                 _link(d, id, dst, kind, 1.0, "", now, new=(id,))
@@ -854,10 +855,44 @@ def use(db, id, now=None) -> float | None:
         return _use(d, id, None, now)
 
 
+def _wake(db, r, now):
+    """A faded idea someone needed comes back to mind, its links with it; True when it did. One that was replaced, forgotten
+    or found wrong stays where it is."""
+    if r["status"] != "archived" or r["valid_to"] is not None or r["hints"].get("forgotten"):
+        return False
+    import lucytop.knowledge.mind.api as lucy_ideas
+    import lucytop.knowledge.mind.carry as lucy_carry
+    lucy_carry.one(db, r["id"])
+    parts = [p for (p,) in db.execute("SELECT i.id FROM graph.links l JOIN graph.ideas i ON i.id=l.src WHERE l.dst=? AND l.type='part_of' AND "
+                                      "l.valid_to IS NULL AND i.state='dormant' AND i.valid_to IS NULL", (r["id"],))]
+    lucy_ideas.say(db, "idea.rehydrate", {"ids": [r["id"], *parts], "at": now}, "librarian:memory", commit=False)
+    return True
+
+
+def _against(db, id):
+    """What speaks against an idea now: the newest live one that contradicts it and came after it, else that it was found no
+    longer true; or None."""
+    row = db.execute("SELECT o.text FROM graph.links l JOIN graph.ideas o ON o.id=CASE WHEN l.src=?1 THEN l.dst ELSE l.src END JOIN graph.ideas i ON i.id=?1 "
+                     "WHERE (l.src=?1 OR l.dst=?1) AND l.type='contradicts' AND l.valid_to IS NULL AND o.state='live' AND o.created>i.created "
+                     "ORDER BY o.created DESC LIMIT 1", (id,)).fetchone()
+    if row:
+        return row[0]
+    gone = db.execute("SELECT 1 FROM graph.ideas WHERE id=? AND state='dormant' AND valid_to IS NOT NULL", (id,)).fetchone()
+    return "it was found no longer true" if gone else None
+
+
+def against(db, id):
+    """_against, or None where the graph isn't beside the store yet."""
+    try:
+        return _against(db, id)
+    except sqlite3.OperationalError:
+        return None
+
+
 def _use(db, mid, ref, now):
     with db:
         r = get(db, mid)
-        if r is None or r["status"] != "active":
+        if r is None or r["status"] != "active" and not _wake(db, r, now):
             return None
         spaced = spacing(now-float(r["last_used"] or r["created"] or now))
         half = float(r["half_life"] or _cfg("access_half_life_days"))
@@ -1110,14 +1145,16 @@ def _repoint(db, olds, new, now, keep=()):
     import lucytop.knowledge.mind.api as lucy_ideas
     olds, made, src = list(olds), set(), "librarian:memory"
     marks = ",".join("?"*len(olds))
-    for l in db.execute(f"SELECT * FROM memory_links WHERE src IN ({marks}) OR dst IN ({marks})", olds+olds).fetchall():
+    for l in db.execute(f"SELECT src, dst, type AS kind, weight, confidence, text AS roles FROM graph.links WHERE valid_to IS NULL AND (src IN ({marks}) OR dst IN ({marks}))",
+                        olds+olds).fetchall():
         a, b = (new if l["src"] in olds else l["src"]), (new if l["dst"] in olds else l["dst"])
         if not (l["src"] in keep or l["dst"] in keep):
             lucy_ideas.say(db, "idea.unlink", {"from": l["src"], "type": l["kind"], "to": l["dst"], "author": src, "at": now}, src, commit=False)
         if a != b and (a, b, l["kind"]) not in made:
             made.add((a, b, l["kind"]))
             lucy_ideas.say(db, "idea.link", {"from": a, "type": l["kind"], "to": b, "author": src, "weight": float(l["weight"] or 1), "at": now,
-                                             "form": (l["roles"] or "").replace(l["src"], a).replace(l["dst"], b)}, src, commit=False)   # the statement names its new ends
+                                             **({"confidence": l["confidence"]} if l["confidence"] is not None else {}),
+                                             **({"form": l["roles"].replace(l["src"], a).replace(l["dst"], b)} if l["roles"] else {})}, src, commit=False)   # the statement names its new ends
 
 
 def fragment(db, id, parts, index, now=None) -> str:
@@ -1255,18 +1292,23 @@ def coalesce(db, ids, text, form=None, now=None, engine=None) -> str:
 
 
 def archive_decayed(db, now=None, limit=200, stop=lambda: False) -> int:
-    """Dreaming: archive at most `limit` active memories (never pinned or hard) whose accessibility fell under
+    """Dreaming: archive at most `limit` active memories (never pinned or hard, never the owner's own or an open loop) whose accessibility fell under
     memory.archive_floor, oldest use first, reading PAGE rows at a time and checking stop() between pages. Returns how
     many."""
     now = time.time() if now is None else now
     floor, gone, after = float(_cfg("archive_floor")), [], ""
     while len(gone) < int(limit) and not stop():
         rows = [_row(r) for r in db.execute("SELECT * FROM memories WHERE status='active' AND COALESCE(pinned,0)=0 AND "
-                                             "COALESCE(hard,0)=0 AND id>? ORDER BY id LIMIT ?", (after, lucy_config.number("memory.page", PAGE)))]
+                                             "COALESCE(hard,0)=0 AND NOT EXISTS (SELECT 1 FROM graph.ideas i WHERE i.id=memories.id AND (i.author LIKE 'owner%' "
+                                             "OR i.commitment IN ('tracked','planned'))) AND id>? ORDER BY id LIMIT ?", (after, lucy_config.number("memory.page", PAGE)))]
         if not rows:
             break
         after = rows[-1]["id"]
         gone += [r["id"] for r in rows if strength(r, now) < floor]
+    if len(gone) < int(limit) and not stop():   # ideas that are no memory of their own: concepts, the single claims of a longer one
+        gone += [r["id"] for r in db.execute("SELECT id, access AS strength, half_life, last_use AS last_used, created, pinned, 0 AS hard FROM graph.ideas WHERE "
+                                             "memory IS NULL AND state='live' AND pinned=0 AND author NOT LIKE 'owner%' AND commitment NOT IN ('tracked','planned') "
+                                             "ORDER BY last_use LIMIT ?", (lucy_config.number("memory.page", PAGE),)).fetchall() if strength(r, now) < floor]
     gone = gone[:int(limit)]
     if gone:
         with db:

@@ -50,7 +50,7 @@ def _row(cur, r):
 
 def hypotheses(mind, after=0, limit=None) -> list:
     """Open hypotheses (rowid > after, oldest first): {rowid, src, dst, kind, rel, roles, created_by, ...}."""
-    sql = "SELECT rowid, * FROM edges WHERE status='hypothesis' AND valid_to IS NULL AND rowid>? ORDER BY rowid"
+    sql = "SELECT rowid, * FROM main.edges WHERE status='hypothesis' AND valid_to IS NULL AND rowid>? ORDER BY rowid"
     cur = mind.db.execute(sql+(" LIMIT ?" if limit else ""), (after, int(limit)) if limit else (after,))
     return [_row(cur, r) for r in cur.fetchall()]
 
@@ -98,9 +98,9 @@ def evidence(h, mind, check, extra=(), sources=SOURCES) -> list:
     out, rel = [], _rel(h)
     if check["kind"] in READ_ONLY:   # a `changes` check also takes a stored fact that says the same (its relation too)
         rows = mind.db.execute(
-            "SELECT rowid, src, dst, roles, status, created_by FROM edges WHERE COALESCE(rel, kind)=? AND valid_to IS NULL "
+            "SELECT rowid, src, dst, roles, status, created_by FROM main.edges WHERE COALESCE(rel, kind)=? AND valid_to IS NULL "
             "AND rowid!=? AND roles IS NOT NULL AND status IN ('fact', 'confirmed') "
-            "AND (src=? OR src IN (SELECT id FROM nodes WHERE label=? COLLATE NOCASE)) ORDER BY rowid DESC LIMIT ?",
+            "AND (src=? OR src IN (SELECT id FROM main.nodes WHERE label=? COLLATE NOCASE)) ORDER BY rowid DESC LIMIT ?",
             (rel, h.get("rowid", -1), h["src"], h["src"], int(setting("hypotest_scan")))).fetchall()
         for rowid, src, dst, roles, status, by in rows:
             st = lucy_grammar.parse(roles)
@@ -172,7 +172,7 @@ def _rewrite(mind, h, status, by, now, close=False, ref=None):
                              **{k: getattr(old, k) for k in lucy_mind.ROLES}, test=old.extra.get(lucy_mind.TEST))
     if ref:
         st.extra[REF] = ref
-    sql = "UPDATE edges SET status=?, created_by=?, text=?, roles=?"+(", valid_to=MAX(?, valid_from)" if close else "")
+    sql = "UPDATE main.edges SET status=?, created_by=?, text=?, roles=?"+(", valid_to=MAX(?, valid_from)" if close else "")
     args = [status, by, lucy_mind.mask(st.text), lucy_mind.mask(lucy_grammar.render(st))]+([now] if close else [])
     return mind.db.execute(sql+" WHERE rowid=? AND status='hypothesis' AND valid_to IS NULL",
                            args+[h["rowid"]]).rowcount == 1

@@ -187,11 +187,11 @@ def _xp_journal(row, state=None):
     import lucytop.knowledge.outcomes as lucy_outcomes
     corrects = who == "owner" and (lucy_memory._matches(str(text), "correct_patterns")
                                    or (lucy_outcomes._label_of(row[:4]+row[5:7]) or ("",))[0] == "corrected")
-    import lucytop.knowledge.monologue as lucy_monologue
-    denied = lucy_monologue.denied(text, state, refs.get("to"), id) if who == "owner" and not corrects and state is not None else []
+    import lucytop.knowledge.mind.wake as lucy_wake
+    denied = lucy_wake.denied(text, state, refs.get("to"), id) if who == "owner" and not corrects and state is not None else []
     corrects = corrects or bool(denied)
-    stays = corrects or lucy_monologue.rule(who, text)
-    wrong = sorted({w.casefold().rstrip(".-") for w in denied or NEGATED.findall(str(text))} - lucy_monologue.NOT_NOW - {""}) \
+    stays = corrects or lucy_wake.rule(who, text)
+    wrong = sorted({w.casefold().rstrip(".-") for w in denied or NEGATED.findall(str(text))} - lucy_wake.NOT_NOW - {""}) \
         if corrects else []   # "it's not X": X is wrong
     return _xp_item(item, f"{item}:{id}", f"journal {id}", who, at, conf, text, _xp_local(text, refs), journal=id,
                     importance=1.0 if stays else None,   # principle 4: the owner's rules and corrections stay
@@ -615,7 +615,7 @@ class Librarian:
 
     # -- recall ------------------------------------------------------------------------------------------------------
     def packet_search(self, query, k):
-        """The nearest items for a turn's wake packet (knowledge/monologue.py build, doc 51 mechanism 9): one fused
+        """The nearest items for a turn's wake packet (knowledge/mind/wake.py build, doc 51 mechanism 9): one fused
         recall over every kind (meaning and keywords, reranked on the stored vectors), local view (build splits it with
         stacks.cloud_ok: a refused item is its title only), within knowledge.recall_deadline. {"hits", "down"}: down
         when finding by meaning is not running (no embedder) or missed the deadline (keywords alone)."""
@@ -636,16 +636,17 @@ class Librarian:
                     "reason": self.reason, "vectors": self.engine.size if self.engine is not None else 0,
                     "first_pass": self.first_done.is_set(), "halted": self.halted, "mind": self.mind_status(),
                     "hypotheses": dict(self.mind.hypotheses) if self.mind is not None else {}, "queue": list(self.queue)}
-        if "context" in message:   # a voice's working memory for its turn (knowledge/monologue.py, plan 29 Task 11)
+        if "context" in message:   # a voice's working memory for its turn (knowledge/mind/wake.py)
+            import lucytop.knowledge.mind.wake as lucy_wake
             import lucytop.knowledge.monologue as lucy_monologue
             prompt, refs, voice = message.get("prompt"), [], message["context"]
             since, now = message.get("since"), self.clock()
-            down = lucy_monologue.down_token(since, now)   # the hook's own degraded packet, confirmed: built then
+            down = lucy_wake.down_token(since, now)   # the hook's own degraded packet, confirmed: built then
             with self.touch_lock:   # the context the pane's hook last received, by its token: when it was built
                 got_at = down[0] if down else self.built.get((voice, since)) if isinstance(since, str) else None
             last = self.since_cursor(voice, got_at)
             placed = []   # doc 51: the wake packet's nearest items by this process's own search, no second round trip
-            got = lucy_monologue.build(voice, prompt if isinstance(prompt, str) else None, refs=refs,
+            got = lucy_wake.build(voice, prompt if isinstance(prompt, str) else None, refs=refs,
                                        now=now, since=last, search=self.packet_search, placed=placed,
                                        fresh=message.get("full") is True, down=down,
                                        vectors=(lambda texts: lucy_recall.vectors(texts, self.embedder).get("vectors"))
@@ -1109,13 +1110,13 @@ class Librarian:
     def _read(self, prompt, now, placed):
         """Doc 51 mechanism 7: the newest reading or change this wake packet placed, kept by the line that woke it
         (plane/chat.loops read), at most READ_KEPT lines: a reading placed for a conversation is new in it."""
-        import lucytop.knowledge.monologue as lucy_monologue
+        import lucytop.knowledge.mind.wake as lucy_wake
         at = max((float(p.get("at") or 0) for p in placed if str(p.get("id")).startswith(("reading:", "change:"))), default=None)
         if at is None or not isinstance(prompt, str):
             return
         try:
             with lucy_store.connect() as db:
-                woke = lucy_monologue._woke_row(db, prompt, now)
+                woke = lucy_wake._woke_row(db, prompt, now)
         except Exception:
             return
         if woke is not None:

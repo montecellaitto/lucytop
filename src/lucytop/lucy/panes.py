@@ -29,7 +29,7 @@ ALLOWED = tuple("mcp__lucytop__"+name for name in (
     "snapshot", "inspect", "report", "layout", "brief", "summary", "changes", "events", "read_pane", "lazy_feed",
     "focus", "zoom", "dashboard_key", "dashboard_click", "restart_pane", "fix_layout", "runbook", "runbook_save",
     "propose", "drafts", "current", "decisions", "tasks", "task_run", "task_cancel", "providers", "preview",
-    "chains", "chain_run", "chain_propose", "plan_save", "plan_handoff", "plan_status", "plan_result", "recall", "mind", "facts", "remember", "pin", "forget", "note",
+    "chains", "chain_run", "chain_propose", "plan_save", "plan_handoff", "plan_status", "plan_result", "recall", "mind", "facts", "remember", "pin", "forget", "note", "ideas",
     "models", "model_load", "model_unload", "stack_read", "stack_search", "stack_write", "stack_edit", "stack_link",
     "stack_archive", "tool_list", "tool_run", "tool_draft"))
 # Luke's pre-allowed tools (the CC slot): a literal list too, held equal to llm/tools.py allowed("luke"), which the owner
@@ -38,7 +38,7 @@ LUKE_ALLOWED = tuple("mcp__lucytop__"+name for name in (
     "snapshot", "inspect", "report", "layout", "brief", "summary", "changes", "events", "read_pane", "lazy_feed",
     "focus", "zoom", "dashboard_key", "dashboard_click", "restart_pane", "fix_layout", "runbook", "runbook_save",
     "propose", "drafts", "current", "decisions", "tasks", "task_run", "task_cancel", "providers", "preview",
-    "chains", "chain_run", "chain_propose", "plan_save", "plan_handoff", "plan_status", "plan_result", "recall", "mind", "facts", "remember", "pin", "forget", "note",
+    "chains", "chain_run", "chain_propose", "plan_save", "plan_handoff", "plan_status", "plan_result", "recall", "mind", "facts", "remember", "pin", "forget", "note", "ideas",
     "models", "model_load", "model_unload", "stack_read", "stack_search", "stack_write", "stack_edit", "stack_link",
     "stack_archive", "tool_list", "tool_run", "tool_draft"))
 # Claude Code's native tools, refused by name as well (belt and braces over --tools ""): shell, files, web, agents.
@@ -299,13 +299,13 @@ def _deny(reason):
 def hook_output(key, payload, deadline=None, received=None):
     """What the journal hook prints for Claude Code: on UserPromptSubmit and SessionStart (startup, resume, compact) only
     {"hookSpecificOutput": {"hookEventName", "additionalContext"}}, the voice's working memory from the librarian
-    within knowledge.hook_wait (knowledge/monologue.py; one line when it does not answer), else nothing. It is printed
-    before the journal write, so a busy store never delays it. received: see monologue.hook_output."""
-    import lucytop.knowledge.monologue as lucy_monologue
+    within knowledge.hook_wait (knowledge/mind/wake.py; one line when it does not answer), else nothing. It is printed
+    before the journal write, so a busy store never delays it. received: see mind/wake.py hook_output."""
+    import lucytop.knowledge.mind.wake as lucy_wake
     wait = float(lucy_config.get("knowledge.hook_wait"))
     if deadline is not None:
         wait = min(wait, deadline-time.monotonic())
-    return lucy_monologue.hook_output(key, payload, wait, received)
+    return lucy_wake.hook_output(key, payload, wait, received)
 
 
 def _hook_input(stream):
@@ -544,9 +544,9 @@ def _hook_turn(db, key, prompt, held, since):
         lucy_turns.delivered(db, key, mark, held)
     elif held == lazy_omit():
         lucy_turns.unsure(db, key, "a line held back as sensitive was typed into a voice's pane")
-    import lucytop.knowledge.monologue as lucy_monologue
+    import lucytop.knowledge.mind.wake as lucy_wake
     with lucy_message.work(lucy_turns.cause(db, key), why="a voice's turn began"):
-        lucy_monologue.looked(db, lucy_turns.VOICE[key])
+        lucy_wake.looked(db, lucy_turns.VOICE[key])
 
 
 def _hook_heard(db, key, payload, entry, begun):
@@ -657,9 +657,9 @@ def journal_hook(key, stdin=None, out=None, started=None, hard=False):
         if text:
             out.write(text)
             out.flush()
-            import lucytop.knowledge.monologue as lucy_monologue
+            import lucytop.knowledge.mind.wake as lucy_wake
             for voice, token in received:   # design 37 R7: only a context really printed becomes the next turn's base
-                lucy_monologue.write_token(voice, token)
+                lucy_wake.write_token(voice, token)
         if payload is not None:
             _within(lambda: _hook_write(key, payload, deadline), deadline)
     except Exception:

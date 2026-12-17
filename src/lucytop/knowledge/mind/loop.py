@@ -55,7 +55,7 @@ class Loop(threading.Thread):
 
     def recalled(self, agent, hits):
         """Librarian.on_recall: queue what an agent recalled (the mind's connection belongs to this thread)."""
-        self.recalls.append((agent, [{k: h.get(k) for k in ("id", "kind", "title", "ref", "text", "stack_kind", "cite", "status")}
+        self.recalls.append((agent, [{k: h.get(k) for k in ("id", "kind", "title", "ref", "text", "stack_kind", "cite", "status", "strength")}
                                      for h in hits if isinstance(h, dict)]))
 
     def used(self, voice, refs):
@@ -114,15 +114,15 @@ class Loop(threading.Thread):
             lucy_mind.write_graph_view(self.mind)
 
     def _thoughts(self):
-        import lucytop.knowledge.monologue as lucy_monologue
-        lucy_monologue.write_view(state=self.mind.state(), mind_db=self.mind.db)
+        import lucytop.knowledge.mind.thoughts as lucy_thoughts
+        lucy_thoughts.write_view(state=self.mind.state(), mind_db=self.mind.db)
 
     # -- Stage 4b wiring (plan 35 T11): anticipation between turns, bridges on a working-set change, snapshots ----------
     def _recall(self, agent, hits):
         """What an agent recalled joins its activation; a voice's recall is also what its turn used (mark_used)."""
         self.mind.on_recall(agent, hits)
         if agent in lucy_mind.VOICES:
-            self.mind.mark_used(agent, [h["id"] for h in hits if isinstance(h.get("id"), str)])
+            self.mind.mark_used(agent, [h["id"] for h in hits if isinstance(h.get("id"), str) and not (h.get("status") == "archived" and h.get("strength") == "weak")])   # a weak match never wakes a faded idea
 
     def _voice_of(self, source, refs):
         """The voice an entry seeds (as ingest does): lucy for the collector, tasks and pane C; luke for the rest."""

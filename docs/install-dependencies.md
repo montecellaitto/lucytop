@@ -198,7 +198,8 @@ Caps (config/lucytop.yaml; design 37 §4.3):
 | `state.sqlite3` | `store.max_mb` 2048, `target_pct` 80 | `evict_order`, lowest priority first |
 | `knowledge.sqlite3` | `knowledge.max_mb` 2048, `target_pct` 90 | only archived soft chunks are evicted; ~6.5 KB per chunk (documented) |
 | `knowledge-vectors.npz` | **none** | ~1.5 KB per vector, rewritten whole; 300 MB at 200k vectors (documented) |
-| `mind.sqlite3` | `mind.max_mb` 256 | closed edges, weak links, old episodes pruned |
+| `mind.sqlite3` (ideas) | none, a few MB | unused ideas go quiet, none is deleted |
+| `world.sqlite3` (the machine as perceived) | `mind.max_mb` 256 | closed edges, weak links, old episodes pruned |
 | Lazy `baseline.sqlite3`, `catalog.sqlite3` | `store.lazy_max_mb` 256 each; `lazy_days` 180, `lazy_keep` 1000 | oldest unreferenced first |
 | whole data folder | `store.data_max_mb` 3072, a display ceiling (Control warns; nothing is deleted for it) | none |
 | logs | none (no rotation) | none |

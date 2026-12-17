@@ -12,6 +12,7 @@ import pytest
 import lucytop.knowledge.indexers as lucy_indexers
 import lucytop.knowledge.librarian as lucy_librarian
 import lucytop.knowledge.library as lucy_library
+import lucytop.knowledge.mind.wake as lucy_wake
 import lucytop.knowledge.monologue as lucy_monologue
 import lucytop.knowledge.recall as lucy_recall
 import lucytop.knowledge.stacks as lucy_stacks
@@ -79,7 +80,7 @@ def test_turn_packet_carries_pages_fenced_within_wait(case, stacks, settings, mo
     each within item_bytes; the items that went in wake their nodes (on_recall). No librarian: the hook's own packet, saying so; a
     failed search: one line, finding by meaning is down."""
     if case == "no_librarian":
-        assert lucy_monologue.DOWN in _hook("C", "zqgarden")   # degraded, said so, never blank
+        assert lucy_wake.DOWN in _hook("C", "zqgarden")   # degraded, said so, never blank
         return
     lib = lucy_librarian.Librarian(store.local_host(), embedder=None)
     woke = []
@@ -98,17 +99,17 @@ def test_turn_packet_carries_pages_fenced_within_wait(case, stacks, settings, mo
     header, body = _section(context)
     assert header is not None and header.endswith(lucy_monologue.FENCE), context
     if case == "search_fails":
-        assert body == [lucy_monologue.DOWN] and not woke and SENTINEL not in context
+        assert body == [lucy_wake.DOWN] and not woke and SENTINEL not in context
         return
     pages = [l for l in body if " page " in l and " · " in l]
     k, most = (2, 120) if case == "bounds" else (5, 700)
     assert 0 < len(pages) <= k
-    heads = [l for l in body if l not in pages and l != lucy_monologue.DOWN]
+    heads = [l for l in body if l not in pages and l != lucy_wake.DOWN]
     assert all(len(h.encode()) <= most for h in heads)
     if case == "recalled":
         assert len(pages) == 3 and any("people/sis.md" in l and "written by the owner" in l for l in pages)
         assert SENTINEL in "\n".join(body) and OPEN in context and any("ideas/shed.md" in l for l in pages)
-        assert lucy_monologue.DOWN in body   # keyword-only librarian: not found means not sure
+        assert lucy_wake.DOWN in body   # keyword-only librarian: not found means not sure
         assert woke and woke[0][0] == "lucy"
         assert set(woke[0][1]) == {"stack:projects/beta.md", "stack:ideas/shed.md", "stack:people/sis.md"}
 

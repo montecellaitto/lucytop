@@ -255,7 +255,6 @@ def mind_extra(now=None):
     """{ideas (open), reflections, reflections_cap, labels, labels_cap (today), anticipation (share used, or None),
     norms (jobs with a norm), signals ({name: value} of the newest recorded day, knowledge/signals.py)}; a part that
     cannot be read is None."""
-    import json as _json
     import lucytop.knowledge.mind as lucy_mind
     import lucytop.knowledge.norms as lucy_norms
     import lucytop.knowledge.reflect as lucy_reflect
@@ -265,8 +264,8 @@ def mind_extra(now=None):
     mdb = lucy_mind.open_read()
     if mdb is not None:
         try:
-            out["ideas"] = sum(1 for (meta,) in mdb.execute("SELECT meta FROM nodes WHERE kind='idea'")
-                               if (_json.loads(meta or "{}") or {}).get("status") == "open")
+            if any(r[1] == "graph" for r in mdb.execute("PRAGMA database_list")):
+                out["ideas"] = mdb.execute("SELECT COUNT(*) FROM graph.ideas WHERE state='live' AND json_extract(meta, '$.status')='open'").fetchone()[0]
             out["anticipation"] = lucy_mind.Mind(db=mdb, clock=lambda: now).anticipation_rate()
             if mdb.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='signal_days'").fetchone():
                 out["signals"] = {n: v for n, v in mdb.execute("SELECT name, value FROM signal_days WHERE day="

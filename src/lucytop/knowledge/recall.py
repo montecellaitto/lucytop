@@ -427,6 +427,24 @@ def _own_spaces(found):
 
 FOLDED = 20   # the ids a near-duplicate fold keeps of what it stands for
 
+def _one_voice(ranked):
+    """ranked best first, with an idea the librarian took word for word from a line kept in that line, at the better rank of the
+    two: the same words said once are one hit, not two."""
+    out = []
+    for total, hit, why in ranked:
+        words = " ".join(str(hit.get("text") or "").split()).casefold()
+        for n, (score, other, how) in enumerate(out):
+            idea, line = (hit, other) if hit.get("taken") else (other, hit)
+            if idea.get("taken") and line.get("kind") == "line" and " ".join(str(idea.get("text") or "").split()).casefold() in \
+                    (words if line is hit else " ".join(str(line.get("text") or "").split()).casefold()):
+                line["folded"] = [*line.get("folded", ()), idea["id"]][:FOLDED]
+                out[n] = (score, line, how)
+                break
+        else:
+            out.append((total, hit, why))
+    return out
+
+
 def _collapse(ranked, found, lock):
     """ranked [(total, hit, why)] best first, with near-duplicates folded into the best-ranked of them, which counts
     them (hit "also"): hits of one episode, the same text, or stored vectors in one space at least as close as the
@@ -490,7 +508,7 @@ def _out(hit, score, why):
     if hit.get("local_only"):
         out["local_only"] = True
     out.update({k: mask(hit[k]) for k in ("stack_kind", "cloud") if hit.get(k)})   # what cloud_ok reads again later
-    out.update({k: mask(hit[k]) for k in ("status", "cite") if hit.get(k)})   # archived; the reference a voice cites
+    out.update({k: mask(hit[k]) for k in ("status", "cite", "against") if hit.get(k)})   # archived; the reference a voice cites; what is newer and says otherwise
     out.update({k: mask(hit[k]) for k in ("by",) if isinstance(hit.get(k), str)})   # a page's author
     if hit.get(lucy_stacks.AUTONOMOUS) is True:
         out[lucy_stacks.AUTONOMOUS] = True
@@ -718,6 +736,7 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
             again = _rerank(ranked, {name: (vec, eng) for name, (vec, eng, _) in found.items()}, own, lock, by)
             ranked = again if again is not None else [(t, hit, why+SKIPPED) for t, hit, why in ranked]
         ranked = _corrections(db, ranked, local)   # principle 4: the owner's correction comes ahead of what it corrects
+        ranked = _one_voice(ranked)
         if collapse:   # doc 51 mechanism 3 (diverse): near-duplicates fold into one hit before the top k
             ranked = _collapse(ranked, found, lock)
         ranked = ranked[:k]
@@ -798,7 +817,8 @@ def _memories(keys):
     try:
         found = {}
         ids = [k[len(MEMORY):] for k in keys]
-        for r in db.execute(f"SELECT id, form, text, created, last_used, hard, pinned, strength, half_life, status, hints, sources, explicit FROM memories WHERE "
+        for r in db.execute(f"SELECT id, form, text, created, last_used, hard, pinned, strength, half_life, status, hints, sources, explicit, "
+                            "(SELECT json_extract(i.meta, '$.by') FROM graph.ideas i WHERE i.id=memories.id) AS made FROM memories WHERE "
                             f"id IN ({','.join('?'*len(ids))})", ids):
             found[MEMORY+r["id"]] = {"id": MEMORY+r["id"], "kind": "memory", "ref": r["id"], "title": r["form"] or "",
                                      "text": r["text"] or "", "at": r["created"] or 0,   # when said or made, never its last use (doc 51 mechanism 5)
@@ -806,7 +826,9 @@ def _memories(keys):
                                      "importance": 1.0 if r["explicit"] else 0.0, "archived": False, "cite": MEMORY+r["id"],
                                      **({"owner": True} if r["explicit"] else {}),   # the owner's own memory
                                      **({"status": ARCHIVED, "access": lucy_memory.accessibility(r)} if r["status"] != "active" else {}),
+                                     **({"taken": True} if r["made"] == "reply" else {}),   # an idea in the words of the line it was taken from
                                      **({"hidden": True} if memory_hidden(r["status"], r["hints"]) else {}),
+                                     **({"against": a} if (a := lucy_memory.against(db, r["id"])) else {}),
                                      **({"local_only": True} if not lucy_stacks.cloud_ok(
                                          {"kind": "memory", "hints": r["hints"], "sources": r["sources"]}) else {})}
         return found

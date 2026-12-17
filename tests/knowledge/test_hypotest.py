@@ -21,7 +21,7 @@ NOW = 1_800_000_000.0
 def stores(tmp_path):
     state = lucy_store.open_db(tmp_path/"state.sqlite3")
     clock = [NOW]
-    mind = lucy_mind.Mind(db=lucy_mind.connect(tmp_path/"mind.sqlite3"), state=state, clock=lambda: clock[0])
+    mind = lucy_mind.Mind(db=lucy_mind.connect(tmp_path/"world.sqlite3"), state=state, clock=lambda: clock[0])
     with mind.db:
         mind.node("service:nginx", "entity", "nginx", now=NOW)
         mind.node("process:7", "entity", "nginx worker", now=NOW)
@@ -45,7 +45,7 @@ def guess(mind, voice="lucy", rel="runs", src="service:nginx", dst="process:7", 
 
 
 def edge(mind, rowid):
-    cur = mind.db.execute("SELECT rowid AS n, * FROM edges WHERE rowid=?", (rowid,))
+    cur = mind.db.execute("SELECT rowid AS n, * FROM main.edges WHERE rowid=?", (rowid,))
     return dict(zip([d[0] for d in cur.description], cur.fetchone()))
 
 
@@ -140,7 +140,7 @@ def test_word_overlap_never_confirms_nor_guards_a_chain(stores):
     assert not lucy_chains.act({"tool": "brief"}, served)
     # a writer's `test: changes` never weakens a core relation's check
     with mind.db:
-        mind.db.execute("UPDATE edges SET roles=? WHERE rowid=?",
+        mind.db.execute("UPDATE main.edges SET roles=? WHERE rowid=?",
                         ("service:nginx runs process:7 {from: lucy, status: hypothesis, test: changes}", guess(mind)["rowid"]))
     assert lucy_hypotest.plan(lucy_hypotest.hypotheses(mind)[-1])["kind"] == "facts"
 
@@ -151,9 +151,9 @@ def test_stored_collector_fact_confirms_an_open_verb_with_its_id(stores):
         mind.node("idea:reload", "idea", "reload", now=NOW)
     h = guess(mind, rel="restarts_after", dst="idea:reload")
     with mind.db:
-        mind.db.execute("UPDATE edges SET kind='suspects' WHERE rowid=?", (h["rowid"],))   # not merged into by edge()
+        mind.db.execute("UPDATE main.edges SET kind='suspects' WHERE rowid=?", (h["rowid"],))   # not merged into by edge()
         mind.edge("service:nginx", "idea:reload", "restarts_after", "system_jobs", NOW+5, rel="restarts_after")
-    fact = mind.db.execute("SELECT rowid FROM edges WHERE kind='restarts_after'").fetchone()[0]
+    fact = mind.db.execute("SELECT rowid FROM main.edges WHERE kind='restarts_after'").fetchone()[0]
     got = lucy_hypotest.test(lucy_hypotest.hypotheses(mind)[-1], mind, now=NOW+60)
     row = edge(mind, h["rowid"])
     assert got["verdict"] == "confirmed" and row["created_by"] == "collector"
@@ -183,7 +183,7 @@ def test_acting_check_becomes_decision(stores):
     state, mind, _ = stores
     h = guess(mind)
     with mind.db:   # a model proposed how to test it: by acting on the machine
-        mind.db.execute("UPDATE edges SET roles=? WHERE rowid=?",
+        mind.db.execute("UPDATE main.edges SET roles=? WHERE rowid=?",
                         ("service:nginx runs process:7 {from: lucy, status: hypothesis, test: sudo launchctl kickstart nginx}",
                          h["rowid"]))
     h = lucy_hypotest.hypotheses(mind)[-1]
@@ -204,7 +204,7 @@ def test_read_only_named_check_is_not_a_decision(stores):
     state, mind, _ = stores
     h = guess(mind)
     with mind.db:
-        mind.db.execute("UPDATE edges SET roles=? WHERE rowid=?",
+        mind.db.execute("UPDATE main.edges SET roles=? WHERE rowid=?",
                         ("service:nginx runs process:7 {from: lucy, status: hypothesis, test: facts}", h["rowid"]))
     assert lucy_hypotest.plan(lucy_hypotest.hypotheses(mind)[-1])["kind"] == "facts"
 
@@ -226,7 +226,7 @@ def test_batch_bounded_and_wraps(stores, cfg):
 # A trusted fact on an open hypothesis's own edge (same ends and kind) is its evidence ----------------------------------
 
 def open_rows(mind, src="service:nginx", dst="process:7", kind="runs"):
-    cur = mind.db.execute("SELECT rowid AS n, * FROM edges WHERE src=? AND dst=? AND kind=? ORDER BY rowid", (src, dst, kind))
+    cur = mind.db.execute("SELECT rowid AS n, * FROM main.edges WHERE src=? AND dst=? AND kind=? ORDER BY rowid", (src, dst, kind))
     return [dict(zip([d[0] for d in cur.description], r)) for r in cur.fetchall()]
 
 

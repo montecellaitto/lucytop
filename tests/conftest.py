@@ -316,9 +316,9 @@ STORE_FILES = tuple(str(REAL/"Lazy"/name) for name in ("state.sqlite3", "state.s
 # The owner's live LucyTop (librarian, mind loop, status marks, views) also rewrites these in place while it runs; a
 # new or removed file there is still a failure.
 LIVE_FILES = STORE_FILES+tuple(str(REAL/"Lazy"/name) for name in (
-    "mind.sqlite3", "mind.sqlite3-wal", "mind.sqlite3-shm", "knowledge.sqlite3", "knowledge.sqlite3-wal",
+    "journal.sqlite3", "journal.sqlite3-wal", "journal.sqlite3-shm", "mind.sqlite3", "mind.sqlite3-wal", "mind.sqlite3-shm", "world.sqlite3", "world.sqlite3-wal", "world.sqlite3-shm", "knowledge.sqlite3", "knowledge.sqlite3-wal",
     "knowledge.sqlite3-shm", "knowledge-vectors.npz", "status.line", "collector.log", "views", "bus.sock", "bus.sock.path", "recall.sock"))
-LIVE_DIRS = tuple(str(REAL/"Lazy"/name)+os.sep for name in ("views",))
+LIVE_DIRS = tuple(str(REAL/"Lazy"/name)+os.sep for name in ("views", "bus"))+(str(REAL/"Lazy"/"models"/"ollama.log"),)
 # A folder's own mtime moves when a live atomic write (temp file + rename) passes through it; an entry that stays new
 # or removed is listed on its own and still fails.
 LIVE_FILES += (str(REAL/"Lazy"),)

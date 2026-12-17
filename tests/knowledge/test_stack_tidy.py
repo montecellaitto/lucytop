@@ -75,11 +75,9 @@ def _concept(db):
     other = memory.remember("a traffic jam that feeds itself", db=db)
     mind = lucy_mind.Mind(state=db)
     try:
-        with mind.db:
-            ex, like = mind._memory(mid, time.time()), mind._memory(other, time.time())
-            mind.node("concept:loops", "concept", "restart storms", created_by="model", text="Services restart in loops.")
-            mind.edge("concept:loops", ex, "example_of", "task:mind_reflect", created_by="model", status="hypothesis")
-            mind.edge("concept:loops", like, "like", "task:mind_reflect", created_by="model", status="hypothesis")
+        import lucytop.knowledge.reflect as lucy_reflect
+        assert lucy_reflect.accept_reflection({"items": [{"kind": "concept", "label": "restart storms", "text": "Services restart in loops.", "edges": [
+            {"rel": "example_of", "to": f"memory:{mid}"}, {"rel": "like", "to": f"memory:{other}"}]}]}, mind=mind) is None
         assert tidy.concepts(db, never, mind=mind)
     finally:
         mind.close()

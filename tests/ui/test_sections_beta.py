@@ -1,6 +1,7 @@
 """The beta integration (Track R sections + Stage 4b): Knowledge shows the Mind's ideas, reflections and labels against
 their caps, the anticipation hit rate and the norms; the embedding spaces (long off until an approved `model`
 Decision, never a direct toggle) and each kind's route; AI shows the model tiers."""
+import contextlib
 import json
 import time
 
@@ -15,6 +16,7 @@ import lucytop.ui.sources as sources
 from lucytop.ui.sections import ai, knowledge
 from tests.ui.test_lucy_control import UP, librarian
 from tests.ui.test_sections_a import loaded, text
+from tests.graph_help import guess, idea
 
 
 @pytest.fixture(autouse=True)
@@ -31,8 +33,9 @@ def seed(switch=None, enabled=False):
             db.execute("INSERT OR IGNORE INTO tasks(id, name, state, created) VALUES(?,?,?,?)", (f"r{i}", name, "done", now))
         db.commit()
     m = lucy_mind.Mind()
-    m.node("idea:a", "idea", "the port may move", status="open")
-    m.node("idea:b", "idea", "old one", status="closed")
+    with contextlib.closing(lucy_store.open_db()) as db:
+        guess(db, "the port may move")
+        idea(db, "an old one, put away", state="dormant")
     m.db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", ("anticipated.lucy", json.dumps({"made": 4, "used": 1})))
     m.db.commit()
     m.close()

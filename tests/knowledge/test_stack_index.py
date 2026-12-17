@@ -183,7 +183,7 @@ def test_fixed_statements_hard_owner_facts_and_one_decision(lib, settings, body,
     index(lib, kdb, "stacks")
     (raw,) = [json.loads(m) for (m,) in kdb.execute("SELECT meta FROM docs WHERE source='stacks'")]
     assert [lucy_grammar.may_act(lucy_grammar.parse(s)) for s in raw["statements"]] == [acts]
-    fixed = "SELECT rowid, pinned, status FROM edges WHERE src='shedpg' AND dst='p5432' AND kind='statement' AND valid_to IS NULL " \
+    fixed = "SELECT rowid, pinned, status FROM main.edges WHERE src='shedpg' AND dst='p5432' AND kind='statement' AND valid_to IS NULL " \
             "AND status='fact'"   # a models/ page's statement is open too, as a hypothesis
     assert bool(mind.db.execute(fixed).fetchall()) is acts
     for when in (1.0, 2.0):   # read twice: still one Decision

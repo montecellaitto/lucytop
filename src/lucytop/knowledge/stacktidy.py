@@ -53,7 +53,7 @@ CAPS = {"pages_per_dream": 200, "gist_per_dream": 10, "merges_per_day": 20, "set
 MIN_INTERVAL_FLOOR = 1.0         # hours: stacks.cohere.min_interval never below
 KEEP_EPISODES, KEEP_PAGES, KEEP_KEYS = 50, 2000, 500
 RELATED_MAX, RELATED_CHARS = 5, 1200
-EXAMPLE_RELS = ("about", "example_of", "supports", "derived_from")
+EXAMPLE_RELS = ("about", "supports", "refines")
 
 
 class Skipped(Exception):
@@ -660,7 +660,8 @@ def concept_page(mind, node_id):
     row = mind.db.execute("SELECT label, meta FROM nodes WHERE id=?", (node_id,)).fetchone()
     if row is None:
         return None
-    label, info = row[0], json.loads(row[1] or "{}")
+    info = json.loads(row[1] or "{}")
+    label = str(info.get("label") or row[0])
     text = str(info.get("text") or info.get("summary") or "").strip()
     examples, analogies, lines = [], [], []
     for dst, rel, edge_text in mind.db.execute(
@@ -672,14 +673,13 @@ def concept_page(mind, node_id):
             continue
         other, okind, oref = got
         cite = f"[[memory:{oref}]] " if okind == "memory" and oref else ""
-        if rel == "like":
+        if rel == "similar":
             analogies.append(f"- like {cite}{other}" + (f": {edge_text}" if edge_text else ""))
         elif rel in EXAMPLE_RELS:
             examples.append(f"- {cite}{other}")
         else:
             continue
-        st = lucy_mind.statement(other if rel == "example_of" else label, rel if rel in ("like", "example_of") else "about",
-                                 label if rel == "example_of" else other, status="hypothesis")
+        st = lucy_mind.statement(label, "like" if rel == "similar" else "about", other, status="hypothesis")
         lines.append(lucy_grammar.render(st))
     if not examples and not analogies:
         return None
@@ -690,7 +690,7 @@ def concept_page(mind, node_id):
 
 
 def concepts(db, stop, mind=None, now=None):
-    """Write or revise the concept pages of the concept nodes the reflect and labels tasks made (created_by model), at
+    """Write or revise the concept pages of the concepts the reflect and labels tasks made (meta by label), at
     most CAPS concepts_per_dream, each only when it changed, never one the owner took over. A result line, or None."""
     if blocked(db) or "concepts" not in lucy_stacks.kinds():
         return None
@@ -701,7 +701,7 @@ def concepts(db, stop, mind=None, now=None):
     try:
         done_sigs, made = dict(_meta(db, CONCEPTS, {}) or {}), []
         ids = [r[0] for r in mind.db.execute("SELECT id FROM nodes WHERE kind='concept' AND "
-                                             "json_extract(meta,'$.created_by')='model' ORDER BY id")]
+                                             "json_extract(meta,'$.by')='label' ORDER BY id")]
         for node_id in ids:
             if len(made) >= CAPS["concepts_per_dream"] or (made and stop()):
                 break
@@ -767,8 +767,8 @@ def sets(db, stop, mind=None, now=None):
             continue
         label = None
         try:
-            got = _with_mind(mind, lambda m: m.db.execute("SELECT label FROM nodes WHERE id=?",
-                                                          (f"concept:cluster:{cid}",)).fetchone())
+            got = _with_mind(mind, lambda m: m.db.execute("SELECT json_extract(meta, '$.label') FROM graph.ideas WHERE "
+                                                          "json_extract(meta, '$.key')=?", (f"cluster {cid}",)).fetchone())
             label = got[0] if got else None
         except Exception:
             pass

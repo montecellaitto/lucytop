@@ -61,3 +61,14 @@ Your memories are now ideas: one claim each, tied to what it is about, with wher
 - All your memories came along with their ids, links and words. Old lists of running processes are now single lines that stay in the background.
 - Readings can no longer push a memory or a journal line out: the journal has its own file, `journal.sqlite3`.
 - `--audit` replays the log and checks that it makes the same ideas.
+
+## M3, part B. A graph of thoughts
+
+What Lucy and Luke have in mind is now ideas only. Processes, ports and apps have a file of their own.
+
+- The Mind window (F10) and its graph (`m` in Attention) show ideas, with what each is about. `--ideas sample 10` picks ten at random.
+- LucyTop forms ideas by itself, without a model: a surprise, a link that keeps coming back, something said that bears on something known. Each is a sentence you can read, marked as its own, unsure, and gone quiet after a few days if nothing uses it.
+- Lucy and Luke hand in what they now think with a new tool, `ideas`, and are told why when one is refused.
+- An idea nothing uses goes quiet. It isn't deleted: searching for it brings it back with its links, and says so when something newer speaks against it. Your own ideas, pinned ones and open loops never go quiet.
+- Two ideas that say the same in the same words become one. Merging and splitting memories still asks you.
+- The old automatic links ("pid 40957 links power and …") stay in the old file, unused. Their graph of things starts from what is still there.

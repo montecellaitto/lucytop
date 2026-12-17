@@ -1658,12 +1658,13 @@ def recall(query: str, kinds: str = "", k: int = 8, rerank: bool = False) -> str
         return "Error: recall timed out"
     hits, note = got
     most, lines = int(lucy_config.get("knowledge.hit_chars")), []
-    import lucytop.knowledge.monologue as lucy_monologue
+    import lucytop.knowledge.mind.wake as lucy_wake
     for h in hits or ():
         if isinstance(h, dict):
             old = ", archived" if h.get("status") == "archived" else ""   # an archived page or faded memory: ranked down
             old += ", old: re-check before acting" if h.get("old") else ""
-            sure = f", {lucy_monologue.STRENGTH_WORDS[h['strength']]}" if lucy_monologue.STRENGTH_WORDS.get(h.get("strength")) else ""
+            old += f", something newer says otherwise: {h['against'][:120]}" if h.get("against") else ""
+            sure = f", {lucy_wake.STRENGTH_WORDS[h['strength']]}" if lucy_wake.STRENGTH_WORDS.get(h.get("strength")) else ""
             lines += ["> "+_clean(f"[{h.get('why')}{sure}{old}] {h.get('title')} — {h.get('ref')}", 400).replace("\n", " "),
                       _quoted(h.get("text"), most)]
     down = bool(note)
@@ -1676,16 +1677,16 @@ def mind(voice: str = "") -> str:
     memories): voice lucy or luke, default your own. Read-only; the file is never created here."""
     import lucytop.knowledge.mind as lucy_mind
     import lucytop.llm.tools as lucy_tools
-    import lucytop.storage.db as lucy_db
     v = (voice.strip() if isinstance(voice, str) else "") or _voice() or "lucy"
     if v not in lucy_mind.VOICES:
         return f"Error: voice is one of {', '.join(lucy_mind.VOICES)}"
-    path = lucy_mind.path()
-    if not path.is_file():
+    if not lucy_mind.path().is_file():
         return f"The state of mind is empty: the librarian has not started it ({DATA})."
 
     def work():
-        db = lucy_db.connect(path, "mind", "ro", READ_WAIT, check_same_thread=False)
+        db = lucy_mind.read_only(wait=READ_WAIT)
+        if db is None:
+            return ""
         try:
             return lucy_mind.Mind(db=db).render(v, lucy_tools._cap())
         finally:
@@ -1803,6 +1804,35 @@ def note(text: str, task: str = "", statements: str = "") -> str:
         m.note(voice, body, task=name or None, statements=lines)
         return f"OK: noted in {'focus '+name if name else 'your stream'}"
     return _store_bounded(work, "noting")
+
+
+def ideas(block: str) -> str:
+    """Hand in what you now think, as ideas of your own: up to 8 changes in YAML, each one claim that reads by itself and
+    says what it is about (a thing like job:storage or path:/x, or a link to another idea):
+    ideas:
+      - new: {text: "The nightly backup slows the disk", kind: claim, about: [job:storage, link: {supports: m:…}], confidence: 0.6}
+      - revise: {id: m:…, text: "…"}
+      - link: {from: m:…, type: contradicts, to: m:…}
+      - commit: {id: m:…, commitment: tracked, cue: {stream: storage}}
+    kind: claim, question, intent, preference, know_how. link: part_of, supports, contradicts, predicts, refines, about,
+    similar, answers. commitment: tracked, planned, done, dropped; cue: {stream: NAME}, {words: "…"} or {at: "tomorrow 9:00"}.
+    An idea never acts. The answer says what was taken and why the rest was not."""
+    import lucytop.knowledge.mind.api as lucy_ideas
+    import lucytop.knowledge.mind.block as lucy_block
+    import lucytop.plane.store as lucy_store
+    import lucytop.plane.turns as lucy_turns
+    voice = _voice() or "lucy"
+
+    def work():
+        with lucy_store.connect() as db:
+            event = lucy_turns.cause(db, os.environ.get("LUCY_PANE") or "")
+            source = [{"kind": "turn", "locator": f"event:{event}"}] if event else [f"session:{voice}"]
+            try:
+                got = lucy_block.take(db, block, src=f"session:{voice}", source=source)
+            except lucy_ideas.Refused as exc:
+                return f"Error: {exc}"
+        return _clean("\n".join(("OK: " if ok else "Refused: ")+what for ok, what in got), 4000)
+    return _store_bounded(work, "handing in ideas")
 
 
 def dismiss_ask(id: str) -> str:
@@ -2483,7 +2513,7 @@ TOOLS = (snapshot, inspect, report, layout, brief, summary, changes, events, rea
          dashboard_click, dashboard_confirm, restart_pane, fix_layout, lazy_request, runbook, runbook_save, propose, drafts,
          current, setting, run_tests, decisions, tasks, task_run, task_cancel, providers, preview, approve, reject, pause,
          chains, chain_run, chain_propose, plan_save, plan_handoff, plan_status, plan_result, recall, mind, facts, remember, pin,
-         forget, note, dismiss_ask, models, model_load, model_unload, model_pull, model_remove, server_start, server_stop,
+         forget, note, ideas, dismiss_ask, models, model_load, model_unload, model_pull, model_remove, server_start, server_stop,
          service_control, stack_read, stack_search, stack_write, stack_edit, stack_link, stack_archive,
          tool_list, tool_run, tool_run_heavy, tool_draft)
 
@@ -2540,8 +2570,8 @@ def _retrieval_note():
     voice = _voice()
     if voice is None:
         return ""
-    import lucytop.knowledge.monologue as lucy_monologue
-    token = lucy_monologue.read_token(voice)
+    import lucytop.knowledge.mind.wake as lucy_wake
+    token = lucy_wake.read_token(voice)
     with _turn_lock:
         if token != _turn_reads["token"]:
             _turn_reads.update(token=token, n=0)

@@ -3,7 +3,7 @@ already are, never a new store and never a write.
 
 - **Where statements live:** the tool catalog (grammar.tool_statements, generated), the recipes (context recipes,
   approved chains, the runbook's recipes: grammar.recipe_statements), Markdown docs (the lucytop indexer's
-  `docs.meta.statements` in knowledge.sqlite3), the state of mind (`edges.roles` in mind.sqlite3, with each edge's
+  `docs.meta.statements` in knowledge.sqlite3), the state of mind (`edges.roles` in world.sqlite3, with each edge's
   status and validity), memories (`memory_links.roles`, a memory's `hints.statements` in state.sqlite3).
 - **find(pattern)** is the read tool `facts(pattern)`: statements matching a role pattern (grammar.match), masked,
   bounded per source (SCAN rows) and in total (limit). Stores are opened read-only and never created.
@@ -112,7 +112,7 @@ def _paths():
     return {"docs": lucy_library.path(), "mind": lucy_mind.path(), "state": lucy_store.path()}
 
 
-PROFILE = {"knowledge.sqlite3": "knowledge", "mind.sqlite3": "mind"}
+PROFILE = {"knowledge.sqlite3": "knowledge", "world.sqlite3": "mind"}
 
 
 def _open(path):
@@ -192,7 +192,7 @@ def _docs(db):
 
 
 def _mind(db, rel=None, subj=None, of=None):
-    sql = ("SELECT e.src, e.dst, e.roles, e.status, e.valid_to, e.source FROM edges e WHERE e.roles IS NOT NULL "
+    sql = ("SELECT e.src, e.dst, e.roles, e.status, e.valid_to, e.source FROM main.edges e WHERE e.roles IS NOT NULL "
            "AND COALESCE(e.status, '') != 'retired'")
     args = []
     if rel is not None:
@@ -423,7 +423,7 @@ def _references(state):
 
 def held(mind) -> set:
     """{(src, kind, dst)} of the open hypotheses an open Decision, an approved chain or an open task refers to."""
-    rows = mind.db.execute("SELECT e.src, e.kind, e.dst, e.roles, s.label, d.label FROM edges e "
+    rows = mind.db.execute("SELECT e.src, e.kind, e.dst, e.roles, s.label, d.label FROM main.edges e "
                            "LEFT JOIN nodes s ON s.id=e.src LEFT JOIN nodes d ON d.id=e.dst "
                            "WHERE e.status='hypothesis' AND e.valid_to IS NULL").fetchall()
     if not rows:

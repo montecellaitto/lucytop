@@ -89,7 +89,7 @@ def test_operators_only_on_acting_statements_and_resolved_terms(mind):
     with mind.db:
         mind.edge("process:42", "port:tcp:5432", "listens_on", "collector")
         mind.edge("process:42", "port:tcp:9", "listens_on", "collector")
-        mind.db.execute("UPDATE edges SET valid_to=? WHERE dst='port:tcp:9'", (time.time(),))
+        mind.db.execute("UPDATE main.edges SET valid_to=? WHERE dst='port:tcp:9'", (time.time(),))
     f = lucy_facts.Facts()
     try:
         assert f.kind_of("postgres", "database") and f.kind_of("postgres", "datastore") and f.kind_of("POSTGRES", "data_store")

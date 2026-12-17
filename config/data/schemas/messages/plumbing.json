@@ -473,6 +473,69 @@
     }
    ]
   },
+  "pipeline": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "pipeline": {
+     "type": "string",
+     "maxLength": 60
+    },
+    "run": {
+     "type": "string",
+     "maxLength": 60
+    },
+    "step": {
+     "type": "string",
+     "maxLength": 60
+    },
+    "state": {
+     "enum": [
+      "started",
+      "done"
+     ]
+    },
+    "ms": {
+     "type": "integer"
+    },
+    "gave": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "number"
+     }
+    },
+    "steps": {
+     "type": "integer"
+    },
+    "why": {
+     "type": "string",
+     "maxLength": 200
+    },
+    "tries": {
+     "type": "integer"
+    },
+    "again": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "pipeline",
+    "run"
+   ],
+   "description": "pipeline.started, .step, .done, .failed: a run of the mind's upkeep (knowledge/pipeline.py). gave: how much a step gave, never what.",
+   "examples": [
+    {
+     "pipeline": "twins",
+     "run": "run:01ab",
+     "step": "find",
+     "state": "done",
+     "ms": 12,
+     "gave": {
+      "pairs": 1
+     }
+    }
+   ]
+  },
   "dream": {
    "type": "object",
    "examples": [

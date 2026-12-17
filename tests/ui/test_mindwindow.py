@@ -12,7 +12,8 @@ import lucytop.lucy.mcp as lucy_mcp
 import lucytop.plane.store as store
 import lucytop.ui.leafpane as leafpane
 import lucytop.ui.mindwindow as mw
-from tests.graph_help import set_memory
+import lucytop.knowledge.mind.api as ideas_api
+from tests.graph_help import guess, idea, set_memory
 
 SECRET = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"
 
@@ -167,28 +168,34 @@ def test_knowledge_mind_window_row_opens_it():
 # ---- the Mind pane: a Mermaid slice drawn by leaf (owner: "need it in terminal, ... mainly for the mind graph")
 import lucytop.core.config as lucy_config  # noqa: E402
 import lucytop.knowledge.mind as lucy_mind  # noqa: E402
+import lucytop.knowledge.mind.thoughts as lucy_thoughts  # noqa: E402
 import lucytop.knowledge.monologue as lucy_monologue  # noqa: E402
 
 LONG = "a very long narrative about the database server that would never fit"
 
 
 def small_mind():
-    """lucy holds postgres and its port, luke the port and an idea: the port is shared."""
+    """lucy holds what she thinks of postgres and of its port, luke the port and an idea of his own: the port is shared."""
     state = store.open_db()
     m = lucy_mind.Mind(state=state)
     m.node("process:42", "process", "postgres (pid 42)")
     m.node("port:tcp:5432", "port", "port 5432/tcp")
-    m.node("idea:slow", "idea", LONG)
     m.node("entity:other", "entity", "other thing")
     m.edge("process:42", "port:tcp:5432", "listens_on", "collector")                                  # a trusted fact
-    m.edge("process:42", "idea:slow", "statement", "voice", created_by="luke", rel="slows_down", status="hypothesis",
+    m.node("term:slow", "term", LONG)
+    m.edge("process:42", "term:slow", "statement", "voice", created_by="luke", rel="slows_down", status="hypothesis",
            confidence=0.6)
-    m.edge("idea:slow", "entity:other", "similar", "librarian", created_by="librarian", weight=0.9)   # similarity
-    m.inject("lucy", ["process:42", "port:tcp:5432"])
-    m.inject("luke", ["port:tcp:5432", "idea:slow"])
-    m.db.commit()
+    m.edge("term:slow", "entity:other", "similar", "librarian", created_by="librarian", weight=0.9)   # similarity
+    pg, port, slow = (idea(state, t, about=a) for t, a in (("The database restarts at night", "process:42"), ("The port is shared by two apps", "port:tcp:5432"),
+                                                          (LONG, "entity:other")))
+    with state:
+        ideas_api.link(state, pg[7:], "supports", port[7:], src="session:lucy")
+        ideas_api.link(state, slow[7:], "similar", port[7:], src="session:luke")
+    m.inject("lucy", [pg, port])
+    m.inject("luke", [port, slow])
     m.close()
     state.close()
+    return pg, port, slow
 
 
 def slice_view(**kw):
@@ -200,12 +207,12 @@ def slice_view(**kw):
 
 
 def test_mind_view_slice_and_subgraphs():
-    small_mind()
+    pg, port, slow = small_mind()
     title, nodes, edges, groups = slice_view(voice="lucy")
-    assert title == "lucy's working set" and {n["id"] for n in nodes} == {"process:42", "port:tcp:5432"}  # a slice, never all
-    assert groups == {"process:42": "lucy", "port:tcp:5432": "shared"}
+    assert title == "lucy's working set" and {n["id"] for n in nodes} == {pg, port}   # ideas only, never a thing
+    assert groups == {pg: "lucy", port: "shared"}
     _, luke, _, groups = slice_view(voice="luke")
-    assert groups["idea:slow"] == "luke" and groups["port:tcp:5432"] == "shared"
+    assert groups[slow] == "luke" and groups[port] == "shared"
     def block_of(text):
         return text[text.index("```mermaid"):text.index("```", text.index("```mermaid")+3)]
     block = block_of(mw.mind_view(voice="luke"))
@@ -215,9 +222,9 @@ def test_mind_view_slice_and_subgraphs():
         text = mw.mind_view(voice="luke")
     block = block_of(text)
     assert "subgraph Luke" in block and "subgraph Shared" in block and "subgraph Lucy" not in block
-    assert '["port 5432/tcp"]' in block and LONG not in block and '["a very long n…"]' in block   # too long: cut
+    assert '["The port is s…"]' in block and LONG not in block and '["a very long n…"]' in block   # too long: cut
     assert all(len(l.split('["', 1)[1].rstrip('"]')) <= 14 for l in block.splitlines() if '["' in l)
-    assert "## Working sets" in text and "lucy · 2 held" in text and "- port 5432/tcp" in text
+    assert "## Working sets" in text and "lucy · 2 held" in text and "- The port is shared by two a…" in text
     path = mw.write_mind_view("lucy")
     assert path.name == "mind-window.md" and oct(path.stat().st_mode & 0o777) == "0o600"
 
@@ -225,7 +232,7 @@ def test_mind_view_slice_and_subgraphs():
 def test_mind_view_edge_styles(monkeypatch):
     small_mind()
     real = lucy_config.get
-    monkeypatch.setattr(lucy_config, "get", lambda key: 2 if key == "mind.graph_depth" else real(key))
+    monkeypatch.setattr(lucy_config, "get", lambda key, *d: 2 if key == "mind.graph_depth" else real(key, *d))
     _, nodes, edges, groups = slice_view(focus="postgres")
     block = mw.mermaid_slice(nodes, edges, groups)
     assert "-->|listens_on|" in block                                     # a trusted fact: solid
@@ -237,7 +244,7 @@ def test_mind_view_edge_styles(monkeypatch):
 def test_mind_view_falls_back_to_adjacency(monkeypatch):
     small_mind()
     real = lucy_config.get
-    monkeypatch.setattr(lucy_config, "get", lambda key: {"nodes": 40, "edges": 1} if key == "mind.graph_max_draw" else real(key))
+    monkeypatch.setattr(lucy_config, "get", lambda key, *d: {"nodes": 40, "edges": 1} if key == "mind.graph_max_draw" else real(key, *d))
     text = mw.mind_view(focus="postgres")
     assert "```mermaid" not in text and "Too big to draw" in text
     assert "- postgres (pid 42) —listens_on→ port 5432/tcp" in text
@@ -245,10 +252,10 @@ def test_mind_view_falls_back_to_adjacency(monkeypatch):
 
 
 def test_mind_focus_ego_graph():
-    small_mind()
+    pg, _, _ = small_mind()
     title, nodes, _, _ = slice_view(focus="postgres")        # a name: the label containing it
     assert title.startswith("around postgres (pid 42)") and "1 hop" in title
-    assert {n["id"] for n in nodes} == {"process:42", "port:tcp:5432", "idea:slow"}   # depth mind.graph_depth (1)
+    assert {n["id"] for n in nodes} == {"process:42", "port:tcp:5432", "term:slow", pg}   # depth mind.graph_depth (1)
     assert "entity:other" not in {n["id"] for n in nodes}
     assert slice_view(focus="nothing-like-it")[1] == []
     # f in the pane: the focus is kept in views/mind-focus.json and mind.focus is published (every Mind view rewrites)
@@ -342,8 +349,8 @@ def test_pane_fits_every_width_and_falls_back():
         assert any("┄slows_down→" in x for x in got)
     fits = framed("┌───┐", "│ a │", "└───┘")
     got = mw.pane_lines(focus="postgres", width=90, rows=40, leaf=lambda p, w: fits)
-    assert got[0].startswith("around postgres (pid 42) · 1 hop(s) · 3 things · 2 statements") and mw.LEGEND in got and "│ a │" in got
-    assert "luke · 2 held" in got and "  port 5432/tcp" in got and "  a very long narrative about…" in got                       # working sets: one line per thing
+    assert got[0].startswith("around postgres (pid 42) · 1 hop(s) · 4 things · 3 statements") and mw.LEGEND in got and "│ a │" in got
+    assert "luke · 2 held" in got and "  The port is shared by two a…" in got and "  a very long narrative about…" in got                       # working sets: one line per thing
     assert all("\n" not in x for x in got)
     # too tall for the pane: listed (rows less mind.graph_reserve_rows)
     five = framed(*["│"]*5)
@@ -455,7 +462,7 @@ def test_mind_pane_first_shows_what_they_think_about():
     assert got[0].startswith("what they think about · lucy 2 · luke 2 · 1 shared")
     text = "\n".join(got)
     assert "Lucy · 1 thing" in text and "Luke · 1 thing" in text and "Shared · 1 thing" in text
-    assert "  postgres (pid 42) listens on port 5432/tcp." in got or any("listens on port 5432/tcp" in x for x in got)
+    assert "  The database restarts at night" in got and not any("pid 42" in x for x in got)   # ideas, never a thing
     assert text.index("Lucy · 1 thing") < text.index("Luke · 1 thing") < text.index("Shared · 1 thing")
     assert all(mw.cells(x) <= 40 for x in mw.sets_lines(width=40))
     assert "Luke · 1 thing" not in "\n".join(mw.sets_lines(voice="lucy", width=90))   # / voice: that voice and shared
@@ -730,7 +737,7 @@ def test_thinking_dialogue_layout_and_fold(case):
     elif case == "focus_move":
         with store.connect() as db:
             store.publish(db, "mind.working_set", "lucy", {"voice": "lucy", "entered": ["disk"], "left": ["claude (pid 42)"]})
-        said = lucy_monologue._diary("working_set", None, entered="disk")
+        said = lucy_thoughts._diary("working_set", None, entered="disk")
     else:
         said = "same thought"
         for i in range(3):
@@ -808,10 +815,10 @@ def test_happening_filters_raw(topic, source, payload, shown):
         opened = feed.sel
         feed.event(ev(2, topic, payload, source=source))                                 # a repeat: the card stays open
         assert feed.sel == opened and feed.detail == opened and "× 2" in "\n".join(mw.text(feed, 40, 80))
-        import lucytop.knowledge.monologue as lucy_monologue
+        import lucytop.knowledge.mind.thoughts as lucy_thoughts
         other = "luke" if source != "luke" else "lucy"                                   # the same sentence by another speaker
         two = bus_feed(ev(1, topic, payload, source=source), ev(2, topic, payload, source=other))
-        speakers = {lucy_monologue.speaker(mw.chat_source(mw.readable(ev(1, topic, payload, source=s))))[0] for s in (source, other)}
+        speakers = {lucy_thoughts.speaker(mw.chat_source(mw.readable(ev(1, topic, payload, source=s))))[0] for s in (source, other)}
         assert len(two.groups()) == len(speakers)
 
 
@@ -869,13 +876,13 @@ def test_draw_is_bounded_with_2000_lines(measure):
 def steer_window():
     """The view with a known Attention card for both voices (a thing in mind, an idea) and a real idea in the mind
     whose hypothesis an owner's verdict confirms or contradicts; one Thinking line."""
-    m = lucy_mind.Mind(state=store.open_db())
+    state = store.open_db()
+    m = lucy_mind.Mind(state=state)
     m.node("entity:svc:1", "entity", "svc1")
-    m.node("idea:new:abc", "idea", "svc1 may be slow", status="open")
-    m.edge("idea:new:abc", "entity:svc:1", "about", "bridge", created_by="librarian", status="hypothesis", confidence=0.6)
-    m.inject("lucy", ["idea:new:abc"])
-    m.db.commit()
+    made = guess(state, "The first service may be slow", about="entity:svc:1")
+    m.inject("lucy", [made])
     m.close()
+    state.close()
     lucy_monologue.note("lucy", "the disk is filling up")
     db = store.open_db()   # a focus move: a Thinking line that names a node in the mind (svc1)
     store.publish(db, "mind.working_set", "lucy", {"voice": "lucy", "entered": ["svc1"], "left": []})
@@ -886,9 +893,10 @@ def steer_window():
     card = {"focus": [{"kind": "empty", "text": "nothing"}], "in_mind": [{"id": "entity:svc:1", "kind": "thing", "label": "svc1",
                                                                          "text": "svc1 is running"},
                                                                         {"id": "plain", "kind": "fact", "label": "plain", "text": "a plain thing"}],
-            "ideas": [{"id": "idea:new:abc", "text": "svc1 may be slow", "supports": 0, "contradicts": 0}], "total": 1}
+            "ideas": [{"id": made, "text": "The first service may be slow", "about": "entity:svc:1", "supports": 0, "contradicts": 0}], "total": 1}
     win.feeds["attention"].got = {v: dict(card) for v in lucy_mind.VOICES}
     win.feeds["attention"].bump()
+    win.made = made
     return win
 
 
@@ -902,8 +910,8 @@ def steer_window():
                                                   pytest.param("S", None, "attention", ("in_mind", 1), id="S-None-attention-no-kind")])
 def test_steering_keys_reach_steer_as_the_owner(key, verb, pane, sel):
     """The steering keys act on the focused pane's selected line through knowledge/attention.steer, by the owner (no
-    other writer), on the pool: f focus, + keep, - let go, C / W an idea's verdict (the owner's statement through the
-    hypothesis path: confirmed, or contradicted and closed with valid_to), S the thing's kind into mind.attenuate; a
+    other writer), on the pool: f focus, + keep, - let go, C / W an idea's verdict (a revision in the owner's
+    name: as sure as the owner's word, or no longer true and out of mind), S the thing's kind into mind.attenuate; a
     key that doesn't fit the selection (or no selection, a Thinking line naming no node in mind, a thing with no kind of
     its own) says why and writes nothing; a Thinking line steers by the node it names. The verdict leaves the idea's
     activation and creation as they were. The talk-back line (> or ?) says it to the voices (plane/chat.say, door mind;
@@ -921,8 +929,8 @@ def test_steering_keys_reach_steer_as_the_owner(key, verb, pane, sel):
         def idea_state():
             mdb = lucy_mind.read_only()
             try:
-                return (mdb.execute("SELECT created FROM nodes WHERE id='idea:new:abc'").fetchone(),
-                        mdb.execute("SELECT voice, a, t FROM activation WHERE node='idea:new:abc'").fetchall())
+                return (mdb.execute("SELECT created FROM nodes WHERE id=?", (win.made,)).fetchone(),
+                        mdb.execute("SELECT voice, a, t FROM activation WHERE node=?", (win.made,)).fetchall())
             finally:
                 mdb.close()
         before = idea_state()
@@ -964,12 +972,12 @@ def test_steering_keys_reach_steer_as_the_owner(key, verb, pane, sel):
         if verb in ("confirm", "wrong"):
             mdb = lucy_mind.read_only()
             try:
-                status, valid_to = mdb.execute("SELECT status, valid_to FROM edges WHERE src='idea:new:abc' AND status!='fact'").fetchone()
-                idea = json.loads(mdb.execute("SELECT meta FROM nodes WHERE id='idea:new:abc'").fetchone()[0])
+                state, sure, valid_to, meta = mdb.execute("SELECT state, confidence, valid_to, meta FROM graph.ideas WHERE id=?", (win.made[7:],)).fetchone()
             finally:
                 mdb.close()
             want = "confirmed" if verb == "confirm" else "contradicted"
-            assert status == want and (valid_to is None) == (verb == "confirm") and idea["status"] == want
+            assert json.loads(meta)["status"] == want and (valid_to is None, state) == ((True, "live") if verb == "confirm" else (False, "dormant"))
+            assert sure == (lucy_config.get("memory.confidence_prior")["owner"] if verb == "confirm" else 0)
             assert idea_state() == before and before[1]                                 # activation and created untouched
         if verb == "ignore":
             assert arg == "entity:svc:*" and arg in lucy_config.get("mind.attenuate.lucy")
@@ -1205,9 +1213,9 @@ def test_scenario_12_forget_through_the_chat_door(tmp_path, settings):
 @pytest.mark.parametrize("topic, kind, who", [("action.finished", "draft", "You"), ("action.started", "model", "Tasks"),
                                               ("action.proposed", "draft", "Luke")])
 def test_an_approved_act_never_speaks_as_its_proposer(topic, kind, who):
-    import lucytop.knowledge.monologue as lucy_monologue
+    import lucytop.knowledge.mind.thoughts as lucy_thoughts
     import lucytop.plane.journal as lucy_journal
-    assert lucy_monologue.speaker(mw.chat_source(ev(1, topic, {"kind": kind}, "luke")))[0] == who
+    assert lucy_thoughts.speaker(mw.chat_source(ev(1, topic, {"kind": kind}, "luke")))[0] == who
     row = {"at": 0, "source": "lucy-claude", "kind": "approval", "episode": "e", "refs": None}
     shown = lucy_journal.format_timeline([{**row, "text": f"{topic.split('.')[1]} {kind} #4: x"}], 0)[1]
     assert {"You": " user ", "Tasks": " task ", "Luke": " lucy-claude "}[who] in shown

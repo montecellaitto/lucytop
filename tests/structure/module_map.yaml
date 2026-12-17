@@ -62,6 +62,8 @@ lucy_index_usage.py: src/lucytop/knowledge/indexers/usage.py  # new in plan 29 T
 lucy_index_stacks.py: src/lucytop/knowledge/indexers/stacks.py  # new in plan 42 Task 4a: Stacks pages and memories into the library (chunks, FTS, fast; read only through guard.read_stack)
 lucy_summaries.py: src/lucytop/knowledge/summaries.py  # new in plan 29 Task 6: file summaries (wanted files, the task's events, the stored answer, decay)
 lucy_memory.py: src/lucytop/knowledge/memory.py      # new in plan 29 Task 8: fluid memories, novelty, links, asks, clusters
+lucy_pipeline.py: src/lucytop/knowledge/pipeline.py        # upkeep as typed steps, each run leased and on the log
+lucy_consolidate.py: src/lucytop/knowledge/consolidate.py  # the steps: twins, merge, split
 lucy_dream.py: src/lucytop/knowledge/dream.py        # new in plan 29 Task 9: dreaming, idle upkeep that wakes on activity
 lucy_librarian.py: src/lucytop/knowledge/librarian.py  # new in plan 29 Task 7: the librarian process (scope librarian): indexing, the engine snapshot, the recall socket
 lucy_recall.py: src/lucytop/knowledge/recall.py  # new in plan 29 Task 7: recall() (hybrid RRF search) and its keyword-only fallback
@@ -71,7 +73,12 @@ lucy_mind_api.py: src/lucytop/knowledge/mind/api.py          # Beta 3 M3: the on
 lucy_mind_policy.py: src/lucytop/knowledge/mind/policy.py    # what counts as an idea
 lucy_mind_loops.py: src/lucytop/knowledge/mind/loops.py      # open loops and the cues that bring them back
 lucy_mind_cli.py: src/lucytop/knowledge/mind/cli.py          # --ideas, --loops
-lucy_mind_carry.py: src/lucytop/knowledge/mind/carry.py      # memories from before M3 into the graph  # Beta 3 M3: the mind loop, out of mind.py
+lucy_mind_carry.py: src/lucytop/knowledge/mind/carry.py      # memories from before M3 into the graph
+lucy_mind_talk.py: src/lucytop/knowledge/mind/talk.py          # which conversation a line belongs to
+lucy_mind_thoughts.py: src/lucytop/knowledge/mind/thoughts.py  # the streams as a chat
+lucy_mind_wake.py: src/lucytop/knowledge/mind/wake.py          # what a turn starts with
+lucy_mind_block.py: src/lucytop/knowledge/mind/block.py      # what a voice hands in as ideas
+lucy_mind_world.py: src/lucytop/knowledge/mind/world.py      # the things of the machine, in their own file
 lucy_monologue.py: src/lucytop/knowledge/monologue.py  # new in plan 29 Task 11: monologues, the working memory in every turn, the stream of consciousness
 lucy_digest.py: src/lucytop/knowledge/digest.py  # new in mind2: the librarian's readable collector lines for the Bus chat
 lucy_attention.py: src/lucytop/knowledge/attention.py  # new in plan 44 T1: the readable mind (attention, the owner's steering)
