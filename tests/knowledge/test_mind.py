@@ -723,7 +723,7 @@ def test_hub_damped_and_working_bounded_at_100k(mind, state, settings):
     import lucytop.core.config as lucy_config
     now = _big_mind(mind)
     for i in range(20):   # what is in mind: ideas, about the hub and its neighbours
-        near = idea(state, f"The hub may slow part {'abcdefghijklmnopqrst'[i]} of the machine", about=["n0", f"n{i+1}"])
+        near = graph_help.idea(state, f"The hub may slow part {'abcdefghijklmnopqrst'[i]} of the machine", about=["n0", f"n{i+1}"])
         mind.db.execute("INSERT OR REPLACE INTO activation VALUES('lucy', ?, 1.0, ?, NULL)", (near, now))
     steps = [0]
 
