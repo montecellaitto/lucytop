@@ -49,3 +49,15 @@ Every message now says who sent it, to whom, what led to it and which conversati
 - Only you can decide, forget, pause or change Initiative: the bus refuses those messages from anyone else.
 - `--bus status` counts messages whose cause nobody recorded. Panes still running older code add some until you restart them.
 - The whole protocol, with examples: `docs/message-protocol.md`.
+
+## M3, part A. Ideas and memory
+
+Your memories are now ideas: one claim each, tied to what it is about, with where it came from.
+
+- `python3 lucytop.py --ideas` lists them. `--ideas new "…" --about disk:backup` makes one, `--ideas revise ID "…"` rewords it and keeps the old words, and `--ideas show ID` shows everything about it.
+- `--loops track ID --when "in 2 min"` keeps an idea open and brings it back to mind. The cue can also be a clock time, `tomorrow 9:00`, `stream:connections` (that reading moved) or `words:"backup disk"` (someone said them). `--loops done ID` closes it.
+- When a loop comes back, the librarian says so under Thinking (F10), and Lucy and Luke hear it on their next turn. It doesn't start either of them.
+- Something that isn't an idea is refused, and you're told why: more than one claim, a bare number like a pid, nothing it is about.
+- All your memories came along with their ids, links and words. Old lists of running processes are now single lines that stay in the background.
+- Readings can no longer push a memory or a journal line out: the journal has its own file, `journal.sqlite3`.
+- `--audit` replays the log and checks that it makes the same ideas.
