@@ -148,6 +148,25 @@ def _cite(row, h, rung, path=None):
     return h
 
 
+def _conversation(db, log, conversation):
+    from lucytop.plane import bus
+    from lucytop.storage import message, relay
+
+    limit = int(config.get("knowledge.recall_candidates"))
+    # Snapshot the cursor first. A concurrent relay can then give us duplicates, never a gap.
+    cursor = log.cursor(store._get_meta(db, relay.STORE))
+    yield from log.query(conversation=conversation, limit=limit)
+    for event in bus._select(db, "id>?", [cursor[1] if cursor else 0], ["stream.lucy", "stream.luke"], "DESC", limit):
+        body = event["payload"]
+        if not isinstance(body, dict) or not body.get("journal"):
+            continue
+        kind, fields = message.of(event["topic"], event["source"], event.get("envelope"))
+        thread = body.get("thread")
+        key = str(thread["id"]) if isinstance(thread, dict) and thread.get("id") else fields.get("conversation")
+        if key == conversation:
+            yield {**fields, "kind": kind, "topic": event["topic"], "body": body, "outbox": event["id"]}
+
+
 def follow(db, via):
     """Resolve the prefix ending at the selected hop. Trust stored evidence only, never supplied words."""
     from lucytop.knowledge.mind.api import Refused
@@ -165,8 +184,9 @@ def follow(db, via):
     heard, words = [], [r["text"] for r in reversed(rows)]
     cues = set().union(*(recall.terms(w) for w in words))
     if conversation:
-        for m in log.query(conversation=conversation, limit=int(config.get("knowledge.recall_candidates"))):
-            if m["local_only"] or m["src"] == selected["author"]:
+        seen = set()
+        for m in _conversation(db, log, conversation):
+            if m.get("local_only") or m["src"] == selected["author"]:
                 continue
             body = m["body"]
             if m["kind"] == "idea.form" and m["src"] in ("session:lucy", "session:luke"):
@@ -183,7 +203,11 @@ def follow(db, via):
                 continue
             terms = recall.terms(text)
             if cues.intersection(terms) and selected["author"] != "session:"+voice:
-                heard.append({"voice": voice, "log": m["id"], "ref": ref})
+                if ref in seen:
+                    continue
+                seen.add(ref)
+                origin = {"log": m["id"]} if "id" in m else {"outbox": m["outbox"]}
+                heard.append({"voice": voice, **origin, "ref": ref})
                 words.append(" ".join(t for t in terms if t not in cues))
     return rows, heard, words
 

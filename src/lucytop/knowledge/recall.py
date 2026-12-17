@@ -1105,7 +1105,7 @@ def recall(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=Fal
         ids = [r["id"] for r in rows]
         for h in ladder.stamp(hits):
             h["origin"].update(via=ids, heard=heard)
-            h["path"] = [*ids, *[f"{e['voice']} log#{e['log']}" for e in heard], *h["path"]]
+            h["path"] = [*ids, *[f"{e['voice']} {e['ref']}" for e in heard], *h["path"]]
     if not quiet and lucy_store.path().is_file():   # a look never makes the store
         src = src or (f"session:{agent}" if agent in lucy_message.VOICES else "lucytop:recall")
         body, notice, ms = {"query": original, "k": req["k"], **({"kinds": list(req["kinds"])} if req["kinds"] else {})}, _state.notice, ms_since(began)

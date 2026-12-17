@@ -274,6 +274,40 @@ def test_source_walk_keeps_independent_top_and_replaces_archived(data):
     assert len(recall._keywords(kdb, "cobalt", None, None, 3)) == 3
 
 
+def test_voice_before_relay(data, monkeypatch):
+    from lucytop.knowledge import ladder, monologue
+    from lucytop.storage import message
+
+    db, kdb = data
+    lib = librarian.Librarian("test", registry={}, embedder=None)
+    monkeypatch.setattr(recall, "ask", lambda req, wait: lib.answer(req))
+    library.upsert_doc(kdb, {"id": "other", "kind": "manual"}, ["cobalt"])
+    with message.work(conversation="port"):
+        hop = idea(db, "The harbor needs a permit")
+        monologue.note("luke", "The harbor uses scarlet", db=db, extra={"local_only": True})
+    with message.work(conversation="elsewhere"):
+        monologue.note("luke", "The harbor uses amber", db=db)
+        monologue.note("luke", "The harbor uses cobalt", db=db, extra={"thread": {"id": "port"}})
+    _, pending, words = ladder.follow(db, [hop])
+    assert len(pending) == 1 and pending[0]["ref"].startswith("journal:")
+    assert pending[0]["outbox"] and "log" not in pending[0]
+    assert "cobalt" in words[-1]
+    hit = recall.recall("inspection", kinds=["manual"], via=[hop], quiet=True)[0]
+    assert hit["id"] == "other" and hit["origin"]["heard"] == pending
+    cursor = ladder.Log.cursor
+
+    def during_read(log, store):
+        old = cursor(log, store)
+        monkeypatch.setattr(ladder.Log, "cursor", cursor)
+        api.settle(db)
+        return old
+
+    monkeypatch.setattr(ladder.Log, "cursor", during_read)
+    _, heard, after = ladder.follow(db, [hop])
+    assert len(heard) == 1 and heard[0]["log"] and heard[0]["ref"] == pending[0]["ref"]
+    assert after == words == ladder.follow(db, [hop])[2]
+
+
 def test_continue_at_middle_with_other_voice_and_keep(data, monkeypatch):
     import io
     from types import SimpleNamespace

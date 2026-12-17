@@ -86,7 +86,7 @@ def form(db, claim, *, src, about, source, kind="claim", confidence=0.5, form=No
         if len(set(parts)) < 2:
             raise Refused("a saved path needs two distinct ideas")
         source.extend(lucy_policy.origin(f"idea:{r['id']} log#{r['bus_last']}") for r in rows)
-        source.extend(lucy_policy.origin(f"{e['voice']}:log#{e['log']}") for e in heard)
+        source.extend(lucy_policy.origin(f"{e['voice']}:{e['ref']}") for e in heard)
         if len(source) > 50:
             raise Refused("shorten the path to fit its evidence")
         kind = "composite"
