@@ -326,7 +326,7 @@ flowchart LR
 ## 8. Decisions for the owner
 
 1. **What stops a runaway loop**: settled (Ish, Dec 17): circuit breakers, not caps (§3.9).
-2. **Law 6 wording.** Still proposed only (52 §8), and M5 needs it.
+2. **Law 6 wording**: settled (Ish, Dec 17: "law 6 wording is fine"): adopted in 48 and `config/prompts/laws.md` (52 §8).
 3. **Forget and copies off this machine.** Accept that forget can't reach Time Machine or another disk, or encrypt each backup segment with a key kept here so forget can destroy it. Recommended: accept it plainly for Beta 3 and decide encryption with the backup milestone.
 4. **Front-of-mind capacity**: settled (Ish): a dial with gauges (§3.9).
 5. **The stack per layer**: settled by the stack study and Ish's rulings (§3.11; 59 §7). It meets §3.3 to §3.8 as written.

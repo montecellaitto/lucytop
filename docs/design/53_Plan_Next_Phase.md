@@ -37,7 +37,7 @@ Beta 2 (Dec 14–16) has a working mind, spread across ~23k lines in `knowledge/
 | | 0 Measure | 1 Mind core | 2 Surfaces | 3 Harden |
 |---|---|---|---|---|
 | **Mind core** | Write the mind spec (55, the mind theory); a golden replay day | Ideas-only graph; message contracts (52 §3) | Voice runtime on Claude Code | Formal spec and reference simulator |
-| **Mike** | Rules 1–7 agreed (52 §5.1); Law 6 decided | Routing, tasks, one approval queue | First voice on the new runtime | Distilled picture with lineage |
+| **Mike** | Rules 1–7 agreed (52 §5.1); Law 6 adopted (Dec 17) | Routing, tasks, one approval queue | First voice on the new runtime | Distilled picture with lineage |
 | **Recall, memory** | Evaluation set of 100–200 questions | Attention as the wake-packet budget | Recall walks the idea graph | Consolidation checked by evals |
 | **Leaving tmux** | tmux stays as is | Session host, PTYs, typed socket API | Tauri: the Pad, the deck, terminal, tasks | Window modes, system map |
 | **Computer control** | **Tools folder; then tools any time** | Route ladder and app cards; Peekaboo behind our names | Session grants, per-app tiers | Complete control: any app, shell, OS |
@@ -65,7 +65,7 @@ Engineering moves:
 ## 5. Mike
 - **Phase 1:** move routing in `plane/chat.py` under Mike's name; adopt the seven rules (52 §5.1); Mike runs the task list and the one Approvals queue; give Mike its own stream in the Mind window.
 - **Phase 2:** Mike becomes the first voice on the new runtime: code routes, and a fast, cheap Claude Code session (or a local model) speaks and judges when code isn't sure. `@lucy` and `@luke` still reach a voice directly.
-- **Law 6 needs the owner's decision** before Phase 2. Proposed: "Mike, the Interface, listens, discerns and referees; Luke plans; Lucy acts; the librarian reflects." (52 §8)
+- **Law 6 adopted** (owner, Dec 17): "Mike, the consciousness, listens, discerns and referees; Luke plans; Lucy acts; the librarian remembers and reflects." (52 §8)
 
 ## 6. Leaving tmux
 The daemon comes first and the UI second. The session host takes over process hosting, input, output and persistence (52 §2.2) and serves a typed protocol over a Unix socket and WebSocket. The views become clients.
@@ -120,7 +120,7 @@ A tool is more than a skill and less than a full program, and lives in `tools/<n
 - **One catalog for tools, skills and prompts** (52 §4.1), versioned through `stackgit`, found by meaning, shown in the Catalog instrument. Built-ins in the repo; the owner's and the voices' in the data folder. Skills a voice may revise; prompts stay drafts the owner applies. Lands with the tools folder in Phase 1.
 
 ## 10. Open questions for the owner
-- [ ] Law 6: adopt "Mike, the consciousness, listens, discerns and referees; Luke plans; Lucy acts; the librarian remembers and reflects" (52 §8)? It gates Mike's Phase 2 and milestone M5.
+- [x] Law 6: adopted Dec 17 ("Mike, the consciousness, listens, discerns and referees; Luke plans; Lucy acts; the librarian remembers and reflects"; 52 §8).
 - [ ] Is "Beta 3" the right name for the release in 56?
 - [ ] An Apple developer certificate for signing the helper and the app, or unsigned on the owner's Mac only?
 - [ ] Which tool to make first, to prove the folder works?

@@ -4,7 +4,7 @@
 **Replaces:** 10 as the one-page picture of the system. 10 stays as history. Its diagram predates Lucy Control, the Mind window and the whole knowledge stack.
 **Companions:** 53 (the next-phase plan, which orders this work), 54 (the interface: the Tauri app, the Pad, the control deck). The mind's theory (perception, attention, memory, recall, learning) is 51 and 55 (the theory of the mind); this doc covers the mind only where it touches the architecture. 56 is the Beta 3 implementation plan (milestones M0–M10 with user test points).
 **Cohesion (Dec 17, proposal):** 60 is the tie-breaker for the idea unit, the message kinds, the durable and live lanes, durability and forget. Where this doc and 60 differ on those, 60 wins until the owner rules, and this doc gets fixed. The kind list in §3.2 is kept for history; the registry is 60 §3.3.
-**Laws:** 48 comes first. This doc proposes a new wording for Law 6 (§8), which only the owner can adopt.
+**Laws:** 48 comes first. The owner adopted the new Law 6 on Dec 17 (§8).
 
 ## 1. The system today, in one page
 
@@ -341,10 +341,10 @@ The only limits in code come from Law 0, not from caution about reach:
 These live in code; the Laws explain why but loosen nothing. Masking before anything is stored, sent, published or journaled. One graded tool catalog. One action lifecycle (exact arguments, re-checked live, expiring). Owner doors. F12. Lazy's Enter. The indexer guard. Provider lockdown with the canary and no silent metered fallback. Bounded self-modification. Isolation of the live session in tests.
 **New rows:** computer control acts through session grants and the three code limits of §6; nothing from the screen reaches a cloud engine without the owner's vision grant (§6.1); the signed helper refuses synthetic input into door windows and Insight.
 
-## 8. Law 6: proposed, waiting on the owner
-Law 6 today: "Think together. Luke plans and leads the work, Lucy acts, honest agreement with the owner; the librarian reflects."
-**Proposed:** "Mike, the consciousness, listens, discerns and referees; Luke plans; Lucy acts; the librarian remembers and reflects." It follows the role map in 55 (Mike consciousness, Luke executive function, Lucy action, the librarian limbic system and memory management, the mental corpus the corpus callosum).
-Only the owner changes the Laws (Law 8). 48 and `config/prompts/laws.md` stay as they are until the owner adopts or rewords this. It gates Mike's Phase 2 (53) and is needed by milestone M5 of the Beta 3 plan (56).
+## 8. Law 6: adopted (owner, Dec 17)
+Law 6 before: "Think together. Luke plans and leads the work, Lucy acts, honest agreement with the owner; the librarian reflects."
+**Adopted (owner, Dec 17: "law 6 wording is fine"):** "Mike, the consciousness, listens, discerns and referees; Luke plans; Lucy acts; the librarian remembers and reflects." In `config/prompts/laws.md` and 48 it reads in full: "Think together. Mike, the consciousness, listens, discerns and referees; Luke plans; Lucy acts; the librarian remembers and reflects, and never directs. With the owner you reach answers by honest agreement: give a reason, name a doubt, never agree just to agree." It follows the role map in 55 (Mike consciousness, Luke executive function, Lucy action, the librarian limbic system and memory management, the mental corpus the corpus callosum).
+Only the owner changes the Laws (Law 8). Mike's Phase 2 (53) and milestone M5 (56) no longer wait on it.
 
 ## 9. Open architecture questions
 Each has a current lean.
