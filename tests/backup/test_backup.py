@@ -68,7 +68,7 @@ def test_it_copies_while_another_process_writes():
     t = threading.Thread(target=write)
     t.start()
     try:
-        while n[0] < 20:
+        while n[0] < 20 and t.is_alive():
             time.sleep(.01)
         snap = backup.take()
     finally:

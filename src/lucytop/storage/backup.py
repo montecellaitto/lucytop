@@ -25,11 +25,12 @@ from pathlib import Path
 import lucytop.core.config as lucy_config
 import lucytop.plane.store as lucy_store
 import lucytop.storage.db as lucy_db
+import lucytop.storage.log as lucy_log
 
 STORES = ("state.sqlite3", "mind.sqlite3", "knowledge.sqlite3", "baseline.sqlite3", "catalog.sqlite3")   # state before the log: restored, the log is never behind it
 FILES = ("settings.yaml", "prompts", "knowledge", "init", "plans", "drafts", "tools", "claude_sessions.json", "install.json")
 TOOLCHAIN = ("env", "bin", "micromamba")   # tools/: what the installer fetched, not yours
-MANIFEST, STACKS, STORE_ID = "manifest.json", "stacks.bundle", "store.id"
+MANIFEST, STACKS = "manifest.json", "stacks.bundle"
 _PROFILE = {"mind.sqlite3": "mind", "knowledge.sqlite3": "knowledge", "state.sqlite3": "state"}
 
 
@@ -194,6 +195,8 @@ def take(now=None):
                 if (data/name).is_file() and not (data/name).is_symlink():
                     _copy_db(data/name, part/name)
                     files[name] = None
+            if (data/"bus").is_dir():
+                lucy_log.Log(data).settle()
             opened, closed = _segments(data)   # after the state store: the log may be ahead of it, never behind
             for f in opened:
                 lucy_config.private_folder(part/"bus")
@@ -322,10 +325,19 @@ def restore(into, day=None):
 
 
 def _new_identity(into):
-    """The restored store counts its events on from an older id, so the log must not take it for the store it came from."""
-    if (into/"state.sqlite3").is_file():
-        with contextlib.closing(lucy_db.connect(into/"state.sqlite3", "state", "rw")) as db, db:
-            db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (STORE_ID, json.dumps(uuid.uuid4().hex)))
+    """The restored store counts its events on from an older id, so the log must not take it for the store it came from:
+    a new name, with what that store had already passed on."""
+    import lucytop.storage.relay as lucy_relay
+    if not (into/"state.sqlite3").is_file():
+        return
+    with contextlib.closing(lucy_db.connect(into/"state.sqlite3", "state", "rw")) as db:
+        log, old, name = lucy_log.Log(into), lucy_relay.store_id(db), uuid.uuid4().hex
+        through = log.cursor(old)
+        if through:
+            lucy_relay.adopt(log, name, min(through[1], db.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]))
+        with db:
+            db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (lucy_relay.STORE, json.dumps(name)))
+    lucy_db.close_all()
 
 
 def check(where, about):

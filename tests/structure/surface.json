@@ -510,6 +510,7 @@
   "matches",
   "path_max",
   "pointer",
+  "resume",
   "run_cli",
   "socket_path",
   "status",
@@ -3146,11 +3147,13 @@
   "SIZES",
   "close_all",
   "connect",
+  "drop",
   "plain",
   "pooled",
   "pragmas",
   "size",
-  "sync_file"
+  "sync_file",
+  "wal"
  ],
  "lucy_features.py": [
   "Features",
@@ -3163,7 +3166,6 @@
   "Refused",
   "STACKS",
   "STORES",
-  "STORE_ID",
   "TOOLCHAIN",
   "add_flags",
   "check",
@@ -3184,5 +3186,38 @@
   "take",
   "thin",
   "wanted"
+ ],
+ "lucy_log.py": [
+  "BATCH",
+  "COLUMNS",
+  "FIELDS",
+  "FTS",
+  "LANES",
+  "Log",
+  "NAME",
+  "ROOTS",
+  "Refused",
+  "SCHEMA",
+  "durable",
+  "encode",
+  "key",
+  "lane",
+  "words"
+ ],
+ "lucy_relay.py": [
+  "BATCH",
+  "STORE",
+  "adopt",
+  "drain",
+  "log_of",
+  "passed",
+  "step",
+  "store_id"
+ ],
+ "lucy_machine_bus.py": [
+  "JetStream",
+  "NatsBus",
+  "SqliteBus",
+  "open_bus"
  ]
 }

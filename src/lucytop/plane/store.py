@@ -6,6 +6,7 @@ import os
 import socket
 import sqlite3
 import stat
+import sys
 import time
 from contextlib import closing, contextmanager
 from functools import lru_cache
@@ -14,6 +15,7 @@ from typing import NamedTuple
 
 import lucytop.core.config as lucy_config
 import lucytop.storage.db as lucy_db
+import lucytop.storage.log as lucy_log
 import lucytop.core.secrets as lucy_secrets
 from lucytop.lazy.baseline import private
 
@@ -476,7 +478,7 @@ TIERS = {   # evictable tiers: table, the rows that belong to the tier, oldest f
     "metrics.minute": ("metrics", "minute>=?", "minute, rowid"),   # by the fold cuts (_cuts): minute, then hourly rows
     "metrics.hourly": ("metrics", "minute<? AND minute>=?", "minute, rowid"),
     "metrics.daily": ("metrics", "minute<?", "minute, rowid"),
-    "events": ("events", "1", "id"),
+    "events": ("events", "id<=? AND id<(SELECT MAX(id) FROM events)", "id"),   # by _passed: what the log has; the newest keeps the ids counting
     "changes": ("changes", "1", "at, rowid"),
     "versions": ("versions", "COALESCE(active,0)=0", "rowid"),
     "journal": ("journal", "1", "id"),
@@ -614,7 +616,18 @@ def _cuts(now):
     return full, hour, day, m_minute, m_hourly, m_day
 
 
-def _retain(p, now):
+def _passed(db):
+    """The newest event that may go: everything up to it is on the log (storage/relay.py). None may while the log can't be
+    written."""
+    import lucytop.storage.relay as lucy_relay
+    try:
+        return lucy_relay.drain(db, whole=True)
+    except (sqlite3.Error, OSError) as exc:
+        print(f"the log can't be written, so no event is dropped: {mask(str(exc))}", file=sys.stderr, flush=True)
+        return 0
+
+
+def _retain(p, now, passed):
     """Time-based retention: thin and drop history, fold and drop metrics, drop old changes, events, expired demand and
     heartbeat rows, versions past versions_keep per kind (never the active one), journal entries and ended episodes
     older than journal.days, llm_calls older than llm.usage_days (skipped while that key is missing), and closed actions
@@ -631,8 +644,10 @@ def _retain(p, now):
     gone["metrics"] += _fold(p, m_day, m_minute, 60, 1440)
     gone["metrics"] += _fold(p, m_day, m_hourly, 1440, 30*1440)
     gone["metrics"] += p.delete("metrics", "minute<?", (m_day,), "minute, rowid")[0]
-    gone["events"] += p.delete("events", "at<?", (now-_num("history.events_days")*86400,), "id")[0]
-    gone["events"] += p.delete("events", "id<=(SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?)", (int(_num("history.events_keep")),), "id")[0]
+    events = TIERS["events"][1]
+    gone["events"] += p.delete("events", events+" AND at<?", (passed, now-_num("history.events_days")*86400), "id")[0]
+    gone["events"] += p.delete("events", events+" AND id<=(SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?)",
+                               (passed, int(_num("history.events_keep"))), "id")[0]
     expired = now-_num("history.expired_hours")*3600
     gone["expired"] += p.delete("demand", "until<?", (expired,))[0]+p.delete("heartbeat", "at<?", (expired,))[0]
     keep = "SELECT rowid FROM versions v WHERE v.kind=versions.kind ORDER BY rowid DESC LIMIT ?"
@@ -667,7 +682,7 @@ def _count(db, table):
     return db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
 
 
-def _evict(p, now, tiers, size, target, evicted):
+def _evict(p, now, tiers, size, target, evicted, passed):
     """Evict tiers in order (lowest priority first, oldest rows first) until size(rows evicted so far) <= target or the
     pass is out of time. Returns True when it got under the target."""
     _, _, _, m_minute, m_hourly, _ = _cuts(now)
@@ -676,7 +691,8 @@ def _evict(p, now, tiers, size, target, evicted):
         if size(done) <= target:
             return True
         table, where, order = TIERS[name]
-        cuts = {"metrics.minute": (m_minute,), "metrics.hourly": (m_minute, m_hourly), "metrics.daily": (m_hourly,)}.get(name, ())
+        cuts = {"metrics.minute": (m_minute,), "metrics.hourly": (m_minute, m_hourly), "metrics.daily": (m_hourly,),
+                "events": (passed,)}.get(name, ())
         n, _ = p.delete(table, where, cuts, order, stop=lambda k: size(done+k) <= target)
         done += n
         if n:
@@ -694,7 +710,8 @@ def prune(db, now, source="collector"):
     After an eviction the WAL is checkpointed (TRUNCATE) with a short busy timeout. Returns deleted rows per table
     plus "evicted" ({tier: rows}), "full" and "used" (bytes)."""
     p = _Pass(db)
-    gone = _retain(p, now)
+    passed = _passed(db)
+    gone = _retain(p, now, passed)
     order = [t for t in (lucy_config.get("store.evict_order") or []) if t in TIERS]
     pct, evicted = _num("store.target_pct")/100, {}
     for table, most in sorted(((lucy_config.get("store.table_max_mb") or {})).items()):
@@ -709,11 +726,11 @@ def prune(db, now, source="collector"):
         found = (table_sizes(db, [table]) or {}).get(table, 0)
         if found > most:
             count = db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] or 1
-            _evict(p, now, tiers, lambda n, found=found, count=count: found*max(0, count-n)/count, most*pct, evicted)
+            _evict(p, now, tiers, lambda n, found=found, count=count: found*max(0, count-n)/count, most*pct, evicted, passed)
     most = _num("store.max_mb")*MB
     full = False
     if used_bytes(db) > most:
-        under = _evict(p, now, order, lambda n: used_bytes(db), most*pct, evicted)
+        under = _evict(p, now, order, lambda n: used_bytes(db), most*pct, evicted, passed)
         full = not under and not p.late() and used_bytes(db) > most
     for name, n in evicted.items():
         gone[TIERS[name][0]] += n
@@ -802,11 +819,13 @@ def alive(db, host, max_age, scope="all"):
 
 
 def publish(db, topic, source, payload, commit=True, limit=None):
-    """Append an event (masked, size-capped at limit, default collector.event_bytes). commit=False joins the caller's
-    open transaction instead."""
+    """Append an event, masked; its id. commit=False joins the caller's open transaction instead. A durable topic
+    (storage/log.py lane) is on disk when that transaction's commit returns, goes on to the log, and is refused over
+    bus.message_bytes, never cut; a live one is cut at limit (default collector.event_bytes)."""
+    keeps = lucy_log.durable(topic)
     limit = int(limit or lucy_config.get("collector.event_bytes"))
-    text = json.dumps(mask(payload))
-    if len(text.encode()) > limit:
+    text = lucy_log.encode(mask(payload), topic) if keeps else json.dumps(mask(payload))
+    if not keeps and len(text.encode()) > limit:
         keep = text[:limit]
         while True:
             text = json.dumps({"truncated": keep})
@@ -814,7 +833,14 @@ def publish(db, topic, source, payload, commit=True, limit=None):
                 break
             keep = keep[:max(0, len(keep)-max(1, len(text.encode())-limit))]
     sql, args = "INSERT INTO events(at,topic,source,payload) VALUES(?,?,?,?)", (time.time(), topic, source, text)
-    if not commit:
-        return db.execute(sql, args).lastrowid
-    with db:
-        return db.execute(sql, args).lastrowid
+    if commit:
+        with db:
+            return _insert(db, sql, args, keeps)
+    return _insert(db, sql, args, keeps)
+
+
+def _insert(db, sql, args, keeps):
+    id = db.execute(sql, args).lastrowid
+    if keeps:
+        db.durable()
+    return id

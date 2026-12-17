@@ -105,7 +105,7 @@ def connect(file, profile, mode="rwc", timeout=None, *, isolation_level="", chec
         db._wal = None if mode in ("ro", "immutable") else file.with_name(file.name+"-wal")
         db.execute(f"PRAGMA busy_timeout={max(1, int(wait*1000))}")
         if mode == "rwc":
-            _wal_mode(db)
+            wal(db)
         for line in pragmas(profile, mode):
             db.execute("PRAGMA "+line)
         return db
@@ -129,7 +129,7 @@ def pragmas(profile, mode="rwc"):
                 f"fullfsync={'ON' if full else 'OFF'}", "journal_size_limit=67108864"]
 
 
-def _wal_mode(db):
+def wal(db):
     try:
         db.execute("PRAGMA journal_mode=WAL")
     except sqlite3.OperationalError as exc:   # two openers of a fresh file may both try
@@ -193,6 +193,13 @@ def _clean(db):
         return True
     except sqlite3.Error:   # closed by its user, or broken: not kept
         return False
+
+
+def drop(file):
+    """Close this thread's kept connection to a file."""
+    kept = (_local.__dict__.get("pool") or {}).pop(str(file), None)
+    if kept is not None:
+        kept[0].close()
 
 
 def close_all():

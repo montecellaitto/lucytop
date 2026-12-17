@@ -1,8 +1,9 @@
 """The event bus: live delivery of the store's events outbox over a private Unix socket (<data_dir>/bus.sock).
 The collector (scopes all/service) runs the one Server; it tails the events table on its own thread and connection
 and writes each matching event as one JSON line. Subscribers resume from the last id they saw and fall back to
-polling the outbox while no server answers, so nothing repeats and nothing is skipped within outbox retention
-(history.events_keep / events_days): a resume older than the oldest kept event yields one bus.gap marker first.
+polling the outbox while no server answers, so nothing repeats and no durable event is skipped: the server moves them
+on to the log (storage/relay.py), and a resume older than the outbox reads them there, after one bus.gap marker for the
+live ones that are gone. A hello without "v": 2 (a process from before the log) is served from the outbox alone.
 Subscriptions are read-only: nothing a client sends after its hello is read, and nothing is ever published here."""
 import fnmatch
 import hashlib
@@ -23,6 +24,8 @@ from pathlib import Path
 
 import lucytop.core.config as lucy_config
 import lucytop.plane.store as lucy_store
+import lucytop.storage.log as lucy_log
+import lucytop.storage.relay as lucy_relay
 
 GAP = "bus.gap"
 HELLO_MAX = 65536    # bytes a hello line may take
@@ -136,6 +139,32 @@ def _gap(after, oldest):
     return {"id": oldest-1, "at": time.time(), "topic": GAP, "source": "bus", "payload": {"after": after, "oldest": oldest}}
 
 
+def _kept(db, log, after, oldest):
+    """The gap marker for a resume from before the outbox. Its id is where the resume goes on from: after itself when the
+    log has the durable events since, else the first event either has."""
+    cursor = log.cursor(lucy_relay.store_id(db))
+    first = min(cursor[0], oldest) if cursor else oldest
+    return {**_gap(after, oldest), "id": max(after, first-1)}
+
+
+def resume(db, log, after, patterns=None, limit=BATCH):
+    """(events after an id, the id to go on from): the durable ones from the log where the outbox has dropped them."""
+    oldest, newest = _bounds(db)
+    got = []
+    if oldest is not None and after < oldest-1:
+        got = [_event(id, m) for id, m in log.relayed(lucy_relay.store_id(db), after, oldest-1, patterns, limit)]
+        if len(got) >= limit:
+            return got, got[-1]["id"]
+        after = oldest-1
+    rows = events_since(db, after, patterns, limit-len(got))
+    got += rows
+    return got, got[-1]["id"] if len(got) >= limit else max(after, newest, got[-1]["id"] if got else 0)
+
+
+def _event(id, m):
+    return {"id": id, "at": m["at"], "topic": m["kind"], "source": m["src"], "payload": m["body"], "log": m["id"]}
+
+
 def _line(obj):
     return (json.dumps(obj, separators=(",", ":"), default=str)+"\n").encode()
 
@@ -155,11 +184,11 @@ def _answers(path, wait):
 
 
 class _Client:
-    __slots__ = ("sock", "inbuf", "out", "state", "patterns", "cursor", "deadline")
+    __slots__ = ("sock", "inbuf", "out", "state", "patterns", "cursor", "deadline", "v2")
 
     def __init__(self, sock, deadline):
         self.sock, self.inbuf, self.out, self.state = sock, b"", bytearray(), "hello"
-        self.patterns, self.cursor, self.deadline = ("*",), 0, deadline
+        self.patterns, self.cursor, self.deadline, self.v2 = ("*",), 0, deadline, False
 
 
 class Server:
@@ -169,7 +198,7 @@ class Server:
         self.path = Path(path) if path else None
         self.listener = self.thread = self.ino = self.error = self.started = self.pointer = None
         self.stopping = threading.Event()
-        self.clients, self.last = {}, 0
+        self.clients, self.last, self.log, self.owed = {}, 0, None, True
         _live.add(self)
 
     def start(self):
@@ -295,12 +324,13 @@ class Server:
         if not (isinstance(topics, list) and topics and all(isinstance(t, str) for t in topics)
                 and (after is None or isinstance(after, int) and not isinstance(after, bool))):
             return False
-        c.patterns, c.cursor = tuple(topics), self.last if after is None else after
+        c.patterns, c.cursor, c.v2 = tuple(topics), self.last if after is None else after, msg.get("v") == 2
         if after is not None:
             oldest = _bounds(db)[0]
             if oldest is not None and after < oldest-1:
-                c.out += _line(_gap(after, oldest))
-                c.cursor = oldest-1
+                gap = _kept(db, self.log, after, oldest) if c.v2 else _gap(after, oldest)
+                c.out += _line(gap)
+                c.cursor = gap["id"]
         c.out += _line({"ready": c.cursor})
         c.state = "sub"
         return True
@@ -310,6 +340,7 @@ class Server:
         new = events_since(db, prev, None, 1000)
         if new:
             self.last = new[-1]["id"]
+        logged = self._relay(db, prev) if new or self.owed else {}
         half = int(_num("bus.client_buffer_bytes"))//2
         for c in list(self.clients.values()):
             if c.state != "sub":
@@ -317,13 +348,31 @@ class Server:
             if c.cursor >= prev:
                 for e in new:
                     if e["id"] > c.cursor and matches(e["topic"], c.patterns):
-                        c.out += _line(e)
+                        c.out += _line({**e, "log": logged[e["id"]]} if c.v2 and e["id"] in logged else e)
                 c.cursor = max(c.cursor, self.last)
             elif len(c.out) < half:   # behind (a replay): catch up in batches while its output drains
-                rows = events_since(db, c.cursor, c.patterns, BATCH)
+                if c.v2:
+                    rows, c.cursor = resume(db, self.log, c.cursor, c.patterns)
+                else:
+                    rows = events_since(db, c.cursor, c.patterns, BATCH)
                 for e in rows:
                     c.out += _line(e)
+                if c.v2:
+                    continue
                 c.cursor = rows[-1]["id"] if len(rows) == BATCH else max(self.last, rows[-1]["id"] if rows else 0)
+
+    def _relay(self, db, prev):
+        """Move the durable events on to the log: {event id: log id} of those after prev. A log that can't be written just
+        now (locked by a forget, a full disk) holds nobody up: they wait in the outbox for the next look."""
+        self.owed = True
+        try:
+            lucy_relay.drain(db, self.log)
+            got = {id: m["id"] for id, m in self.log.relayed(lucy_relay.store_id(db), prev, self.last, limit=1000)}
+        except (sqlite3.Error, OSError) as exc:
+            self.report("relay", exc)
+            return {}
+        self.owed = False
+        return got
 
     def _loop(self):
         sel, db, next_tail, next_open = selectors.DefaultSelector(), None, 0.0, 0.0
@@ -335,6 +384,7 @@ class Server:
             if text not in reported:
                 reported.add(text)
                 print(text, file=sys.stderr, flush=True)
+        self.report, self.log = report, lucy_log.Log(self.file.parent, wait=.25)
         try:
             while not self.stopping.is_set():
                 if db is None and time.monotonic() >= next_open:
@@ -504,11 +554,12 @@ def subscribe(patterns, after=None, stop=None, path=None, file=None):
     patterns = [patterns] if isinstance(patterns, str) else list(patterns or ["*"])
     stop = stop or threading.Event()
     path, file = Path(path) if path else socket_path(), Path(file) if file else lucy_store.path()
-    last, retry_at, db = after, 0.0, None
+    last, retry_at, db, behind = after, 0.0, None, False
+    log = lucy_log.Log(file.parent)
     try:
         while not stop.is_set():
             if time.monotonic() >= retry_at:
-                sock = _request(client_path(path), {"topics": patterns, "after": last}, _num("bus.hello_seconds"))
+                sock = _request(client_path(path), {"topics": patterns, "after": last, "v": 2}, _num("bus.hello_seconds"))
                 if sock is not None:
                     with closing(sock):
                         for msg in _stream(sock, stop):
@@ -528,15 +579,19 @@ def subscribe(patterns, after=None, stop=None, path=None, file=None):
                     if last is None:
                         last = newest
                     else:
-                        if oldest is not None and last < oldest-1:
-                            got.append(_gap(last, oldest))
-                        got += events_since(db, max(last, (oldest or 1)-1), patterns, BATCH)
-                except sqlite3.Error:
+                        was, behind = behind, oldest is not None and last < oldest-1
+                        if behind and not was:   # said once, however many batches the log has
+                            got.append(_kept(db, log, last, oldest))
+                        rows, on = resume(db, log, got[0]["id"] if got else last, patterns)
+                        got += rows
+                except (sqlite3.Error, OSError):
                     db.close()
-                    db = None
+                    db, got = None, []
             for e in got:
                 last = e["id"]
                 yield e
+            if got:
+                last = max(last, on)
             if len(got) < BATCH:
                 stop.wait(_num("bus.poll_seconds"))
     finally:

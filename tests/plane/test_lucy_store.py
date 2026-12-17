@@ -137,7 +137,11 @@ class StoreTests(unittest.TestCase):
     def test_publish_masks_and_caps(self):
         with store.connect() as db:
             i = store.publish(db, "t", "s", {"msg": "token=abc123secret"})
-            j = store.publish(db, "t", "s", {"big": "x" * 10000})
+            j = store.publish(db, "logs.batch", "s", {"big": "x" * 10000})   # live: cut; a durable one is kept whole
+            whole = store.publish(db, "t", "s", {"big": "x" * 10000})
+            with self.assertRaises(ValueError):
+                store.publish(db, "t", "s", {"big": "x" * 100000})
+            self.assertEqual(db.execute("SELECT json_extract(payload, '$.big') FROM events WHERE id=?", (whole,)).fetchone()[0], "x" * 10000)
             a = db.execute("SELECT payload FROM events WHERE id=?", (i,)).fetchone()[0]
             b = db.execute("SELECT payload FROM events WHERE id=?", (j,)).fetchone()[0]
         self.assertNotIn("abc123secret", a)
@@ -567,7 +571,7 @@ class RetentionBudgetTests(unittest.TestCase):
     def test_changes_events_expired_rows(self):
         self.cfg(history__changes_days=90, history__events_days=2, history__expired_hours=24)
         now = self.NOW
-        for age in (10*86400, 100*86400):
+        for age in (100*86400, 10*86400):   # oldest first, as they come: the newest event always stays
             self.db.execute("INSERT INTO changes VALUES('h','j',?,'added','a',NULL,'1')", (now-age,))
             self.db.execute("INSERT INTO events(at,topic,source,payload) VALUES(?,'t','s','{}')", (now-age/10,))
         self.db.execute("INSERT INTO demand VALUES('r','h','cpu',?)", (now-2*86400,))
