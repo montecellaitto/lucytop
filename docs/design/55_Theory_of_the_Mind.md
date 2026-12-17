@@ -1,6 +1,6 @@
 # 55 · A theory of LucyTop's mind
 
-**Status:** THEORY, v0.4, Dec 16. Every open question (Q1–Q12) has the owner's answer, recorded in the table near the end. Copied from the owner's working draft "A theory of LucyTop's mind" (artifact `6LhKkaog5YjdLyXxdSf5SG`, which also holds the reference diagrams) and kept in its own words. "You" in the text is the owner.
+**Status:** THEORY, v0.4, Dec 16. Every open question (Q1–Q12) has the owner's answer, recorded in the table near the end. The Theory of self section (near the end) has its own open questions, S1–S4. Copied from the owner's working draft "A theory of LucyTop's mind" (artifact `6LhKkaog5YjdLyXxdSf5SG`, which also holds the reference diagrams) and kept in its own words. "You" in the text is the owner.
 **Relation to 51:** 51's fourteen mechanisms stand. This doc replaces 51's purpose sentence (Ish, Dec 16): "A mind of linked ideas that you and your voices share. It notices what matters on the machine cheaply and all the time, thinks in words only when it is worth the usage, and gets better at both." Where the two differ on what the graph holds (ideas only), what a memory is (an idea), and who referees (Mike), this doc wins.
 **Companions:** 52 (architecture and communication: the named blocks and memory-state blocks follow this doc's levels), 53 (the next-phase plan), 54 (the interface), 56 (the Beta 3 implementation plan: M3 builds the idea model, M4 the recall walk, M5 Mike and the usage budget).
 **Laws:** 48 comes first. The proposed Law 6 wording that follows from the role map here is in 52 §8; only the owner adopts it.
@@ -270,7 +270,7 @@ Metacognition is the mind watching and steering itself. Nelson and Narens split 
 | **Shape the mind** | Prompts | A prompt for a voice or a tool | The voice it’s for; kept in the prompt catalog if you keep it | Know-how | Only when run |
 | **Shape the mind** | Context | “the NAS is in the closet, on the 10G switch” | Filed by arithmetic | Ideas in the graph; the Stacks if important | None |
 | **Shape the mind** | Meta prompts: prompts that make prompts from context, or metacognitive prompts | “write a prompt for summarising my mail” | Mike, with the librarian | A drafted prompt or a change to how the mind thinks, applied on your yes (Law 8) | A turn |
-| **Control LucyTop** | Internal directions: commands to LucyTop itself | “pause”, “forget that”, “switch to Focus” | Owner doors and the UI, never a voice | A Decision or a setting change on the bus | None |
+| **Control LucyTop** | Internal directions: commands to LucyTop itself | “pause”, “forget that”, “switch to Focus” | Lucy, who carries it out on LucyTop itself (Ish, Dec 16). Owner doors stay Ish’s own | A Decision or a setting change on the bus | Small: one short Lucy turn, or none when arithmetic matches it |
 | **Converse** | Questions about what’s going on | “what are you all doing?” | Mike, from front of mind, open loops and recall | Nothing new unless it opens a loop | A small Mike turn, or none if code can answer |
 | **Converse** | Answers about what’s going on | Your reply to a question a voice asked once | The voice that asked | An owner idea with full confidence; closes the question | None |
 | **Converse** | Discussion | Thinking out loud with Mike | Mike, and any voice that ignites | Ideas, links and composites | Mike’s turns |
@@ -279,6 +279,10 @@ Metacognition is the mind watching and steering itself. Nelson and Narens split 
 **How the kind is decided (guess).** Arithmetic first, Mike only when unsure, and you can always say. The shape of the text catches most cases for free: shell syntax, a leading `@luke`, a door word like “pause”. Next, the nearest kind by meaning, compared against your own past lines whose kind is known. Only a line that is still unclear goes to Mike, who asks once. You can mark the kind yourself with a prefix or a key, and every correction teaches the classifier (Law 7). This is the cheap part of Mike’s routing, as the architecture review already said: code does the common case.
 
 *(The routing chart for these kinds is in the source artifact's reference diagrams. The Beta 3 plan builds this in M5 (56); the architecture's view is 52 §5.2.)*
+
+## The self (Ish, Dec 16)
+
+The mind keeps a written, versioned model of itself: self description, perceptions, conventions, habits, prompts and dial settings. Ish edits anything; Mike proposes, and applies small watched changes inside Ish's limits; the Laws stay above it and owner-only. Prompts, meta prompts (make prompts) and hyper prompts (about metacognition, reasoning over hyper context) form three levels. The full reference, with gauges, dials and prompt lists, is the Theory of self section near the end.
 
 ## Recall walks the idea graph: one activation equation
 
@@ -384,6 +388,144 @@ The first four decide the shape of everything else, so they are the ones to sett
 | Q10 | Doc 51 opens with one sentence on what the mind is for. Keep it, or replace it with the new one proposed under “What this changes”? | Open i dont understand | Decided: the new sentence replaces doc 51’s |
 | Q11 | How long should an unused idea stay in the graph before going dormant, and should that differ by kind? | New lean | Decided: measured from your own use (doc 45’s need curve), with owner ideas and open loops exempt |
 | Q12 | When a dormant idea is rehydrated, should it come back as it was, or always be re-checked against newer facts first? | New go with lean | Decided: come back as it was, but flagged when anything newer contradicts it, so a voice re-checks before relying on it |
+
+## Theory of self
+
+Reference section, Dec 16, copied from the "Theory of self" tab of the working draft and kept in its own words. Ish asked for "a document of prompts, perceptions, conventions, habits, and self description that can be modified by Mike or the user", kept with the AI personality controls, with gauges, dials, prompts, meta prompts and hyper prompts. Anything marked **(guess)** is a proposal, not a decision. Nothing in the self can loosen a Law, and the self never edits the Laws. The Beta 3 plan builds it in M5 (the self folder, wake order, change rights, rollback) and M7 (the Behaviour panel).
+
+### In one paragraph
+
+The self is a model the mind keeps of itself, not a hidden essence. LucyTop writes that model down as a readable, versioned set of pages: who each voice is, how it sees Ish, itself and the others, the conventions it works by, the habits it has learned, the prompts it thinks with, and the dial settings it runs at. The Laws sit above the self and only Ish changes them. Ish can edit anything in the self. Mike can propose any change and can apply small, measured, reversible nudges that the gauges then judge. Every voice wakes with the shared self plus its own section, so the one mind speaks with several voices that still know they are one.
+
+### What the research says, and what we take from it
+
+| Source | Idea | What LucyTop takes |
+|---|---|---|
+| Metzinger, *Being No One* (2003), self-model theory (book, not read in full) | A self is a model the system builds of itself; usually it is "transparent", used without being seen as a model. | Make the model **opaque on purpose**: the self is a document Ish and Mike can read, argue with and change. |
+| Damasio, *Self Comes to Mind* (2010) (book, not read; summary via secondary sources) | Three layers: a protoself (body state), a core self (the moment, "I am doing this now"), an autobiographical self (a life story built from memory). | Protoself = **gauges** (machine, usage and mind health readings). Core self = front of mind plus what each voice is doing now. Autobiographical self = the Stacks and the self pages. |
+| Conway and Pleydell-Pearce (2000), self-memory system (cited from memory) | A "working self" of current goals shapes what gets encoded and what gets recalled. | The self's current goals and Ish's front of mind bias recall weights. The self is not only described, it steers memory **(guess at mechanism: goals add to the context term of the activation equation)**. |
+| Nelson and Narens (1990), monitoring and control (already above) | Metacognition watches the object level (monitoring) and changes it (control). | **Hyper prompts** are the instructions of the meta level. Gauges are monitoring. Dials are control. |
+| [Kadavath et al. 2022](https://arxiv.org/abs/2207.05221) (not read in full) | Language models can be fairly well calibrated about whether they know an answer. | A "do I know this, and from where?" check is worth a hyper prompt, and calibration is worth a gauge. |
+| [Packer et al. 2023, MemGPT](https://arxiv.org/abs/2310.08560) (cited from memory) and [Letta memory blocks docs](https://docs.letta.com/guides/agents/memory-blocks) | Always-in-context "persona" and "human" blocks, each with a size limit, that the agent can edit with tools; some blocks can be set read-only. | The self core is a set of small, size-capped blocks always in a voice's wake. Read-only blocks = the guarded parts only Ish edits. |
+| [Bai et al. 2022, Constitutional AI](https://arxiv.org/abs/2212.08073) (not read in full) | A short written list of principles guides critique and revision of the model's own outputs. | The Laws play that part. Conventions are the softer, changeable layer under them. |
+| [Shinn et al. 2023, Reflexion](https://arxiv.org/abs/2303.11366) (not read in full) | After an attempt, the agent writes a verbal lesson to an episodic memory and uses it next time, with no weight change. | A "lesson" hyper prompt after notable tasks. Lessons that repeat become **habits** in the self. |
+| [Park et al. 2023, Generative Agents](https://arxiv.org/abs/2304.03442) (already above) | Periodic reflection turns many memories into higher-level beliefs, including beliefs about oneself. | A weekly self review that proposes changes to perceptions and habits. |
+| [Fernando et al. 2023, Promptbreeder](https://arxiv.org/abs/2309.16797) (not read in full) | An LLM evolves task prompts using mutation prompts, and also evolves the mutation prompts themselves (self-referential). | The three-level ladder: prompts, meta prompts that change prompts, hyper prompts that govern how the mind judges and changes itself. Changes are scored against signals before they stick. |
+| [Chen et al. 2025, Persona vectors](https://arxiv.org/abs/2507.21509) (not read in full) | Traits such as sycophancy show up as directions inside a model; they can be monitored and steered. | We cannot reach model internals through Claude Code, so LucyTop measures character **from behaviour** (text and outcomes) instead. Same goal: personality as something you watch on gauges and turn with dials **(guess: behaviour-based drift is a weaker proxy)**. |
+
+### What the self holds
+
+Six parts, each a set of ideas with the ordinary idea fields (text and revisions, author, source, confidence, lineage, `related`). Ish's five words plus the settings:
+
+1. **Self description.** Who LucyTop is, and who each voice is: role (Mike consciousness, Luke executive function, Lucy action, the librarian memory), character, tone, strengths, limits. One shared part and one part per voice.
+2. **Perceptions.** How the mind sees: Ish (preferences, rhythms; nothing about Ish is assumed, only what evidence shows), each voice of the others, the machine, and itself. Each perception has a confidence and a source. This absorbs today's Stacks `models/` folder.
+3. **Conventions.** Agreed ways of working that are not Laws: naming, formats, when to ask versus act, how to hand work over, how to report. Usually set by Ish or agreed in Talk.
+4. **Habits.** Learned routines and defaults with evidence behind them, for example "run the tests before suggesting a commit". Habits come from repeated lessons and can fade if the evidence stops.
+5. **Prompts.** The voice prompts, meta prompts and hyper prompts the mind thinks with. They live in the catalog like other know-how, but the self owns them and lists which ones each voice uses.
+6. **Settings.** The current value of every dial (below). Changing a setting is a self change like any other.
+
+Outside the self and above it: **the Laws** and the Stacks `instructions/` pages. Both are owner-only and are never edited by Mike, only quoted.
+
+### Where it lives and how it is versioned
+
+- A `self/` folder in the Stacks git repo: `self/shared.md`, `self/mike.md`, `self/luke.md`, `self/lucy.md`, `self/librarian.md`, `self/dials.toml`, and links to the prompts in the catalog **(guess at layout)**.
+- Every change is a git commit carrying who made it, why (the evidence or Ish's words), and the gauge readings at the time. Each entry is also an idea in the graph, so a change shows up as a revision with lineage, and the bus records a `self.changed` event.
+- Ish can mark a version "known good" (a tag) and roll the whole self back to it in one step.
+- Self-tuned changes enter a watch window, as self-tuning does today: 3 days for fast dials, 7 for thresholds, 28 for slow ones. If the gauges they aim at get worse, the change rolls back by itself and says so.
+
+### Who may change what
+
+| Part | Ish | Mike | Other voices |
+|---|---|---|---|
+| Laws, `instructions/` | Edits | Quotes only | Quote only |
+| Guarded lines (anything Ish pins in the self) | Edits | Proposes | Propose via Mike |
+| Initiative and usage dials | Edits | Proposes | — |
+| Hyper prompts | Edits | Proposes **(guess: owner approves, because these change how the mind judges itself)** | — |
+| Self description, conventions, voice prompts, meta prompts | Edits | Drafts, shows, applies on Ish's OK, can undo (Law 8) | Propose for their own section |
+| Habits, perceptions | Edits | Applies small evidence-backed changes, visible in the change log (Law 9) | Propose |
+| Attention, memory and prediction dials (no caps; Ish's rule) | Turns any dial | Nudges slowly, watched, rolled back if the gauges get worse (Law 9) | — |
+
+Rules that hold everywhere: one voice never edits another voice's section; every change is visible on the Behaviour panel and in Talk if it touches how a voice speaks; nothing in the self can loosen a Law.
+
+### How the self feeds each voice
+
+When Mike wakes a voice, the wake packet is assembled in a fixed order **(guess at order)**:
+
+1. The Laws.
+2. **Self core**, always in: the shared self description plus that voice's own description, conventions and current dial values that change how it speaks. Kept small (a dial: more or less) and kept stable at the top so it changes rarely.
+3. **Recalled self**: the habits, perceptions and conventions that recall finds relevant to this task, from the lowest level up, like any other recall.
+4. For Mike and the librarian only: **hyper context** (below) and the hyper prompts in play.
+5. Front of mind, the task, and its context.
+
+So all voices share one self and differ only in their own sections, which is how one mind can have several voices (Q6).
+
+### Prompts, meta prompts and hyper prompts
+
+Three levels, after Nelson and Narens' object level and meta level, with one more step:
+
+- **Prompt** (object level): tells a voice what to do about the world. "Summarise this log."
+- **Meta prompt**: a prompt that makes or changes prompts, given context. "Write the prompt Lucy should get for this task", "repair this prompt after it failed".
+- **Hyper prompt** (Ish's term): a prompt about metacognition. It tells the mind how to watch and steer its own thinking: am I sure, where does this come from, is this worth the usage, am I stuck, should I ask, who should do this, what did I learn. Hyper prompts govern the meta level, including when meta prompts run and whether their output is kept.
+
+**Hyper context** is what a hyper prompt reasons over: information about the mind itself rather than the world. It holds the self core, the gauges (calibration, corrections, usage left), the track record on similar tasks, what each voice is doing and holding, recent self changes and their watch status, and the provenance of the ideas in play. Plain context answers "what is going on out there"; hyper context answers "how am I doing, and how do I know".
+
+### Gauges (read-only)
+
+The protoself and the monitoring side. Today's `signals.py` names are kept; new ones are marked new.
+
+- **Usage:** tokens used today per voice (new), share of the subscription window used and time to reset (new), wakes per hour (new), `handled_without_voice`.
+- **Attention:** front-of-mind count (new), `focus_flicker`, `working_set_hit`, `anticipation_hit`, `surprise_wakes`, `false_wakes`, `forecast_hits`, `prediction_error`.
+- **Memory:** `recall_p95_ms`, `recall_usefulness`, `resurrection`, `gist_adoption`, `reuse`, `near_duplicate_share`, `singleton_share`, dormant count (new), seen-once hit rate (new).
+- **Judgment:** `confidence_calibration`, `hypothesis_calibration`, `established_contradictions`, `model_mismatch`, `false_skips`.
+- **With Ish:** `owner_corrections`, `agreement_rate`, `proposals_accepted`, open loops (new), approvals waiting (new).
+- **Health:** `tick_p95_ms`.
+- **Self:** self changes this week (new), changes under watch and rollbacks (new), character drift per voice from behaviour, for example length, questions asked, hedging, agreement with Ish (new, guess).
+
+### Dials (adjustable)
+
+Ish's rule (Dec 17): **no hard caps on behaviour.** No allowances such as "6 out of 10" or "so many actions an hour". Every behaviour has metrics (the gauges above) and a **response dial** that says which way to move it: **lessen, hold or strengthen**, a little or a lot. A turn of a dial is a nudge, not a limit. The voice shifts that way, and the gauges under the dial show whether it moved.
+
+Under each dial sit the numbers the code needs (thresholds, gains, half-lives). A nudge moves them, but they are internal arithmetic, not limits on what a voice may do **(guess: today's selfmod ranges stay only as sanity bounds on that arithmetic)**.
+
+Who turns them: Ish turns any dial. **Mike** = Mike may nudge it himself, logged and watched. **Propose** = Mike suggests, Ish applies.
+
+- **Character, per voice** (Propose): talks more or less; warmer or more formal; more or less direct; more or less humour; explains more or less; asks more or assumes more; volunteers ideas more or less; pushes back on Ish more or less. *Gauges:* character drift, `owner_corrections`, `agreement_rate`.
+- **Initiative and usage, per voice** (Ish): acts on its own more or less (today's levels Quiet, Notice, Suggest, Act light become named stops along this dial, not caps **(guess)**); spends usage more or less freely; leans the shared usage toward or away from this voice. *Gauges:* usage, `proposals_accepted`, `false_wakes`, approvals waiting.
+- **Thinking** (Propose): holds more or fewer things in front of mind; wakes voices more or less readily; checks its own work more or less; asks before acting more or less; seeks a second voice's view more or less; reflects more or less often; carries more or less of the self into each wake. *Gauges:* `focus_flicker`, `handled_without_voice`, `false_wakes`, `confidence_calibration`, `owner_corrections`, usage.
+- **Attention** (Mike): notices change more or less; gets used to repeats faster or slower; spreads attention wider or narrower; lets the moment fade faster or slower. Underneath: the `mind.*` gain, spread, surprise and habituation numbers. *Gauges:* `surprise_wakes`, `false_wakes`, `working_set_hit`, `anticipation_hit`.
+- **Memory** (Mike; dormancy is Ish's): merges similar ideas more or less; keeps ideas accessible longer or shorter; links more or less freely; lets ideas go dormant sooner or later. Underneath: the `memory.*` thresholds and access numbers. *Gauges:* `near_duplicate_share`, `singleton_share`, `recall_usefulness`, `resurrection`.
+- **Prediction** (Mike): forecasts further or nearer; picks up rhythms and trends faster or slower. *Gauges:* `forecast_hits`, `prediction_error`.
+- **Self-change** (Ish): changes itself more or less readily; watches its changes longer or shorter; rolls back more or less eagerly. *Gauges:* self changes, changes under watch, rollbacks.
+
+### Prompt lists
+
+**Prompts (object level), today in `config/prompts`:** `luke`, `lucytop_claude`, `lazy_agent`, `lazy_intent`, `collector_digest`, `file_summary`, `log_summary`, `mind_label`, `memory_coalesce`, `memory_fragment`, `memory_propose`, `stacks_refresh`. Rules, not prompts: `laws`, `laws_librarian`. New, needed: `mike` (Mike's voice), `librarian` (if it gets a voice), `input_kind` (the 13 kinds), `recall_answer` (answer from recalled lines with sources), `stacks_page` (gist + related + source).
+
+**Meta prompts, today:** `meta_prompter` (its meta prompting method), `optimize_recipe`, `optimize_sage`. New: `prompt_for_voice` (write the prompt a voice should get for this task), `prompt_repair` (rewrite a prompt after a failure, with the failure as evidence), `prompt_variant` (make a variant to try against the current one), `tool_card` (describe a new tool for the catalog), `compose_idea` (write a composite idea from a group).
+
+**Hyper prompts, today:** `mind_reflect`, `selfmod_propose`, `selfmod_judge`, and the self-tuning method inside `meta_prompter`. New:
+
+- `know_check`: before answering, do I know this, how sure, and where did it come from (feeling of knowing plus provenance).
+- `worth_it`: is thinking in words worth the usage here, or can arithmetic or memory answer.
+- `ask_or_act`: ask Ish or proceed, given Initiative, confidence and stakes.
+- `who_does_this`: route to Mike, Luke, Lucy or the librarian (the referee).
+- `stuck_check`: am I looping, repeating, or drifting from the goal.
+- `lesson`: after a notable task, write what to do differently (Reflexion style).
+- `self_review`: weekly, propose changes to habits, perceptions and conventions with evidence.
+- `calibration_review`: compare stated confidence with outcomes, adjust.
+- `drift_check`: is each voice still in character and following conventions.
+- `explain_self`: why did I do that, with the ideas and sources behind it.
+
+### Open questions for Ish
+
+- **S1.** Should hyper prompts be owner-only to change (the guess), or can Mike apply them like voice prompts?
+- **S2.** One self with a section per voice (the guess, following "the voices are one mind"), or a full self per voice?
+- **S3.** Character dials as named presets with fine sliders underneath (the guess), or sliders only?
+- **S4.** May Mike update his perceptions of you quietly with evidence (shown in the change log), or should every change to how he sees you be shown and confirmed first?
+
+### References for the theory of self
+
+Papers on arXiv are linked by their arXiv pages; DOIs were not checked. "Not read in full" means only the abstract or a summary page was read. Metzinger 2003 and Damasio 2010 are books and were not read. Conway and Pleydell-Pearce 2000 (Psychological Review) and Packer et al. 2023 are cited from memory.
 
 ## References
 

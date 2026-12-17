@@ -259,7 +259,7 @@ Everything the owner types arrives at Mike first, and the first thing Mike does 
 | Prompts | a prompt to run as written | The voice or task the owner names, verbatim; kept in the prompt catalog if the owner saves it | Yes |
 | Context | “the NAS is offline this week” | No voice turn. Filed as the owner's memory at full confidence; it raises what it touches in the graph | No |
 | Meta prompts | “write a prompt that summarizes my week”; “how are you deciding what to look at?” | Prompt-making: Mike drafts the prompt on the Pad, saving it is a Decision. Metacognitive: Mike answers from its own record and the librarian’s signals | Yes |
-| Internal directions (to LucyTop itself) | “pause Lucy”, “open the system map”, “Initiative low” | The daemon, as a command. Mike shows the exact command; anything at an owner door (approve, forget, the Laws, Initiative) waits for the owner's key | Only if no rule fits |
+| Internal directions (to LucyTop itself) | “pause Lucy”, “open the system map”, “Initiative low” | Lucy, who carries them out on LucyTop through its own commands (Ish, Dec 16). Mike shows the exact command; anything at an owner door (approve, forget, the Laws, Initiative, F12) still waits for the owner's key, because Lucy can never operate a door (Law 0) | Only if no rule fits |
 | Questions about what’s going on | “what’s Lucy doing?” | Mike answers from its picture, the task list and the system map | Usually not |
 | Answers about what’s going on | the owner's reply to a voice’s question | The voice that asked, by the question’s id | No |
 | Discussion | “I’m thinking we should…” | Mike; other voices join by ignition; ideas form on the graph | Yes |
