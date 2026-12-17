@@ -95,6 +95,8 @@ tmux does five jobs today: layout and drawing, process host, input into the voic
 
 ## 3. Communication architecture
 
+> **The contracts as built (M2, Dec 17): [`docs/message-protocol.md`](../message-protocol.md).** It has every kind, its exact shape, who may send it and how it is used, and a test keeps it equal to the code. Where this section's tables differ, that page wins.
+
 Two kinds of channel. Most messages are **published on the machine bus**, so anyone who cares can listen (in the mental corpus, a participant subscribes) and the mind perceives them like anything else. A few are **direct requests** that need an answer (recall, a tool call, showing something on the Pad). These go point to point but are still journaled with `from` and `to`, so the system map and the audit see them too.
 
 ### 3.1 The channels
@@ -152,6 +154,8 @@ Every message, on the machine bus or direct, has the same envelope:
 7. **Revisions, not overwrites.** A changed thought or idea is a new message with `rev` and `prev`; the history stays.
 8. **Bounded.** Every channel has a size bound. Over it a message is refused, never cut, as the gateway does today. Runaway loops are stopped by circuit breakers, not caps (Ish, Dec 17; 60 §3.9): a loop that adds nothing new is paused and the owner told; no per-voice allowances.
 
+**As settled in M2.** 4: an owner-door act may also start a chain, when nothing led to it; a message whose cause nobody recorded is kept, hung from an `observe` that says so, and counted. One response per ask: until Mike (M5), each voice's reply is the response to its own `deliver`. 6: F12 does what it did in Beta 2; the full rule comes with Mike (M5). `assign`, `escalate` and `request` wait for him too.
+
 ### 3.4 Named blocks: the way out, the way in, and memory (Ish, Dec 16)
 The system map has to show where work leaves LucyTop, where results come back, and which memory an answer came from. These are named parts of the architecture, each with its own messages. The system map (54 §3.2) uses these names.
 
@@ -163,7 +167,7 @@ The system map has to show where work leaves LucyTop, where results come back, a
 | **Retrieval decision** | Inside the librarian: the function that decides which rung of the recall ladder answers (exact record → full text → vectors → graph walk → source pointer → look at the machine → a model) and why. | `recall.decided` {query, rung, why, cost, hit} |
 | **Memory state** | One block per store of memories (a memory is an idea; these are where memories live), showing what it holds now: the log (long-term: everything heard and done), the graph (the present: live ideas, episodes, conversations, open loops), front of mind and each voice's working set, the Stacks (saved for later), the world record and index, and know-how (tools, skills, prompts). These follow 55's levels and 60 §1.1's map. Every recall answer carries its `origin` (the store, the rung, the memory and its provenance), so the UI can say where it came from. | `memory.state` (a live view), `origin` on the recall `response` |
 
-### 3.5 Formalizing it (proposal)
+### 3.5 Formalizing it (done in M2)
 - The envelope and each `kind` become JSON Schema files under `config/data/schemas/messages/`.
 - The invariants become contract tests that run on recorded traffic (a real day plus 51's simulated day), beside the structure tests.
 - The system map (54) and `--audit` read the same tags, so "what talked to what" is also how a voice is shown never to have reached a door.
