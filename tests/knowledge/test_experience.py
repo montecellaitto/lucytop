@@ -118,6 +118,8 @@ def test_passes_coalesce_on_events_stay_bounded_and_feed_no_memories_or_associat
     assert lib_.candidates(kdb) == 0 and lib_.similar("disk slow again", 5) == []   # no memory_propose, no association
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_voice_intake_while_memory_embedding_is_blocked(lib, monkeypatch):
     import numpy as np
     import threading
@@ -158,7 +160,8 @@ def test_voice_intake_while_memory_embedding_is_blocked(lib, monkeypatch):
                 if hits:
                     break
                 time.sleep(.01)
-            assert hits and "cobalt" in hits[0]["text"] and hits[0]["who"] == "luke"
+            assert hits, (thread.is_alive(), len(book.lines))
+            assert "cobalt" in hits[0]["text"] and hits[0]["who"] == "luke"
             assert hits[0]["origin"]["cause"] == 1 and hits[0]["origin"]["event"]
             assert not lucy_recall.recall("scarlet", kinds=["line"], quiet=True)
             assert book.packet_search("cobalt", 3)["hits"][0]["id"] == hits[0]["id"]
@@ -189,6 +192,8 @@ def test_voice_intake_while_memory_embedding_is_blocked(lib, monkeypatch):
     restarted._state().close()
 
 
+@pytest.mark.slow
+@pytest.mark.serial
 def test_voice_cursor_pause_burst_and_missing_vectors_after_restart(lib, settings):
     import threading
     import time
