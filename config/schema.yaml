@@ -173,7 +173,6 @@
 "lucytop.yaml:mind.attention.event_scan": {"type": "int", "min": 10, "max": 10000, "desc": "Newest bus events and journal entries read for steering, set-aside things and the last thought", "apply": "live"}
 "lucytop.yaml:mind.attention.internal": {"type": "strlist", "max_length": 200, "desc": "Node ids (fnmatch) of raw internals hidden from attention unless asked for", "apply": "live"}
 "lucytop.yaml:mind.attention.internal_labels": {"type": "strlist", "max_length": 200, "desc": "Labels (fnmatch) of raw internals (a pid's process, an LLM call record): hidden from Attention, what was set aside and Thinking's focus moves unless internals are asked for", "apply": "live"}
-"lucytop.yaml:mind.attention.routine_jobs": {"type": "strlist", "max_length": 80, "desc": "Collector jobs whose things are routine (attenuated in attention)", "apply": "live"}
 "lucytop.yaml:mind.attention.routine_most": {"type": "int", "min": 0, "max": 50, "desc": "Routine things listed at most", "apply": "live"}
 "lucytop.yaml:mind.attention.pronouns.lucy.she": {"type": "str", "max_length": 20, "desc": "How the attention sentences speak of Lucy (subject)", "apply": "live"}
 "lucytop.yaml:mind.attention.pronouns.lucy.her": {"type": "str", "max_length": 20, "desc": "How the attention sentences speak of Lucy (possessive)", "apply": "live"}
@@ -230,6 +229,9 @@
 "lucytop.yaml:chat.mark_seconds": {"type": "int", "min": 30, "max": 86400, "desc": "Seconds a delivery mark is honoured before a late-submitted delivery is written You? (unsure)", "apply": "live"}
 "lucytop.yaml:ideas.window_seconds": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds within which heard stream lines coalesce into one run of ideas", "apply": "live"}
 "lucytop.yaml:ideas.per_window": {"type": "int", "min": 0, "max": 10, "desc": "Most ideas one run makes", "apply": "live"}
+"lucytop.yaml:ideas.half_life_days": {"type": "float", "min": 0.1, "max": 365, "desc": "Days until an idea the mind made itself has half faded when nothing uses it", "apply": "live"}
+"lucytop.yaml:ideas.link_least": {"type": "float", "min": 0, "max": 10, "desc": "How strong a learnt link must be before it can be said as an idea", "apply": "live"}
+"lucytop.yaml:ideas.link_most": {"type": "int", "min": 0, "max": 100, "desc": "A thing that predicts more others than this says nothing, so its links are not said as ideas", "apply": "live"}
 "lucytop.yaml:ideas.per_hour": {"type": "int", "min": 0, "max": 200, "desc": "Most ideas the librarian makes in any hour", "apply": "live"}
 "lucytop.yaml:ideas.strong_cites": {"type": "int", "min": 1, "max": 20, "desc": "An idea citing at least this many things is strong: it publishes idea.strong (an Initiative event)", "apply": "live"}
 "lucytop.yaml:ideas.min_similar": {"type": "float", "min": 0, "max": 1, "desc": "Least cosine for an analogy idea", "apply": "live"}
@@ -497,7 +499,7 @@
 "lucytop.yaml:librarian.restart_seconds": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds before the collector restarts an exited librarian (doubling)", "apply": "live"}
 "lucytop.yaml:librarian.restart_max_seconds": {"type": "int", "min": 1, "max": 86400, "desc": "Longest wait before restarting the librarian", "apply": "live"}
 "lucytop.yaml:mind.tick_seconds": {"type": "float", "min": 1, "max": 3600, "desc": "Seconds between mind ticks without events", "apply": "live"}
-"lucytop.yaml:mind.max_mb": {"type": "int", "min": 8, "max": 65536, "desc": "mind.sqlite3 size cap in MB", "apply": "live"}
+"lucytop.yaml:mind.max_mb": {"type": "int", "min": 8, "max": 65536, "desc": "world.sqlite3 size cap in MB", "apply": "live"}
 "lucytop.yaml:mind.prune_batch": {"type": "int", "min": 10, "max": 100000, "desc": "Rows deleted per transaction while pruning the mind", "apply": "live"}
 "lucytop.yaml:mind.prune_weight": {"type": "float", "min": 0, "max": 1, "desc": "Soft mind links whose decayed weight falls under this are dropped", "apply": "live"}
 "lucytop.yaml:mind.episode_days": {"type": "float", "min": 0.1, "max": 3650, "desc": "Ended episodes older than this may be pruned when over the cap", "apply": "live"}
@@ -618,7 +620,7 @@
 "lucytop.yaml:dream.seen_keep": {"type": "int", "min": 10, "max": 100000, "desc": "Newest cluster member sets remembered as already sent to memory_coalesce", "apply": "live"}
 "lucytop.yaml:mind.note_statements": {"type": "int", "min": 0, "max": 1000, "desc": "Formal statements of one note taken into the mind", "apply": "live"}
 "lucytop.yaml:mind.default_conf": {"type": "float", "min": 0, "max": 1, "desc": "Confidence of a voice's statement that gives none", "apply": "live"}
-"lucytop.yaml:mind.busy_timeout_ms": {"type": "int", "min": 100, "max": 60000, "desc": "Milliseconds a mind.sqlite3 connection waits for a lock", "apply": "live"}
+"lucytop.yaml:mind.busy_timeout_ms": {"type": "int", "min": 100, "max": 60000, "desc": "Milliseconds a mind.sqlite3 or world.sqlite3 connection waits for a lock", "apply": "live"}
 "lucytop.yaml:mind.prune_seconds": {"type": "int", "min": 1, "max": 86400, "desc": "Seconds between the mind loop's prune upkeeps", "apply": "live"}
 "lucytop.yaml:mind.task_chars": {"type": "int", "min": 10, "max": 2000, "desc": "Longest task name of a focus kept", "apply": "live"}
 "lucytop.yaml:mind.statement_chars": {"type": "int", "min": 20, "max": 10000, "desc": "Longest statement of a note kept", "apply": "live"}
@@ -641,8 +643,6 @@
 "lucytop.yaml:mind.hypotest_batch": {"type": "int", "min": 0, "max": 1000, "desc": "Open hypotheses one testing step checks against trusted evidence (0 = none)", "apply": "live"}
 "lucytop.yaml:mind.hypotest_scan": {"type": "int", "min": 10, "max": 1000000, "desc": "Statements or change rows one hypothesis check reads at most", "apply": "live"}
 "lucytop.yaml:mind.bridge_max": {"type": "int", "min": 0, "max": 50, "desc": "New idea nodes one bridges() call makes at most (no model)", "apply": "live"}
-"lucytop.yaml:mind.bridge_active": {"type": "float", "min": 0, "max": 1, "desc": "A working-set entrant this active with little history becomes an idea", "apply": "live"}
-"lucytop.yaml:mind.bridge_history": {"type": "int", "min": 0, "max": 1000, "desc": "Most edges a node may have to count as having little history", "apply": "live"}
 "lucytop.yaml:mind.reflect_listener_minutes": {"type": "int", "min": 1, "max": 1440, "desc": "A reflection outside idle waits for a listener: the owner or a voice spoke within this many minutes", "apply": "live"}
 "lucytop.yaml:mind.reflect_queue": {"type": "int", "min": 1, "max": 1000, "desc": "Open ideas not yet reflected on that make the mind want a reflection", "apply": "live"}
 "lucytop.yaml:mind.reflect_importance": {"type": "float", "min": 0, "max": 1000, "desc": "Summed activation of open unreflected ideas that makes the mind want a reflection", "apply": "live"}

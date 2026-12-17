@@ -714,11 +714,16 @@ ideas:                        # ideas on the fly (plan 44 T4c, knowledge/ideas.p
   strong_cites: 2             # an idea citing at least this many things is strong: one idea.strong bus event (an Initiative event, initiative.TOPICS)
   analogies: 3                # nearest docs and memories asked of the fast space for the heard lines
   min_similar: 0.45           # least cosine for an analogy
+  half_life_days: 2           # an idea arithmetic made fades this fast unless it is used; unused, it goes dormant (memory.archive_floor) and recall can bring it back
+  link_least: 0.6             # a learnt link at least this strong can be said as an idea...
+  link_most: 3                # ...unless its thing predicts more things than this that strongly (one that is always there says nothing)
   words:                      # repo only: what the ideas say (${...}: the values)
-    surprise: "💡 not what I expected: ${what}"
-    analogy: "💡 this links to ${what}"
-    bridge: "💡 ${what}"
-    next: "💡 likely next: ${what}"
+    line: "💡 ${what}"        # how an idea sounds in the librarian's stream
+    analogy: "What ${who} said about “${line}” may bear on “${what}”"
+    link: "When ${a} is active, ${b} often moves more than usual"
+    bridge: "“${a}” and “${b}” may both come from ${what}"
+    concept: "${label}: what ${n} memories have in common"
+    because_link: "it keeps coming just before"
     because: "because: ${why}"
     because_surprise: "surprise: ${why}"
     because_heard: "${who} said: ${line}"
@@ -726,7 +731,7 @@ ideas:                        # ideas on the fly (plan 44 T4c, knowledge/ideas.p
     forecast: "${stream} is ${value} and at this trend crosses ${bound} in about ${lead}"   # a forecast surprise (doc 51 mechanism 13)
     full: "the disk is filling up: ${stream} is at ${value} and at this trend is full in about ${lead}"   # a storage-space forecast against its real limit (mind.full_days)
     breach: "${stream} reads ${value}, against a usual level of about ${usual}"   # a machine surprise (doc 51 mechanism 1): its reading and the usual level
-    breach_change: "${what}; ${usual}"   # a changes surprise: what changed, then how rare that is
+    breach_change: "${what} (${usual})"   # a changes surprise: what changed, then how rare that is
     change_changed: "${label} went from ${before} to ${after}"
     change_added: "${label} appeared (${value})"
     change_removed: "${label} is gone"
@@ -948,9 +953,9 @@ init:                         # initialization recipes (plan 35 T14, knowledge/i
   first_start: all            # the recipe the librarian runs once on first start (store meta init.done absent), in the background; empty: none
   idle_wait_minutes: 60       # how long a step marked idle waits for the dream idle gate before it runs anyway (at nice 10, F12 still holds it); a step's own idle_wait_minutes wins
   step_seconds: 600           # most seconds a baseline job or tool step may run on its worker thread before the run goes on without it
-mind:                         # the state of mind (design 26 §4.7): mind.sqlite3, kept by the librarian's mind loop; working sets of the voices lucy and luke
+mind:                         # the state of mind (design 26 §4.7): world.sqlite3 beside the ideas of mind.sqlite3, kept by the librarian's mind loop; working sets of the voices lucy and luke
   tick_seconds: 15            # seconds between ticks when no event arrives (spreading, decay clean-up, polling the workloads reading)
-  max_mb: 256                 # mind.sqlite3 size cap (used pages): over it closed edges, weak links and old ended episodes are pruned
+  max_mb: 256                 # world.sqlite3 size cap (used pages): over it closed edges, weak links and old ended episodes are pruned
   prune_batch: 500            # rows deleted per short transaction while pruning
   prune_weight: 0.1           # soft links (predicts, similar, mentions) whose decayed weight falls under this are dropped
   episode_days: 14            # ended episodes older than this many days may be pruned (with their edges) when over the cap
@@ -1029,7 +1034,7 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   thought_chars: 300          # longest line of the stream of consciousness
   note_statements: 10         # formal statements of one note taken into the mind
   default_conf: 0.5           # confidence of a voice's statement that gives none
-  busy_timeout_ms: 5000       # milliseconds a mind.sqlite3 connection waits for a lock
+  busy_timeout_ms: 5000       # milliseconds a mind.sqlite3 or world.sqlite3 connection waits for a lock
   prune_seconds: 60           # seconds between the mind loop's prune upkeeps
   task_chars: 120             # longest task name of a focus kept
   statement_chars: 400        # longest statement of a note kept
@@ -1050,8 +1055,6 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   hypotest_batch: 20          # open hypotheses one testing step checks against trusted evidence (read-only checks; a check that would act becomes a Decision)
   hypotest_scan: 2000         # statements or collector change rows one hypothesis check reads at most
   bridge_max: 3              # new idea nodes one bridges() call makes at most (bridge ideas, no model; plan 35 T7)
-  bridge_active: 0.8          # a working-set entrant this active with little history becomes an idea
-  bridge_history: 1           # ...when it has at most this many edges (open or closed)
   reflect_listener_minutes: 60   # doc 51 mechanism 10: a reflection (outside idle) only with a listener: the owner or a voice spoke within this many minutes
   reflect_queue: 5            # open ideas not yet reflected on that make the mind want a reflection (task mind_reflect)
   reflect_importance: 1.5     # ...or their activation summed over the voices reaching this
@@ -1074,12 +1077,11 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
     event_scan: 2000          # newest bus events (and journal entries) read for your steering, what was set aside and the voice's last thought
     internal: ["process:*"]   # node ids (fnmatch) that are raw internals (pids, their co-occurrences): hidden unless internals are asked for
     internal_labels: ["pid *", "* (pid *)", "* PID [0-9]*", "*llm * in=*B out=*B *"]   # labels (fnmatch) of raw internals (a pid's process, an LLM call record): hidden in Attention, what was set aside and Thinking's focus moves unless internals are asked for (T Everything)
-    routine_jobs: [cpu, memory, gpu, storage, network, interface_details]   # collector jobs whose things are routine: attenuated (listed after the rest)
-    routine_most: 2           # routine things listed at most
+    routine_most: 2           # ideas about what you ignore (attenuate) listed at most
     pronouns: {lucy: {she: she, her: her}, luke: {she: he, her: his}}   # how the sentences (narratives attention.*) speak of each voice: ${she}, ${her}
     glyphs: {fact: "●", memory: "○", page: "▤", hypothesis: "◌", concept: "◆", thing: "·", episode: "·"}   # a thing's mark by kind: fact (a collector perception, trusted), memory, page (Stacks), hypothesis (an idea, unconfirmed), concept
     trends: {up: "▲", down: "▼"}   # rising and fading marks
-  attenuate: {lucy: [], luke: []}   # kinds (fact, thing, memory, ...) or node ids (fnmatch) the owner attenuated for a voice ("ignore this kind", plan 44 T4): listed like routine things; never deletes anything
+  attenuate: {lucy: [], luke: []}   # kinds of thing (ids, fnmatch) the owner ignores for a voice ("ignore this kind", plan 44 T4): ideas about them are listed after the rest; never deletes anything
   thresholds:                 # cosine thresholds per embedding space (design 38 §3.3). These win; the flat similar above is read only as a fallback, when you changed it and not its per-space value
     fast:
       similar: 0.75           # a similar edge at this cosine or more
@@ -1220,7 +1222,7 @@ signals:                      # how well the mind works (knowledge/signals.py, p
   window_days: 1              # days one signal value covers (the newest)
   baseline_days: 7            # daily values the baseline averages; under that many days a signal has no baseline yet (nothing tunes)
   min_samples: 20             # samples a signal (or the need-curve fit) needs; fewer: "not enough data yet", never a division by zero
-  keep_days: 90               # days of daily signal values kept in mind.sqlite3
+  keep_days: 90               # days of daily signal values kept in world.sqlite3
   at_least: {anticipation_hit: 0.3, working_set_hit: 0.5, singleton_share: 0.3, recall_usefulness: 0.3, gist_adoption: 0.5}
   at_most: {near_duplicate_share: 0.05, singleton_share: 0.7, recall_p95_ms: 250, tick_p95_ms: 100, resurrection: 0.02, hypothesis_calibration: 0.1, established_contradictions: 0.05, false_skips: 0.05, focus_flicker: 1, agreement_rate: 0.9, model_mismatch: 0.2, confidence_calibration: 0.1}
   resurrection_days: 30       # archived memories last used this many days before the window are watched for coming back

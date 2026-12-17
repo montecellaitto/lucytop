@@ -232,6 +232,73 @@
         "array",
         "null"
        ]
+      },
+      "by": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "maxLength": 40
+      },
+      "status": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "maxLength": 40
+      },
+      "because": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "maxLength": 400
+      },
+      "key": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "maxLength": 400
+      },
+      "label": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "maxLength": 120
+      },
+      "text": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "maxLength": 400
+      },
+      "run": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "maxLength": 400
+      },
+      "cites": {
+       "type": [
+        "integer",
+        "null"
+       ]
+      },
+      "told": {
+       "type": [
+        "number",
+        "null"
+       ]
+      },
+      "reflected": {
+       "type": [
+        "number",
+        "null"
+       ]
       }
      }
     },
@@ -438,6 +505,73 @@
       "history": {
        "type": [
         "array",
+        "null"
+       ]
+      },
+      "by": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "maxLength": 40
+      },
+      "status": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "maxLength": 40
+      },
+      "because": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "maxLength": 400
+      },
+      "key": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "maxLength": 400
+      },
+      "label": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "maxLength": 120
+      },
+      "text": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "maxLength": 400
+      },
+      "run": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "maxLength": 400
+      },
+      "cites": {
+       "type": [
+        "integer",
+        "null"
+       ]
+      },
+      "told": {
+       "type": [
+        "number",
+        "null"
+       ]
+      },
+      "reflected": {
+       "type": [
+        "number",
         "null"
        ]
       }
