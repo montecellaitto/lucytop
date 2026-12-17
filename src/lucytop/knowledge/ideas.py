@@ -308,9 +308,11 @@ class Ideas:
                 return None
             text = lucy_world.said(self.mind.db, id) or claim
         self.mind.listen("librarian", [id])   # everyone hears it: both voices' activation, so Attention lists it
+        if by == "reply":
+            return id, text, because   # the voice just said it: no need to say it again
         said = because.removeprefix(words("because_surprise", why=""))   # a surprise idea says its surprise once
-        line = words("line", what=text)
-        lucy_monologue.note("librarian", f"{line} ({words('because', why=because)})" if because and said.casefold() not in text.casefold() else line,
+        line = words("line", what=text)   # an analogy quotes the line it came from, and a surprise is its own reason
+        lucy_monologue.note("librarian", f"{line} ({words('because', why=because)})" if because and by != BY and said.casefold() not in text.casefold() else line,
                             writer="librarian", db=self.mind.state(), now=now)
         if len(about) >= int(setting("strong_cites")):   # 42x44: a strong idea is an Initiative event (initiative.TOPICS)
             try:

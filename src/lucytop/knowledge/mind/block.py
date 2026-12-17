@@ -83,7 +83,7 @@ def _cue(db, given, now):
 
 def _one(db, verb, f, src, source, now):
     if verb not in FIELDS:
-        raise api.Refused(f"a change is one of {', '.join(FIELDS)}")
+        raise api.Refused(f"each change is one of {', '.join(FIELDS)} with its fields, like {{\"new\": {{\"text\": …, \"about\": […]}}}}")
     if not isinstance(f, dict) or set(f)-FIELDS[verb]:
         raise api.Refused(f"{verb} takes {', '.join(sorted(FIELDS[verb]))}")
     if verb == "new":

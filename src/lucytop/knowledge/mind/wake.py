@@ -616,14 +616,18 @@ ARROW_HEAD = re.compile(r"^→ \w+: ")   # an addressed owner line's head (plane
 WAKING_WORDS = 3   # an item of at least this many words found whole in what woke the voice is that waking item
 
 
-def _nearest(voice, prompt, search, now, state, marks, placed=()):
+def _same(text):
+    return " ".join(ARROW_HEAD.sub("", str(text or "")).split()).casefold()
+
+
+def _nearest(voice, prompt, search, now, state, marks, placed=(), stated=()):
     """The nearest few items in meaning to what woke the voice (doc 51 mechanisms 3, 6 and 9): one fused recall over
     raw items (the librarian's search, local view, near-duplicates folded into one with a count), diverse (at most context.packet.per_kind of one kind), at most
     context.packet.k; each item its why line (source, when, how sure, calibrated match strength) and its ORIGINAL text,
     within context.packet.item_bytes. A summary whose sources are among the items is folded into them as a pointer;
     one found alone is shown as a summary pointing to its sources. A hit stacks.cloud_ok refuses is one line saying a
     kept-local item matched, never its text or title.
-    The owner's let-go items are left out. ([entries], [placed hits], down: meaning was not used)."""
+    The owner's let-go items, and the rules the packet states anyway (stated), are left out. ([entries], [placed hits], down: meaning was not used)."""
     k = _packet_k()
     if not k or prompt is None or not prompt.strip():
         return [], [], False
@@ -640,7 +644,7 @@ def _nearest(voice, prompt, search, now, state, marks, placed=()):
     waking = lambda h: h.get("journal") in placed or (woke is not None and h.get("journal") == woke) or \
         len(str(h.get("text") or "").split()) >= WAKING_WORDS and " ".join(ARROW_HEAD.sub("", str(h.get("text"))).split()).casefold() in said
     hits = [h for h in got.get("hits") or () if isinstance(h, dict) and isinstance(h.get("id"), str) and not _let_go(h, marks)
-            and not waking(h)]   # what woke the voice (its line, its idea, its words) and lines placed above are in "woke"
+            and not waking(h) and _same(h.get("text")) not in stated]   # what woke the voice (its line, its idea, its words) and lines placed above are in "woke"
     if about_owner:   # principle 4: asked about themselves, the owner's own words and memories come first
         hits.sort(key=lambda h: {"stays": 0, True: 1}.get(h.get("owner"), 2))
     mine = [i for i, h in enumerate(hits) if h.get("kind") == "line" and h.get("who") == "owner"]
@@ -759,9 +763,11 @@ def build(voice, prompt=None, *, state=None, mind_db=None, now=None, refs=None, 
         left -= used_
         done["pause"], used_ = _fill("Pause", [_paused(state)], left)
         left -= used_
+        rules, room = _rules(state), left//RULES_SHARE
+        whole = sum(len(x.encode())+3 for _, x in rules) <= room   # every rule fits: none of them is said again below
         entries, got, _ = ([lucy_attention.words("attention.context.unavailable", voice)], [], False) if blind else \
-            _nearest(voice, prompt, search, now, state, marks, shown)
-        rules, room, kept = _rules(state, [p["id"] for p in got]), left//RULES_SHARE, []
+            _nearest(voice, prompt, search, now, state, marks, shown, {_same(x.split(": ", 1)[1]) for _, x in rules} if whole else ())
+        rules, kept = rules if whole else _rules(state, [p["id"] for p in got]), []
         for _, line in rules:   # principle 4: the owner's standing rules, like the Laws, in every packet
             if sum(len(x.encode())+3 for x in kept)+len(line.encode())+3 > room:
                 break

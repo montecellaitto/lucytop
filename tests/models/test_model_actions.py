@@ -333,7 +333,7 @@ BEFORE = ("snapshot", "inspect", "report", "layout", "brief", "summary", "change
 def test_allowed_gains_exactly_models_load_unload():
     plans = {"plan_save", "plan_handoff", "plan_status", "plan_result"}   # plan 36 T6 (merged): not plan 34's
     stack = {"stack_read", "stack_search", "stack_write", "stack_edit", "stack_link", "stack_archive"}   # plan 42 T5: not plan 34's
-    folder = {"tool_list", "tool_run", "tool_draft"}   # Beta 3 M1
+    folder = {"tool_list", "tool_run", "tool_draft", "ideas"}   # Beta 3 M1, M3
     gained = set(lucy_panes.ALLOWED) - {"mcp__lucytop__"+n for n in (*BEFORE, *plans, *stack, *folder)}
     assert gained == {"mcp__lucytop__models", "mcp__lucytop__model_load", "mcp__lucytop__model_unload"}
     assert lucy_panes.ALLOWED == tools.allowed("lucy")

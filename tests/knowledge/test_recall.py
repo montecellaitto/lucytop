@@ -323,3 +323,14 @@ def test_calibrated_strength_against_the_librarys_own_null(lib, settings):
         assert not lucy_recall.needs_refresh(null, eng) and lucy_recall.needs_refresh(null, lucy_engine.NumpyEngine("other", 3))
     finally:
         lucy_recall.set_null("fast", None)
+
+
+def test_the_same_words_said_once_are_one_hit():
+    """An idea the librarian took from a line is kept in that line, at the better rank; a line that only resembles it stays."""
+    line = {"id": "line:1", "kind": "line", "text": "I'll look. The backup slows the disk. More soon."}
+    idea = {"id": "memory:m:1", "kind": "memory", "text": "The backup slows the disk.", "taken": True}
+    own = {"id": "memory:m:2", "kind": "memory", "text": "The backup slows the disk."}
+    other = {"id": "line:2", "kind": "line", "text": "The backup is done."}
+    got = lucy_recall._one_voice([(3, dict(idea), "a"), (2, dict(other), "b"), (1, dict(line), "c"), (.5, dict(own), "d")])
+    assert [(t, h["id"]) for t, h, _ in got] == [(3, "line:1"), (2, "line:2"), (.5, "memory:m:2")]
+    assert got[0][1]["folded"] == ["memory:m:1"]
