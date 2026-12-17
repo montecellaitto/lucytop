@@ -1,7 +1,8 @@
 """Lineage (doc 51 mechanism 8): what every summary or derived item was made from, so the owner's forget can erase
 everything that came from an item (knowledge/erase.py).
 
-One small generic table in state.sqlite3 (the record): `lineage(item, source, at)`, one row per (item, source). Both
+`lineage(item, source, at)`, one row per (item, source): an idea's is in the graph (Beta 3 M3, its messages' made_from), the
+rest in state.sqlite3's table; read as one (storage/beside.py). Both
 ends are refs "<kind>:<id>": `memory:<memory id>`, `stack:<page path>`, `doc:<library doc id>`, a mind node id
 (`idea:…`, `concept:…`, `memory:…`), `event:<bus event id>`, `journal:<journal id>`. Writers: coalesce and fragment
 (knowledge/memory.py), automatic and approved memories (their sources), Stacks gists (knowledge/stacktidy.py, through
@@ -27,6 +28,16 @@ def ref(value):
     return "memory:"+value if value.startswith("m:") else value
 
 
+def refs(item, sources):
+    """The refs among sources that say what item was made from: masked, no repeats, at most lineage.max_sources."""
+    out = []
+    for s in sources or ():
+        s = ref(s)
+        if s and s != item and s not in out:
+            out.append(s)
+    return [lucy_store.mask_text(s)[0] for s in out[:lucy_config.number("lineage.max_sources", MAX_SOURCES)]]
+
+
 def record(db, item, sources, now=None, *, commit=False):
     """item was made from sources: one row each (masked, deduplicated, at most lineage.max_sources), inside the caller's
     transaction unless commit. Sources that are not refs (ref() None) and the item itself are skipped. Returns how many
@@ -35,17 +46,11 @@ def record(db, item, sources, now=None, *, commit=False):
     if item is None:
         return 0
     now = time.time() if now is None else now
-    most = lucy_config.number("lineage.max_sources", MAX_SOURCES)
-    rows = []
-    for s in sources or ():
-        s = ref(s)
-        if s and s != item and s not in rows:
-            rows.append(s)
-    rows = [lucy_store.mask_text(s)[0] for s in rows[:most]]
+    rows = refs(item, sources)
     if not rows:
         return 0
     def write(d):
-        return sum(d.execute("INSERT OR IGNORE INTO lineage(item, source, at) VALUES(?,?,?)",
+        return sum(d.execute("INSERT OR IGNORE INTO main.lineage(item, source, at) VALUES(?,?,?)",
                              (lucy_store.mask_text(item)[0], s, now)).rowcount for s in rows)
     if commit:
         with db:
@@ -81,7 +86,7 @@ def drop(db, refs) -> int:
     for i in range(0, len(refs), 500):
         batch = refs[i:i+500]
         marks = ",".join("?"*len(batch))
-        n += db.execute(f"DELETE FROM lineage WHERE item IN ({marks}) OR source IN ({marks})", batch+batch).rowcount
+        n += db.execute(f"DELETE FROM main.lineage WHERE item IN ({marks}) OR source IN ({marks})", batch+batch).rowcount
     return n
 
 

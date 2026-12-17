@@ -27,7 +27,7 @@ VOICES = ("lucy", "luke", "mike")
 SOURCES = {"lucy-claude": "session:lucy", "lucytop": "session:host", "ideas": "librarian:ideas", "task": "tasks",
            "reader": "lucytop", "dashboard": "lucytop:dashboard", "summary": "collector:summary"}   # today's source -> component[:function]
 EVERYONE = "all"
-QUIET = ("tool.", "recall.", "deliver", "response", "utterance", "observe")   # how the work gets done: never news to the mind
+QUIET = ("tool.", "recall.", "deliver", "response", "utterance", "say", "observe")   # how the work gets done: never news to the mind
 
 
 class Refused(ValueError):

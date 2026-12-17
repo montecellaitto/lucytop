@@ -41,7 +41,7 @@ def stores(tmp_path, cfg, monkeypatch):
 
 
 def mem(state, id, text, *, status="active", uses=0, last=None, created=NOW-DAY*5, maturity="unverified", sources=()):
-    state.execute("INSERT INTO memories(id, text, form, hard, pinned, explicit, strength, half_life, uses, successes, "
+    state.execute("INSERT INTO main.memories(id, text, form, hard, pinned, explicit, strength, half_life, uses, successes, "
                   "failures, maturity, status, sources, created, last_used, history, hints) "
                   "VALUES(?,?,'episode',0,0,0,1,30,?,0,0,?,?,?,?,?,'[]','{}')",
                   (id, text, uses, maturity, status, json.dumps(list(sources)), created, last))
@@ -98,8 +98,8 @@ def seed(state, mind):
             state.execute("INSERT INTO events(at, topic, source, payload) VALUES(?, ?, 'librarian', ?)", (at, topic, json.dumps(payload)))
         mem(state, "n1", "old 1", created=NOW-DAY)      # a1 re-created
         mem(state, "d1", "est 1")                       # a near-duplicate
-        state.execute("INSERT INTO memory_links(src, dst, kind, weight, at) VALUES('n1', 'e1', 'contradicts', 1, ?)", (NOW-DAY,))
-        state.execute("INSERT INTO memory_links(src, dst, kind, weight, at) VALUES('n1', 'e2', 'contradicts', 1, ?)", (NOW-40*DAY,))
+        state.execute("INSERT INTO main.memory_links(src, dst, kind, weight, at) VALUES('n1', 'e1', 'contradicts', 1, ?)", (NOW-DAY,))
+        state.execute("INSERT INTO main.memory_links(src, dst, kind, weight, at) VALUES('n1', 'e2', 'contradicts', 1, ?)", (NOW-40*DAY,))
         state.execute("INSERT INTO meta VALUES(?, ?)", (lucy_signals.SKIP_AUDIT, json.dumps({"t1": True, "t2": False, "t3": False, "t4": False})))
     with mind:
         mind.execute("INSERT INTO meta VALUES('anticipated.lucy', ?)", (json.dumps({"made": 10, "used": 3}),))

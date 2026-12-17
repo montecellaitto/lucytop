@@ -41,6 +41,7 @@ import lucytop.knowledge.lineage as lucy_lineage
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as lucy_store
 import lucytop.storage.db as lucy_db
+import lucytop.storage.graph as lucy_graph
 import lucytop.storage.message as lucy_message
 
 DOORS = ("lazy", "control", "cli", "owner-chat")   # the owner's doors (plane/actions.DOORS without lucy-prompt)
@@ -169,6 +170,7 @@ def plan(items, *, passages=(), texts=(), db=None) -> dict:
     passages = [lucy_store.mask_text(str(p))[0].strip() for p in passages or () if str(p).strip()]
     if passages and (mids or len(pages) != 1):
         raise ValueError("a passage is erased from exactly one page")
+    import lucytop.storage.relay as lucy_relay
     own = db is None
     db = lucy_store.open_db() if own else db
     try:
@@ -198,9 +200,10 @@ def plan(items, *, passages=(), texts=(), db=None) -> dict:
             new = {m for m in todo if m not in erased}
             for mid in new:
                 r = db.execute("SELECT * FROM memories WHERE id=?", (mid,)).fetchone()
+                needles.append(mid)   # a part of a memory has no row of its own here: its id still goes
                 if r is not None:
                     rows[mid] = r
-                    needles += [mid, MEMORY+mid]+[s for t in _texts(r) for s in _sentences(t)]
+                    needles += [MEMORY+mid]+[s for t in _texts(r) for s in _sentences(t)]
             erased |= new
             refs = frontier+[MEMORY+m for m in new]
             frontier = []
@@ -219,10 +222,13 @@ def plan(items, *, passages=(), texts=(), db=None) -> dict:
                 for (other,) in db.execute(f"SELECT id FROM memories WHERE {_like_any('text', batch)}", batch):
                     todo.add(other)
             for rel in pages if not passages else ():   # a page's gists and memories made from it
-                for (other,) in db.execute("SELECT id FROM memories WHERE instr(sources, ?) > 0", (json.dumps("stack:"+rel[:-3]),)):
+                for (other,) in db.execute("SELECT id FROM memories WHERE instr(sources, ?) > 0", (json.dumps("stack:"+rel[:-3], ensure_ascii=False),)):
                     todo.add(other)
-                for (other,) in db.execute("SELECT id FROM memories WHERE instr(sources, ?) > 0", (json.dumps("stack:"+rel),)):
+                for (other,) in db.execute("SELECT id FROM memories WHERE instr(sources, ?) > 0", (json.dumps("stack:"+rel, ensure_ascii=False),)):
                     todo.add(other)
+            led = [r[0] for r in db.execute("SELECT DISTINCT cause FROM graph.ideas WHERE cause IS NOT NULL")]   # an idea that came of a message that goes
+            for batch in _batches(lucy_relay.log_of(db).holding(led, needles)):
+                todo |= {r[0] for r in db.execute(f"SELECT id FROM graph.ideas WHERE cause IN ({','.join('?'*len(batch))})", batch)}
             if todo <= erased:
                 break
         needles += derived
@@ -355,7 +361,11 @@ def _mind(p, now, db=None):
     try:
         with db:
             tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
-            for batch in _batches(nodes):
+            for table, cols in lucy_graph.TABLES.items() if "ideas" in tables else ():   # gone now; made again from the log once it has forgotten (copies)
+                for col in {"ideas": ("id",), "idea_revisions": ("idea",), "links": ("src", "dst"), "lineage": ("item", "source")}.get(table, ("idea",)):
+                    for batch in _batches([*p["memories"], *nodes]):
+                        n += db.execute(f"DELETE FROM {table} WHERE {col} IN ({','.join('?'*len(batch))})", batch).rowcount
+            for batch in _batches(nodes) if "nodes" in tables else ():
                 marks = ",".join("?"*len(batch))
                 n += db.execute(f"DELETE FROM nodes WHERE id IN ({marks})", batch).rowcount
                 n += db.execute(f"DELETE FROM edges WHERE src IN ({marks}) OR dst IN ({marks})", batch+batch).rowcount
@@ -533,6 +543,7 @@ def copies(db, now=None, backups=True):
         try:
             if "log" not in job:
                 job["log"] = lucy_relay.log_of(db).forget(job["needles"], by=job["by"], target=job["target"], now=now)
+                lucy_graph.rebuild(lucy_relay.log_of(db))   # what is left of the log is what the graph holds
                 with db:
                     db.execute("UPDATE meta SET value=? WHERE key=?", (json.dumps(job), key))
             if backups:
@@ -620,6 +631,7 @@ def erase(items, *, by, passages=(), texts=(), now=None, db=None, mind_db=None, 
     call from inside a voice's pane, is refused before anything is read. db, mind_db, library_db and engines: open
     stores to erase from (an in-process caller's; default the data folder's and the librarian's). Returns the plan with
     "done" counts."""
+    import lucytop.knowledge.memory as lucy_memory
     if by not in DOORS:
         raise Refused(f"erasing is the owner's (from {', '.join(DOORS)}), not {by!r}'s: a voice files an erase Decision")
     if os.environ.get("LUCY_PANE") or _in_voice_pane():
@@ -635,10 +647,10 @@ def erase(items, *, by, passages=(), texts=(), now=None, db=None, mind_db=None, 
         with db:
             marks = ",".join("?"*len(erased)) or "NULL"
             ids = sorted(erased)
-            db.execute(f"UPDATE memories SET status='active', supersedes=NULL, valid_to=NULL WHERE status='superseded' AND "
-                       f"supersedes IN ({marks})", ids)
-            db.execute(f"DELETE FROM memory_links WHERE src IN ({marks}) OR dst IN ({marks})", ids+ids)
-            db.execute(f"DELETE FROM memories WHERE id IN ({marks})", ids)
+            for mid in p["revive"]:
+                lucy_memory._change(db, mid, src=lucy_message.door(by), state="live")
+            db.execute(f"DELETE FROM main.memory_links WHERE src IN ({marks}) OR dst IN ({marks})", ids+ids)
+            db.execute(f"DELETE FROM main.memories WHERE id IN ({marks})", ids)
             lucy_lineage.drop(db, [MEMORY+m for m in erased]+p["derived"]+["stack:"+r for r in p["pages"] if not p["passages"]])
             rows = _scrub_state(db, p["needles"], target, by, now)
             _scrub_meta(db, p["needles"], erased)

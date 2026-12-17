@@ -15,6 +15,7 @@ import lucytop.plane.store as lucy_store
 import lucytop.plane.tasks as tasks
 from lucytop.knowledge import dream, memory
 from lucytop.knowledge.engine import NumpyEngine
+from tests.graph_help import set_memory
 
 BASE = "nginx restarts after the config reload fails on port 443 every morning"
 
@@ -240,16 +241,14 @@ def test_step_order_centroids_and_archive(db, engine, fake_embedder, settings):
     now = time.time()
     a = memory.remember("faded memory")
     keep = memory.remember("pinned memory", pinned=True)
-    with db:
-        db.execute("UPDATE memories SET last_used=?, created=? WHERE id IN (?,?)", (now-3650*86400, now-3650*86400, a, keep))
+    set_memory(db, a, last_used=now-3650*86400)
+    set_memory(db, keep, last_used=now-3650*86400)
     memory.index(db, engine, fake_embedder)
     memory.forget(a)
     memory.index(db, engine, fake_embedder)                # a left its cluster: centroids are dirty
     d = dream.Dreamer(engine=engine)
     assert d.step(db) == "centroids"
-    memory.remember("another faded one")
-    with db:
-        db.execute("UPDATE memories SET last_used=?, created=? WHERE text='another faded one'", (now-3650*86400,)*2)
+    set_memory(db, memory.remember("another faded one"), last_used=now-3650*86400)
     assert d.step(db) == "archive"
     assert memory.get(db, keep)["status"] == "active"
     assert d.step(db) is None                              # nothing left to do
@@ -272,7 +271,7 @@ def test_big_memory_set_bounded_steps_and_writers_not_blocked(db, settings):
     vecs[:300] = base+rng.normal(scale=0.01, size=(300, dim))   # one big cluster of near duplicates
     ids, now = [f"m:{i:05d}" for i in range(n)], time.time()
     with db:
-        db.executemany("INSERT INTO memories(id,text,form,hard,pinned,explicit,strength,half_life,uses,successes,failures,"
+        db.executemany("INSERT INTO main.memories(id,text,form,hard,pinned,explicit,strength,half_life,uses,successes,failures,"
                        "maturity,status,sources,created,last_used,history) VALUES(?,?,'episode',0,0,0,1,30,0,0,0,"
                        "'unverified','active','[]',?,?,'[]')", [(i, f"memory {i}", now, now) for i in ids])
         db.execute("INSERT OR REPLACE INTO meta VALUES(?, 'true')", (memory.DIRTY,))

@@ -146,6 +146,120 @@
       "done",
       "dropped"
      ]
+    },
+    "at": {
+     "type": "number"
+    },
+    "access": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1
+    },
+    "half_life": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "last_use": {
+     "type": "number"
+    },
+    "uses": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "valid_to": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "made_from": {
+     "type": "array",
+     "maxItems": 50,
+     "items": {
+      "type": "string",
+      "maxLength": 400
+     }
+    },
+    "state": {
+     "enum": [
+      "live",
+      "dormant",
+      "superseded"
+     ]
+    },
+    "local_only": {
+     "type": "boolean"
+    },
+    "meta": {
+     "type": "object",
+     "additionalProperties": false,
+     "description": "Bookkeeping a memory carries; null takes a key out.",
+     "properties": {
+      "explicit": {
+       "type": [
+        "boolean",
+        "null"
+       ]
+      },
+      "hard": {
+       "type": [
+        "boolean",
+        "null"
+       ]
+      },
+      "successes": {
+       "type": [
+        "integer",
+        "null"
+       ]
+      },
+      "failures": {
+       "type": [
+        "integer",
+        "null"
+       ]
+      },
+      "hints": {
+       "type": [
+        "object",
+        "null"
+       ]
+      },
+      "history": {
+       "type": [
+        "array",
+        "null"
+       ]
+      }
+     }
+    },
+    "valid_from": {
+     "type": "number"
+    },
+    "pinned": {
+     "type": "boolean"
+    },
+    "by": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9:._-]{1,200}$"
+    },
+    "memory": {
+     "type": "string",
+     "maxLength": 400
+    },
+    "related": {
+     "type": "array",
+     "maxItems": 50,
+     "items": {
+      "type": "string",
+      "maxLength": 400
+     }
+    },
+    "said": {
+     "type": "boolean",
+     "description": "true: the claim is short for the exact words in the message that led to it (its cause), a say or an utterance."
     }
    },
    "required": [
@@ -240,6 +354,106 @@
     },
     "stale": {
      "type": "boolean"
+    },
+    "at": {
+     "type": "number"
+    },
+    "access": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1
+    },
+    "half_life": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "last_use": {
+     "type": "number"
+    },
+    "uses": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "valid_to": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "made_from": {
+     "type": "array",
+     "maxItems": 50,
+     "items": {
+      "type": "string",
+      "maxLength": 400
+     }
+    },
+    "state": {
+     "enum": [
+      "live",
+      "dormant",
+      "superseded"
+     ]
+    },
+    "local_only": {
+     "type": "boolean"
+    },
+    "meta": {
+     "type": "object",
+     "additionalProperties": false,
+     "description": "Bookkeeping a memory carries; null takes a key out.",
+     "properties": {
+      "explicit": {
+       "type": [
+        "boolean",
+        "null"
+       ]
+      },
+      "hard": {
+       "type": [
+        "boolean",
+        "null"
+       ]
+      },
+      "successes": {
+       "type": [
+        "integer",
+        "null"
+       ]
+      },
+      "failures": {
+       "type": [
+        "integer",
+        "null"
+       ]
+      },
+      "hints": {
+       "type": [
+        "object",
+        "null"
+       ]
+      },
+      "history": {
+       "type": [
+        "array",
+        "null"
+       ]
+      }
+     }
+    },
+    "author": {
+     "type": "string",
+     "maxLength": 400
+    },
+    "said": {
+     "type": "boolean",
+     "description": "true: the claim is short for the exact words in the message that led to it (its cause), a say or an utterance."
+    },
+    "pinned": {
+     "type": "boolean",
+     "description": "A voice keeping an idea from fading, on the owner's word; the owner's own pin is idea.pin."
     }
    },
    "required": [
@@ -290,6 +504,16 @@
      "type": "number",
      "minimum": 0,
      "maximum": 1
+    },
+    "weight": {
+     "type": "number"
+    },
+    "at": {
+     "type": "number"
+    },
+    "form": {
+     "type": "string",
+     "maxLength": 400
     }
    },
    "required": [
@@ -335,6 +559,9 @@
     "author": {
      "type": "string",
      "maxLength": 400
+    },
+    "at": {
+     "type": "number"
     }
    },
    "required": [
@@ -379,8 +606,19 @@
       },
       "at": {
        "type": "number"
+      },
+      "heard": {
+       "type": "string",
+       "maxLength": 400
       }
      }
+    },
+    "holder": {
+     "type": "string",
+     "maxLength": 400
+    },
+    "at": {
+     "type": "number"
     }
    },
    "required": [
@@ -407,6 +645,13 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9:._-]{1,200}$"
      }
+    },
+    "at": {
+     "type": "number"
+    },
+    "why": {
+     "type": "string",
+     "maxLength": 400
     }
    },
    "required": [
@@ -434,6 +679,9 @@
     "cue": {
      "type": "string",
      "maxLength": 400
+    },
+    "at": {
+     "type": "number"
     }
    },
    "required": [
@@ -463,6 +711,9 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9:._-]{1,200}$"
      }
+    },
+    "at": {
+     "type": "number"
     }
    },
    "required": [
@@ -490,6 +741,9 @@
     "by": {
      "type": "string",
      "pattern": "^[A-Za-z0-9:._-]{1,200}$"
+    },
+    "at": {
+     "type": "number"
     }
    },
    "required": [
@@ -513,6 +767,19 @@
     },
     "pinned": {
      "type": "boolean"
+    },
+    "access": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1
+    },
+    "confidence": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1
+    },
+    "at": {
+     "type": "number"
     }
    },
    "required": [

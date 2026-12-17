@@ -45,12 +45,17 @@ def sync_file(path):
 
 
 class Connection(sqlite3.Connection):
-    _wal = _due = None
+    _wal = _due = _then = None
     _cursors = None
 
     def durable(self):
         """What this transaction wrote must be on disk when its commit returns (now, when it already committed)."""
         self._due = True
+        self._settle()
+
+    def after(self, fn):
+        """fn(self) once this transaction has committed (now, when none is open); once, however often it is asked for."""
+        self._then = [*(f for f in self._then or () if f is not fn), fn]
         self._settle()
 
     def _settle(self):
@@ -61,6 +66,10 @@ class Connection(sqlite3.Connection):
                     sync_file(self._wal)
                 except OSError as exc:   # the caller must not take it as acknowledged
                     raise sqlite3.OperationalError(f"disk I/O error: {exc}") from exc
+        if self._then and not self.in_transaction:
+            then, self._then = self._then, None
+            for fn in then:
+                fn(self)
 
     def commit(self):
         super().commit()
@@ -68,20 +77,20 @@ class Connection(sqlite3.Connection):
 
     def rollback(self):
         super().rollback()
-        self._due = None
+        self._due = self._then = None
 
     def execute(self, *args):
         got = super().execute(*args)
         if self._cursors is not None:
             self._cursors.add(got)
-        if self._due:
+        if self._due or self._then:
             self._settle()
         return got
 
     def __exit__(self, kind, value, trace):
         got = super().__exit__(kind, value, trace)
         if kind is not None:
-            self._due = None
+            self._due = self._then = None
         self._settle()
         return got
 
@@ -108,6 +117,9 @@ def connect(file, profile, mode="rwc", timeout=None, *, isolation_level="", chec
             wal(db)
         for line in pragmas(profile, mode):
             db.execute("PRAGMA "+line)
+        if profile == "state" and mode in ("ro", "immutable"):
+            import lucytop.storage.beside as lucy_beside
+            lucy_beside.attach(db, file.parent, mode)
         return db
     except BaseException:
         db.close()

@@ -255,6 +255,9 @@ def read_only(file=None, wait=0.5):
         return None
     try:
         db = lucy_db.connect(file, "mind", "ro", wait, check_same_thread=False)
+        if db.execute("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('nodes','edges','activation')").fetchone()[0] < 3:   # only ideas so far
+            db.close()
+            return None
     except sqlite3.Error:
         return None
     db.create_function("mind_decay", 3, edge_decay, deterministic=True)

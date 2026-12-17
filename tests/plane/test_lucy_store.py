@@ -739,7 +739,7 @@ def test_store_migration_keeps_a_non_empty_legacy_memories_table():
 
 
 def _mem(db, id, status="active", history="[]", last=0.0):
-    db.execute("INSERT INTO memories(id,text,form,hard,pinned,explicit,strength,half_life,uses,successes,failures,maturity,"
+    db.execute("INSERT INTO main.memories(id,text,form,hard,pinned,explicit,strength,half_life,uses,successes,failures,maturity,"
                "status,sources,created,last_used,history) VALUES(?,?,'episode',0,0,0,1,30,0,0,0,'unverified',?,'[]',?,?,?)",
                (id, id, status, last, last, history))
 
@@ -757,36 +757,24 @@ def test_prune_memory_asks():
         assert sorted(r[0] for r in db.execute("SELECT id FROM memory_asks")) == ["a3", "a4"]
 
 
-def test_prune_memory_links_only_between_archived_ends():
-    now = time.time()
+def test_a_flood_of_readings_never_reaches_a_memory(settings):
+    """Memories are ideas in the graph, so the collector's budget can't evict one, nor a link, however full the store is."""
+    import lucytop.knowledge.memory as lucy_memory
+    settings(**{"store.max_mb": .2, "history.full_hours": 100000})
     with store.connect() as db:
+        a, b = lucy_memory.remember("I like short answers", db=db), lucy_memory.remember("The disk was full in May", db=db)
+        lucy_memory.link(a, b, "about", db=db)
         with db:
-            _mem(db, "a"), _mem(db, "b", "archived"), _mem(db, "c", "superseded")
-            for src, dst in (("a", "b"), ("b", "c"), ("b", "gone")):
-                db.execute("INSERT INTO memory_links(src,dst,kind,weight,at) VALUES(?,?,'about',1,?)", (src, dst, now-40*86400))
-        got = store.prune(db, now)
-        assert got["memory_links"] == 2
-        assert [tuple(r) for r in db.execute("SELECT src, dst FROM memory_links")] == [("a", "b")]
-        assert db.execute("SELECT COUNT(*) FROM memories").fetchone()[0] == 3     # memory rows never go
-
-
-def test_memory_history_compacted_over_max_rows_never_rows(settings):
-    settings(**{"memory.max_rows": 2})
-    now = time.time()
-    with store.connect() as db:
-        with db:
-            _mem(db, "old", "archived", '[{"text": "x"}]', now-100)
-            _mem(db, "new", "archived", '[{"text": "y"}]', now)
-            _mem(db, "live", "active", '[{"text": "z"}]', now-200)
-        got = store.prune(db, now)
-        assert got["memory_history"] == 1
-        assert dict(db.execute("SELECT id, history FROM memories").fetchall()) == {
-            "old": None, "new": '[{"text": "y"}]', "live": '[{"text": "z"}]'}
+            db.executemany("INSERT INTO history VALUES('h',?,?,'x',?,NULL)", ((f"job{i%7}", time.time()-i, "x"*2000) for i in range(1500)))
+        got = store.prune(db, time.time())
+        assert sum(got["evicted"].values()) if isinstance(got.get("evicted"), dict) else got["history"] or db.execute("SELECT COUNT(*) FROM history").fetchone()[0] < 1500
+        assert {r["id"] for r in lucy_memory.listing(db)} == {a, b} and [l["dst"] for l in lucy_memory.links(db, a)] == [b]
+    assert not {"memories", "memory_links", "lineage"} & set(store.TIERS)
 
 
 def test_memory_tiers_are_evictable_in_order():
     order = lucy_config_get("store.evict_order")
-    assert "memory_asks" in order and "memory_links" in order and "memories" not in store.TIERS
+    assert "memory_asks" in order and "memories" not in store.TIERS
 
 
 def lucy_config_get(key):

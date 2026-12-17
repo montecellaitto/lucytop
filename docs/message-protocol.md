@@ -216,70 +216,70 @@ Body: `key` string; `kind` string; `id` integer; `thread` thread; `how` string; 
 
 **`idea.form`** (first used in M3): durable; from any part; to everyone.
 One claim, anchored and sourced. Refused without about or source.
-Body: `id` **needed** string; `claim` **needed** string; `form` string; `kind` **needed** `claim` / `question` / `intent` / `preference` / `composite` / `episode` / `conversation` / `know_how`; `author` **needed** string; `for` string; `about` **needed** list of any; `source` **needed** list of object; `confidence` **needed** number; `commitment` `none` / `tracked` / `planned` / `done` / `dropped`.
+Body: `id` **needed** string; `claim` **needed** string; `form` string; `kind` **needed** `claim` / `question` / `intent` / `preference` / `composite` / `episode` / `conversation` / `know_how`; `author` **needed** string; `for` string; `about` **needed** list of any; `source` **needed** list of object; `confidence` **needed** number; `commitment` `none` / `tracked` / `planned` / `done` / `dropped`; `at` number; `access` number; `half_life` number or nothing; `last_use` number; `uses` integer; `valid_to` number or nothing; `made_from` list of string; `state` `live` / `dormant` / `superseded`; `local_only` boolean; `meta` object; `valid_from` number; `pinned` boolean; `by` string; `memory` string; `related` list of string; `said` boolean.
 
 ```json
 {"id": "01JF8", "claim": "Photos re-sync causes the disk latency", "kind": "claim", "author": "session:lucy", "about": [{"ref": "disk:Macintosh HD"}], "source": [{"kind": "log", "locator": "#812"}], "confidence": 0.6}
 ```
 
 **`idea.revise`** (first used in M3): durable; from any part; to everyone.
-Body: `id` **needed** string; `claim` string; `form` string; `confidence` number; `source` list of object; `stale` boolean.
+Body: `id` **needed** string; `claim` string; `form` string; `confidence` number; `source` list of object; `stale` boolean; `at` number; `access` number; `half_life` number or nothing; `last_use` number; `uses` integer; `valid_to` number or nothing; `made_from` list of string; `state` `live` / `dormant` / `superseded`; `local_only` boolean; `meta` object; `author` string; `said` boolean; `pinned` boolean.
 
 ```json
 {"id": "01JF8", "confidence": 0.8, "source": [{"kind": "log", "locator": "#830"}]}
 ```
 
 **`idea.link`** (first used in M3): durable; from any part; to everyone.
-Body: `from` **needed** string; `type` **needed** `part_of` / `supports` / `contradicts` / `predicts` / `refines` / `about` / `similar` / `answers`; `to` **needed** string; `author` **needed** string; `confidence` number.
+Body: `from` **needed** string; `type` **needed** `part_of` / `supports` / `contradicts` / `predicts` / `refines` / `about` / `similar` / `answers`; `to` **needed** string; `author` **needed** string; `confidence` number; `weight` number; `at` number; `form` string.
 
 ```json
 {"from": "01JF9", "type": "contradicts", "to": "01JE2", "author": "session:luke", "confidence": 0.5}
 ```
 
 **`idea.unlink`** (first used in M3): durable; from any part; to everyone.
-Body: `from` **needed** string; `type` **needed** `part_of` / `supports` / `contradicts` / `predicts` / `refines` / `about` / `similar` / `answers`; `to` **needed** string; `author` **needed** string.
+Body: `from` **needed** string; `type` **needed** `part_of` / `supports` / `contradicts` / `predicts` / `refines` / `about` / `similar` / `answers`; `to` **needed** string; `author` **needed** string; `at` number.
 
 ```json
 {"from": "01JF9", "type": "contradicts", "to": "01JE2", "author": "session:luke"}
 ```
 
 **`idea.commit`** (first used in M3): durable; from any part; to everyone.
-Body: `id` **needed** string; `commitment` **needed** `none` / `tracked` / `planned` / `done` / `dropped`; `cue` object.
+Body: `id` **needed** string; `commitment` **needed** `none` / `tracked` / `planned` / `done` / `dropped`; `cue` object; `holder` string; `at` number.
 
 ```json
 {"id": "01JFA", "commitment": "tracked", "cue": {"stream": "dropbox.sync"}}
 ```
 
 **`idea.dormant`** (first used in M3): durable; from `librarian`; to everyone.
-Body: `ids` **needed** list of string.
+Body: `ids` **needed** list of string; `at` number; `why` string.
 
 ```json
 {"ids": ["01JF8"]}
 ```
 
 **`idea.rehydrate`** (first used in M3): durable; from `librarian`; to everyone.
-Body: `ids` **needed** list of string; `cue` string.
+Body: `ids` **needed** list of string; `cue` string; `at` number.
 
 ```json
 {"ids": ["01JF8"], "cue": "disk:Macintosh HD"}
 ```
 
 **`idea.compose`** (first used in M3): durable; from `librarian`, `session`; to everyone.
-Body: `id` **needed** string; `parts` **needed** list of string.
+Body: `id` **needed** string; `parts` **needed** list of string; `at` number.
 
 ```json
 {"id": "01JFC", "parts": ["01JF8", "01JF9"]}
 ```
 
 **`idea.supersede`** (first used in M3): durable; from any part; to everyone.
-Body: `id` **needed** string; `by` **needed** string.
+Body: `id` **needed** string; `by` **needed** string; `at` number.
 
 ```json
 {"id": "01JE2", "by": "01JF8"}
 ```
 
 **`idea.pin`** (first used in M3): durable; from `owner`; to everyone; may start a chain.
-Body: `id` **needed** string; `pinned` **needed** boolean.
+Body: `id` **needed** string; `pinned` **needed** boolean; `access` number; `confidence` number; `at` number.
 
 ```json
 {"id": "01JF8", "pinned": true}

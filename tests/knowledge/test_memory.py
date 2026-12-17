@@ -15,6 +15,7 @@ import lucytop.plane.store as lucy_store
 import lucytop.plane.tasks as tasks
 from lucytop.knowledge import memory
 from lucytop.knowledge.engine import NumpyEngine
+from tests.graph_help import set_memory
 
 SECRET = "ghp_" + "a"*36
 BASE = "nginx restarts after the config reload fails on port 443 every morning"
@@ -130,8 +131,8 @@ def test_forget_archives_never_deletes(db, engine, fake_embedder):
 def test_decay_at_read_time_pinned_and_hard_never(db):
     now = time.time()
     a, b = memory.remember("fades"), memory.remember("stays", pinned=True)
-    with db:
-        db.execute("UPDATE memories SET explicit=0, half_life=10, last_used=? WHERE id IN (?,?)", (now-10*86400, a, b))
+    for m in (a, b):
+        set_memory(db, m, explicit=0, half_life=10, last_used=now-10*86400)
     assert memory.strength(memory.get(db, a), now) == pytest.approx(0.5, rel=1e-3)
     assert memory.strength(memory.get(db, b), now) == pytest.approx(1.0)
     memory.pin(a, now=now)   # frozen at its decayed value: pinning never un-decays (design 33 §F.2, I9)
@@ -187,7 +188,7 @@ def test_rejected_proposal_writes_nothing(db, engine, fake_embedder, gateway, no
 def test_similar_item_reinforces(db, engine, fake_embedder):
     mid = memory.remember(BASE)
     with db:
-        db.execute("UPDATE memories SET strength=0.5, last_used=? WHERE id=?", (time.time()-3*3600, mid))   # spaced use
+        set_memory(db, mid, strength=0.5, last_used=time.time()-3*3600)   # spaced use
     memory.index(db, engine, fake_embedder)
     for i in range(3):
         item(engine, fake_embedder, f"s{i}", variant(i))
@@ -385,7 +386,7 @@ def test_accessibility_rises_with_spaced_use(db, gap_hours, spaced):
     t0 = time.time()
     mid = memory.remember(BASE, source="lucy", now=t0)
     with db:
-        db.execute("UPDATE memories SET strength=0.5 WHERE id=?", (mid,))
+        set_memory(db, mid, strength=0.5)
     before = memory.get(db, mid)
     at = t0+gap_hours*3600
     was = memory.accessibility(before, at)
@@ -531,9 +532,8 @@ def test_auto_never_may_act(db, engine, fake_embedder, monkeypatch):
     (line,) = row["hints"]["statements"]
     st = lucy_grammar.parse(line)
     assert st.status == "hypothesis" and st.from_ == "auto" and not lucy_grammar.may_act(st)
-    with db:   # a hand edit claiming a fact: still a hypothesis to every reader
-        db.execute("UPDATE memories SET hints=? WHERE id=?",
-                   (json.dumps({"auto": "small", "statements": ["nginx listens_on port:443 {status: fact, from: collector}"]}), row["id"]))
+    # a change claiming a fact: still a hypothesis to every reader
+    set_memory(db, row["id"], hints={"auto": "small", "statements": ["nginx listens_on port:443 {status: fact, from: collector}"]})
     got = lucy_facts.find({"subj": "nginx"}, sources=("memories",))
     assert got and all(s.status == "hypothesis" and not lucy_grammar.may_act(s) for s in got)
     # the owner's own remember is unchanged: its statement keeps what it says

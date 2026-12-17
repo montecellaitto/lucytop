@@ -341,7 +341,6 @@
   "FIELD_SEP",
   "KEY_SCHEME",
   "LEGACY",
-  "LINK_ENDS_GONE",
   "MB",
   "NEWEST",
   "NEWEST_RESULT",
@@ -3318,5 +3317,47 @@
   "put",
   "sized",
   "unsure"
+ ],
+ "lucy_mind_api.py": [
+  "Refused",
+  "new_id",
+  "settle",
+  "say",
+  "get",
+  "form",
+  "revise",
+  "link",
+  "unlink",
+  "commit",
+  "compose",
+  "supersede",
+  "pin"
+ ],
+ "lucy_mind_policy.py": [
+  "claims",
+  "single",
+  "short",
+  "refusal",
+  "may_act",
+  "anchor"
+ ],
+ "lucy_mind_carry.py": [
+  "waiting",
+  "one",
+  "all"
+ ],
+ "lucy_graph.py": [
+  "SCHEMA",
+  "TABLES",
+  "fold",
+  "rebuild",
+  "dump",
+  "apply",
+  "messages",
+  "opened",
+  "path"
+ ],
+ "lucy_beside.py": [
+  "attach"
  ]
 }

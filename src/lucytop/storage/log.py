@@ -87,7 +87,8 @@ def _next(suffix):
 class Log:
     def __init__(self, data=None, wait=None):
         """wait: seconds to wait for another process's write, default storage.busy_timeout_ms."""
-        self.folder = Path(data or lucy_config.data_dir())/"bus"
+        self.data = Path(data or lucy_config.data_dir())
+        self.folder = self.data/"bus"
         self.sql, self.wait = lucy_features.of(), wait
 
     def segments(self):
@@ -510,10 +511,22 @@ class Log:
             out += [r[0] for r in db.execute(f"SELECT id FROM events WHERE {body} UNION SELECT event FROM refs WHERE {ref}", batch*2)]
         return out
 
-    @staticmethod
-    def _formed(db, gone):
+    def holding(self, ids, needles):
+        """Those of some messages that hold one of needles (what a forget of them would take with it)."""
+        out, ids = [], sorted(i for i in set(ids) if i)
+        for path in self.segments() if ids and needles else ():
+            with self._open(path) as db:
+                for i in range(0, len(ids), 500):
+                    batch = ids[i:i+500]
+                    out += [r[0] for r in db.execute(f"SELECT id, {self.sql.text()} FROM events WHERE id IN ({','.join('?'*len(batch))})", batch)
+                            if any(n in r[1] or json.dumps(n, ensure_ascii=False)[1:-1] in r[1] for n in needles)]
+        return out
+
+    def _formed(self, db, gone):
+        """And the ideas, or their new words, that came of what goes (knowledge/erase.py plan lists them)."""
         new = set(gone)
-        for id, cause in db.execute("SELECT id, cause FROM events WHERE kind GLOB 'idea.*' AND cause IS NOT NULL ORDER BY id"):
+        for id, cause in db.execute(f"SELECT id, cause FROM events WHERE cause IS NOT NULL AND (kind='idea.form' OR (kind='idea.revise' AND "
+                                    f"json_extract({self.sql.text()}, '$.claim') IS NOT NULL)) ORDER BY id"):
             if cause in new:
                 new.add(id)
         return new
