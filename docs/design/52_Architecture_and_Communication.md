@@ -369,12 +369,12 @@ The owner's interface rulings of Dec 17 from the design work (canvas board 8 and
 - **Stores.** None new. What the overlay captured is `local_only`.
 
 ### 10.3 Deck tiles that act
-- **Front.** A tile's full view carries action buttons (bring an app to the front, Wi-Fi on or off). A pressed button shows working until the reading confirms the change, and its answer lands in the Reply.
-- **Back.** Each button is a catalog tool, declared by the tile with its grade. A press is the owner's own act, so it goes straight to execution out with the owner as the initiator; a heavy one first shows its Approvals item for one confirm. The result comes back through application in, and the collector's next `state.changed.<job>` updates the tile. API: `act {tool, args}`.
+- **Front.** A tile's full view carries action buttons (bring an app to the front, quit or restart it, Wi-Fi or Bluetooth off, prune). A pressed button shows working until the reading confirms the change, and its answer lands in the Reply.
+- **Back.** Each button is a catalog tool, declared by the tile with its grade. A press is the owner's own act, so it goes straight to execution out with the owner as the initiator; a risky one asks `y` first; a voice asking for the same act goes to Approvals. The result comes back through application in, and the collector's next `state.changed.<job>` updates the tile. API: `act {tool, args}`.
 - **Stores.** The act is an action row in `state.sqlite3` with its before and after, like any act.
 
 ### 10.4 Local models: controls and connections
-- **Front.** A Models view on the control deck: each provider (the Claude Code subscription, Ollama, OpenAI-compatible servers) with its state, loaded models, GPU memory, and buttons to load or unload a model and start or stop a server; profiles that say which model serves which kind of task; the `local_only` switch. Each provider is also a node on the system map, wired to the task runner and the session host.
+- **Front.** A Models view on the control deck: each provider (the Claude Code subscription, Ollama, OpenAI-compatible servers) with its state, loaded models, GPU memory, and buttons to load or unload a model and start or stop a server; profiles that say which model serves which kind of task, with fallbacks; the `local_only` switch; a "lean on local" response dial (no caps). Each provider is also a node on the system map, wired to the task runner and the session host.
 - **Back.** A models manager in the daemon (`plane/models.py`, 56 M6), built on today's `models/` collector job (local servers and GPU) and the `llm/` adapters. Load, unload, start and stop are tools through execution out. Profiles are read by the gateway, which already enforces `local_only`. Events: `state.changed.models`, plus provider up or down on the bus.
 - **Stores.** Providers and profiles in `config/`; model state in `state.sqlite3`; usage per provider in the existing call accounting.
 

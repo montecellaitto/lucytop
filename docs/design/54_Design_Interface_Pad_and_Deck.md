@@ -176,31 +176,34 @@ Not drawn yet: F12, forget, the Stacks and settings changes. They follow the sam
 Guesses from the study still to confirm: the sci-fi feel going further (corner brackets, a faint grid, an elbow frame); Talk, Pad and Mind side by side as the default with Talk and Mind folding on a narrow screen; `o` taken from today's toggle.
 
 ## 12. The interface rulings of Dec 17 (§J)
-From the owner's review of the canvas on Dec 17 (board 8 and the system map board). The back end of each is in 52 §10; the plan places them in M5, M6, M7 and M9 (56).
+From the owner's review of the canvas on Dec 17 (flow study boards 3, 5, 6 and 8). The back end of each is in 52 §10; the plan places them in M5, M6, M7 and M9 (56).
 
 ### 12.1 The Reply: one place every answer lands
 - **One slot,** directly above the Say line, in the same place in every mode; in Glance it shrinks to a pill in the status strip. Every answer to anything the owner asks lands there and nowhere else (Ish: "one standard place to receive a response").
-- **One shape every time:** the status, what was asked, the answer first, ◉ where it came from (memory, rung, voice, source), what changed (each with undo), anything needed from the owner (the same item as in Approvals: answering either closes both), and one link to more on the Pad.
+- **One shape every time** (board 8): the status, re: what was asked, the answer first, ◉ where it came from (memory, rung, voice, source), what changed (each with undo), anything needed from the owner (the same item as in Approvals: answering either closes both), and one link to more on the Pad.
 - **It updates in place.** An answer moves from working to needs you to answered, or to didn't work, as revisions of one `response` (52 §3.2), never new bubbles. Several open answers stack in the slot. It survives an app restart.
 
 ### 12.2 Say and Reply from any app
-**Say and Reply are the one chat, reachable from anywhere (Ish, Dec 17: "one place to chat is everything; if I am doing something in another app I can send and receive through there").** A small always-on-top overlay with the Say line and the Reply, opened by a global hotkey or the menu-bar item, over whatever app the owner is in. It never takes focus from that app. It carries where the owner was (the front app and window) and the selected text only if the owner allows it; what it captures is `local_only`.
+**Say and Reply are the one chat, reachable from anywhere (Ish, Dec 17: "one place to chat is everything; if I am doing something in another app I can send and receive through there").** A small always-on-top overlay with the Say line and the Reply, opened by a global hotkey or the menu-bar item (guess: ⌥Space), over whatever app the owner is in. It never takes focus from that app. The app in front rides along as context: it carries where the owner was (the front app and window) and the selected text only if the owner allows it; what it captures is `local_only`.
 
 ### 12.3 Diagrams that scroll, buttons that act
 - **Every diagram scrolls and zooms,** with less detail when zoomed out (the system map, the mind graph, the Machine deck's full views).
-- **Buttons do real things (Ish, Dec 17).** A tile's full view carries action buttons like an app's: bring an app to the front in Apps, turn Wi-Fi on or off in Network. Each button is a catalog tool declared by the tile with its grade; a press is the owner's own act and goes through execution out (a heavy one first shows its Approvals item for one confirm). The button shows working until the next reading confirms the change, and the answer lands in the Reply.
+- **Buttons do real things (Ish, Dec 17).** An opened Machine tile carries action buttons like an app's: bring an app to the front, quit or restart it, turn Wi-Fi or Bluetooth off, prune Docker. Each button is a catalog tool declared by the tile with its grade. The owner's press is the owner's own act and runs through execution out at once; a risky one asks `y` first. A voice asking for the same act goes to Approvals instead. The button shows working until the next reading confirms the change, and the receipt lands in the Reply, with undo where possible.
 
 ### 12.4 Local models are visible
-The Models view (§3.2) and a place on the system map for each provider. Today's `--models` and F8 4 (Models·GPU) carry over.
+The Models view (§3.2): Claude Code, Ollama, OpenAI-compatible servers and plugins; load and unload, start and stop servers, GPU memory, profiles per job with their fallbacks, the `local_only` toggle, and a "lean on local" response dial (no caps). The system map has a Local models box (the gateway to Ollama and the other servers). Today's `--models` and F8 4 (Models·GPU) carry over.
 
 ### 12.5 Insight, wired in
-Insight is on the system map and in the clickable mock-up, wired to application in and to the tasks: the task list opens a task's Insight, and Insight shows only that task's steps.
+Insight is on the system map and in the clickable mock-up: a rail item, "watch background", tied to its task in the dock and fed by application in. The task list opens a task's Insight, and Insight shows only that task's steps.
 
 ### 12.6 The system map, from the real app and computer
 - **Drawn from live structure:** `system.topology` names the processes and their functions, the stores, the apps in use, the providers and the Insight sessions, so the map always matches what is actually running.
-- **Apps and executions are always wired in,** through execution out and application in; local models and Insight are nodes too.
+- **Apps and executions are always wired in,** through execution out and application in (with `jobs/apps.py`); the Tauri app shows as chips (Say and Reply, deck, Pad and dock, Approvals, Insight); local models and Insight are nodes too.
 - **Wires go around boxes, never through or behind them (Ish, Dec 17).** Orthogonal routing (guess: a layered layout engine such as ELK); links stay dark elbows that light up only when used.
-- **The timeline is less granular (Ish, Dec 17).** It groups events into chains: one ask through to its response is one line that opens into its steps (a walk along `cause`).
+- **The timeline is less granular (Ish, Dec 17).** It groups events into named chains: one ask through to its response is one line that opens into its steps (a walk along `cause`).
 
 ### 12.7 Ideas form on their own
-No Generate button on the mind graph (Ish, Dec 17; 55 "Form"). New ideas appear as they form out of the stream, marked with their author; an arithmetic idea arrives marked `?` until the owner keeps or drops it, or it fades unused.
+No Generate button on the mind graph (Ish, Dec 17; 55 "Form"). New ideas appear as they form out of the stream, for example when a listening voice notices a link, marked with their author; an arithmetic idea arrives marked `?` until the owner keeps or drops it, or it fades unused.
+
+### 12.8 Documents on the Pad
+The Pad renders documents (board 3): pages to read, select a passage to ask about it, edit a copy, export, and margin notes. The renderer is chosen by kind; an unknown kind gets a sandboxed renderer made on the fly (§3.1).
