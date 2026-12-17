@@ -21,6 +21,8 @@ wanted ones (knowledge/summaries.py), and a finished `file_summary` run's answer
 it embeds new memories (memory.index), hands each newly embedded soft item to memory.candidate() and, every
 DREAM_SECONDS, lets the Dreamer (knowledge/dream.py) dream, with its seams plugged in: chunk archiving (summaries.decay),
 re-summaries (summaries.ask) and the uncertain-belief cap over the state of mind (mind.Mind.cap_hypotheses)."""
+from collections import deque
+from contextlib import closing
 import fnmatch
 import json
 import os
@@ -173,6 +175,12 @@ def _xp_kind(source, kind, text, refs):
     if kind == "finding" and refs.get("monologue") not in ("stream", "focus"):
         return None
     return ("act" if refs.get("act") else "line") if any(fnmatch.fnmatchcase(f"{source}:{kind}", p) for p in LINES) else None
+
+
+def _current_line(state, row):
+    return not lucy_pause.blocks(state, "task") and state.execute(
+        "SELECT 1 FROM journal WHERE id=? AND at=? AND source=? AND kind=? AND episode IS ? AND text=? AND refs IS ?",
+        tuple(row)).fetchone() is not None
 
 
 def _xp_journal(row, state=None):
@@ -331,6 +339,7 @@ class Librarian:
         self._saved = self.monotonic()                        # when the snapshots were last saved (design 37 R3)
         self.stacks_due = None            # when the coalesced Stacks pass is due after a stack.* event (plan 42 T4a)
         self.stacks_checked = None        # when the idle stat-only check of the Stacks tree last ran (plan 42 T4b)
+        self.lines = deque(maxlen=int(lucy_config.get("bus.follower_max")))
         self.experience_due = None        # when the coalesced experience pass is due after a bus event (doc 51 step 1)
 
     # -- state store (main thread) -----------------------------------------------------------------------------------
@@ -389,6 +398,7 @@ class Librarian:
             import lucytop.knowledge.erase as lucy_erase
             lucy_erase.pending(self)
             return
+        self.lines.extend(lucy_embed._missing(kdb, "line", self.embedder.model, self.lines.maxlen))
         self.engine = self.engines["fast"] = lucy_engine.NumpyEngine(self.embedder.model, self.embedder.dim)
         if lucy_spaces.served(kdb, "long") and self.long is None:   # recall searches it (bounded by its query_wait)
             self.long = lucy_spaces.load("long")                     # from the start; it embeds only on long_ready
@@ -789,7 +799,8 @@ class Librarian:
         self._totals[name] = kdb.execute("SELECT COUNT(*) FROM docs WHERE source=?", (name,)).fetchone()[0]
         embedder = self.embedder if self.engine is not None else None
         if self.registry is None:
-            counts = lucy_indexers.run(name, kdb, embedder, halt, self.progress, batch=self.batches.pop(name, None))
+            counts = lucy_indexers.run(name, kdb, embedder, halt, self.progress, batch=self.batches.pop(name, None),
+                                       priority=self._embed_lines)
         else:
             counts = ix.run(kdb, halt)
         if halt():
@@ -1032,6 +1043,70 @@ class Librarian:
         if topic in STACK_TOPICS and self.stacks_due is None:
             self.stacks_due = self.monotonic()+max(0.0, float(lucy_config.number("stacks.index_coalesce_ms", 2000)))/1000
 
+    def intake(self, stop):
+        """Tail committed journal events even while the main thread is inside an embedding call."""
+        import lucytop.plane.bus as bus
+        wait = float(setting("voice_poll_ms"))/1000
+        most = int(setting("embed_batch"))
+        with closing(lucy_store.open_db()) as state, closing(lucy_library.connect()) as kdb:
+            saved = lucy_library.meta(kdb, "experience.voice")
+            # On first upgrade the old journal cursor owns history. Resume an established cursor exactly.
+            tip = state.execute("SELECT coalesce(max(id),0) FROM events").fetchone()[0]
+            cursor = int(saved) if saved is not None else max(0, tip-self.lines.maxlen)
+            while not stop.is_set():
+                try:
+                    tip = state.execute("SELECT coalesce(max(id),0) FROM events").fetchone()[0]
+                    if cursor < tip and not lucy_pause.blocks(state, "task"):
+                        # Never checkpoint across an unread batch. Retained journal rows also have their own cursor.
+                        events = bus.events_since(state, cursor, ["journal.*"], most)
+                        for event in events:
+                            if stop.is_set() or lucy_pause.blocks(state, "task"):
+                                break
+                            if self._voice_line(state, kdb, event) is False:
+                                break
+                        else:
+                            processed = events[-1]["id"] if events else tip
+                            through = processed if len(events) == most else max(processed, tip)
+                            if events:
+                                with lucy_library.write(kdb):
+                                    lucy_library.set_meta(kdb, "experience.voice", through)
+                            cursor = through
+                            if cursor < tip:
+                                continue
+                except (OSError, sqlite3.Error, ValueError) as exc:
+                    self.report("voice intake", exc)
+                stop.wait(wait)
+
+    def _voice_line(self, state, kdb, event):
+        payload = event["payload"]
+        if not isinstance(payload, dict) or not isinstance(payload.get("id"), int):
+            return
+        row = state.execute("SELECT id, at, source, kind, episode, text, refs FROM journal WHERE id=?", (payload["id"],)).fetchone()
+        item = _xp_journal(row, state) if row else None
+        if not item or item[0]["kind"] != "line":
+            return
+        doc, chunks = item
+        envelope = event.get("envelope") or {}
+        if envelope.get("local_only"):
+            doc["meta"]["local_only"] = True
+        doc["meta"]["intake"] = {"event": event["id"], "cause": envelope.get("cause")}
+        hashes = lucy_library.upsert_doc(kdb, doc, chunks, model=getattr(self.embedder, "model", None),
+                                         current=lambda: _current_line(state, row))
+        if hashes is None:
+            return False
+        if doc["meta"].get("wrong"):
+            _corrected(kdb, doc)
+        self.lines.extend(hashes)
+
+    def _embed_lines(self, kdb):
+        """Give new lines a batch before the next slice of older work."""
+        if not self.lines or self.engine is None or self.paused():
+            return
+        import lucytop.knowledge.indexers as indexers
+        pending = [self.lines.popleft() for _ in range(min(len(self.lines), self.batch()))]
+        if indexers._embed(kdb, self.embedder, pending, {"errors": 0}):
+            self.sync(kdb)
+
     def experience_event(self, topic):
         """A bus event naming new experience starts the coalescing window (knowledge.experience_coalesce_ms) unless one
         is open: a burst of lines is one pass. Never a timer."""
@@ -1060,6 +1135,7 @@ class Librarian:
         pending, cursors = [], {}
         rows = state.execute("SELECT id, at, source, kind, episode, text, refs FROM journal WHERE id>? ORDER BY id LIMIT ?",
                              (cur("journal"), most)).fetchall()
+        journal = {r[0]: r for r in rows}
         items = [_xp_journal(r, state) for r in rows]
         cursors["journal"] = rows[-1][0] if rows else None
         events = state.execute(f"SELECT id, at, topic, source, payload FROM events WHERE id>? AND topic IN "
@@ -1085,7 +1161,12 @@ class Librarian:
         got["more"] = any(len(x) >= most for x in (rows, events, eps, changes, seen))
         for item in filter(None, items):
             try:
-                pending += lucy_library.upsert_doc(kdb, item[0], item[1], model=model)
+                row = journal.get(item[0]["meta"].get("journal"))
+                hashes = lucy_library.upsert_doc(kdb, item[0], item[1], model=model,
+                                                 current=(lambda: _current_line(state, row)) if row else None)
+                if hashes is None:
+                    return got
+                pending += hashes
                 got["stored"] += 1
             except ValueError:
                 continue   # an id or ref masking would change: never stored
@@ -1113,6 +1194,7 @@ class Librarian:
                     lucy_library.set_meta(kdb, "experience."+k, v)
         pending = list(dict.fromkeys(pending))
         while model and pending and not (halt and halt()):
+            self._embed_lines(kdb)
             if not lucy_indexers._embed(kdb, self.embedder, pending[:most], {"errors": 0}):
                 break
             pending = pending[most:]
@@ -1191,14 +1273,13 @@ class Librarian:
         return max(1, int(lucy_spaces.cfg(space).get(key) or lucy_spaces.cfg("fast").get(key) or 1))
 
     def memories(self, kdb):
-        """Memory upkeep: embed up to one batch() of new memories into the engine (memory.index under the lock; saved
+        """Memory upkeep: embed up to one batch() of new memories into the engine (only vector changes under the lock; saved
         with the snapshot), then the candidates. Not while paused or keyword-only."""
         if self.engine is None or self.paused():
             return 0
         import lucytop.knowledge.memory as lucy_memory
         size = self.batch()
-        with self.lock:
-            added = lucy_memory.index(self._state(), self.engine, self.embedder, self.clock(), limit=size, kdb=kdb)
+        added = lucy_memory.index(self._state(), self.engine, self.embedder, self.clock(), limit=size, kdb=kdb, lock=self.lock)
         if added:
             self._save("fast")
         return added+self.candidates(kdb)
@@ -1348,7 +1429,7 @@ class Librarian:
         keeper = threading.Thread(target=self._keeper, args=(stop, gone), name="lucytop-librarian-beat", daemon=True)
         keeper.start()
         kdb = lucy_library.connect()
-        server = follower = mind = None
+        server = follower = mind = intake = None
         mind_stop = threading.Event()
         try:
             if self.embedder is LOAD:
@@ -1367,6 +1448,9 @@ class Librarian:
                 self.report("recall socket", server.error)
                 server = None
             follower = lucy_bus.Follower(TOPICS)
+            intake = threading.Thread(target=self.intake, args=(mind_stop,), name="lucytop-voice-intake", daemon=True)
+            intake.start()
+            self.experience_event("journal.*")   # catch up journal rows that outlived their outbox events
             try:   # the old shared monologue into the voices' own streams (idempotent; readers take old rows alike)
                 import lucytop.knowledge.monologue as lucy_monologue
                 got = lucy_monologue.migrate(self._state())
@@ -1431,6 +1515,11 @@ class Librarian:
                         queue += [n for n in ([name] if name in ORDER else ORDER) if n not in queue]
                 if self.stacks_ready() and "stacks" not in queue:
                     queue.append("stacks")
+                if self.lines:
+                    try:
+                        self._embed_lines(kdb)
+                    except Exception as exc:
+                        self.report("voice vectors", exc)
                 if self.experience_ready():   # bounded (knowledge.experience.batch), between indexer steps
                     try:
                         with lucy_message.work(why="what happened was indexed"):
@@ -1557,6 +1646,8 @@ class Librarian:
                 stop.wait(.5)
         finally:
             mind_stop.set()
+            if intake is not None:
+                intake.join(lucy_config.number("knowledge.stop_wait", 5))
             if self.init is not None:
                 self.init.stopping.set()
             if mind is not None:

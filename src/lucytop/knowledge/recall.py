@@ -262,6 +262,8 @@ def _chunks(db, ids):
                 sources = [sources]
             if isinstance(sources, list) and sources and all(isinstance(x, str) for x in sources):
                 found[cid]["sources"] = sources[:20]
+            if kind == "line" and meta.get("journal") and isinstance(meta.get("intake"), dict):
+                found[cid]["intake"] = {k: meta["intake"].get(k) for k in ("event", "cause")}
             if meta.get("who"):   # an experience item (doc 51 mechanism 3): who, how sure, its journal row and episode
                 who = meta["who"]
                 found[cid]["who"] = who if isinstance(who, str) else ", ".join(str(w) for w in who)
@@ -457,13 +459,14 @@ def _one_voice(ranked):
     return out
 
 
-def _collapse(ranked, found, lock):
+def _collapse(ranked, found, lock, query):
     """ranked [(total, hit, why)] best first, with near-duplicates folded into the best-ranked of them, which counts
     them (hit "also"): hits of one episode, the same text, or stored vectors in one space at least as close as the
     closest unrelated pair of this library (the space's null maximum: measured, never a fixed cosine; no null yet:
     episode and text only). Reads vectors already stored; no model."""
     import numpy as np
     own, kept, out = _own_spaces(found), [], []
+    cue = set(terms(query))
     for total, hit, why in ranked:
         key = hit["id"] if str(hit["id"]).startswith(MEMORY) else hit.get("chunk")
         eid = hit.get("eid") or (hit["id"] if str(hit["id"]).startswith(MEMORY) else None)
@@ -472,14 +475,17 @@ def _collapse(ranked, found, lock):
             with lock or nullcontext():
                 vec = found[space][1].vector(eid)
         text, ep = " ".join(str(hit.get("text") or "").split()).casefold(), hit.get("episode")
-        twin = next((k for k in kept if (ep is not None and ep == k["ep"]) or (text and text == k["text"]) or (
-            vec is not None and k["vec"] is not None and space == k["space"] and float(np.dot(vec, k["vec"])) >= k["top"])), None)
+        # A fresh literal match must survive an older vector match from the same episode.
+        literal = bool(cue) and cue.issubset(_TERM.findall(text))
+        twin = next((k for k in kept if literal == k["literal"] and (
+            (ep is not None and ep == k["ep"]) or (text and text == k["text"]) or (
+                vec is not None and k["vec"] is not None and space == k["space"] and float(np.dot(vec, k["vec"])) >= k["top"]))), None)
         if twin is not None:
             twin["hit"]["also"] = twin["hit"].get("also", 0)+1
             twin["hit"]["folded"] = [*twin["hit"].get("folded", ()), hit["id"]][:FOLDED]   # what the fold stands for
             continue
         null = null_of(space) if space is not None else None
-        kept.append({"ep": ep, "text": text, "vec": vec, "space": space, "hit": hit,
+        kept.append({"literal": literal, "ep": ep, "text": text, "vec": vec, "space": space, "hit": hit,
                      "top": float(null["cos"][-1]) if null else math.inf})
         out.append((total, hit, why))
     return out
@@ -528,6 +534,8 @@ def _out(hit, score, why):
         out["sources"] = [mask(x) for x in hit["sources"]]   # a summary points to its sources, never replaces them
     out.update({k: mask(hit[k]) for k in ("who", "conf") if isinstance(hit.get(k), str)})   # an experience item's
     out.update({k: hit[k] for k in ("journal", "episode", "lines", "also") if isinstance(hit.get(k), (int, str))})
+    if hit.get("intake"):
+        out["intake"] = hit["intake"]
     if hit.get("trail"):
         out["path"] = [mask(x) for x in hit["trail"]]
     if hit.get("folded"):
@@ -793,7 +801,7 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
         ranked = _corrections(db, ranked, local)   # principle 4: the owner's correction comes ahead of what it corrects
         ranked = _one_voice(ranked)
         if collapse:   # doc 51 mechanism 3 (diverse): near-duplicates fold into one hit before the top k
-            ranked = _collapse(ranked, found, lock)
+            ranked = _collapse(ranked, found, lock, keywords or query)
         ranked = ranked[:k]
         hits = [_out(hit, total, why) for total, hit, why in ranked]
         _judge(hits, ranked, found, lock, now)   # doc 51 mechanism 6: each hit's calibrated strength

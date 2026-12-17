@@ -48,7 +48,7 @@ import re
 import secrets
 import sqlite3
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 import lucytop.core.config as lucy_config
 import lucytop.plane.journal as lucy_journal
@@ -580,13 +580,14 @@ def _meta(db, key, default=None):
     return default if row is None else _loads(row[0], default)
 
 
-def index(db, engine, embedder, now=None, limit=None, kdb=None) -> int:
+def index(db, engine, embedder, now=None, limit=None, kdb=None, lock=None) -> int:
     """The librarian's pass over memories: embeds active memories missing from the engine (outside any transaction),
     adds them (kind memory) and joins them to clusters; drops memories no longer active from the engine and their
     clusters. limit: at most this many embedded per call (the librarian's batch_awake / batch_idle, design 38 §3.4).
     Returns how many were embedded."""
     np = _numpy()
-    have = {i[len(PREFIX):] for i in engine.ids() if i.startswith(PREFIX)}
+    with lock or nullcontext():
+        have = {i[len(PREFIX):] for i in engine.ids() if i.startswith(PREFIX)}
     active = {r["id"]: r for r in db.execute("SELECT id, text, created, hard FROM memories WHERE status='active'")}
     if kdb is not None:
         from lucytop.knowledge import library
@@ -598,11 +599,13 @@ def index(db, engine, embedder, now=None, limit=None, kdb=None) -> int:
             with library.write(kdb):
                 library.drop_items(kdb, stale)
             have -= {item[len(PREFIX):] for item in stale if item[len(PREFIX):] in active}
-            engine.remove(stale)
+            with lock or nullcontext():
+                engine.remove(stale)
     gone = sorted(have-set(active))
     new = [active[i] for i in active if i not in have][:limit]
     if gone:
-        engine.remove([PREFIX+i for i in gone])
+        with lock or nullcontext():
+            engine.remove([PREFIX+i for i in gone])
         with db:
             for cid, c in clusters(db).items():
                 left = [m for m in c["members"] if m not in gone]
@@ -611,21 +614,37 @@ def index(db, engine, embedder, now=None, limit=None, kdb=None) -> int:
                     _set_meta(db, DIRTY, True)
     if not new:
         return 0
+
+    def version(r):
+        return db.execute("SELECT m.text, m.created, i.rev FROM memories m LEFT JOIN graph.ideas i ON i.id=m.id "
+                          "WHERE m.id=? AND m.status='active'", (r["id"],)).fetchone()
+
+    versions = [version(r) for r in new]
     vecs = np.asarray(embedder.embed([r["text"] for r in new]), dtype=np.float32)
-    engine.add([PREFIX+r["id"] for r in new], vecs, [{"kind": KIND, "at": r["created"], "hard": bool(r["hard"])} for r in new])
-    if kdb is not None:
-        with library.write(kdb):
-            for r in new:
-                key = PREFIX+r["id"]
-                vector = engine.vector(key)
-                if vector is None:
-                    continue
-                library.put_item(kdb, key, "fast", engine.model, hashes[r["id"]], vector, r["created"])
-                context = [engine.vector(PREFIX+ctx.removeprefix(PREFIX)) for ctx, in db.execute(
-                    "SELECT ctx FROM graph.related WHERE idea=?", (r["id"],))]
-                rows = [v for v in context if v is not None]
-                if rows:
-                    library.put_item(kdb, key, "related", engine.model, hashes[r["id"]], np.mean(rows, axis=0), r["created"])
+    # An edit or forget can finish while the model runs. Only publish unchanged live rows.
+    with lock or nullcontext():
+        if lock:
+            from lucytop.plane import pause
+            if pause.blocks(db, "task"):
+                return 0
+        kept = [i for i, r in enumerate(new) if versions[i] and versions[i][0] == r["text"] and version(r) == versions[i]]
+        if not kept:
+            return 0
+        new, vecs = [new[i] for i in kept], vecs[kept]
+        engine.add([PREFIX+r["id"] for r in new], vecs, [{"kind": KIND, "at": r["created"], "hard": bool(r["hard"])} for r in new])
+        if kdb is not None:
+            with library.write(kdb):
+                for r in new:
+                    key = PREFIX+r["id"]
+                    vector = engine.vector(key)
+                    if vector is None:
+                        continue
+                    library.put_item(kdb, key, "fast", engine.model, hashes[r["id"]], vector, r["created"])
+                    context = [engine.vector(PREFIX+ctx.removeprefix(PREFIX)) for ctx, in db.execute(
+                        "SELECT ctx FROM graph.related WHERE idea=?", (r["id"],))]
+                    rows = [v for v in context if v is not None]
+                    if rows:
+                        library.put_item(kdb, key, "related", engine.model, hashes[r["id"]], np.mean(rows, axis=0), r["created"])
     with db:
         groups = clusters(db)
         for r, vec in zip(new, vecs):

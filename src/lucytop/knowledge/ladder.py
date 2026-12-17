@@ -103,6 +103,8 @@ def stamp(hits):
             rung = "vectors" if h["why"].split()[0] in ("meaning", "both") else "words"
             if h.get("journal") or h["kind"] == "episode":
                 _origin(h, "walk" if h.get("path") else rung, "journal", path=h.get("path"))
+                if intake := h.pop("intake", None):
+                    h["origin"].update(intake)
             else:
                 _origin(h, rung, "stacks" if h["kind"] == stacks.HIT_KIND else "knowledge")
     return hits

@@ -220,12 +220,12 @@ def _drop_chunks(db, rows):
     _unused(db, {r[2] for r in rows})
 
 
-def upsert_doc(db, doc, chunks, model=None):
+def upsert_doc(db, doc, chunks, model=None, current=None):
     """Write one doc and its chunk texts (masked) in one short transaction, committed before returning. A chunk whose
     hash is unchanged keeps its row, FTS row and vector; changed ones are rewritten and chunks past the new end removed.
     Returns the distinct hashes of this doc that lack a vector for `model`, in chunk order (to embed outside any
     transaction, then put_vecs); `model=None` (keyword-only) returns []. Raises ValueError for a doc whose id or ref
-    masking would change."""
+    masking would change. None when the source changed before the write lock was acquired."""
     id, ref = str(doc["id"]), str(doc.get("ref") or "")
     if mask_text(id)[0] != id or mask_text(ref)[0] != ref:
         raise ValueError("doc id or ref holds a secret: not stored")
@@ -237,12 +237,22 @@ def upsert_doc(db, doc, chunks, model=None):
     hashes = [hashlib.sha256(normalise(t).encode("utf-8")).hexdigest() for t in texts]
     importance = float(doc.get("importance") or 0)
     with _write(db):
-        before = db.execute("SELECT kind, ref, title, hard FROM docs WHERE id=?", (id,)).fetchone()
-        relabel = before != (kind, ref, title, hard)
+        if current is not None and not current():
+            return None
+        before = db.execute("SELECT kind, ref, title, hard, meta FROM docs WHERE id=?", (id,)).fetchone()
+        relabel = not before or before[:4] != (kind, ref, title, hard)
+        meta = doc.get("meta") or {}
+        if before and source == "experience" and kind == "line" and "intake" not in meta:
+            # The coalesced pass must retain the original event and its cause.
+            previous = json.loads(before[4] or "{}")
+            if intake := previous.get("intake"):
+                meta = {**meta, "intake": intake}
+                if previous.get("local_only"):
+                    meta["local_only"] = True
         db.execute("INSERT INTO docs(id, kind, source, ref, title, hard, version, at, meta) VALUES(?,?,?,?,?,?,?,?,?) "
                    "ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, source=excluded.source, ref=excluded.ref, "
                    "title=excluded.title, hard=excluded.hard, version=excluded.version, at=excluded.at, meta=excluded.meta",
-                   (id, kind, source, ref, title, hard, version, at, json.dumps(_mask(doc.get("meta") or {}), sort_keys=True)))
+                   (id, kind, source, ref, title, hard, version, at, json.dumps(_mask(meta), sort_keys=True)))
         old = {seq: (rowid, cid, h) for rowid, cid, seq, h in
                db.execute("SELECT rowid, id, seq, hash FROM chunks WHERE doc=?", (id,))}
         _drop_chunks(db, [old.pop(seq) for seq in sorted(old) if seq >= len(texts)])
