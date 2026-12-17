@@ -42,9 +42,13 @@ def all(db):
 
 def up_to_date(db):
     """What was left undone, by a process that died or a pane with older code: its memories and journal lines brought over,
-    and the graph up to the log."""
+    the lists it wrote of what was in mind put away (a record, not a thought), and the graph up to the log."""
     lucy_beside.late(db)
-    return all(db), lucy_ideas.settle(db)
+    n = all(db)
+    if lists := [r[0] for r in db.execute("SELECT id FROM graph.ideas WHERE state='live' AND memory='snapshot' AND pinned=0 AND commitment NOT IN ('tracked','planned')")]:
+        with db, lucy_message.work(why="lists of what was in mind are found, never in mind themselves"):
+            lucy_ideas.say(db, "idea.dormant", {"ids": lists, "why": "a list, not a thought"}, SRC, commit=False)
+    return n, lucy_ideas.settle(db)
 
 
 def _carry(db, ids):

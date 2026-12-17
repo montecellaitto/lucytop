@@ -90,6 +90,8 @@ def _take(db, old):
     db.execute(f"INSERT OR IGNORE INTO main.edges({COLUMNS}) SELECT {cols} FROM graph.edges e WHERE valid_to IS NULL AND "
                f"kind!='co_occurs' AND {ends} AND NOT (src {NEW} AND dst {NEW} AND kind!='similar')")
     db.execute("INSERT OR IGNORE INTO main.meta SELECT key, value FROM graph.meta WHERE key NOT LIKE 'now.%' AND key NOT LIKE 'bridge.%'")
+    if "activation" in old:   # each voice goes on with the ideas it had in mind
+        db.execute(f"INSERT OR IGNORE INTO main.activation(voice, node, a, t, tag) SELECT voice, node, a, t, tag FROM graph.activation WHERE node {NEW} AND node IN (SELECT id FROM nodes)")
     for table in old & {"need_curve", "signal_days"}:
         db.execute(db.execute("SELECT sql FROM graph.sqlite_master WHERE name=?", (table,)).fetchone()[0].replace(
             f"CREATE TABLE {table}", f"CREATE TABLE IF NOT EXISTS main.{table}", 1))
