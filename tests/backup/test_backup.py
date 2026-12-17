@@ -203,6 +203,19 @@ def test_a_failed_night_is_tried_again_after_an_hour(settings, monkeypatch):
     assert backup.Nightly.wanted()
 
 
+def test_how_much_is_kept_is_the_owners_to_change(monkeypatch):
+    import lucytop.lucy.settings as lucy_settings
+    for key, value in (("daily", 2), ("weekly", 0), ("monthly", 0), ("latest_only", ["knowledge.sqlite3"]), ("min_free_gb", 5)):
+        lucy_settings.set_value(f"lucytop.yaml:backup.{key}", value)
+        assert lucy_settings._current()["lucytop.yaml"]["backup"][key] == value   # the fixture fakes get()
+    for key, value in (("daily", 0), ("latest_only", ["nonsense"])):
+        with pytest.raises(ValueError):
+            lucy_settings.set_value(f"lucytop.yaml:backup.{key}", value)
+    monkeypatch.setenv("LUCY_PANE", "C")
+    with pytest.raises(ValueError, match="owner-only"):
+        lucy_settings.set_value("lucytop.yaml:backup.daily", 1)
+
+
 def test_linux_keeps_them_in_the_state_folder(monkeypatch, tmp_path):
     monkeypatch.setattr(backup.sys, "platform", "linux")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))

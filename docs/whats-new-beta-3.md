@@ -35,5 +35,5 @@ What you and the voices say and do is now kept for good, and everything is backe
 - `--backup now | status | drill | restore FOLDER`. Restoring never touches the live data folder. `--audit` fails when backups stop working.
 - `--upgrade` now starts with a backup it has checked, and stops if it can't make one.
 - Forgetting something also erases it from the log at once, and from the backups a minute or so later. A copy on another disk or in Time Machine is out of reach.
-- Backups take room: about 1.5 GB each today, up to 35 GB in a year. Nearly all of it is the knowledge library, which can be rebuilt: set `backup.latest_only` to `[knowledge.sqlite3]` to keep only one copy of it. A backup that would leave less than 20 GB free is skipped, and you are told.
+- Backups take room: about 1.5 GB each today, up to 35 GB in a year. Nearly all of it is the knowledge library, which can be rebuilt. Change how many are kept in F8 Settings (`/ backup`, then `=`): `backup.daily`, `weekly` and `monthly`, or set `backup.latest_only` to `[knowledge.sqlite3]` to keep only one copy of the library. Only you can change these, not Lucy or Luke. A backup that would leave less than 20 GB free is skipped, and you are told.
 - One new package, `sqlite-vec`. Nothing else is installed without your yes.

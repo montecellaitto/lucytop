@@ -37,6 +37,12 @@
 "lucytop.yaml:history.events_days": {"type": "int", "min": 1, "max": 3650, "desc": "Days of events kept", "apply": "live"}
 "lucytop.yaml:history.expired_hours": {"type": "int", "min": 1, "max": 8760, "desc": "Demand and heartbeat rows expired longer than this many hours are removed", "apply": "live"}
 "lucytop.yaml:history.versions_keep": {"type": "int", "min": 1, "max": 100000, "desc": "Newest versions kept per kind besides the active one", "apply": "live"}
+"lucytop.yaml:backup.enabled": {"type": "bool", "desc": "Make the nightly backup (and the one before an upgrade); off keeps those already made", "apply": "live"}
+"lucytop.yaml:backup.daily": {"type": "int", "min": 1, "max": 365, "desc": "Daily backups kept; fewer deletes the older ones after the next backup", "apply": "live"}
+"lucytop.yaml:backup.weekly": {"type": "int", "min": 0, "max": 520, "desc": "Weeks of which one backup is kept as well", "apply": "live"}
+"lucytop.yaml:backup.monthly": {"type": "int", "min": 0, "max": 120, "desc": "Months of which one backup is kept as well", "apply": "live"}
+"lucytop.yaml:backup.latest_only": {"type": "strlist", "max_length": 10, "item_pattern": "(state|knowledge|mind|baseline|catalog)\\.sqlite3", "desc": "Stores kept only in the newest backup, to save room: knowledge.sqlite3 is by far the largest and can be rebuilt", "apply": "live"}
+"lucytop.yaml:backup.min_free_gb": {"type": "int", "min": 1, "max": 100000, "desc": "Free disk in GB a backup must leave, or it isn't made and you are told", "apply": "live"}
 "lucytop.yaml:store.max_mb": {"type": "int", "min": 64, "max": 1048576, "desc": "Hard ceiling of the store's used size in MB; over it the collector evicts lowest priority first", "apply": "live"}
 "lucytop.yaml:store.target_pct": {"type": "int", "min": 10, "max": 100, "desc": "Eviction stops at this percent of max_mb (and of a table's table_max_mb)", "apply": "live"}
 "lucytop.yaml:store.evict_batch": {"type": "int", "min": 10, "max": 1000000, "desc": "Rows deleted per eviction or retention batch, each its own short transaction", "apply": "live"}

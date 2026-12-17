@@ -2389,7 +2389,8 @@
   ],
   "SETTINGS_OWNER_ONLY": [
    "lucytop.yaml:initiative.*",
-   "lucytop.yaml:stacks.*"
+   "lucytop.yaml:stacks.*",
+   "lucytop.yaml:backup.*"
   ]
  },
  "stacks.git": {
