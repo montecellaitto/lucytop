@@ -2,6 +2,7 @@
 import hashlib
 import os
 import time
+from contextlib import closing
 
 from lucytop.knowledge import guard, library
 from lucytop.plane import store
@@ -19,6 +20,22 @@ def cached(db, path):
         return db.execute("SELECT summary,bus_id FROM fingerprints WHERE key=? AND fp=?", ("path:"+path, fp)).fetchone()
     except (OSError, guard.Refused):
         return None
+
+
+def mapped(path):
+    """One explicit local path, already in the file map. Only the librarian can file a new look."""
+    from lucytop.knowledge import ladder
+    from lucytop.plane import pause
+    with closing(library.connect()) as db:
+        if not db.execute("SELECT 1 FROM files WHERE path=? AND kind='file'", (path,)).fetchone():
+            return None
+        with closing(store.open_db()) as state:
+            if pause.blocks(state, "task") or look(db, state, path) is None:
+                return None
+        hits = ladder.exact(db, path, ["file"], None, True, 1)
+        if hits:
+            hits[0]["origin"]["rung"] = "look"
+            return hits[0]
 
 
 def look(db, state, path):

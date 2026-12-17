@@ -433,9 +433,10 @@ def library(kdb, engines, job) -> set:
         for batch in _batches(needles):
             rows |= set(kdb.execute(f"SELECT rowid, id, hash FROM chunks WHERE {_like_any('text', batch)}", batch).fetchall())
         lucy_library._drop_chunks(kdb, sorted(rows))
-        lucy_library.drop_items(kdb, [MEMORY+m for m in job.get("memories") or ()])
-        for batch in _batches(needles):
-            kdb.execute(f"DELETE FROM fingerprints WHERE {_like_any('summary', batch)} OR {_like_any('key', batch)}", batch+batch)
+        if kdb.execute("SELECT 1 FROM sqlite_master WHERE name='item_vecs'").fetchone():   # backups before M4 have neither
+            lucy_library.drop_items(kdb, [MEMORY+m for m in job.get("memories") or ()])
+            for batch in _batches(needles):
+                kdb.execute(f"DELETE FROM fingerprints WHERE {_like_any('summary', batch)} OR {_like_any('key', batch)}", batch+batch)
         for batch in _batches(docs):
             kdb.execute(f"DELETE FROM docs WHERE id IN ({','.join('?'*len(batch))})", batch)
         for batch in _batches(needles):   # a doc whose title or meta held it

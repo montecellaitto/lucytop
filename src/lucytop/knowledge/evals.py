@@ -338,6 +338,8 @@ def forget_db(file, job, now, what="evals copy"):
             db.isolation_level = ""
             lucy_erase._mind(job, now, db)
         elif file.name == "knowledge.sqlite3":
+            from lucytop.storage import vec
+            db.vec = vec.load(db)[0] if db.execute("SELECT 1 FROM sqlite_master WHERE name='item_vecs'").fetchone() else None
             with contextlib.suppress(sqlite3.Error):   # FTS5 from SQLite 3.42: deleted words leave its index at once
                 db.execute("INSERT INTO fts(fts, rank) VALUES('secure-delete', 1)")
             lucy_erase.library(db, [], job)

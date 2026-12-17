@@ -35,7 +35,7 @@ def settle(db):
 
 def say(db, kind, body, src, commit=True, **given):
     """Publish one change; its outbox id. commit=False: in the caller's transaction, whether it has begun or not."""
-    if kind == "idea.form" and "related" not in body and not body.get("meta", {}).get("migrated"):
+    if kind == "idea.form" and "related" not in body and src != "lucytop:carry":
         from lucytop.knowledge import ladder
         contexts = [n.removeprefix("memory:") for n in ladder.context(body.get("for"))]
         contexts = [c for c in contexts if ladder._idea(db, c, False, None)]

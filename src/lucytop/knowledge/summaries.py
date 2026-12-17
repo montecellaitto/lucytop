@@ -145,7 +145,7 @@ def ask(db, store, now=None):
             _mark(db, {path: {"notext": (db.execute("SELECT mtime FROM files WHERE path=?", (path,)).fetchone() or [None])[0]}})
             continue
         lucy_store.publish(store, TOPIC, "librarian", payload)
-        _mark(db, {path: {"asked": now}})
+        _mark(db, {path: {"asked": now, "look": hit[1]}})
         asked.append(path)
     return asked
 
@@ -174,6 +174,10 @@ def apply(db, body, embedder=None, now=None):
         if row is None or _json(row[1]).get("asked") is None or not lucy_guard.allowed(path)[0]:
             continue   # only what was asked for, and the guard decides again now
         hit = fingerprint.cached(db, path)
+        asked = _json(row[1]).get("look")
+        if asked and (not hit or hit[1] != asked):
+            _mark(db, {path: {"asked": None, "look": None}})
+            continue
         text = hit[0] if hit else _text(path)
         if text is None:
             continue
