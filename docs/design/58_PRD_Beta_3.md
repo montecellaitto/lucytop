@@ -41,9 +41,9 @@ Each goal has a measure, so a milestone can be judged against it.
 
 These are out of scope. Work on them is drift, even when it looks useful.
 
-1. **No servers and no heavy frameworks, pending the stack ruling.** Ish is now open to servers, containers, Haystack and LangChain (Dec 17), and a research thread is choosing the stack. Until Ish rules, nothing adds Postgres, Redis, NATS, a vector or graph database, LangChain, LlamaIndex or Haystack, and storage work (M1b) waits. (59 §7 lists the choices and §8 the full don't-build list.)
+1. **One LucyTop server, borrowed engines, no containers by default** (the stack study (Dec 17, https://claude.ai/artifact/GrWTnDCEPQRdsjqrwiD1uS)). The only LucyTop-owned server is **lucyd**, the daemon and gateway. Model servers (Ollama first, llama.cpp second) are managed, never built. No LangChain or LlamaIndex; Haystack only as the opt-in `ingest` extra. NATS, Postgres, ANN indexes and LanceDB are opt-in profiles (`team`, `ann`), never the base install. (59 §7 lists the choices and §8 the full don't-build list.)
 2. **No paid Anthropic API, no `--bare`, no Agent SDK on a subscription login.** The engine is the owner's Claude Code subscription through headless `claude -p`.
-3. **No hard caps on behaviour.** No actions per hour, tokens per day or similar allowances for any voice. Every behaviour gets gauges and a response dial (lessen, hold, strengthen). Numeric ranges exist only as sanity bounds inside the arithmetic and as transport limits on message size. Runaway voice loops are stopped by **circuit breakers** (Ish, Dec 17; 59 §6.2), not allowances. Until the breakers ship (M5), today's safety budgets (`initiative.CAPS`, `chat.RELAY_BUDGET`, `ideas.per_hour`) stay in place; they are removed only when the breaker that replaces each one passes its test.
+3. **No hard caps on behaviour.** No actions per hour, tokens per day or similar allowances for any voice. Every behaviour gets gauges and a response dial (lessen, hold, strengthen). Numeric ranges exist only as sanity bounds inside the arithmetic and as transport limits on message size. Runaway voice loops are stopped by **circuit breakers** (Ish, Dec 17; 59 §6.2), not allowances. Until the breakers ship (M5), today's safety budgets (`initiative.CAPS`, `chat.RELAY_BUDGET`, `ideas.per_hour`) stay in place; once the breakers are built and tested they become their starting dials. A tripped breaker pauses only that loop, tells Ish and offers a resume.
 4. **No new curses features.** The curses views are being replaced by the app. They get only what keeps them working as a client (M6). No new panes, F-keys, glyph rules or text-cutting polish.
 5. **No chat on the Pad, no owner doors on the Pad, no "Generate idea" button.**
 6. **No change to the Laws.** Law 6 is the owner's to word. The coder drafts, the owner decides.
@@ -67,7 +67,7 @@ Priority: **P0** must ship in Beta 3. **P1** should ship; it can slip to Beta 4 
 | P5 | **Voices inject.** A voice's turn returns its reply text plus a block of idea deltas (new, revise, link, commit; 60 §3.2), and the session host publishes each as its own message with author, cause and source filled in, so the others hear them by subscription. Thoughts and ideas never wake anyone by themselves (52 §3.3 invariant 3); they raise attention | P0 | M5 |
 | P6 | **Durable and replayable.** Every message is kept until the owner's forget; a subscriber resumes by id across restarts; replaying the bus reproduces what each participant heard and when | P0 | M1b |
 | P7 | **Visible.** The owner can watch any conversation or topic live (`--bus tail`, the mind stream, the system map) and see who listened, who reacted and who stayed quiet | P1 | M2 (CLI), M7 (app) |
-| P8 | **Light.** The pub/sub is the durable bus log in SQLite plus fan-out over a local socket inside the daemon: no broker server, no new dependency | P0 | M1b |
+| P8 | **Light.** The pub/sub sits behind one `Bus` interface: the default backend is the durable SQLite log plus socket fan-out inside lucyd (no broker); a NATS JetStream backend carrying the same envelope is opt-in for the `team` profile | P0 | M1b |
 
 ### 5.0b Ideas and messages (cohesion contracts, doc 60)
 
@@ -95,7 +95,8 @@ Doc 60 is the tie-breaker for the idea unit, the message kinds, the two lanes, d
 | R5 | One storage layer opens every SQLite file the same tuned way and checks the schema once. Any process may append to the log under the file's own write lock (no single writer process); batching writer threads only for high-rate files such as the world record (60 §3.6) | P0 | M1b |
 | R6 | The bus is durable long-term memory: acknowledged means on disk (`synchronous=FULL`, `fullfsync` on macOS), ids come from the log itself, one log file rolled by year or size, an act and its event commit together through the outbox, typed routing columns, kept until the owner's forget (60 §3.6) | P0 | M1b |
 | R7 | Nightly snapshots of every store with a weekly restore drill reported on the deck | P0 | M1b |
-| R8 | The base install gains no required dependency and no required server, checked by a structure test on macOS and Linux | P0 | M1b |
+| R8 | The base install (`base` profile: SQLite, sqlite-vec, FTS5, MiniLM, Claude Code voices) adds only `sqlite-vec` and runs no server but lucyd, checked by a structure test on macOS and Linux. Profiles `local` (managed Ollama), `ann` (usearch), `ingest` (Haystack converters, telemetry off) and `team` (NATS, optional Postgres) are extras installed only after the owner's yes | P0 | M1b |
+| R8b | **Managed model servers:** a server registry (`config/data/servers.yaml` plus discovery), a lease lifecycle (start on demand, idle stop as a dial, stop only what LucyTop started and can prove), a hardware probe that suggests a tier, and `--doctor` that explains what is missing and offers the fix as a Decision. Mike presents installs and pulls with their size; Luke plans upgrades with an eval step; Lucy does the light acts (start, load, unload, restart an owned server) | P0 | M6 |
 
 ### 5.2 The mind
 
@@ -196,4 +197,5 @@ Reported by `--evals` and `--audit` at M10, against the M0 baseline:
 | Law 6 wording (proposal in 52 §8) | M5 |
 | Self questions S1 to S4 (55, Theory of self) | M5 |
 | The Beta 3 name | M10 |
-| The stack: storage, bus and pipeline choices, now open to servers, containers, Haystack and LangChain (research thread) | Before M1b starts |
+| Does a 16 GB machine (tier 1) run a local model by default, or only on ask? (Study leans: only on ask) | Before M6 |
+| The `team` profile's shared store: Postgres, or SQLite per machine synced over NATS? (Study leans: NATS first) | Before any team work; not in Beta 3 |
