@@ -136,7 +136,7 @@ Psychology makes a similar split between what is *available* (stored somewhere) 
 
 **An idea moves along one axis: from stored, to accessible, to in mind, to spoken, and back down again.** Up-moves are driven by cues, use and surprise; down-moves by time and disuse. Nothing is lost on the way down, because the log keeps it, and only your forget removes it from the log.
 
-*(Diagram in the source artifact: where ideas live and how they move between the world, the bus, the graph and the voices.)*
+*(Diagram in the source artifact: where ideas live and how they move between the world, the log, the graph and the voices.)*
 
 Everything a voice or you does is posted to the mental corpus and kept in the log first, and the graph folds it into the present. Ideas rise into working sets and front of mind by activation, ignite a voice when worth the usage, and sink back into the log as dormant when unused, ready to be rehydrated by recall.
 
