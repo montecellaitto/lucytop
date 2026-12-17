@@ -1,4 +1,4 @@
-# 59 · Memory and storage: implementation spec
+# 57 · Memory and storage: implementation spec
 
 **Status:** DRAFT for review, Dec 17 2026. Written against `main` @ 4580d6b. It expands §K of the architecture working draft (https://claude.ai/artifact/H5iuxodzD3VU5DerNt5B3E) to implementation depth, and it is meant to sit beside docs 52 (architecture and communication), 55 (theory of the mind) and 56 (Beta 3 plan).
 **Owner's rulings it follows (Ish):**

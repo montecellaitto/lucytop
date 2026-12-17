@@ -1,6 +1,6 @@
 # 52 · Architecture and communication contracts (next phase)
 
-**Status:** DESIGN, Dec 16 (synced late Dec 16 with the architecture doc's purpose sentence, named blocks, app ladder, Insight and §I, and with 55; Dec 17: one response per ask (§3.2), the interface, front and back (§10, the architecture doc's §J), and storage and memory (§11, its §K; implementation spec in 59)). Written from the owner's working session of Dec 16 (the "LucyTop architecture (v1)" review of `main` at `24e7563`, end of Beta 2). The owner's rulings are recorded in 23 (Dec 16 section) and marked **(Ish, Dec 16)** here. Everything else is a proposal.
+**Status:** DESIGN, Dec 16 (synced late Dec 16 with the architecture doc's purpose sentence, named blocks, app ladder, Insight and §I, and with 55; Dec 17: one response per ask (§3.2), the interface, front and back (§10, the architecture doc's §J), and storage and memory (§11, its §K; implementation spec in 57)). Written from the owner's working session of Dec 16 (the "LucyTop architecture (v1)" review of `main` at `24e7563`, end of Beta 2). The owner's rulings are recorded in 23 (Dec 16 section) and marked **(Ish, Dec 16)** here. Everything else is a proposal.
 **Replaces:** 10 as the one-page picture of the system. 10 stays as history. Its diagram predates Lucy Control, the Mind window and the whole knowledge stack.
 **Companions:** 53 (the next-phase plan, which orders this work), 54 (the interface: the Tauri app, the Pad, the control deck). The mind's theory (perception, attention, memory, recall, learning) is 51 and 55 (the theory of the mind); this doc covers the mind only where it touches the architecture. 56 is the Beta 3 implementation plan (milestones M0–M10 with user test points).
 **Laws:** 48 comes first. This doc proposes a new wording for Law 6 (§8), which only the owner can adopt.
@@ -125,7 +125,7 @@ Every message, on the bus or direct, has the same envelope:
           state.changed | wake | recall.query | recall.decided | recall.hits | memory.state |
           exec.out | app.in | decide | forget | pause |
           act | system.topology | system.map | state.changed.models | # §10
-          sub | unsub | schedule                                         # §11.14, 59 §5b
+          sub | unsub | schedule                                         # §11.14, 57 §5b
   cause:  id                     # the message that led to this one
   intent?, conversation?, loop?, item?, refs[]   # intent: the input kind of an owner line (§5.2); item: the idea, page or tool it is about
   rev?, prev?                    # for malleable items: revision and the one it replaces
@@ -397,7 +397,7 @@ The owner's interface rulings of Dec 17 from the design work (canvas board 8 and
 - **Stores.** The bus, and the graph as its fold.
 
 ## 11. Storage and memory: a data architecture (§K; Ish, Dec 17)
-The owner, plainly: everything runs on SQLite with nothing optimized, the bus is a temp file, and there is no robust memory and storage plan. Read against `main`, that is right. This section is the plan; **59 (Memory and storage) is its implementation spec** (schemas, pragmas, paths, jobs, recall rung by rung, migration, tests), and wins on detail. 56 places it in M1b, M2–M6 and M10.
+The owner, plainly: everything runs on SQLite with nothing optimized, the bus is a temp file, and there is no robust memory and storage plan. Read against `main`, that is right. This section is the plan; **57 (Memory and storage) is its implementation spec** (schemas, pragmas, paths, jobs, recall rung by rung, migration, tests), and wins on detail. 56 places it in M1b, M2–M6 and M10.
 
 ### 11.1 Light by default (Ish, Dec 17)
 LucyTop is open source and meant to be universal, like OpenClaw and Open Interpreter, so everything here must run on an ordinary laptop that isn't the owner's:
@@ -444,18 +444,18 @@ Every store stays SQLite, but each memory level gets its own file, one writer in
 **One storage layer.** A single `lucytop/storage/` module opens every file the same way and keeps connections open: WAL, `synchronous=NORMAL` (safe with WAL: a power cut can lose only the last commits, never corrupt), `mmap_size` 256 MB, `cache_size` 64 MB, `temp_store=MEMORY`, `foreign_keys=ON`, a busy timeout and `STRICT` tables. Each file has one writer thread that batches inserts into one transaction every ~50 ms; everyone else opens read-only. The schema check runs once at start.
 
 ### 11.5 The durable bus
-- **Schema** (59 §5). `events(id INTEGER PRIMARY KEY, at, kind, src, dst, cause, conversation, loop, intent, item, rev, prev, confidence, local_only, body BLOB) STRICT`: the envelope's routing fields as typed columns, the body as SQLite JSONB. Partial indexes on `(kind, id)`, `(cause)`, `(conversation, id)`, `(src, id)`, `(item, id)`, `(loop, id)`, `(dst, id)`; contentless FTS5 over body text; `refs(event, target, role)` and `tombstones(id, at, by, reason)` beside it. `bus-index.sqlite3` holds the segment directory, the global id sequence, subscriptions and cursors.
+- **Schema** (57 §5). `events(id INTEGER PRIMARY KEY, at, kind, src, dst, cause, conversation, loop, intent, item, rev, prev, confidence, local_only, body BLOB) STRICT`: the envelope's routing fields as typed columns, the body as SQLite JSONB. Partial indexes on `(kind, id)`, `(cause)`, `(conversation, id)`, `(src, id)`, `(item, id)`, `(loop, id)`, `(dst, id)`; contentless FTS5 over body text; `refs(event, target, role)` and `tombstones(id, at, by, reason)` beside it. `bus-index.sqlite3` holds the segment directory, the global id sequence, subscriptions and cursors.
 - **Ids** are one global sequence across segments, so a subscriber resumes by id as `bus.sock` does today, and a chain (§10.6) is a walk over `cause`.
 - **Delivery.** The daemon appends, then fans out in process to subscribers and to the Tauri app; a client that falls behind reads from the file. `bus.sock` lives in the data folder (the `$TMPDIR` fallback only for path length, pointing at the same log).
 - **What goes on it.** The mind's traffic: the owner's lines, voice lines, ideas and revisions, links, loops, surprises, acts and outcomes, responses. Routine `state.changed` readings stay in the world record (55).
-- **Forget** deletes the rows and everything in their lineage, leaves a tombstone, and rewrites that month's segment (`VACUUM`; a closed one is copied, rewritten, verified and swapped) so the words are really gone, **including in every backup snapshot** (59 §5, §13).
+- **Forget** deletes the rows and everything in their lineage, leaves a tombstone, and rewrites that month's segment (`VACUUM`; a closed one is copied, rewritten, verified and swapped) so the words are really gone, **including in every backup snapshot** (57 §5, §13).
 - **Size (guess, to measure).** About 10k events a day at ~1 KB: ~10 MB a day, ~3.6 GB a year before compression.
 
 ### 11.6 The graph as a fold of the bus
 `mind.sqlite3` holds `ideas` (kind, current text, rev, author, accessibility, confidence, valid_from, valid_to, commitment, pinned, local_only), `idea_revisions`, `links` (src, dst, type, weight, confidence, validity), `refs` (into the world record), `related` (context embeddings by id) and `folded_to` (the last bus id applied). Every change comes from a bus event, so a crash replays from `folded_to` and a full rebuild replays the bus. The walk runs on an adjacency held in RAM (guess: a sparse matrix); SQLite is where it is kept, not where it is walked. Today's `memories` and `memory_links` move here as ideas, with their lineage.
 
 ### 11.7 Embeddings and the index
-- **Vectors become rows:** library chunks keep today's `vecs` (by content hash); ideas, page gists, fingerprint summaries and `related` context vectors go in `item_vecs(item, space, model, digest, dim, dtype, vec, at, PRIMARY KEY(item, space))` in `knowledge.sqlite3` (59 §9–10); each embed is one insert, and the `.npz` moves to `cache/` as an optional fast-start snapshot.
+- **Vectors become rows:** library chunks keep today's `vecs` (by content hash); ideas, page gists, fingerprint summaries and `related` context vectors go in `item_vecs(item, space, model, digest, dim, dtype, vec, at, PRIMARY KEY(item, space))` in `knowledge.sqlite3` (57 §9–10); each embed is one insert, and the `.npz` moves to `cache/` as an optional fast-start snapshot.
 - **Search stays exact in RAM** until it stops being fast enough, then an HNSW index file is built beside it as a rebuildable cache. Int8 quantization cuts RAM with little loss (guess, to test on the evals).
 - **Seen once.** `fingerprints(key, kind, fp, seen_at, summary, source)` holds every look (§6.3), so "do I already know this?" is one indexed lookup.
 - **Hybrid stays:** FTS5 and vectors fused by rank, then the graph walk.
@@ -463,7 +463,7 @@ Every store stays SQLite, but each memory level gets its own file, one writer in
 ### 11.8 Backup and recovery
 - **Nightly snapshot** of every SQLite file with `VACUUM INTO` into `backups/YYYY-MM-DD/`; keep 7 daily, 4 weekly, 12 monthly. Closed bus segments are copied once and kept forever. The git repos are already history; a private remote is the owner's choice.
 - **Off the machine** (the owner's choice): the backup folder can sit where Time Machine or another drive picks it up. Continuous replication of the bus (guess: Litestream) is possible later.
-- **Restore order:** config, then the Stacks and catalog (git bundles), then bus segments and index, then `state` (actions and tasks), then replay the graph, then rebuild the index and vectors (59 §13). Only the irreplaceable stores need a backup to survive; everything else is rebuilt.
+- **Restore order:** config, then the Stacks and catalog (git bundles), then bus segments and index, then `state` (actions and tasks), then replay the graph, then rebuild the index and vectors (57 §13). Only the irreplaceable stores need a backup to survive; everything else is rebuilt.
 - **A drill.** The audit restores last night's snapshot to a temp folder each week, runs `integrity_check` and a replay, and reports on the deck.
 
 ### 11.9 Performance targets (measured on the replay and evaluation harnesses)
@@ -526,7 +526,7 @@ Nothing here is a rewrite. Each piece replaces the inside of a module that exist
 
 **The daemon and the voice loop.** The daemon's processes stay: the collector (with the bus service), the task runner, the librarian, and the session host (56 M5), each owning the writer for its files. The session host writes every voice turn's streamed JSON (said, thought, called, returned) onto the bus as typed events with `cause`, so the bus, not Claude Code's session files, is the record of what the voices did; Claude Code's files are kept only to resume a session. Hooks and the wake packet keep calling `recall.sock`. Execution out and application in (§3.4) are the tools host's two doors onto the bus.
 
-### 11.14 The conversational pub/sub (Ish, Dec 17; 59 §5b)
+### 11.14 The conversational pub/sub (Ish, Dec 17; 57 §5b)
 Storage is light, but the bus is not "a log": it is the mind's conversational pub/sub. Every voice and the librarian listen to it, react to it and inject into it; conversations, ideas and tasks are topics they subscribe to and post into. The SQLite log is only how that is stored and replayed.
 - **Topics are names, not stores:** `conv/<id>`, `idea/<id>`, `task/<id>`, `voice/<name>`, `owner`, `kind/<kind>`, `src/<component>`, `app/<bundle>`, each an indexed query on the log; `world/<job>` (live readings) is in-process only and never durable.
 - **Subscriptions** (subscriber, pattern, mode, filter) live in `bus-index.sqlite3`; subscribing and unsubscribing are bus events (`sub`, `unsub`), so the system map shows who listens to what and a replay rebuilds them.
@@ -534,5 +534,5 @@ Storage is light, but the bus is not "a log": it is the mind's conversational pu
 - **Mike schedules who speaks:** code first, a model only when unsure. A score per candidate (lens relevance × activation, addressed, cue fired, minus just spoke) against an ignition threshold that rises as the allowance falls; the owner's asks first; one turn token per conversation; a back-and-forth that adds no new idea or link goes back to the owner. Every decision is a `schedule` event, so "why did Luke speak?" has an answer.
 - **Guarantees:** total order (one writer), exactly-once in effect (cursors and idempotent handlers), publish after commit, and a slow reader drops to catch-up from the segments; the writer never blocks on a reader.
 
-### 11.15 Why no containers (Ish asked, Dec 17; 59 §16)
+### 11.15 Why no containers (Ish asked, Dec 17; 57 §16)
 No pub/sub server, vector database or search cluster, by default or required. The durable SQLite bus with in-process fan-out and `bus.sock` replaces NATS, Redis or Kafka on one machine; vectors as rows with exact numpy search (and an optional HNSW cache) replace Qdrant, Milvus or Chroma up to about 250k vectors per space; FTS5 fused with vectors replaces Elasticsearch. What would change this: several machines sharing one mind, a space past ~5M vectors or bulk image embeddings, or a very large shared corpus. Each would be a plugin behind the same interfaces (`bus.append/subscribe`, `engine.search`, `fts.query`); the default install never needs one.
