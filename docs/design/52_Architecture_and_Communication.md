@@ -147,7 +147,7 @@ Every message, on the bus or direct, has the same envelope:
 5. **`local_only` never crosses to a cloud engine.** The session host checks this before writing to a voice's stdin.
 6. **F12 holds `wake`, voice `deliver`, `handoff`, `tool.call` and the running of actions.** The owner's `say` and `decide` still flow.
 7. **Revisions, not overwrites.** A changed thought or idea is a new message with `rev` and `prev`; the history stays.
-8. **Bounded.** Every channel has a size bound. Over it a message is refused, never cut, as the gateway does today. How a runaway loop is stopped (circuit breakers or dials, never per-voice allowances) is the owner's open choice (60 §8).
+8. **Bounded.** Every channel has a size bound. Over it a message is refused, never cut, as the gateway does today. Runaway loops are stopped by circuit breakers, not caps (Ish, Dec 17; 60 §3.9): a loop that adds nothing new is paused and the owner told; no per-voice allowances.
 
 ### 3.4 Named blocks: the way out, the way in, and memory (Ish, Dec 16)
 The system map has to show where work leaves LucyTop, where results come back, and which memory an answer came from. These are named parts of the architecture, each with its own messages. The system map (54 §3.2) uses these names.

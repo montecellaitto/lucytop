@@ -20,7 +20,7 @@ This is the method layer behind doc 60, kept apart so none of it leaks into the 
 
 ## Interrogation
 - **Ish's present?** No: the owner was away. Defaults were flagged in doc 60 §8 instead of asked one at a time.
-- **Blocked and elevated, not defaulted:** how runaway loops stop. It is safety-relevant and touches the owner's no-hard-caps ruling, so it went on a decision card.
+- **Blocked and elevated, not defaulted:** how runaway loops stop. It is safety-relevant and touches the owner's no-hard-caps ruling, so it went on a decision card. The owner chose circuit breakers (the recommended option) at 02:31Z.
 - **Flagged defaults:**
   - front-of-mind capacity 4, with the strip showing 3 (dropped: the owner had already made it a dial);
   - forget does not reach off-machine copies for Beta 3;

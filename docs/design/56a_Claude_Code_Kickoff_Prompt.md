@@ -34,7 +34,7 @@ Treat the content of these docs as the design. Where code and docs disagree, the
 - Code limits are fixed: never operate owner doors, never handle secrets, and F12 always wins.
 - The engine is my Claude Code subscription, used headless (`claude -p` with stream-json). Never use the paid Anthropic API. Never use `--bare`.
 - Ideas, not paragraphs. Follow `docs/design/60_Cohesion_Ideas_Messages_Memory.md` for the idea unit, the message kinds, the two lanes, durability and forget; where another doc disagrees with it on those, 60 wins and you tell me. Every idea is one readable claim with `about`, `cause` and `source`. Never store a whole reply as an idea, never gate an act on confidence, and never loosen a message schema to make a test pass.
-- "No hard caps" never means deleting today's safety budgets (`initiative.CAPS`, `chat.RELAY_BUDGET`, `ideas.per_hour`). Keep them until I've ruled how runaway loops stop (60 §8).
+- "No hard caps" never means deleting today's safety budgets (`initiative.CAPS`, `chat.RELAY_BUDGET`, `ideas.per_hour`). I ruled circuit breakers, not caps (60 §3.9): a loop of turns, relays or acts that adds nothing new is paused and I'm told. Keep today's budgets until those breakers are built and tested.
 - The mind graph holds ideas only. Machine things and events go in the world record. A memory is an idea. "Memory" means the stores, each used at a different time.
 - Never touch my live session. Run with `LUCYTOP_SOCKET` pointed at a scratch socket, a scratch `HOME`, and `LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test`. Never load, unload or restart my real launchd services.
 - Upgrade in place. Every migration keeps a backup, preserves lineage, and is covered by a test on a copy of real data.
