@@ -168,6 +168,10 @@ def security():
             "OWNER_KINDS": list(load("lucy_actions.py").OWNER),
             # doc 51 step 2 ruling (a): only these owner doors erase; state tables an erase leaves to their own rules
             "knowledge.erase": {"DOORS": list(load("lucy_erase.py").DOORS), "KEEP": list(load("lucy_erase.py").KEEP)},
+            # Beta 3 M1: folder tools: who approves one, what is always heavy, and LucyTop's own by their hash
+            "toolhost": {"DOORS": list(load("lucy_toolhost.py").DOORS), "GRADES": list(load("lucy_toolhost.py").GRADES),
+                         "HEAVY_NEEDS": list(load("lucy_toolhost.py").HEAVY_NEEDS), "KEEP_ENV": list(load("lucy_toolhost.py").KEEP_ENV),
+                         "BUILTIN": dict(load("lucy_toolhost.py").BUILTIN)},
             "LUCY_REFUSED_DRAFTS": list(load("lucy_actions.py").LUCY_REFUSED_DRAFTS),   # plan 42 T5: stack drafts, Control only
             "mcp_keys": {"SEQUENCE": mcp.SEQUENCE.pattern, "GUARDED": sorted(mcp.GUARDED)},
             "embedding": {"SPACES": dict(load("lucy_spaces.py").SPACES), "RUNTIMES": list(load("lucy_embed.py").RUNTIMES)},

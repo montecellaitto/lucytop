@@ -1310,6 +1310,8 @@ def runs_alone(tool, args) -> bool:
         return (a.get("action") == SERVICE_ALONE["action"] and lucy_services.domain_kind(a.get("domain")) == SERVICE_ALONE["domain"]
                 and lucy_services.refusal(a.get("label"), a.get("domain"), a.get("action")) is None)
     t = _tools.CATALOG.get(tool)
+    if tool == "tool_run_heavy" or (t is not None and t.grade == "heavy" and tool not in _tools.CATALOG):
+        return False   # a heavy folder tool: nothing here knows whether what it does can be undone
     if t is not None and t.grade == "command":
         return undoable(_argv(args.get("cmd") if isinstance(args, dict) else args))
     return True

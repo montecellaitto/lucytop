@@ -5,6 +5,7 @@ lazy: lazy                              # front door, symlinked from ~/.local/bi
 # core
 lucy_config.py: src/lucytop/core/config.py
 lucy_python.py: src/lucytop/core/python.py
+lucy_fresh.py: src/lucytop/core/fresh.py       # new in Beta 3 M1: has the code changed under a running pane
 lucy_secrets.py: src/lucytop/core/secrets.py
 lucy_layout.py: src/lucytop/core/text.py
 lucy_measure.py: src/lucytop/core/measure.py
@@ -28,6 +29,7 @@ lucy_views.py: src/lucytop/plane/views.py   # new in plan 36 Task 8: live views 
 lucy_handoff.py: src/lucytop/plane/handoff.py   # new in plan 36 Task 6 (no flat-layout file): Luke's plans, plan.handoff and plan.result
 lucy_freeze.py: src/lucytop/plane/freeze.py     # new for the beta-exit soak (design 43a B-16; no flat-layout file): the freeze log (ui.freeze_ms)
 lucy_tokens.py: src/lucytop/plane/tokens.py     # new for the beta-exit soak (design 43 Phase 2; no flat-layout file): --tokens, tokens per day by source
+lucy_toolhost.py: src/lucytop/plane/toolhost.py  # new in Beta 3 M1: folder tools, their approval by hash and the host that runs them
 lucy_audit.py: src/lucytop/plane/audit.py       # new for the beta-exit soak (design 43 Phase 2; no flat-layout file): --audit, the daily read-only audit
 # LLM gateway
 lucy_llm.py: src/lucytop/llm/gateway.py                 # new in plan 19 Task 3 (no flat-layout file): profiles, routes, calls, usage

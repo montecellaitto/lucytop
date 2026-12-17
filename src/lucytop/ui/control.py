@@ -850,6 +850,10 @@ def decision_detail(a):
             pass
     if draft is not None:
         out+=["",draft.why,"",fenced("diff",lucy_drafts.diff(draft) or "(no difference from the current text)")]
+    elif a.kind=="newtool":   # the owner reads the code itself before approving it (plane/toolhost.py)
+        out+=["",str(a.payload.get("why") or "")]
+        for rel,text in (a.payload.get("files") or {}).items():
+            out+=["",f"## {rel}","",fenced("",str(text))]
     else:
         out+=["","## Payload","",fenced("json",json.dumps(a.payload,indent=1,sort_keys=True,default=str))]
         run=a.payload.get("run")

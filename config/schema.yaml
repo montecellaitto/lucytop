@@ -774,6 +774,11 @@
 "lucytop.yaml:llm.token_estimate": {"type": "float", "min": 1, "max": 20, "desc": "Characters per token for --tokens' estimates where no provider or transcript reported token counts", "apply": "live"}
 "lucytop.yaml:soak.audit_hours": {"type": "int", "min": 1, "max": 720, "desc": "Hours back the daily audit (--audit) looks for applied changes when --since is not given", "apply": "live"}
 "lucytop.yaml:soak.match_seconds": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds between an applied change and the decided action or journaled owner act that explains it, for --audit", "apply": "live"}
+"lucytop.yaml:tools.max_seconds": {"type": "int", "min": 1, "max": 86400, "desc": "Longest timeout in seconds a tool may ask for", "apply": "live"}
+"lucytop.yaml:tools.output_kb": {"type": "int", "min": 1, "max": 16384, "desc": "KB of a tool's printed output kept", "apply": "live"}
+"lucytop.yaml:tools.keep_runs": {"type": "int", "min": 1, "max": 1000, "desc": "Runs of each tool kept in the artifacts folder", "apply": "live"}
+"lucytop.yaml:tools.max_kb": {"type": "int", "min": 16, "max": 65536, "desc": "KB a tool's whole folder may hold", "apply": "live"}
+"lucytop.yaml:tools.draft_kb": {"type": "int", "min": 1, "max": 1024, "desc": "KB a tool proposed by a voice may hold", "apply": "live"}
 "lucytop.yaml:evals.k": {"type": "int", "min": 5, "max": 100, "desc": "Hits one evaluation question reads (--evals)", "apply": "live"}
 "lucytop.yaml:evals.timeout_seconds": {"type": "int", "min": 60, "max": 86400, "desc": "Seconds one part of an evaluation run may take (--evals)", "apply": "live"}
 "lucytop.yaml:soak.tokens_days": {"type": "int", "min": 1, "max": 365, "desc": "Days --tokens shows when --days is not given", "apply": "live"}

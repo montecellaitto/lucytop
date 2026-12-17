@@ -20,6 +20,7 @@ import lucytop.ui.plain as lucy_plain
 import lucytop.core.keys as keys
 import lucytop.ui.scroll as lucy_scroll
 import lucytop.ui.busy as lucy_busy
+import lucytop.ui.sources as sources
 import lucytop.ui.help as lucy_help
 from lucytop.core.text import fit, fit_hints
 
@@ -161,6 +162,8 @@ class Console:
         self.opened = clock()       # B10: the drill holds the first reads back from here (ui.busy.drill_ms)
         self.loading = {}           # section index -> clock its load was asked (its busy mark's elapsed time)
         self.running = {}           # work slot -> (section index, row key, verb, clock): a row action running (⟳)
+        self.code, self.code_due, self.outdated = None, 0.0, False   # core/fresh.py Watch: the code changed under this pane
+        self.touched = clock()
         self.submit("last", lambda: self.tmux("show-options", "-qv", "-t", "main", OPTION), self._last)
 
     def close(self):
@@ -265,8 +268,18 @@ class Console:
         if check is not None and self.clock() >= self.leaf_due:
             self.leaf_due = self.clock()+float(lucy_config.get("ui.leaf.heal_seconds"))
             self.submit("leaf", check, lambda got, error: None)
+        if self.code is not None and not self.outdated and self.clock() >= self.code_due:
+            self.code_due = self.clock()+float(lucy_config.get("ui.console.update_seconds"))
+            self.submit("code", self.code.check, lambda got, error: setattr(self, "outdated", bool(got) and error is None))
         self._sync_owner()
         return changed
+
+    def restartable(self):
+        """True when newer code waits and nothing would be lost: no ⚠, no line being typed, no action running, no
+        document being edited in the leaf pane, and no key for ui.console.update_quiet_seconds."""
+        return (self.outdated and self.confirm is None and self.input is None and not self.running
+                and getattr(self.leaf, "editing", None) is None
+                and self.clock()-self.touched >= float(lucy_config.get("ui.console.update_quiet_seconds")))
 
     def load(self, index):
         sec = self.sections[index]
@@ -611,7 +624,7 @@ class Console:
                 self.running.pop(slot, None)
                 self.message = (lucy_plain.say(error, "console"), True) if error else (
                     str(result) if isinstance(result, str) else
-                    str(lucy_config.get("ui.leaf.shown")) if isinstance(result, Path) else "done", False)   # B27: never a bare "done" after Enter
+                    str(lucy_config.get("ui.leaf.shown")) if isinstance(result, Path) else "done", isinstance(result, sources.Failed))   # B27: never a bare "done" after Enter
                 self.due[index] = 0.0
                 import lucytop.ui.leafpane as lucy_leafpane
                 if error is None and isinstance(result, lucy_leafpane.Live):   # a live view (the bus feed) in the leaf pane
@@ -884,6 +897,8 @@ def view(screen, read_key, con=None, back=None):
         while True:
             with lucy_freeze.watch("console", "tick"):   # the freeze log (B-16): measured and recorded only
                 con.tick()
+            if con.restartable():
+                return "outdated"
             with lucy_freeze.watch("console", "draw"):
                 lucy_control.draw(screen, con, styles)
             dump_clicks(con, "console")
@@ -891,6 +906,7 @@ def view(screen, read_key, con=None, back=None):
                 key = read_key(screen)
             except curses.error:
                 continue
+            con.touched = con.clock()
             with lucy_freeze.watch("console", "key"):
                 verb = con.key(key)
             if verb == "back" and back:

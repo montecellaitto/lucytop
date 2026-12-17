@@ -1232,6 +1232,9 @@ def home_pane(screen):
         stop.set()
 
 
+CONSOLE_AT="LUCYTOP_CONSOLE_AT"   # the open section, handed to the console that replaces this one (core/fresh.py)
+
+
 def console_pane(screen,section=None):
     """--console: Lucy Control's console (ui/console.py), its leaf pane follower and the live views' bus subscriber.
     --section N (B9's pop-out, outside the layout): that section, no leaf pane, nothing remembered in tmux."""
@@ -1239,20 +1242,30 @@ def console_pane(screen,section=None):
     import lucytop.plane.views as lucy_views
     import lucytop.ui.console as lucy_console
     import lucytop.ui.leafpane as lucy_leafpane
+    import lucytop.core.fresh as lucy_fresh
     stop=threading.Event()
     lucy_views.start(stop)
+    at=os.environ.pop(CONSOLE_AT,"")
     if section is not None:
         con=lucy_console.Console(tmux=lambda *a:"",pane="")
         con.show(section,remember=False)
+        con.code=lucy_fresh.Watch()
         try:
-            lucy_console.view(screen,read_key,con,None)
+            return lucy_console.view(screen,read_key,con,None)
         finally:
             stop.set()
-        return
     con=lucy_console.Console(leaf=lucy_leafpane.Leaf(heal=start_control))   # a missing leaf pane: --control repairs it
-    con.open_section()
+    if at.isdigit():   # started again on newer code: the section that was open
+        con.show(int(at),remember=False)
+    else:
+        con.open_section()
+    con.code=lucy_fresh.Watch()
     try:
-        lucy_console.view(screen,read_key,con,control_back)
+        got=lucy_console.view(screen,read_key,con,control_back)
+        if got=="outdated":
+            con.marks.shutdown(wait=True)   # its pane marks are cleared (bounded) before the new one sets its own
+            os.environ[CONSOLE_AT]=str(con.current)
+        return got
     finally:
         stop.set()
 
@@ -1805,7 +1818,7 @@ def cli_main():
     import lucytop.plane.readers as lucy_plane, lucytop.plane.summary as lucy_summary, lucytop.core.install as lucy_install
     import lucytop.plane.journal as lucy_journal, lucytop.plane.bus as lucy_bus, lucytop.plane.pause as lucy_pause
     import lucytop.models.jobs as lucy_model_jobs
-    import lucytop.plane.audit as lucy_audit, lucytop.plane.tokens as lucy_tokens, lucytop.knowledge.evals as lucy_evals
+    import lucytop.plane.audit as lucy_audit, lucytop.plane.tokens as lucy_tokens, lucytop.knowledge.evals as lucy_evals, lucytop.plane.toolhost as lucy_toolhost
     import lucytop.knowledge.recall as lucy_recall, lucytop.knowledge.mind as lucy_mind, lucytop.knowledge.monologue as lucy_monologue
     lucy_config.use_tmux()
     lucy_plane.add_flags(parser)
@@ -1815,6 +1828,7 @@ def cli_main():
     lucy_audit.add_flags(parser)
     lucy_tokens.add_flags(parser)
     lucy_evals.add_flags(parser)
+    lucy_toolhost.add_flags(parser)
     lucy_model_jobs.add_flags(parser)
     lucy_summary.add_flags(parser)
     lucy_recall.add_flags(parser)
@@ -1889,6 +1903,8 @@ def cli_main():
         raise SystemExit(lucy_tokens.run_cli(args))
     if lucy_evals.wanted(args):
         raise SystemExit(lucy_evals.run_cli(args))
+    if lucy_toolhost.wanted(args):
+        raise SystemExit(lucy_toolhost.run_cli(args))
     if lucy_model_jobs.wanted(args):
         raise SystemExit(lucy_model_jobs.run_cli(args))
     if lucy_plane.wanted(args):
@@ -1937,7 +1953,9 @@ def cli_main():
         raise SystemExit
     if args.console:
         ensure_tmux_path()
-        c.wrapper(console_pane,args.section)
+        if c.wrapper(console_pane,args.section)=="outdated":   # LucyTop was updated: the same pane, the new code
+            import lucytop.core.fresh as lucy_fresh
+            lucy_fresh.again()
         raise SystemExit
     if args.popout or args.popout_return:
         ensure_tmux_path()

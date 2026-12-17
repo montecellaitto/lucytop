@@ -30,7 +30,7 @@ ALLOWED = tuple("mcp__lucytop__"+name for name in (
     "propose", "drafts", "current", "decisions", "tasks", "task_run", "task_cancel", "providers", "preview",
     "chains", "chain_run", "chain_propose", "plan_save", "plan_handoff", "plan_status", "plan_result", "recall", "mind", "facts", "remember", "pin", "forget", "note",
     "models", "model_load", "model_unload", "stack_read", "stack_search", "stack_write", "stack_edit", "stack_link",
-    "stack_archive"))
+    "stack_archive", "tool_list", "tool_run", "tool_draft"))
 # Luke's pre-allowed tools (the CC slot): a literal list too, held equal to llm/tools.py allowed("luke"), which the owner
 # ruled is Lucy's list (design 28 §4.6). Luke has no native tool at all: LUKE_FLAGS below.
 LUKE_ALLOWED = tuple("mcp__lucytop__"+name for name in (
@@ -39,7 +39,7 @@ LUKE_ALLOWED = tuple("mcp__lucytop__"+name for name in (
     "propose", "drafts", "current", "decisions", "tasks", "task_run", "task_cancel", "providers", "preview",
     "chains", "chain_run", "chain_propose", "plan_save", "plan_handoff", "plan_status", "plan_result", "recall", "mind", "facts", "remember", "pin", "forget", "note",
     "models", "model_load", "model_unload", "stack_read", "stack_search", "stack_write", "stack_edit", "stack_link",
-    "stack_archive"))
+    "stack_archive", "tool_list", "tool_run", "tool_draft"))
 # Claude Code's native tools, refused by name as well (belt and braces over --tools ""): shell, files, web, agents.
 NATIVE_TOOLS = ("Bash", "BashOutput", "KillShell", "Edit", "MultiEdit", "Write", "Read", "Glob", "Grep", "LS",
                 "NotebookEdit", "NotebookRead", "WebFetch", "WebSearch", "Task", "Agent", "Skill", "SlashCommand")

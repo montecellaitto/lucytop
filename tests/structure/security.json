@@ -133,7 +133,10 @@
   "mcp__lucytop__stack_write",
   "mcp__lucytop__stack_edit",
   "mcp__lucytop__stack_link",
-  "mcp__lucytop__stack_archive"
+  "mcp__lucytop__stack_archive",
+  "mcp__lucytop__tool_list",
+  "mcp__lucytop__tool_run",
+  "mcp__lucytop__tool_draft"
  ],
  "LUKE_ALLOWED": [
   "mcp__lucytop__snapshot",
@@ -185,7 +188,10 @@
   "mcp__lucytop__stack_write",
   "mcp__lucytop__stack_edit",
   "mcp__lucytop__stack_link",
-  "mcp__lucytop__stack_archive"
+  "mcp__lucytop__stack_archive",
+  "mcp__lucytop__tool_list",
+  "mcp__lucytop__tool_run",
+  "mcp__lucytop__tool_draft"
  ],
  "luke_flags": [
   "--strict-mcp-config",
@@ -362,6 +368,10 @@
   "task_cancel",
   "task_run",
   "tasks",
+  "tool_draft",
+  "tool_list",
+  "tool_run",
+  "tool_run_heavy",
   "zoom"
  ],
  "DENIED": [
@@ -404,7 +414,8 @@
   "server_start",
   "server_stop",
   "service_control",
-  "setting"
+  "setting",
+  "tool_run_heavy"
  ],
  "tools": [
   "approve",
@@ -469,6 +480,10 @@
   "task_cancel",
   "task_run",
   "tasks",
+  "tool_draft",
+  "tool_list",
+  "tool_run",
+  "tool_run_heavy",
   "zoom"
  ],
  "native_tools": [
@@ -945,6 +960,34 @@
    ]
   ],
   "stack_archive": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "tool_list": [
+   "read",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "tool_run": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "tool_run_heavy": [
+   "heavy",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "tool_draft": [
    "light",
    [
     "lucy",
@@ -2015,7 +2058,8 @@
   "memory",
   "model",
   "service",
-  "erase"
+  "erase",
+  "newtool"
  ],
  "OWNER_KINDS": [
   "draft",
@@ -2024,7 +2068,8 @@
   "shortcut",
   "memory",
   "service",
-  "erase"
+  "erase",
+  "newtool"
  ],
  "knowledge.erase": {
   "DOORS": [
@@ -2050,6 +2095,35 @@
    "versions",
    "sqlite_sequence"
   ]
+ },
+ "toolhost": {
+  "DOORS": [
+   "cli",
+   "control"
+  ],
+  "GRADES": [
+   "read",
+   "light",
+   "heavy"
+  ],
+  "HEAVY_NEEDS": [
+   "screen",
+   "input",
+   "network"
+  ],
+  "KEEP_ENV": [
+   "PATH",
+   "HOME",
+   "LANG",
+   "LC_ALL",
+   "LC_CTYPE",
+   "TZ",
+   "USER",
+   "LOGNAME"
+  ],
+  "BUILTIN": {
+   "memory-by-app": "63de3ad179f20e0f29c344dbfbc6c1664d176721aaa20e5ea7f928d3de9c5a4a"
+  }
  },
  "LUCY_REFUSED_DRAFTS": [
   "stack"

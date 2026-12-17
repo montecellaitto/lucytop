@@ -62,6 +62,10 @@ class Run(NamedTuple):
     job: Callable[[], object]
 
 
+class Failed(str):
+    """What an action says when it did not happen: the console shows it red."""
+
+
 class Base:
     """A Section's plumbing (ui/sections/__init__.py protocol, as Task 3 settles it): load() reads on the console's pool
     and keeps the result, so a verb acts on what the owner saw. Each section's step(verb, key, value) says what a verb

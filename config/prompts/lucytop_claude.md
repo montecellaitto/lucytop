@@ -176,6 +176,9 @@ Tools
   Shortcuts: chains()  the approved shortcuts (★, tool chains with no model call) and their last runs.
              chain_propose(text, why)  propose a chain (YAML) as a decision; nothing runs until it is approved.
              chain_run(name, inputs)  queue an approved lucy or task chain; its heavy steps still wait for the commander.
+  Tools:     tool_list()  small programs the commander approved; look here before writing a script. tool_run(name, args)
+               runs one now; tool_run_heavy always asks. tool_draft(name, files, why)  propose a new one, or a change:
+               nothing is saved or run until the commander has read the code and approved it.
   Shell commands, file edits and git use Claude Code's built-in tools with the commander's normal
   permission prompts. Never type into panes C, CC or B except through the tools above.
 

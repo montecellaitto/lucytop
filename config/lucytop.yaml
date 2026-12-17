@@ -392,6 +392,8 @@ ui:
     buttons: {open: Zoom, dashboard: Dashboard, monitor: Monitor, inspect: Inspect, tree: Tree, find: Find, ask: Ask Lucy, window: ⧉ Pop out, help: Help, quit: Quit…}   # B40: quit asks ⚠ then detaches. The footer's buttons, verb -> label, in order; each shows the key ui.keys binds to the verb (F1 for help) and a click on it presses that key
   console:                    # Lucy Control's console guidance (B5; wording from docs/guide)
     short_names: {Decisions: Decide, Running: Run, Models·GPU: Models, Knowledge: Know}   # the section list's name where the whole one doesn't fit (else the digit alone)
+    update_seconds: 5         # how often Lucy Control checks whether LucyTop's own code changed; it then starts itself again on the new code
+    update_quiet_seconds: 3   # ... once no key was pressed for this long and nothing is being asked, typed, run or edited
     hint_min_rows: 10         # the console shows the selected row's hint line (over the footer) only when at least this many rows tall
     hints:                    # the dim hint line for the selected row, per section name: one text, or row-key patterns (fnmatch, "*" the rest) -> text; plain, never clickable
       Decisions: "a approves · x rejects (each asks ⚠) · Enter shows a summary below (again: raw) · e edits a draft first · ? asks Lucy about it"
@@ -433,7 +435,7 @@ ui:
     desc_units: {seconds: s, milliseconds: ms, minutes: min, hours: h, days: days, bytes: bytes, mb: MB, characters: characters}   # else a word its schema description uses -> the unit
     words: {yours: "{value} (yours; default {default})", default: "{value}", regex: "a pattern (Enter shows it)", list: "a list of {n} (Enter shows it)", map: "{n} entries (Enter shows them)", text: "a text of {n} words (Enter shows it)", inline_max: 40, types: {bool: "true | false"}, no_desc: "(no description)", unit: Unit, range: Allowed, applies: Applies, apply: {live: "at once", restart: "when the process that reads it restarts"}, now: "Value now", default_head: "Default", file_note: "The whole file (view only; e edits a copy):", after_restart: "after restart", after_restart_selected: "after restart · {key} restarts it now", label_max: 48, legend: "Each row: what it is › what it does = its value · allowed values · its key. Most apply at once; “after restart” ones apply when the part that reads them restarts ({key} on that row restarts it now)."}   # B44: plain labels (area › the schema description's first clause), "after restart" in words, and the legend line over the rows
     areas:                    # B44: the part of LucyTop a setting belongs to (its row's label starts with it): per file, or per top-level key of lucytop.yaml; unlisted: the key's first part in words
-      lucytop.yaml: {collector: Collector, history: History, store: Storage budget, summary: State summary, journal: Activity record, bus: Event feed, intervals: Refresh, ui: Screens, install: Install, meta: Drafts, models: Model servers, knowledge: Knowledge, lazy: Lazy, llm: AI, soak: Daily checks, evals: Evaluation, actions: Decisions, tasks: Background AI, log_summary: Log summary, limits: Limits, memory: Memory, mind: Mind, chains: Shortcuts, selfmod: Self-tuning, thought: Thoughts, services: Services, dream: Dreaming, recall: Search, monitor: Monitor, paths: Folders, claude: Lucy and Luke}
+      lucytop.yaml: {collector: Collector, history: History, store: Storage budget, summary: State summary, journal: Activity record, bus: Event feed, intervals: Refresh, ui: Screens, install: Install, meta: Drafts, models: Model servers, knowledge: Knowledge, lazy: Lazy, llm: AI, soak: Daily checks, evals: Evaluation, tools: Your tools, actions: Decisions, tasks: Background AI, log_summary: Log summary, limits: Limits, memory: Memory, mind: Mind, chains: Shortcuts, selfmod: Self-tuning, thought: Thoughts, services: Services, dream: Dreaming, recall: Search, monitor: Monitor, paths: Folders, claude: Lucy and Luke}
       data/connections.yaml: Connections
       data/lazy_route.yaml: Lazy's routing
       data/network.yaml: Network names
@@ -465,8 +467,8 @@ ui:
   decisions:                  # B27: Lucy Control's Decisions (ui/sections/decisions.py): Enter's readable summary (what is narrated by config/data/narratives.yaml decision.<kind>), and the outcome after a / x
     labels: {title: "Decision #{id}: a {kind}, {state}", what: "What:", why: "Why:", no_why: "(no reason given)", risk: "Risk:", approve: "If you approve:", reject: "If you reject:", from: "Proposed by {source} · expires in {left}", expired: "already expired", keys: "a approve · x reject (each asks ⚠ first) · Enter again: the raw details"}
     risk: {safe: "safe: it reads, or changes only LucyTop's own settings", spends: "spends: it uses time, compute, disk or tokens", deletes: "deletes: it removes something; check it first"}
-    approve_does: {draft: "the {draft} change is saved (versioned: Settings u undoes it)", "draft:stack": "the page is written as yours (versioned: Stacks r on the change undoes it)", tool: "the task runner runs the tool once, for the task that asked", command: "the command is typed into Lazy; nothing runs until you press Enter there", model: "the task runner carries out the model action", memory: "Lucy remembers it (Knowledge F forgets it later)", service: "the service action runs now (re-checked first)", shortcut: "the shortcut is stored; it never runs here", optimizer: "Lazy's new version is applied", rollback: "the earlier version is restored", other: "it is carried out"}
-    done: {draft: "the {draft} was saved", tool: "the task runner will run it", command: "the command is in Lazy: press Enter there to run it", model: "the task runner will carry it out", memory: "Lucy remembers it", service: "the service action ran", shortcut: "the shortcut was stored", optimizer: "Lazy's new version was applied", rollback: "the earlier version was restored", other: "it was carried out"}
+    approve_does: {draft: "the {draft} change is saved (versioned: Settings u undoes it)", "draft:stack": "the page is written as yours (versioned: Stacks r on the change undoes it)", tool: "the task runner runs the tool once, for the task that asked", command: "the command is typed into Lazy; nothing runs until you press Enter there", model: "the task runner carries out the model action", memory: "Lucy remembers it (Knowledge F forgets it later)", service: "the service action runs now (re-checked first)", newtool: "the tool is saved and may run; any later change to it needs your approval again", shortcut: "the shortcut is stored; it never runs here", optimizer: "Lazy's new version is applied", rollback: "the earlier version is restored", other: "it is carried out"}
+    done: {draft: "the {draft} was saved", tool: "the task runner will run it", command: "the command is in Lazy: press Enter there to run it", model: "the task runner will carry it out", memory: "Lucy remembers it", service: "the service action ran", newtool: "the tool is approved", shortcut: "the shortcut was stored", optimizer: "Lazy's new version was applied", rollback: "the earlier version was restored", other: "it was carried out"}
     reject_does: "nothing changes; the proposal is withdrawn"
     new_max: 120              # a draft's new text shows in the summary when it is one line of at most this many characters
     outcome: {approved: "Approved — {done}", rejected: "Rejected — nothing changed", failed: "Not done ({verb}) — {why}", unknown: "no reason given", waiting: "(paused by F12: it runs after you resume)"}
@@ -476,8 +478,8 @@ ui:
     own: {seconds: 10, warn_cpu: 50, warn_gb: 2, text: "LucyTop {cpu}% CPU · {mem}", short: "LucyTop {cpu}%", high: " (high)"}   # B57: LucyTop's own use (its processes' summed CPU and memory, one bounded ps read at most every `seconds`) on the status line (short on the narrowest bar) and in Home's header (ui.home.own_seconds); yellow, with `high`, past warn_cpu % or warn_gb
     decisions_words: "⚖ {n} to approve ({key})"   # B26: ⚖ n in words beside the long bar when both fit ({n} the count, {key} Lucy Control's F-key); narrower bars keep "⚖ n"
   marks_timeout: 0.5          # seconds one tmux call setting the status marks (⏸ PAUSED, ⚖ n decisions) may take; best-effort
-  icons: {draft: "✎", tool: "⚙", model: "⬇", command: "▶", rollback: "↺", shortcut: "★", optimizer: "◆", memory: "✦", service: "⏻"}   # action kind icons
-  icons_ascii: {draft: D, tool: T, model: M, command: ">", rollback: R, shortcut: "*", optimizer: O, memory: Y, service: S}   # the same where the terminal lacks those glyphs
+  icons: {draft: "✎", tool: "⚙", model: "⬇", command: "▶", rollback: "↺", shortcut: "★", optimizer: "◆", memory: "✦", service: "⏻", newtool: "⚒"}   # action kind icons
+  icons_ascii: {draft: D, tool: T, model: M, command: ">", rollback: R, shortcut: "*", optimizer: O, memory: Y, service: S, newtool: N}   # the same where the terminal lacks those glyphs
   ascii_icons: false          # true: Decisions shows icons_ascii (it does anyway when the terminal's encoding is not UTF-8)
   panels:
     resources: {title: "Compute & processes", short: Compute, jobs: [cpu, memory, gpu, workloads]}
@@ -1215,6 +1217,12 @@ soak:                         # the beta-exit soak (design 43 Phase 2): lucytop.
   audit_hours: 24             # hours back --audit looks for applied changes (--since overrides)
   match_seconds: 120          # seconds between an applied change and the decided action (or the owner's own journaled act) that explains it
   tokens_days: 7              # days --tokens shows when --days is not given
+tools:                        # folder tools (design 56 M1; plane/toolhost.py): lucytop.py --tools, --tool
+  max_seconds: 600            # the longest timeout a tool.yaml may ask for
+  output_kb: 256              # what a tool prints past this is dropped
+  keep_runs: 20               # runs kept per tool in <data folder>/artifacts/<tool>/
+  max_kb: 2048                # a tool's whole folder at most
+  draft_kb: 64                # a tool a voice proposes at most
 evals:                        # the evaluation harness (design 56 M0; knowledge/evals.py): lucytop.py --evals
   k: 10                       # hits one question reads (hit_at_5 looks at the first 5, mrr at all of them)
   timeout_seconds: 3600       # one part of a run, in its own process, is stopped after this long
