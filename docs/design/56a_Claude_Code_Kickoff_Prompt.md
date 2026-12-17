@@ -33,7 +33,7 @@ M0 (evaluation harness) is merged. Do the milestone I name and nothing from a la
 
 These are the things that pulled earlier sessions off course. If your milestone seems to need one, stop and tell me why.
 
-- Any server besides lucyd in the base install, any broker or database server (NATS and Postgres only behind the opt-in `team` profile), containers, and any framework in core (LangChain, LangGraph, LlamaIndex, NetworkX, an ORM; Haystack only in the `ingest` extra). The only new required dependency is `sqlite-vec`. The stack is TRD §7.
+- Any server besides lucyd in the base install, any broker or database server (NATS only behind the opt-in `team` profile: SQLite per machine synced over NATS, never Postgres), containers, and any framework in core (LangChain, LangGraph, LlamaIndex, NetworkX, an ORM; Haystack only in the `ingest` extra). The only new required dependency is `sqlite-vec`. The stack is TRD §7.
 - The paid Anthropic API, the Agent SDK on my login, `--bare`, or a new model provider.
 - Per-voice allowances or caps (actions per hour, tokens per day, step budgets, nudge quotas). Use gauges and response dials.
 - New curses features or polish: panes, F-keys, glyphs, text-cut and number rules, Mind window tweaks. The curses views are being replaced; they only need to keep working.
@@ -53,7 +53,7 @@ These are the things that pulled earlier sessions off course. If your milestone 
 - The engine is my Claude Code subscription, headless (`claude -p` with stream-json).
 - The mind graph holds ideas only; machine things and events go in the world record. A memory is an idea; "memory" means the stores.
 - Nothing between participants goes around the bus.
-- Light: no server but lucyd, `sqlite-vec` the only new required dependency, extras opt-in; tier 0 works with no local model.
+- Light: the only server of LucyTop's own is lucyd. The base install adds only `sqlite-vec` (pinned). Everything else is a pyproject extra installed only after I say yes: `local` (managed Ollama), `ann` (usearch), `ingest` (haystack-ai, telemetry off before import), `team` (nats-py; SQLite per machine synced over NATS, never Postgres). A 16 GB machine runs a local model only when I ask. Model servers are managed with leases, never built. Tier 0, with no local LLM, must always work, on macOS and Linux.
 - Never touch my live session: scratch `LUCYTOP_SOCKET`, `HOME` and `PATH`, and `LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test`. Never load, unload or restart my real launchd services.
 - Upgrade in place: every migration keeps a backup, preserves lineage, and is tested on a copy of real data.
 

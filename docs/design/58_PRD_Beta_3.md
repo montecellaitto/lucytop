@@ -41,7 +41,7 @@ Each goal has a measure, so a milestone can be judged against it.
 
 These are out of scope. Work on them is drift, even when it looks useful.
 
-1. **One LucyTop server, borrowed engines, no containers by default** (the stack study (Dec 17, https://claude.ai/artifact/GrWTnDCEPQRdsjqrwiD1uS)). The only LucyTop-owned server is **lucyd**, the daemon and gateway. Model servers (Ollama first, llama.cpp second) are managed, never built. No LangChain or LlamaIndex; Haystack only as the opt-in `ingest` extra. NATS, Postgres, ANN indexes and LanceDB are opt-in profiles (`team`, `ann`), never the base install. (59 §7 lists the choices and §8 the full don't-build list.)
+1. **One LucyTop server, borrowed engines, no containers by default** (the stack study (Dec 17, https://claude.ai/artifact/GrWTnDCEPQRdsjqrwiD1uS)). The only LucyTop-owned server is **lucyd**, the daemon and gateway. Model servers (Ollama first, llama.cpp second) are managed, never built. No LangChain or LlamaIndex; Haystack only as the opt-in `ingest` extra. NATS (the `team` profile: SQLite per machine synced over NATS, never Postgres), ANN indexes and LanceDB are opt-in profiles, never the base install. A 16 GB machine runs a local model only when Ish asks (Ish, Dec 17). (59 §7 lists the choices and §8 the full don't-build list.)
 2. **No paid Anthropic API, no `--bare`, no Agent SDK on a subscription login.** The engine is the owner's Claude Code subscription through headless `claude -p`.
 3. **No hard caps on behaviour.** No actions per hour, tokens per day or similar allowances for any voice. Every behaviour gets gauges and a response dial (lessen, hold, strengthen). Numeric ranges exist only as sanity bounds inside the arithmetic and as transport limits on message size. Runaway voice loops are stopped by **circuit breakers** (Ish, Dec 17; 59 §6.2), not allowances. Until the breakers ship (M5), today's safety budgets (`initiative.CAPS`, `chat.RELAY_BUDGET`, `ideas.per_hour`) stay in place; once the breakers are built and tested they become their starting dials. A tripped breaker pauses only that loop, tells Ish and offers a resume.
 4. **No new curses features.** The curses views are being replaced by the app. They get only what keeps them working as a client (M6). No new panes, F-keys, glyph rules or text-cutting polish.
@@ -95,7 +95,7 @@ Doc 60 is the tie-breaker for the idea unit, the message kinds, the two lanes, d
 | R5 | One storage layer opens every SQLite file the same tuned way and checks the schema once. Any process may append to the log under the file's own write lock (no single writer process); batching writer threads only for high-rate files such as the world record (60 §3.6) | P0 | M1b |
 | R6 | The bus is durable long-term memory: acknowledged means on disk (`synchronous=FULL`, `fullfsync` on macOS), ids come from the log itself, one log file rolled by year or size, an act and its event commit together through the outbox, typed routing columns, kept until the owner's forget (60 §3.6) | P0 | M1b |
 | R7 | Nightly snapshots of every store with a weekly restore drill reported on the deck | P0 | M1b |
-| R8 | The base install (`base` profile: SQLite, sqlite-vec, FTS5, MiniLM, Claude Code voices) adds only `sqlite-vec` and runs no server but lucyd, checked by a structure test on macOS and Linux. Profiles `local` (managed Ollama), `ann` (usearch), `ingest` (Haystack converters, telemetry off) and `team` (NATS, optional Postgres) are extras installed only after the owner's yes | P0 | M1b |
+| R8 | The base install (`base` profile: SQLite, sqlite-vec, FTS5, MiniLM, Claude Code voices) adds only `sqlite-vec` and runs no server but lucyd, checked by a structure test on macOS and Linux. Profiles `local` (managed Ollama), `ann` (usearch), `ingest` (Haystack converters, telemetry off) and `team` (nats-py: SQLite per machine synced over NATS, never Postgres) are extras installed only after the owner's yes | P0 | M1b |
 | R8b | **Managed model servers:** a server registry (`config/data/servers.yaml` plus discovery), a lease lifecycle (start on demand, idle stop as a dial, stop only what LucyTop started and can prove), a hardware probe that suggests a tier, and `--doctor` that explains what is missing and offers the fix as a Decision. Mike presents installs and pulls with their size; Luke plans upgrades with an eval step; Lucy does the light acts (start, load, unload, restart an owned server) | P0 | M6 |
 
 ### 5.2 The mind
@@ -192,10 +192,10 @@ Reported by `--evals` and `--audit` at M10, against the M0 baseline:
 
 ## 8. Open decisions (the owner's)
 
+Decided Dec 17 (Ish): a 16 GB machine (tier 1) runs a local model **only when Ish asks**; the `team` profile's shared store is **SQLite per machine synced over NATS**, never Postgres.
+
 | Decision | Needed by |
 |---|---|
 | Law 6 wording (proposal in 52 §8) | M5 |
 | Self questions S1 to S4 (55, Theory of self) | M5 |
 | The Beta 3 name | M10 |
-| Does a 16 GB machine (tier 1) run a local model by default, or only on ask? (Study leans: only on ask) | Before M6 |
-| The `team` profile's shared store: Postgres, or SQLite per machine synced over NATS? (Study leans: NATS first) | Before any team work; not in Beta 3 |
