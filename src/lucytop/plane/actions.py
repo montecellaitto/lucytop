@@ -14,7 +14,7 @@ import lucytop.plane.journal as lucy_journal
 import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
 
-KINDS = ("draft", "tool", "model", "command", "rollback", "shortcut", "optimizer", "memory", "service", "erase")   # service: B16 (ui/services.py);
+KINDS = ("draft", "tool", "model", "command", "rollback", "shortcut", "optimizer", "memory", "service", "erase", "newtool")   # service: B16 (ui/services.py);
 # erase: doc 51 ruling (a), a voice asks the owner to forget something everywhere (knowledge/erase.py)
 RISKS = ("safe", "spends", "deletes")
 OPEN = ("proposed", "approved", "running")
@@ -308,16 +308,17 @@ def counts(db, now) -> dict:
 
 
 VERBS = ("approve", "reject")
-AT_ONCE = ("draft", "optimizer", "command", "shortcut", "memory", "service", "erase")   # carried out by the deciding door itself; tool/model by
+AT_ONCE = ("draft", "optimizer", "command", "shortcut", "memory", "service", "erase", "newtool")   # carried out by the deciding door itself; tool/model by
 # the task runner
-OWNER = ("draft", "command", "optimizer", "shortcut", "memory", "service", "erase")   # the owner's own act at an owner door: never paused (a draft
+OWNER = ("draft", "command", "optimizer", "shortcut", "memory", "service", "erase", "newtool")   # the owner's own act at an owner door: never paused (a draft
 # or an optimizer proposal applies, a command goes to Lazy, a shortcut is stored, a model's memory proposal is written);
 # F12 pauses background AI work only
-LUCY_REFUSED = ("command", "memory", "model", "service", "erase")   # approved only at the owner's own doors, never through Lucy's approve (lucy-prompt):
+LUCY_REFUSED = ("command", "memory", "model", "service", "erase", "newtool")   # approved only at the owner's own doors, never through Lucy's approve (lucy-prompt):
 # a command runs on the machine; a memory's model-written text would enter every voice's context; a model action spends
 # the machine's memory or deletes (models/actions.py: Lucy files them, the owner decides); a service action starts, stops or
 # restarts a launchd service (B16, ui/services.py: a voice only proposes, the owner decides); an erase removes things
-# everywhere, history included (doc 51 ruling (a): only the owner forgets; a voice files the Decision)
+# everywhere, history included (doc 51 ruling (a): only the owner forgets; a voice files the Decision); a newtool is code
+# the voices will run (Beta 3 M1: only the owner approves a tool)
 LUCY_REFUSED_DRAFTS = ("stack",)   # draft kinds approved only in Control (F8), never by a voice: an approved stack draft is
 # written as the owner (plan 42 T5), so a voice approving its own would launder instructions/ or fixed text
 WAITING = "paused (F12): waiting for resume"
@@ -356,6 +357,9 @@ def _carry(db, a):
             got = lucy_erase.erase(a.payload.get("items") or [], by=a.decided_by or "control",
                                    passages=a.payload.get("passages") or (), db=db)
             out = note = lucy_erase.describe(got).replace("will erase", "erased")
+        elif a.kind == "newtool":   # Beta 3 M1: a voice's tool, written and approved by its hash (plane/toolhost.py)
+            import lucytop.plane.toolhost as lucy_toolhost
+            out = note = lucy_toolhost.carry(a, a.decided_by or "control")
         elif a.kind == "service":   # a user agent: ui/services.py act() (live re-check, the fixed launchctl line, journal)
             import lucytop.ui.services as lucy_services
             out = lucy_services.carry(a.payload, "control")
@@ -388,6 +392,9 @@ def _check_for(db, a):
         return lambda x: lucy_memory.stale(db, x.payload)
     if a.kind == "erase":   # what the owner saw is what is erased
         return lambda x: "arguments changed since approval" if x.args_hash != digest(x.payload) else None
+    if a.kind == "newtool":   # what the owner read is what is approved
+        import lucytop.plane.toolhost as lucy_toolhost
+        return lambda x: "arguments changed since approval" if x.args_hash != digest(x.payload) else lucy_toolhost.stale(x)
     if a.kind == "service" or (a.kind == "command" and "service" in a.payload):   # B16: never-touch list, live re-check
         import lucytop.ui.services as lucy_services
         return lambda x: ("arguments changed since approval" if x.args_hash != digest(x.payload) else
@@ -440,7 +447,7 @@ def decide(db, id, verb, by) -> str:
     if a.kind == "draft" and a.payload.get("kind") in LUCY_REFUSED_DRAFTS and by == "lucy-prompt":   # plan 42 T5, both verbs
         raise ValueError(f"{verb} {a.payload.get('kind')} drafts in Lucy Control (F8)")
     if a.kind in LUCY_REFUSED and by == "lucy-prompt":   # hotfix: a voice never decides these, approve or reject
-        raise ValueError(f"{verb} " + {"command": "commands", "memory": "memories", "model": "model actions", "service": "service actions", "erase": "erases"}[a.kind] + " in Lucy Control")
+        raise ValueError(f"{verb} " + {"command": "commands", "memory": "memories", "model": "model actions", "service": "service actions", "erase": "erases", "newtool": "new tools"}[a.kind] + " in Lucy Control")
     if a.kind == "shortcut" and a.payload.get("habit") and by == "lucy-prompt":   # doc 51 mechanism 12: a habit runs its
         raise ValueError(f"{verb} habits in Lucy Control")   # steps (commands too) with no voice: never a voice's approval
     if verb == "reject":

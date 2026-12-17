@@ -1,0 +1,3 @@
+#!/bin/sh
+# Any language: keep the first line. What it prints is the answer; files go in "$LUCYTOP_OUT".
+echo "$name got: $*"

@@ -134,7 +134,8 @@ def _rows(db, sql, args=()):
 
 def _catalog():
     import lucytop.llm.tools as lucy_tools
-    return lucy_tools.CATALOG
+    import lucytop.plane.toolhost as lucy_toolhost
+    return {**lucy_tools.CATALOG, **lucy_toolhost.entries()}   # the owner's approved folder tools too
 
 
 # Where statements are -----------------------------------------------------------------------------------------------

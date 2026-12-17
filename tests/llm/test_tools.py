@@ -18,10 +18,11 @@ PLANS = ("plan_save", "plan_handoff", "plan_status", "plan_result")   # plan 36 
 MEMORY = ("recall", "mind", "facts", "remember", "pin", "forget", "note")   # plan 29 Task 12 (owner-approved; security.json diff)
 MODELS = ("models", "model_load", "model_unload")   # plan 34 Task 4 (23 §9.3: the owner approved the light model tools)
 STACKS = ("stack_read", "stack_search", "stack_write", "stack_edit", "stack_link", "stack_archive")   # plan 42 T5 (read/light)
+FOLDER = ("tool_list", "tool_run", "tool_draft")   # Beta 3 M1: folder tools; tool_run_heavy always asks
 
 
 def test_allowed_lucy_exact():
-    want = tuple("mcp__lucytop__"+n for n in TODAY+WIDENED+CHAINS+PLANS+MEMORY+MODELS+STACKS)
+    want = tuple("mcp__lucytop__"+n for n in TODAY+WIDENED+CHAINS+PLANS+MEMORY+MODELS+STACKS+FOLDER)
     assert tools.allowed("lucy") == want
     assert lucy_panes.ALLOWED == want
 
@@ -32,7 +33,7 @@ def test_allowed_exact_tuple_updated():
     the task role never get note or remember."""
     before = tuple("mcp__lucytop__"+n for n in TODAY+WIDENED+CHAINS+PLANS)   # plan 36's plan tools came first in the merge
     assert lucy_panes.ALLOWED[:len(before)] == before
-    assert lucy_panes.ALLOWED[len(before):] == tuple("mcp__lucytop__"+n for n in MEMORY+MODELS+STACKS)   # plan 34 adds MODELS, plan 42 STACKS
+    assert lucy_panes.ALLOWED[len(before):] == tuple("mcp__lucytop__"+n for n in MEMORY+MODELS+STACKS+FOLDER)   # plan 34 adds MODELS, plan 42 STACKS
     assert "mcp__lucytop__dismiss_ask" not in lucy_panes.ALLOWED and tools.CATALOG["dismiss_ask"].grade == "heavy"
     grades = {n: tools.CATALOG[n].grade for n in MEMORY}
     assert grades == {"recall": "read", "mind": "read", "facts": "read", "remember": "light", "pin": "light",

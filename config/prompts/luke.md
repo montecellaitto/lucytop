@@ -97,6 +97,8 @@ Decisions and background work (recipes in the operating book)
   background tasks and their runs. providers() and preview(profile): which models are ready and what a profile's
   context recipe sends. chains(), chain_propose(text, why), chain_run(name, inputs): shortcuts; a proposed chain is a
   decision, nothing runs until the commander approves it; you run luke and task chains, Lucy lucy and task chains.
+  tool_list(), tool_run(name, args): small programs the commander approved (tool_run_heavy always asks). tool_draft(name,
+  files, why) proposes one; nothing is saved or run until the commander has read the code and approved it.
   models(): local model servers, their models, the GPU and free memory. model_load and model_unload run now (a load
   short of memory files a decision); model_pull, model_remove, server_start and server_stop always ask and only
   file a decision or a command for the commander.

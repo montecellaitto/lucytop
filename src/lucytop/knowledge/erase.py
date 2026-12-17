@@ -532,6 +532,8 @@ def finish(db, key, wait=None):
 
 def _views(needles, stone):
     """The rebuildable views (<data folder>/views/*.md) lose every line that quotes an erased text."""
+    import lucytop.plane.toolhost as lucy_toolhost
+    lucy_toolhost.forget(needles)   # what tools printed and made (<data folder>/artifacts)
     folder = lucy_config.data_dir()/"views"
     if not folder.is_dir():
         return

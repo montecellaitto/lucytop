@@ -52,6 +52,11 @@ Kept in code on purpose (security boundaries and fixed facts, not tunables): the
 - `norms.*` (`knowledge/norms.py`, T6: what is normal per job, from the collector's own `metrics`, `history` and `changes`, no model; one hard doc `norm:<job>`, kind `norm`, source `collector`, versioned `<days>d@<last day>`, plus the collector's fact `job:<job> has norm:<job>`): `window_days` 7 whole UTC days covered, `min_samples` 3 hourly averages a metric label needs for its mean, p10 and p90, `max_labels` 50 labels per part named, `max_rows` 200000 rows one query reads, `chunk_lines` 40 lines per chunk, `fold_kinds` `[change]` doc kinds that are change batches (their meta names the `job`), `fold_batch` 500 chunks one fold archives (archived once a norm covers their job and they are older than its window; never deleted).
 - Wiring (plan 35 T11): dreaming's steps are coalesce, fragment, then the 4b steps `labels`, `reflect`, `norms`, `test_hypotheses` and `selfmod_review` (each one step or one task, at most once per dream, never queuing a model task while F12 pauses; `selfmod_review` is a no-op until `knowledge/trial.py` exists), then centroids, archive, the hypothesis cap, catch-up and re-summaries. The mind loop anticipates for a voice whose turn ended, makes bridge ideas when a working set changes and keeps a snapshot on a notable event. The prompt hook marks the anticipated items and working-set nodes the prompt names as used.
 
+## Folder tools (`tools.*`, Beta 3 M1)
+
+- `tools.*` (`plane/toolhost.py`; `lucytop.py --tools`, `--tool`): `max_seconds` 600 the longest timeout a tool may ask for, `output_kb` 256 of its output kept, `keep_runs` 20 runs kept per tool in `<data folder>/artifacts/`, `max_kb` 2048 for a tool's folder, `draft_kb` 64 for one a voice proposes.
+- `data/tools/template/`: what `--tools new NAME` starts from. LucyTop's own tools are in the repo's `tools/`; yours are in `<data folder>/tools/`.
+
 ## Evaluation (`evals.*`, Beta 3 M0)
 
 - `evals.*` (`knowledge/evals.py`, `lucytop.py --evals`): `k` 10 hits one question reads (`hit_at_5` looks at the first 5), `timeout_seconds` 3600 for one part of a run.

@@ -1,0 +1,9 @@
+name: $name
+purpose: say what it does in one line
+outputs: what it prints or makes
+grade: read            # read (only looks) | light (small, undoable) | heavy (asks you every time)
+needs: []              # screen, input, network (each makes it heavy), files
+roles: [lucy, luke, task]
+timeout: 60            # seconds, then it is stopped
+inputs:                # each reaches the program as --name value (a bool that is true as --name)
+  who: {type: text, default: you, desc: an example input}

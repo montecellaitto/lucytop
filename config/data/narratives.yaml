@@ -185,6 +185,9 @@ sources:
   decision.memory:         # payload {op, text, form, links, sources}
     prose: true
     say: "Remember: ${payload.text}"
+  decision.newtool:        # payload {folder, files, why}: a voice's tool (plane/toolhost.py); Enter shows its code
+    prose: true
+    say: ["Let the voices run this new or changed program: ${payload.folder}.", "${payload.why}"]
   decision.shortcut:       # payload {name, chain, why, base}
     prose: true
     say: "Store the shortcut ${payload.name}."

@@ -1805,7 +1805,7 @@ def cli_main():
     import lucytop.plane.readers as lucy_plane, lucytop.plane.summary as lucy_summary, lucytop.core.install as lucy_install
     import lucytop.plane.journal as lucy_journal, lucytop.plane.bus as lucy_bus, lucytop.plane.pause as lucy_pause
     import lucytop.models.jobs as lucy_model_jobs
-    import lucytop.plane.audit as lucy_audit, lucytop.plane.tokens as lucy_tokens, lucytop.knowledge.evals as lucy_evals
+    import lucytop.plane.audit as lucy_audit, lucytop.plane.tokens as lucy_tokens, lucytop.knowledge.evals as lucy_evals, lucytop.plane.toolhost as lucy_toolhost
     import lucytop.knowledge.recall as lucy_recall, lucytop.knowledge.mind as lucy_mind, lucytop.knowledge.monologue as lucy_monologue
     lucy_config.use_tmux()
     lucy_plane.add_flags(parser)
@@ -1815,6 +1815,7 @@ def cli_main():
     lucy_audit.add_flags(parser)
     lucy_tokens.add_flags(parser)
     lucy_evals.add_flags(parser)
+    lucy_toolhost.add_flags(parser)
     lucy_model_jobs.add_flags(parser)
     lucy_summary.add_flags(parser)
     lucy_recall.add_flags(parser)
@@ -1889,6 +1890,8 @@ def cli_main():
         raise SystemExit(lucy_tokens.run_cli(args))
     if lucy_evals.wanted(args):
         raise SystemExit(lucy_evals.run_cli(args))
+    if lucy_toolhost.wanted(args):
+        raise SystemExit(lucy_toolhost.run_cli(args))
     if lucy_model_jobs.wanted(args):
         raise SystemExit(lucy_model_jobs.run_cli(args))
     if lucy_plane.wanted(args):

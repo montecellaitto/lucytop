@@ -1,0 +1,2 @@
+inputs: {top: 3}
+expect: ["MEMORY", "OF RAM", "total of"]

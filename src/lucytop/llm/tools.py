@@ -1,6 +1,8 @@
 """The tool catalog: a security list in code. Every LucyTop MCP tool with its grade and the roles that hold it. Lucy's
 ALLOWED (lucy/panes.py, a literal tuple) must equal allowed("lucy"); a task's grant is checked by check_grant; a granted or
-approved catalog tool runs through dispatch, masked and capped. Changing this table is a code change the owner approves."""
+approved catalog tool runs through dispatch, masked and capped. Changing this table is a code change the owner approves.
+A lookup that misses it finds an approved folder tool (Beta 3 M1; plane/toolhost.py): those are never iterated, counted
+or pre-allowed, so the table stays the whole security list."""
 import time
 from typing import Callable, NamedTuple
 
@@ -21,6 +23,23 @@ class Tool(NamedTuple):
     grade: str
     roles: frozenset
     fn: Callable
+
+
+class Catalog(dict):
+    """The table, whose lookups fall back to the owner's approved folder tools (plane/toolhost.py catalog)."""
+
+    def __missing__(self, name):
+        import lucytop.plane.toolhost as lucy_toolhost
+        found = lucy_toolhost.catalog(name)
+        if found is None:
+            raise KeyError(name)
+        return found
+
+    def get(self, name, default=None):
+        try:
+            return self[name]
+        except (KeyError, TypeError):   # TypeError: a name a model made up that isn't text
+            return default
 
 
 def _task_brief() -> str:
@@ -91,7 +110,7 @@ def run_command(cmd: str) -> str:
 # same lucy-prompt door). _LK is kept as a name for the chain tools that already held both.
 _L, _LK, _LT, _T, _N = frozenset({"lucy", "luke"}), frozenset({"lucy", "luke"}), frozenset({"lucy", "luke", "task"}), frozenset({"task"}), frozenset({"lucy", "luke", "task", "native"})
 _LKT = frozenset({"lucy", "luke", "task"})
-CATALOG: dict[str, Tool] = {t.name: t for t in (
+CATALOG: dict[str, Tool] = Catalog({t.name: t for t in (
     Tool("snapshot", "stored dashboard reading for a section", "read", _L, lucy_mcp.snapshot),
     Tool("inspect", "linked records for a port or pid", "read", _L, lucy_mcp.inspect),
     Tool("report", "a section's report", "read", _L, lucy_mcp.report),
@@ -155,6 +174,11 @@ CATALOG: dict[str, Tool] = {t.name: t for t in (
     Tool("stack_edit", "change one passage of a Stacks page (cohere rules; never a body kept local)", "light", _LK, lucy_mcp.stack_edit),
     Tool("stack_link", "add a weak reference to a Stacks page", "light", _LK, lucy_mcp.stack_link),
     Tool("stack_archive", "put a Stacks page away (moved, never deleted)", "light", _LK, lucy_mcp.stack_archive),
+    # Beta 3 M1: folder tools (plane/toolhost.py); tool_run refuses a heavy one, so a heavy one always asks the owner
+    Tool("tool_list", "the owner's and LucyTop's folder tools you may run", "read", _LK, lucy_mcp.tool_list),
+    Tool("tool_run", "run an approved read or light folder tool", "light", _LK, lucy_mcp.tool_run),
+    Tool("tool_run_heavy", "run an approved folder tool that asks the owner every time", "heavy", _LK, lucy_mcp.tool_run_heavy),
+    Tool("tool_draft", "file a new or changed folder tool as a Decision (nothing is written or run)", "light", _LK, lucy_mcp.tool_draft),
     Tool("approve", "approve an action", "heavy", _L, lucy_mcp.approve),
     Tool("reject", "reject an action", "heavy", _L, lucy_mcp.reject),
     Tool("pause", "F12 pause on or off", "heavy", _L, lucy_mcp.pause),
@@ -164,7 +188,7 @@ CATALOG: dict[str, Tool] = {t.name: t for t in (
     # plan 35 T14: the initialization recipes' one step (config/data/init/*.yaml); light: a task chain asks first
     Tool("init_step", "ask the librarian to run an initialization recipe, indexer or baseline job", "light", _T, init_step),
     Tool("run_command", "a shell command a model wrote (handed to the owner)", "command", _T, run_command),
-)}
+)})
 
 
 def allowed(role) -> tuple[str, ...]:

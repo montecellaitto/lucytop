@@ -1,0 +1,12 @@
+name: memory-by-app
+purpose: how much memory each running app uses, largest first
+outputs: a table of memory, share of RAM, process count and app, then the total
+grade: read
+needs: []
+roles: [lucy, luke, task]
+platforms: [darwin]
+timeout: 20
+run: run.sh
+inputs:
+  top: {type: int, default: 15, min: 0, max: 1000, desc: how many rows; 0 shows all}
+  processes: {type: bool, default: false, desc: single processes with their PIDs instead of apps}
