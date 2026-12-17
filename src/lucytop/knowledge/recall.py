@@ -214,7 +214,18 @@ def _keywords(db, query, kinds, since, limit):
         args.append(float(since))
     sql += " ORDER BY bm25(fts) LIMIT ?"
     out = []
-    for rowid, ref, kind, title, path, mtime in db.execute(sql, args+[int(limit)]):
+    rows = None
+    if not kinds and since is None:
+        # Rank before joining the file map. Refill with the filtered query if an archived chunk took a slot.
+        rows = db.execute("WITH best AS MATERIALIZED (SELECT rowid AS n,bm25(fts) AS cost "
+                          "FROM fts WHERE fts MATCH ? ORDER BY cost LIMIT ?) "
+                          "SELECT b.n,f.ref,f.kind,f.title,f.path,fl.mtime FROM best b JOIN fts f ON f.rowid=b.n "
+                          "LEFT JOIN chunks c ON c.n=b.n "
+                          "LEFT JOIN files fl ON b.n<0 AND fl.path=substr(f.ref,6) WHERE b.n<0 OR c.archived=0 ORDER BY b.cost",
+                          args+[int(limit)]).fetchall()
+    if rows is None or len(rows) < limit:
+        rows = db.execute(sql, args+[int(limit)])
+    for rowid, ref, kind, title, path, mtime in rows:
         if rowid < 0:
             out.append((ref, {"id": ref, "kind": kind, "ref": path, "title": title, "text": path, "at": mtime or 0,
                               "hard": True, "importance": 0.0, "chunk": None}))
@@ -517,6 +528,8 @@ def _out(hit, score, why):
         out["sources"] = [mask(x) for x in hit["sources"]]   # a summary points to its sources, never replaces them
     out.update({k: mask(hit[k]) for k in ("who", "conf") if isinstance(hit.get(k), str)})   # an experience item's
     out.update({k: hit[k] for k in ("journal", "episode", "lines", "also") if isinstance(hit.get(k), (int, str))})
+    if hit.get("trail"):
+        out["path"] = [mask(x) for x in hit["trail"]]
     if hit.get("folded"):
         out["folded"] = [mask(x) for x in hit["folded"]]
     if hit.get("owner"):   # the owner said or wrote it; "stays" when it is a rule, a correction or their own memory
@@ -752,6 +765,8 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
                 return None
             again = _rerank(ranked, {name: (vec, eng) for name, (vec, eng, _) in found.items()}, own, lock, by)
             ranked = again if again is not None else [(t, hit, why+SKIPPED) for t, hit, why in ranked]
+        if mode != "spread" and not (late and late.get("missed")):
+            ranked = ladder.episodes(ranked)
         ranked = _corrections(db, ranked, local)   # principle 4: the owner's correction comes ahead of what it corrects
         ranked = _one_voice(ranked)
         if collapse:   # doc 51 mechanism 3 (diverse): near-duplicates fold into one hit before the top k

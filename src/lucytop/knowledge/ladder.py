@@ -101,7 +101,10 @@ def stamp(hits):
     for h in hits:
         if "origin" not in h:
             rung = "vectors" if h["why"].split()[0] in ("meaning", "both") else "words"
-            _origin(h, rung, "stacks" if h["kind"] == stacks.HIT_KIND else "knowledge")
+            if h.get("journal") or h["kind"] == "episode":
+                _origin(h, "walk" if h.get("path") else rung, "journal", path=h.get("path"))
+            else:
+                _origin(h, rung, "stacks" if h["kind"] == stacks.HIT_KIND else "knowledge")
     return hits
 
 
@@ -160,6 +163,33 @@ def words(query, n, local):
             if body.get("id") and query.casefold() in str(body.get("claim") or "").casefold():
                 out.append(MEMORY+body["id"])
     return list(dict.fromkeys(out))
+
+
+def episodes(ranked):
+    """Two hops through provenance only. A matching action and another matching line support the best line."""
+    groups = {}
+    for i, (_, h, _) in enumerate(ranked):
+        if h.get("episode") and h.get("journal") and h["kind"] in ("act", "line") and not h.get("local_only"):
+            groups.setdefault(h["episode"], []).append(i)
+    cfg = config.get("knowledge.walk")
+    if cfg["reach"] < 2:
+        return ranked
+    top = ranked[0][0] if ranked else 0.
+    for episode, group in groups.items():
+        lines = [i for i in group if ranked[i][1]["kind"] == "line"]
+        acts = [i for i in group if ranked[i][1]["kind"] == "act"]
+        if len(lines) < 2 or not acts:
+            continue
+        best = lines[0]
+        score, hit, why = ranked[best]
+        support = sum(ranked[i][0] for i in group if i != best)/(len(group)-1)**.5
+        bonus = cfg["weight"]*cfg["damping"]**2*min(support, top)
+        if 0 not in group:   # keep an independent direct answer first
+            bonus = min(bonus, top-score)
+        if bonus > 0:
+            hit["trail"] = [ranked[acts[0]][1]["id"], "part_of", f"episode:{episode}", "contains", hit["id"]]
+            ranked[best] = (score+bonus, hit, why)
+    return sorted(ranked, key=lambda r: -r[0])
 
 
 def diverse(hits, k):

@@ -246,3 +246,29 @@ def test_forget_rewrites_vector_backup(data, tmp_path, fake_embedder):
         assert check.execute("SELECT item FROM item_vecs").fetchall() == [("memory:k",)]
         if vec.load(check)[0]:
             assert check.execute(f"SELECT item FROM {vec.table('demo')}").fetchall() == [("memory:k",)]
+
+
+def test_walk_follows_visible_journal_sources_before_cutoff(data):
+    _, kdb = data
+    for i, (kind, text) in enumerate([("act", "harbor"), ("line", "harbor plans"), ("line", "harbor plans approved")], 1):
+        library.upsert_doc(kdb, {"kind": kind, "id": f"{kind}:{i}", "meta": {"episode": 7, "journal": i}}, [text])
+
+    def first(mode):
+        return recall.search(kdb, "harbor", None, None, k=1, mode=mode)[0]
+
+    assert first("spread")["id"] == "act:1"
+    hit = first("walk")
+    assert hit["path"] == ["act:1", "part_of", "episode:7", "contains", "line:2"]
+    assert hit["origin"]["store"] == "journal" and hit["raw"] == ["harbor plans"]
+    kdb.execute("UPDATE docs SET meta=json_set(meta,'$.local_only',1) WHERE id='line:3'")
+    assert first("walk")["id"] == "act:1"
+
+
+def test_source_walk_keeps_independent_top_and_replaces_archived(data):
+    _, kdb = data
+    for i, kind in enumerate(("manual", "line", "act", "line")):
+        library.upsert_doc(kdb, {"kind": kind, "id": f"{kind}:{i}", "importance": .1 if not i else 0,
+                                 "meta": {"episode": 8, "journal": i}}, ["cobalt"])
+    assert recall.search(kdb, "cobalt", None, None, k=1)[0]["id"] == "manual:0"
+    kdb.execute("UPDATE chunks SET archived=1 WHERE doc='manual:0'")
+    assert len(recall._keywords(kdb, "cobalt", None, None, 3)) == 3
