@@ -35,7 +35,8 @@ These are the things that pulled earlier sessions off course. If your milestone 
 
 - Any server besides lucyd in the base install, any broker or database server (NATS only behind the opt-in `team` profile: SQLite per machine synced over NATS, never Postgres), containers, and any framework in core (LangChain, LangGraph, LlamaIndex, NetworkX, an ORM; Haystack only in the `ingest` extra). The only new required dependency is `sqlite-vec`. The stack is TRD §7.
 - The paid Anthropic API, the Agent SDK on my login, `--bare`, or a new model provider.
-- Per-voice allowances or caps (actions per hour, tokens per day, step budgets, nudge quotas). Use gauges and response dials.
+- New per-voice allowances or caps (actions per hour, tokens per day, step budgets, nudge quotas). Use gauges and response dials. Runaway loops are stopped by circuit breakers (60 §3.9), and today's `initiative.CAPS`, `chat.RELAY_BUDGET` and `ideas.per_hour` stay until those breakers are built and tested: never delete them on your own.
+- Storing a whole reply or paragraph as an idea, gating an act on confidence, or loosening a message schema to make a test pass. An idea is one readable claim with `about`, `cause` and `source` (60 §3.1).
 - New curses features or polish: panes, F-keys, glyphs, text-cut and number rules, Mind window tweaks. The curses views are being replaced; they only need to keep working.
 - Rewriting, renaming or moving a Beta 2 subsystem your milestone does not name.
 - New design docs, renumbering, or long doc rewrites. A milestone's doc work is a few lines in 56 ("As built"), 23 (rulings) and `docs/whats-new-beta-3.md`, plus CLAUDE.md pointers.
@@ -54,6 +55,9 @@ These are the things that pulled earlier sessions off course. If your milestone 
 - The mind graph holds ideas only; machine things and events go in the world record. A memory is an idea; "memory" means the stores.
 - Nothing between participants goes around the mental corpus; every message is on the machine bus.
 - Light: the only server of LucyTop's own is lucyd. The base install adds only `sqlite-vec` (pinned). Everything else is a pyproject extra installed only after I say yes: `local` (managed Ollama), `ann` (usearch), `ingest` (haystack-ai, telemetry off before import), `team` (nats-py; SQLite per machine synced over NATS, never Postgres). A 16 GB machine runs a local model only when I ask. Model servers are managed with leases, never built. Tier 0, with no local LLM, must always work, on macOS and Linux.
+- Build the whole conversational pub/sub and recall, on from the start (Ish, Dec 17): murmur, Mike's scored turn scheduler, the personalised PageRank walk and a context vector per idea, each in its milestone with its dials and gauges (60 §3.10). Don't stub one out as "wait until measured"; the evals tune the dials.
+- The librarian moves memories to where they will be used, guided by Mike and by what the mental corpus is saying, and fetches them into a voice's working set or wake packet when it needs them; every move is a message on the log (58 R14b).
+- Law 6 was adopted on Dec 17. The Laws stay mine: never edit `config/prompts/laws.md`, doc 48 or any Law text.
 - Never touch my live session: scratch `LUCYTOP_SOCKET`, `HOME` and `PATH`, and `LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test`. Never load, unload or restart my real launchd services.
 - Upgrade in place: every migration keeps a backup, preserves lineage, and is tested on a copy of real data.
 
