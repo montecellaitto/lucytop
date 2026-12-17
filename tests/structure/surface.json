@@ -305,6 +305,7 @@
   "stable_python",
   "status",
   "step_access",
+  "step_backup",
   "step_commands",
   "step_data",
   "step_dependencies",
@@ -3235,5 +3236,8 @@
   "NatsBus",
   "SqliteBus",
   "open_bus"
+ ],
+ "lucy_vec.py": [
+  "load"
  ]
 }

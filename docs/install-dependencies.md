@@ -31,9 +31,11 @@ the checkout without the installer.
 | numpy | none; none | the knowledge library: `knowledge/library.py`, `librarian.py`, `engine.py`, `dream.py` import it at load; `embed.py`, `recall.py`, `memory.py` lazily | in pyproject's dependencies; optional at runtime: without it the knowledge library, the librarian and memories are off (Lazy and recipes say so, never crash) | 32.7 MB | 2.3.0 |
 | onnxruntime | none; none | the MiniLM embedder (`knowledge/embed.py`, lazy import) | in pyproject's dependencies; optional at runtime: keyword-only recall without it | 74.3 MB | 1.27.0 |
 | tokenizers | none; none | MiniLM's `tokenizer.json` (`knowledge/embed.py`, lazy import) | in pyproject's dependencies; optional at runtime: keyword-only recall without it | 8.5 MB | 0.22.2 |
+| sqlite-vec | `==0.1.9`; same | vector tables inside SQLite (`storage/vec.py`); M4 moves the vectors there | in pyproject's dependencies; optional at runtime: numpy searches the vectors where it can't load (some Pythons can't load SQLite extensions) | 0.16 MB | 0.1.9 |
+| usearch · haystack-ai, pypdf, python-docx · nats-py | extras `ann` · `ingest` · `team` (`local` has no package) | nothing yet · nothing yet · `storage/bus.py` with `bus.backend: nats` | never installed without your yes | not measured | not measured |
 | pytest | test extra, none | the test suite | development only | 3.3 MB | unknown |
 | pytest-xdist | test extra, none | parallel tests (serial without it) | development, optional | 0.7 MB | unknown |
-| hypothesis | test extra, `==6.173.3` (the only exact pin) | property tests | development only | 8.2 MB | 6.173.3 |
+| hypothesis | test extra, `==6.173.3` (pinned exactly) | property tests | development only | 8.2 MB | 6.173.3 |
 
 mcp's dependencies (its `Requires-Dist`): anyio, httpx, httpx-sse, jsonschema, pydantic (>=2.11,<3),
 pydantic-settings, pyjwt[crypto] (pulls cryptography), python-multipart, sse-starlette, starlette, typing-extensions,
@@ -41,11 +43,11 @@ typing-inspection, uvicorn. Measured: cryptography 22.4 MB, pydantic_core 4.4 MB
 total: unknown (not summed).
 
 Notes:
-- No package has an upper bound; pip takes the newest wheels at install time. Wheels for a future Python (3.14) of
+- sqlite-vec is pinned; no other package has an upper bound: pip takes the newest wheels at install time. Wheels for a future Python (3.14) of
   onnxruntime and tokenizers: unverified.
 - `install.modules` ([yaml, mcp]) is what decides whether the private environment is "ok"; numpy, onnxruntime and
   tokenizers are reported by `--check` (§8) but a venv without them still counts as ok.
-- Total of the five runtime packages plus mcp's tree: about 150 MB (derived from the measured parts, not measured as
+- Total of the six runtime packages plus mcp's tree: about 150 MB (derived from the measured parts, not measured as
   one number). Download: ~40–60 MB of wheels for numpy, onnxruntime and tokenizers (documented, design 37 §4.5).
 
 ## 2. System tools
@@ -218,7 +220,7 @@ per item with its status: `present <version>`, `present (<path>)`, `missing (...
 
 | Item | How it is checked | Bound |
 |---|---|---|
-| PyYAML, mcp, numpy, onnxruntime, tokenizers (from pyproject's dependencies) | imported, and their versions read (`importlib.metadata`), in the private environment's Python, or the running Python when there is none yet; `python -B` (no bytecode written) | `install.probe_timeout` 10 s |
+| PyYAML, mcp, numpy, onnxruntime, tokenizers, sqlite-vec (from pyproject's dependencies) | imported, and their versions read (`importlib.metadata`), in the private environment's Python, or the running Python when there is none yet; `python -B` (no bytecode written) | `install.probe_timeout` 10 s |
 | tmux, swiftc, claude | `tmux -V`, `swiftc --version`, `claude --version` (swiftc: `xcode-select -p` first when it is the /usr/bin stub) | `install.probe_timeout` each |
 | man, mandoc, mdfind, mdls, git, curl, lsof, leaf, docker, tailscale | looked up on PATH (tailscale: also the app), never run | none needed |
 | ollama with `knowledge.ollama_model` | one GET of the registry's ollama `/api/tags`, only when it is plain http on loopback; no proxy, no redirect; skipped cleanly when nothing answers | `install.providers.timeout` 1 s |

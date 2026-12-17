@@ -6,3 +6,5 @@ mcp>=1
 numpy
 onnxruntime
 tokenizers
+# Vector tables inside SQLite; the one addition of Beta 3 (M1b). Where it can't load, numpy searches the vectors.
+sqlite-vec==0.1.9
