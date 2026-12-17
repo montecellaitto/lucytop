@@ -72,8 +72,8 @@ def test_a_newer_idea_against_it_is_said(db):
     assert memory.against(db, a[7:]) == "The backup keeps one copy since the move" and memory.against(db, b[7:]) is None
     (hit,) = recall._memories([a]).values()
     assert hit["status"] == "archived" and hit["against"].startswith("The backup keeps one copy")
-    import lucytop.knowledge.monologue as monologue
-    assert "something newer says otherwise: The backup keeps one copy since the move" in monologue._why({**hit, "why": "keywords"}, db, NOW+31*DAY)
+    import lucytop.knowledge.mind.wake as lucy_wake
+    assert "something newer says otherwise: The backup keeps one copy since the move" in lucy_wake._why({**hit, "why": "keywords"}, db, NOW+31*DAY)
 
 
 @pytest.mark.parametrize("strength, want", [("strong", "live"), ("keywords", "live"), ("weak", "dormant")])

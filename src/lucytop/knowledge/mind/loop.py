@@ -114,8 +114,8 @@ class Loop(threading.Thread):
             lucy_mind.write_graph_view(self.mind)
 
     def _thoughts(self):
-        import lucytop.knowledge.monologue as lucy_monologue
-        lucy_monologue.write_view(state=self.mind.state(), mind_db=self.mind.db)
+        import lucytop.knowledge.mind.thoughts as lucy_thoughts
+        lucy_thoughts.write_view(state=self.mind.state(), mind_db=self.mind.db)
 
     # -- Stage 4b wiring (plan 35 T11): anticipation between turns, bridges on a working-set change, snapshots ----------
     def _recall(self, agent, hits):

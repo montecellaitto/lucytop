@@ -910,10 +910,10 @@ class BusFeed(Picks, Feed):
         from lucytop.core.text import fold_repeats
         if self.raw:   # raw: every event as it came, nothing folded
             return [{"id": e["id"], "e": e, "n": 1, "since": None} for e in self.visible()]
-        import lucytop.knowledge.monologue as lucy_monologue
+        import lucytop.knowledge.mind.thoughts as lucy_thoughts
         got = [e if "said" in e else readable(e) for e in self.visible()]
         def key(e):   # who said what: Lucy's and Luke's same sentence stay two lines (a stable key: a repeat keeps the selection)
-            return (e.get("kind"), lucy_monologue.speaker(chat_source(e))[0], e.get("said"))
+            return (e.get("kind"), lucy_thoughts.speaker(chat_source(e))[0], e.get("said"))
         return [{"id": key(e), "e": e, "n": n, "since": since if n > 1 else None}
                 for e, n, since in fold_repeats(got, key=key, when=lambda e: e.get("at"))]
 
@@ -925,12 +925,12 @@ class BusFeed(Picks, Feed):
             return [(None, [("no events yet" if self.all else "nothing yet beyond routine readings · * shows every kind", "dim")])]
         if self.raw:   # as before B13: time, topic, source, short payload; every event the filters let through, unfolded
             return [(g["id"], [(event_line(g["e"], w), "norm")]) for g in rows]
-        import lucytop.knowledge.monologue as lucy_monologue
+        import lucytop.knowledge.mind.thoughts as lucy_thoughts
         marks, acts, limit = setting("marks") or {}, set(setting("acts") or ()), int(setting("item_lines"))
         out, last, cfg = [], None, (limit, setting("name_width"))
         for g in rows:   # who published it (ui.mind_chat.speakers), a name only when it changes; an Error stays red
             e = g["e"]
-            name = lucy_monologue.speaker(chat_source(e))[0]
+            name = lucy_thoughts.speaker(chat_source(e))[0]
             mark = str(marks.get("waiting") or "") if waiting(e) else str(marks.get("act") or "") if name in acts else ""
             style = "tone:error" if e.get("kind") == "error" else None
             said = e.get("said") or e.get("topic", "")
@@ -980,14 +980,14 @@ class BusFeed(Picks, Feed):
 
     def card(self, w):
         """Enter: the line whole (who, when, how often), then the raw topic and the masked JSON (only here)."""
-        import lucytop.knowledge.monologue as lucy_monologue
+        import lucytop.knowledge.mind.thoughts as lucy_thoughts
         g = next((g for g in self.groups() if g["id"] == self.detail), None)
         if g is None:
             return [("that line is gone from the list · Esc returns", "dim")]
         d = g["e"]
         from lucytop.core.text import repeat_note
         words = setting("card") or {}
-        name = lucy_monologue.speaker(chat_source(d))[0]
+        name = lucy_thoughts.speaker(chat_source(d))[0]
         top = card_lines(_say(words.get("thought"), name=name, time=_clock(d.get("at"))), d.get("said") or d.get("topic", ""),
                          [(words.get("seen") or "Seen", repeat_note(g["n"], _hhmm(g["since"]) if g["since"] else None))],
                          w, speaker_tone(name), skip=self.card_skip())
@@ -1004,6 +1004,7 @@ def thinking_items(cursors, voice=None, now=None):
     None when there is no store yet. Everything the Thinking pane (and MCP read_pane "thoughts" / "window") shows comes
     through here: plan 42's cloud boundary (stacks.cloud_ok) filters it in this one place when the two plans meet."""
     import lucytop.knowledge.mind as lucy_mind
+    import lucytop.knowledge.mind.thoughts as lucy_thoughts
     import lucytop.knowledge.monologue as lucy_monologue
     if not lucy_store.path().exists():
         return None
@@ -1011,7 +1012,7 @@ def thinking_items(cursors, voice=None, now=None):
     mind_db = lucy_mind.read_only()
     try:
         now = time.time() if now is None else now
-        got = lucy_monologue._gather_items(state, mind_db, now-86400, voice, cursors, int(lucy_monologue.setting("thoughts_lines")))
+        got = lucy_thoughts._gather_items(state, mind_db, now-86400, voice, cursors, int(lucy_monologue.setting("thoughts_lines")))
     finally:
         state.close()
         if mind_db is not None:
@@ -1043,8 +1044,8 @@ class ThoughtsFeed(Picks, Feed):
     def _gather(self, fresh):
         with self.io:
             if fresh or self.cursors is None:
-                import lucytop.knowledge.monologue as lucy_monologue
-                self.cursors = lucy_monologue._cursors()
+                import lucytop.knowledge.mind.thoughts as lucy_thoughts
+                self.cursors = lucy_thoughts._cursors()
             got = thinking_items(self.cursors, self.voice)
         if got is None:
             self.error = "no store yet: no thoughts"
@@ -1114,12 +1115,12 @@ class ThoughtsFeed(Picks, Feed):
         cached = getattr(self, "_groups", None)
         if cached is not None and cached[0] == self.stamp():
             return cached[1]
-        import lucytop.knowledge.monologue as lucy_monologue
+        import lucytop.knowledge.mind.thoughts as lucy_thoughts
         from lucytop.core.text import fold_repeats
         got = [x if isinstance(x, dict) else {"said": str(x), "line": str(x)} for x in self.shown()]
         got = [x for x in got if not x.get("raw_only") and (self.internals or not x.get("internal"))]
-        out = [{"id": (lucy_monologue.speaker(t.get("who"))[0], t.get("said")), "t": t, "n": n, "since": since if n > 1 else None}
-               for t, n, since in fold_repeats(got, key=lambda t: (lucy_monologue.speaker(t.get("who"))[0], t.get("said")),
+        out = [{"id": (lucy_thoughts.speaker(t.get("who"))[0], t.get("said")), "t": t, "n": n, "since": since if n > 1 else None}
+               for t, n, since in fold_repeats(got, key=lambda t: (lucy_thoughts.speaker(t.get("who"))[0], t.get("said")),
                                                when=lambda t: t.get("at"))]
         self._groups = (self.stamp(), out)
         return out
@@ -1145,7 +1146,7 @@ class ThoughtsFeed(Picks, Feed):
     def card(self, w):
         """Enter: the thought whole, where it was said, how often, and the line as written (ids only here)."""
         from lucytop.core.text import repeat_note
-        import lucytop.knowledge.monologue as lucy_monologue
+        import lucytop.knowledge.mind.thoughts as lucy_thoughts
         words = setting("card") or {}
         if isinstance(self.detail, tuple) and self.detail[:1] == ("raw",):
             got = self.shown()
@@ -1157,7 +1158,7 @@ class ThoughtsFeed(Picks, Feed):
             if g is None:
                 return [("that thought is gone from the list · Esc returns", "dim")]
             t = g["t"]
-        name = lucy_monologue.speaker(t.get("who"))[0]
+        name = lucy_thoughts.speaker(t.get("who"))[0]
         where = str(t.get("where") or "")
         place = next((v for k, v in (words.get("where") or {}).items() if fnmatch.fnmatchcase(where, str(k))), where)
         return card_lines(_say(words.get("thought"), name=name, time=_clock(t.get("at"))), t.get("said"),

@@ -15,7 +15,8 @@ import lucytop.knowledge.indexers as lucy_indexers
 import lucytop.knowledge.indexers.stacks as lucy_index_stacks
 import lucytop.knowledge.memory as lucy_memory
 import lucytop.knowledge.mind as lucy_mind
-import lucytop.knowledge.monologue as lucy_monologue
+import lucytop.knowledge.mind.thoughts as lucy_thoughts
+import lucytop.knowledge.mind.wake as lucy_wake
 import lucytop.lucy.mcp as lucy_mcp
 import lucytop.plane.store as lucy_store
 import lucytop.plane.summary as lucy_summary
@@ -136,13 +137,13 @@ def test_recipe_drops_excluded_kinds_for_cloud_profile(source, fake_server, sett
             out = "\n".join(line for f in ("memories", "journal") for line in lucy_summary._source_lines(
                 state, lucy_store.local_host(), {"from": f, "max_rows": 50, "since": ""}, time.time())[0])
         elif source == "context":
-            out = lucy_monologue.build("lucy", "zqfamily")   # doc 51: the wake packet's nearest items for the cue
+            out = lucy_wake.build("lucy", "zqfamily")   # doc 51: the wake packet's nearest items for the cue
         elif source.startswith("pane_"):   # read_pane on the Mind window's panes, rendered off-screen
             out = lucy_mcp.read_pane(source[len("pane_"):], 200)+lucy_mcp.decisions("all")
         elif source == "window":   # the window's documents: views/mind.md and views/thoughts.md
             db = lucy_mind.read_only()
             try:
-                out = lucy_mind.graph_view(lucy_mind.Mind(db=db))+lucy_monologue.view_text(state, db)
+                out = lucy_mind.graph_view(lucy_mind.Mind(db=db))+lucy_thoughts.view_text(state, db)
             finally:
                 db.close()
         else:

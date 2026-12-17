@@ -223,9 +223,9 @@ def _save_thread(db, t):
 # -- conversations (doc 51 mechanism 7) ----------------------------------------------------------------------------
 
 def name(text):
-    """The librarian's name for a conversation (monologue.conversation_name)."""
-    import lucytop.knowledge.monologue as lucy_monologue
-    return lucy_monologue.conversation_name(ARROW.sub("", _one_line(text)))
+    """The librarian's name for a conversation (mind/talk.py conversation_name)."""
+    import lucytop.knowledge.mind.talk as lucy_talk
+    return lucy_talk.conversation_name(ARROW.sub("", _one_line(text)))
 
 
 def tag(cid, topic):
@@ -294,13 +294,13 @@ def _dot(a, b):
 
 
 def _place(line, vec, convs, cur, vecs):
-    import lucytop.knowledge.monologue as lucy_monologue
-    return lucy_monologue.conversation_place(line, vec, convs, cur, vecs)
+    import lucytop.knowledge.mind.talk as lucy_talk
+    return lucy_talk.conversation_place(line, vec, convs, cur, vecs)
 
 
 def _group(lines, vecs, said):
-    import lucytop.knowledge.monologue as lucy_monologue
-    return lucy_monologue.conversations(lines, vecs, said)
+    import lucytop.knowledge.mind.talk as lucy_talk
+    return lucy_talk.conversations(lines, vecs, said)
 
 
 def _vectors(texts):

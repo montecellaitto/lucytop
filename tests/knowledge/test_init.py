@@ -98,7 +98,7 @@ def test_init_all_orders_steps(quick):
     ours = [p for p in progress if p.get("step")]
     assert [p["done"] for p in ours] == list(range(1, 11)) and all(p["indexer"] == "init.all" and p["total"] == 10 for p in ours)
     assert len(journal("init init.all: ")) >= 20                          # every step: started and done
-    assert any("init indexed 3 apps" in line for line in __import__("lucytop.knowledge.monologue", fromlist=["x"]).thoughts())
+    assert any("init indexed 3 apps" in line for line in __import__("lucytop.knowledge.mind.thoughts", fromlist=["x"]).thoughts())
     with lucy_library.connect() as kdb:
         assert lucy_library.meta(kdb, "first_pass")
 

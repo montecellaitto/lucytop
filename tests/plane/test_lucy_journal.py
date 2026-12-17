@@ -4,7 +4,7 @@ import time
 import pytest
 
 import lucytop.cli as lucytop
-import lucytop.knowledge.monologue as lucy_monologue
+import lucytop.knowledge.mind.wake as lucy_wake
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as lucy_store
 
@@ -268,7 +268,7 @@ def test_hook_prompt_then_stop_one_episode(tmp_path):
     lucy_store.open_db().close()
     talk = transcript(tmp_path/"t.jsonl", "first answer", "the final answer")
     got = hook("CC", {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "transcript_path": talk, "prompt": "is docker up"})
-    assert got.returncode == 0 and lucy_monologue.DOWN in prompt_context(got.stdout)
+    assert got.returncode == 0 and lucy_wake.DOWN in prompt_context(got.stdout)
     got = hook("CC", {"hook_event_name": "Stop", "session_id": "s1", "transcript_path": talk, "stop_hook_active": False})
     assert (got.returncode, got.stdout) == (0, b"")
     with lucy_store.connect() as db:
@@ -355,7 +355,7 @@ def test_hook_in_process_is_bounded(monkeypatch, settings):
     t = time.monotonic()
     payload = json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": "held"})
     assert lucy_panes.journal_hook("C", io.BytesIO(payload.encode()), out) == 0
-    assert time.monotonic()-t < 1.6 and lucy_monologue.DOWN in prompt_context(out.getvalue())   # doc 51: the hook builds a keyword packet that says so
+    assert time.monotonic()-t < 1.6 and lucy_wake.DOWN in prompt_context(out.getvalue())   # doc 51: the hook builds a keyword packet that says so
     hold.rollback()
     hold.close()
     assert col("SELECT text FROM journal") == []

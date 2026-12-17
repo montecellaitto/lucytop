@@ -16,7 +16,7 @@ import lucytop.knowledge.librarian as lucy_librarian
 import lucytop.knowledge.library as lucy_library
 import lucytop.knowledge.memory as lucy_memory
 import lucytop.knowledge.mind as lucy_mind
-import lucytop.knowledge.monologue as lucy_monologue
+import lucytop.knowledge.mind.wake as lucy_wake
 import lucytop.llm.gateway as lucy_llm
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.pause as pause
@@ -89,10 +89,10 @@ def seams(log, result="did it"):
 # -- dreaming ---------------------------------------------------------------------------------------------------------
 
 def test_dream_order_with_4b_steps(state, trial):
-    assert list(dream.STEPS[2:2+len(dream.STACKS)]) == list(dream.STACKS)   # plan 42 T9: the Stacks tidy after fragment
+    assert list(dream.STEPS[3:3+len(dream.STACKS)]) == list(dream.STACKS)   # plan 42 T9: the Stacks tidy after fragment
     order = [s for s in dream.STEPS if s not in dream.STACKS]
-    assert order[:2] == ["coalesce", "fragment"] and order[2:7] == list(NEW)
-    assert order[7:] == ["centroids", "archive", "hypotheses", "catch_up", "resummarise"]
+    assert order[:3] == ["twins", "coalesce", "fragment"] and order[3:8] == list(NEW)
+    assert order[8:] == ["centroids", "archive", "hypotheses", "catch_up", "resummarise"]
     log = []
     d = dream.Dreamer(catch_up=lambda stop: log.append("catch_up") or "batch", **seams(log))
     got = [d.step(state) for _ in range(8)]
@@ -260,5 +260,5 @@ def test_prompt_marks_anticipated_use(state, mind):
             mind.node(f"entity:t:{i}", "entity", f"predicted thing {i}", now=now)
         mind.db.executemany("INSERT INTO anticipated(voice, ref, score, at, used) VALUES(?,?,?,?,0)",
                             [("lucy", f"entity:t:{i}", 1-i/20, now) for i in range(3)])
-    assert "entity:t:0" in lucy_monologue.used("lucy", "what about the predicted things?", mind.db)
-    assert lucy_monologue.used("lucy", "zzzz qqqq", mind.db) == [] and lucy_monologue.used("lucy", None, mind.db) == []
+    assert "entity:t:0" in lucy_wake.used("lucy", "what about the predicted things?", mind.db)
+    assert lucy_wake.used("lucy", "zzzz qqqq", mind.db) == [] and lucy_wake.used("lucy", None, mind.db) == []

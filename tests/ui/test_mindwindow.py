@@ -168,6 +168,7 @@ def test_knowledge_mind_window_row_opens_it():
 # ---- the Mind pane: a Mermaid slice drawn by leaf (owner: "need it in terminal, ... mainly for the mind graph")
 import lucytop.core.config as lucy_config  # noqa: E402
 import lucytop.knowledge.mind as lucy_mind  # noqa: E402
+import lucytop.knowledge.mind.thoughts as lucy_thoughts  # noqa: E402
 import lucytop.knowledge.monologue as lucy_monologue  # noqa: E402
 
 LONG = "a very long narrative about the database server that would never fit"
@@ -736,7 +737,7 @@ def test_thinking_dialogue_layout_and_fold(case):
     elif case == "focus_move":
         with store.connect() as db:
             store.publish(db, "mind.working_set", "lucy", {"voice": "lucy", "entered": ["disk"], "left": ["claude (pid 42)"]})
-        said = lucy_monologue._diary("working_set", None, entered="disk")
+        said = lucy_thoughts._diary("working_set", None, entered="disk")
     else:
         said = "same thought"
         for i in range(3):
@@ -814,10 +815,10 @@ def test_happening_filters_raw(topic, source, payload, shown):
         opened = feed.sel
         feed.event(ev(2, topic, payload, source=source))                                 # a repeat: the card stays open
         assert feed.sel == opened and feed.detail == opened and "× 2" in "\n".join(mw.text(feed, 40, 80))
-        import lucytop.knowledge.monologue as lucy_monologue
+        import lucytop.knowledge.mind.thoughts as lucy_thoughts
         other = "luke" if source != "luke" else "lucy"                                   # the same sentence by another speaker
         two = bus_feed(ev(1, topic, payload, source=source), ev(2, topic, payload, source=other))
-        speakers = {lucy_monologue.speaker(mw.chat_source(mw.readable(ev(1, topic, payload, source=s))))[0] for s in (source, other)}
+        speakers = {lucy_thoughts.speaker(mw.chat_source(mw.readable(ev(1, topic, payload, source=s))))[0] for s in (source, other)}
         assert len(two.groups()) == len(speakers)
 
 
@@ -1212,9 +1213,9 @@ def test_scenario_12_forget_through_the_chat_door(tmp_path, settings):
 @pytest.mark.parametrize("topic, kind, who", [("action.finished", "draft", "You"), ("action.started", "model", "Tasks"),
                                               ("action.proposed", "draft", "Luke")])
 def test_an_approved_act_never_speaks_as_its_proposer(topic, kind, who):
-    import lucytop.knowledge.monologue as lucy_monologue
+    import lucytop.knowledge.mind.thoughts as lucy_thoughts
     import lucytop.plane.journal as lucy_journal
-    assert lucy_monologue.speaker(mw.chat_source(ev(1, topic, {"kind": kind}, "luke")))[0] == who
+    assert lucy_thoughts.speaker(mw.chat_source(ev(1, topic, {"kind": kind}, "luke")))[0] == who
     row = {"at": 0, "source": "lucy-claude", "kind": "approval", "episode": "e", "refs": None}
     shown = lucy_journal.format_timeline([{**row, "text": f"{topic.split('.')[1]} {kind} #4: x"}], 0)[1]
     assert {"You": " user ", "Tasks": " task ", "Luke": " lucy-claude "}[who] in shown

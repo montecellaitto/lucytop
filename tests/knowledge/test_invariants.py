@@ -38,6 +38,8 @@ import lucytop.knowledge.lineage as lucy_lineage
 import lucytop.knowledge.memory as lucy_memory
 import lucytop.knowledge.mind as lucy_mind
 import lucytop.knowledge.mind.api as ideas_api
+import lucytop.knowledge.mind.thoughts as lucy_thoughts
+import lucytop.knowledge.mind.wake as lucy_wake
 import lucytop.knowledge.monologue as lucy_monologue
 import lucytop.knowledge.recall as lucy_recall
 import lucytop.knowledge.selfmod as lucy_selfmod   # K3 (T9)
@@ -408,8 +410,8 @@ class World:
         """A turn's working memory (plan 29 Task 11, the labelled working-memory lines): reads only, within
         mind.context_bytes, masked; the thoughts view reads only too."""
         before = self.snapshot()
-        out = lucy_monologue.build(voice, prompt, state=self.db, mind_db=self.mind.db, now=self.t)
-        lucy_monologue.thoughts(state=self.db, mind_db=self.mind.db, now=self.t)
+        out = lucy_wake.build(voice, prompt, state=self.db, mind_db=self.mind.db, now=self.t)
+        lucy_thoughts.thoughts(state=self.db, mind_db=self.mind.db, now=self.t)
         assert self.snapshot() == before
         assert len(out.encode()) <= int(lucy_config.get("mind.context_bytes"))
         assert not any(lucy_store.mask_text(line)[1] for line in out.split("\n"))
@@ -2703,7 +2705,7 @@ def check_22(w):
     hits = [{"id": f"stack:{rel}", "kind": lucy_stacks.HIT_KIND, "ref": rel[:-3], "title": rel.split("/")[-1][:-3],
              "by": (lucy_stacks.read(rel).meta.get("updated") or {}).get("by"),
              "stack_kind": rel.split("/")[0], "text": body} for rel, body in w.sentinels.items()]
-    context = lucy_monologue.build("lucy", "the beta plan", state=w.db, mind_db=w.mind.db, now=w.t,
+    context = lucy_wake.build("lucy", "the beta plan", state=w.db, mind_db=w.mind.db, now=w.t,
                                    search=lambda q, k: hits)
     lines, fenced_now, shown = context.split("\n"), False, 0
     for line in lines:

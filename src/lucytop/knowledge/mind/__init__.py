@@ -137,8 +137,8 @@ def breach_words(state, stream, value, expected, at=None):
 
 
 def _ago(seconds):
-    import lucytop.knowledge.monologue as lucy_monologue
-    return lucy_monologue.ago(seconds)
+    import lucytop.knowledge.mind.talk as lucy_talk
+    return lucy_talk.ago(seconds)
 
 
 def mask(text):

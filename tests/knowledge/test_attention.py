@@ -14,6 +14,7 @@ import lucytop.knowledge.attention as lucy_attention
 import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.knowledge.mind as lucy_mind
 import lucytop.knowledge.mind.api as api
+import lucytop.knowledge.mind.wake as lucy_wake
 import lucytop.knowledge.monologue as lucy_monologue
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as store
@@ -155,7 +156,7 @@ def test_steering_and_listening(case, state, mind, settings):
         assert after[1] == before[1] and all(after[0][k] >= v for k, v in before[0].items())   # nothing deleted
         with state:   # the bus moves on: the act scrolls away, the mark stays
             state.execute("DELETE FROM events WHERE topic='mind.steer'")
-        context = lucy_monologue.build("lucy", state=state, mind_db=mind.db, now=t)
+        context = lucy_wake.build("lucy", state=state, mind_db=mind.db, now=t)
         seen = lucy_attention.attention("lucy", state=state, mind_db=mind.db, now=t)
         if case == "focus":
             assert seen.focus[0]["kind"] == "owner" and seen.focus[0]["pending"]   # waits for her next turn
@@ -176,7 +177,7 @@ def test_steering_and_listening(case, state, mind, settings):
     elif case == "unreadable":
         with state:
             state.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (f"{lucy_attention.MARKS}.lucy", "{not json"))
-        context = lucy_monologue.build("lucy", state=state, mind_db=mind.db, now=t)
+        context = lucy_wake.build("lucy", state=state, mind_db=mind.db, now=t)
         assert "Working memory" not in context and lucy_attention.words("attention.context.unavailable", "lucy") in context
         assert [f["kind"] for f in lucy_attention.attention("lucy", state=state, mind_db=mind.db, now=t).focus] == ["unavailable"]
     elif case == "plan":

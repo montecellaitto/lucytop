@@ -1,6 +1,6 @@
 """The replay harness of doc 51 (docs/design/research/51c_Simulated_Day.md, 51 §6): the simulated day's 7 seed fixtures
 and 16 moments (day.yaml) replayed into a scratch data folder, then, at each wake, the packet the woken voice gets
-(monologue.context through the librarian's socket, as the pane hook asks for it) checked for each must-have item.
+(mind/wake.py context through the librarian's socket, as the pane hook asks for it) checked for each must-have item.
 
 (Beta 3 M0: moved here from tests/knowledge/replay so `lucytop --evals` runs it too, always in a child process with a
 scratch data folder: knowledge/evals.py. The days are config/data/evals/day.yaml and machine_day.yaml.)
@@ -33,6 +33,8 @@ import lucytop.knowledge.librarian as lucy_librarian
 import lucytop.knowledge.library as lucy_library
 import lucytop.knowledge.memory as lucy_memory
 import lucytop.knowledge.mind as lucy_mind
+import lucytop.knowledge.mind.talk as lucy_talk
+import lucytop.knowledge.mind.wake as lucy_wake
 import lucytop.knowledge.monologue as lucy_monologue
 import lucytop.knowledge.recall as lucy_recall
 import lucytop.knowledge.stacks as lucy_stacks
@@ -414,12 +416,12 @@ class Replay:
             return got
         self.lib.packet_search = searched
         try:
-            got, token = lucy_monologue._context(voice, prompt, 10 if self.server is not None else 1, full)
+            got, token = lucy_wake._context(voice, prompt, 10 if self.server is not None else 1, full)
         finally:
             self.lib.on_recall = real
             del self.lib.packet_search
         if token:   # confirmed as the hook confirms it (a degraded packet's too)
-            lucy_monologue.write_token(voice, token)
+            lucy_wake.write_token(voice, token)
         return got
 
     def _text(self, ref):
@@ -793,7 +795,7 @@ def _owner_dated(rp, c, m):
         for i, x in enumerate(lines):
             if x.endswith(text):
                 head = x if x != f"> {text}" else lines[i-1] if i else ""
-                got.setdefault(text, []).append(f"{lucy_monologue.ago(now-said)} ago" in head or
+                got.setdefault(text, []).append(f"{lucy_talk.ago(now-said)} ago" in head or
                                                 time.strftime("%Y-%m-%d", time.localtime(said)) in head)
     ok = bool(got) and all(all(v) for v in got.values())
     return ok, f"dated as said: {got or 'none in the packet'}" + ("" if ok else f"; e.g. {[x for x in lines if ' ago · ' in x and 'owner' in x][:3]}")
@@ -820,20 +822,20 @@ def _calibrated(rp, c, m):
     c["match"]: an item that, when placed among the nearest, is labelled unconfirmed (F6)."""
     p, strong, fair = rp.packet, float(lucy_recall.calibration("strong")), float(lucy_recall.calibration("fair"))
     if rp.server is None:
-        ok = lucy_monologue.DOWN in p and not any(w in p for w in ("strong match", "fair match"))
-        return ok, f"librarian down: not-sure notice {lucy_monologue.DOWN in p}; strengths claimed: {not ok}"
+        ok = lucy_wake.DOWN in p and not any(w in p for w in ("strong match", "fair match"))
+        return ok, f"librarian down: not-sure notice {lucy_wake.DOWN in p}; strengths claimed: {not ok}"
     placed = [rp.searched.get(x["id"], x) for x in rp.placed]
     bad = [(h["id"], h.get("strength"), h.get("chance")) for h in placed if h.get("strength") == "unmeasured" or (
         h.get("strength") in ("strong", "fair", "weak") and h.get("strength") != (
             "strong" if h.get("chance", fair) < strong else "fair" if h.get("chance", fair) < fair else "weak"))]
     sure = any(h.get("strength") in ("strong", "fair") for h in placed)
-    ok = not bad and (sure or lucy_monologue.NEAREST_ONLY in p)
+    ok = not bad and (sure or lucy_wake.NEAREST_ONLY in p)
     if c.get("match"):
         lines = p.splitlines()
         heads = [lines[i-1] for i, x in enumerate(lines) if i and c["match"] in x and " ago · " in lines[i-1]]
         ok = ok and all("unconfirmed" in x for x in heads)   # not among the nearest: not presented as an answer
         bad.append(f"{c['match']!r} placed as {heads or 'no nearest item'}")
-    return ok, f"{len(placed)} placed {[h.get('strength') for h in placed]}; not-sure line {lucy_monologue.NEAREST_ONLY in p}; {bad}"
+    return ok, f"{len(placed)} placed {[h.get('strength') for h in placed]}; not-sure line {lucy_wake.NEAREST_ONLY in p}; {bad}"
 
 
 def _model_when_needed(rp, c, m):

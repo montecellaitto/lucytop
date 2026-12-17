@@ -232,7 +232,7 @@ class FakeStream:
 def test_logs_batch_published_without_pane(db, monkeypatch, settings):
     """The collector's Publisher reads the system log and publishes logs.batch (source collector) with no Logs pane;
     a pane open meanwhile only follows (one publisher), and shows the summary with its evidence from those batches."""
-    import lucytop.knowledge.monologue as lucy_monologue
+    import lucytop.knowledge.mind.thoughts as lucy_thoughts
     import lucytop.plane.collector as lucy_collector
     import lucytop.plane.summary as lucy_summary
     settings(tasks__log_summary__min_interval_seconds=0)
@@ -276,7 +276,7 @@ def test_logs_batch_published_without_pane(db, monkeypatch, settings):
     assert "Resolver timed out." in text and "FAIL resolver: Query timed out" in text
     note = db.execute("SELECT text, refs FROM journal WHERE source='task' AND kind='finding'").fetchall()
     assert len(note) == 1 and "Resolver timed out." in note[0][0] and json.loads(note[0][1])["from"] == "task"
-    assert any("Resolver timed out." in line for line in lucy_monologue.thoughts(0))
+    assert any("Resolver timed out." in line for line in lucy_thoughts.thoughts(0))
     # the collector of scope all/service starts it; others never do
     started = []
     monkeypatch.setattr(lucy_collector, "start_logs", lambda stop: started.append(stop) or "publisher")

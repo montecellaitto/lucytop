@@ -9,6 +9,7 @@ from unittest import mock
 import pytest
 
 import lucytop.knowledge.mind as lucy_mind
+import lucytop.knowledge.mind.wake as lucy_wake
 import lucytop.knowledge.monologue as lucy_monologue
 import lucytop.lucy.panes as lucy_panes
 import lucytop.plane.actions as actions
@@ -315,7 +316,7 @@ def test_only_owner_doors_write_the_owner_stream(case, monkeypatch, capsys):
     assert owner_lines() == [("owner", "→ Lucy: check the fans")]
     assert listen.call_args.args[0] == "owner"            # the mind: both voices hear it (Mind.listen)
     with store.connect() as db:
-        context = lucy_monologue.build("luke", state=db)
+        context = lucy_wake.build("luke", state=db)
     assert "You: → Lucy: check the fans" in context        # Luke's next turn hears it, fenced as data
 
 
@@ -458,7 +459,7 @@ def test_a_voice_marks_the_owner_line_that_woke_it(case, monkeypatch):
             chat._owner_line(db, "→ Lucy: keep the wifi clear", ("lucy",), "pane", unsure=True)
         got = chat.voice_mark(db, chat.KEY["lucy"], "noted.\n" + (f"corrected: {reply[case]}" if case in reply else "rule: yes"))
         db.commit()
-        rules = [t for _, t in lucy_monologue._rules(db)]
+        rules = [t for _, t in lucy_wake._rules(db)]
     if case not in ("rule", "corrected", "voice_undo"):
         assert got is None and not any("148 GB" in t for t in rules)
         return
@@ -472,4 +473,4 @@ def test_a_voice_marks_the_owner_line_that_woke_it(case, monkeypatch):
         assert any("it's 148 GB, not 212" in t for t in rules)
     assert chat.undo_mark(got["journal"]) == got["journal"] and chat.undo_mark(got["journal"]) is None
     with store.connect() as db:
-        assert not any("148 GB" in t for _, t in lucy_monologue._rules(db))
+        assert not any("148 GB" in t for _, t in lucy_wake._rules(db))

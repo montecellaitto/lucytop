@@ -32,6 +32,7 @@ import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.knowledge.mind as lucy_mind
 import lucytop.knowledge.mind.api as lucy_api
 import lucytop.knowledge.mind.world as lucy_world
+import lucytop.knowledge.mind.thoughts as lucy_thoughts
 import lucytop.knowledge.monologue as lucy_monologue
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as lucy_store
@@ -77,7 +78,7 @@ def _n(key):
 
 def name(voice):
     """The speaker's name of a voice or stream (ui.mind_chat.speakers: Lucy, Luke, Librarian)."""
-    return lucy_monologue.speaker(voice)[0]
+    return lucy_thoughts.speaker(voice)[0]
 
 
 def words(source, voice, **record):
