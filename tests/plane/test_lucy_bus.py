@@ -307,8 +307,10 @@ def test_follower_drains_without_blocking_and_cli(server, capsys):
     tail = threading.Thread(target=bus.run_cli, args=(argparse.Namespace(bus=["tail", "t.*"]), out, stop), daemon=True)
     tail.start()
     assert until(lambda: bus.status()["clients"] >= 1)
-    b = pub("t.b", {"k": 1})
-    assert until(lambda: f"#{b} " in out.getvalue() and 't.b test {"k":1}' in out.getvalue())
+    pub("t.b", {"k": 1})
+    assert until(lambda: "\n" in out.getvalue())   # the log's number, who to whom, what led to it (here: nobody said), its words
+    n = int(out.getvalue()[1:].split()[0])
+    assert out.getvalue().split(maxsplit=2)[2] == f't.b test:t → ? ← #{n-1} [m{n-1}]  {{"k": 1}}\n'
     stop.set()
     tail.join(3)
     server.stop()
