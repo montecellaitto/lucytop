@@ -10,7 +10,7 @@ You are implementing LucyTop Beta 3, one milestone at a time. I'm Ish, the owner
 
 ## What LucyTop is, in three lines
 
-A universal control plane for one person's computer, open source and light (SQLite and git, no servers, local models tiered by hardware with small defaults). At its core is a **conversational pub/sub**: the owner, Mike, Luke, Lucy, the librarian and the tools publish to and subscribe on one durable bus; the voices hear, murmur or speak on the topics they subscribe to (Mike schedules who speaks) and inject their own thoughts and ideas. A shared mind of linked ideas makes control cheaper and smarter over time.
+A universal control plane for one person's computer, open source and light (SQLite and git, no servers, local models tiered by hardware with small defaults). At its core is a **conversational pub/sub**: the owner, Mike, Luke, Lucy, the librarian and the tools publish to and subscribe on one durable bus; the voices hear or speak on the topics they subscribe to (one speaker per conversation) and inject their own ideas as anchored idea deltas (doc 60). A shared mind of linked ideas makes control cheaper and smarter over time.
 
 ## Read first, in this order, and no more until you need it
 
@@ -19,9 +19,9 @@ A universal control plane for one person's computer, open source and light (SQLi
 3. **Your milestone's section** in `docs/design/56_Plan_Beta_3.md`: goal, scope, files, acceptance tests, user test point. This is your work order.
 4. `CLAUDE.md`: the repo's mechanics (how to run tests, the live-session rules, install rules, style). Follow it everywhere. It is long because it documents Beta 2 in detail; use it to look things up, not to choose what to work on.
 
-Open these only when your milestone needs them, at the section the TRD or plan names: 52 (architecture and contracts), 57 (memory, storage and the pub/sub; 57 §5b is the pub/sub model), 54 (interface), 55 (mind theory and the theory of self), 51 and 48 (the current mind and the Laws), 23 (the rulings log; search it, don't read it whole).
+Open these only when your milestone needs them, at the section the TRD or plan names: 60 (cohesion: what an idea is, the message kind registry, live vs durable lanes, durability, forget, failure modes; read §3 before M1b, M2, M3 or M5), 52 (architecture and contracts), 57 (memory, storage and the pub/sub; 57 §5b is the pub/sub model), 54 (interface), 55 (mind theory and the theory of self), 51 and 48 (the current mind and the Laws), 23 (the rulings log; search it, don't read it whole).
 
-**Which document wins:** a design point in 52 to 55 or 57 wins over the TRD; the PRD and TRD win over CLAUDE.md on Beta 3 scope (what to build and what not to); CLAUDE.md wins on repo mechanics. Where code and docs disagree, the code is today and the docs are where we're going. If a doc is ambiguous, ask me. Don't guess on anything that changes the mind model, the message envelope, the Laws or owner doors.
+**Which document wins:** 60 wins on the idea unit, message kinds, lanes, durability and forget; otherwise a design point in 52 to 55 or 57 wins over the TRD; the PRD and TRD win over CLAUDE.md on Beta 3 scope (what to build and what not to); CLAUDE.md wins on repo mechanics. Where code and docs disagree, the code is today and the docs are where we're going. If a doc is ambiguous, ask me. Don't guess on anything that changes the mind model, the message envelope, the Laws or owner doors.
 
 ## The order is fixed
 

@@ -1,7 +1,7 @@
 # 59 · TRD: LucyTop Beta 3 (technical requirements)
 
 **Status:** PROPOSED, Dec 17; it governs Beta 3 work once the owner merges it. **Owner:** Ish.
-**Read with:** 58 (the PRD: users, goals, requirements, acceptance), 56 (the milestone plan), 56a (the kickoff prompt). The design detail is in 52 (architecture and contracts), 54 (interface), 55 (mind theory) and 57 (memory and storage, including the conversational pub/sub in §5b). Where this TRD and those docs differ on a design point, they win; this TRD fixes the build: components, data, interfaces, constraints, the choices already made and what not to build.
+**Read with:** 58 (the PRD: users, goals, requirements, acceptance), 56 (the milestone plan), 56a (the kickoff prompt). The design detail is in 52 (architecture and contracts), 54 (interface), 55 (mind theory), 57 (memory and storage, including the conversational pub/sub in §5b) and 60 (cohesion: the idea unit, the kind registry, the two lanes, durability, forget and failure modes; it breaks ties on those). Where this TRD and those docs differ on a design point, they win; this TRD fixes the build: components, data, interfaces, constraints, the choices already made and what not to build.
 **Code base:** `main` at 4580d6b (Beta 2 plus M0). Paths are under `src/lucytop/` unless they start with `config/`, `tests/`, `docs/`, `tools/` or `app/`.
 
 ## 1. Architecture in one picture
@@ -30,7 +30,7 @@ The daemon is a set of supervised processes that already exists in part (collect
 | Component | Process | Owns | Never does | Status |
 |---|---|---|---|---|
 | **Collector** (`plane/collector.py`, `jobs/`, `models/` jobs, `native/`) | Collector (login service) | Machine readings into the world record; `state.changed.<job>`; the bus server today | Call a model; write memories, ideas, Stacks or a stream | Exists |
-| **Storage layer** (`storage/`, new) | Library in every process | Opening every SQLite file one tuned way; one writer thread per file; the bus log | Anything but storage | **New, M1b** |
+| **Storage layer** (`storage/`, new) | Library in every process | Opening every SQLite file one tuned way; appends to the log under the file's write lock from any process; batching writer threads only for high-rate files (world record); the outbox relay (60 §3.6) | Anything but storage | **New, M1b** |
 | **Bus** (`plane/bus.py` over `storage/`) | Writer in the daemon; clients everywhere | The conversational pub/sub: durable append, topic and conversation subscriptions, resume by id | Lose, reorder or repeat a message within one segment | Exists (rolling buffer); **durable in M1b** |
 | **Task runner** (`plane/tasks.py`, `llm/`) | Supervised child | Background model calls through the gateway, grants, chains | Use a shell; run while paused | Exists |
 | **Librarian** (`knowledge/`) | Supervised child | Embedding, recall, the mind loop (perceive, attend, remember, recall, learn), dreaming, the fold of the bus into the idea graph; Mike's automatic mode | Read outside the guard; let a caller load a model | Exists; **split and extended M3, M4** |
@@ -54,9 +54,9 @@ The owner's ruling (Dec 17): "it can be light but we need a conceptual pub sub, 
 | **Conversation** | A topic (`conv/<id>`). `plane/chat.py` files a line into one by meaning, time and people; its participants are its `speak` subscribers; joining and leaving are `sub` / `unsub` events | §5b "A conversation is a topic" |
 | **Subscription** | `(subscriber, pattern, mode, filter, since_id)` in `bus-index.sqlite3`, with a `cursors` row per subscriber. Subscribing is itself a bus event, so replay rebuilds subscriptions | §5b `subscriptions`, `cursors` |
 | **hear** | A matching event raises activation in the subscriber's working set, damped by habituation. Arithmetic only | §5b modes |
-| **murmur** | Above a relevance dial, arithmetic acts in the subscriber's name (tag, propose a link, set a cue, nudge front of mind), authored `<voice>:murmur`. No model | §5b modes |
+| **murmur** | Deferred until measured (60 §3.10). When added: above a relevance dial, arithmetic acts in the subscriber's name (tag, propose a link, set a cue), authored `librarian:* for: <voice>`. No model | §5b modes, 60 §3.10 |
 | **speak** | The subscriber becomes a candidate for a model turn; **Mike's scheduler** decides who speaks, one turn token per conversation, every decision a `schedule` event | §5b "Mike as scheduler" |
-| **inject** | A voice's turn output (stream-json: thoughts, ideas, observations, proposals, results, replies) mapped by the session host to bus events with `cause`, heard by everyone subscribed | 59 §5.2 (session host), 57 §5 write path |
+| **inject** | A voice's turn output (stream-json) is reply text plus an `ideas` block of deltas (new, revise, link, commit). The session host validates each against the anchored-idea bar, fills `author`, `cause` and `source`, and publishes one `idea.*` message per delta; the words go out as an `utterance` or `response` (60 §3.2) | 59 §5.2 (session host), 57 §5 write path |
 
 ### 3.2 Rules
 
@@ -64,7 +64,7 @@ The owner's ruling (Dec 17): "it can be light but we need a conceptual pub sub, 
 2. **Listening is free; speaking is scheduled.** hear and murmur never call a model (the gateway call count proves it, 57 §5b tests). Thoughts and ideas never wake anyone (52 §3.3, invariant 3); only a `speak` slot granted by Mike's scheduler, a gated `wake` or Mike's `deliver` of an owner line starts a turn.
 3. **Every voice has its own perspective.** Its subscriptions, lens, working set and dials decide what it hears as relevant. Two voices hearing one line can react differently.
 4. **The owner's words travel verbatim** (invariant 1). The owner's UI speaks on everything and is never scheduled.
-5. **Delivery guarantees** (57 §5b): total order from one writer; at-least-once on the wire, exactly-once in effect (idempotent handlers, cursor after handling); publish after commit; a slow socket subscriber drops to catch-up from the segments, and the writer never blocks on a reader.
+5. **Delivery guarantees** (57 §5b): total order by the log's own id; at-least-once on the wire, exactly-once in effect (idempotent handlers, cursor after handling); publish after commit; a slow socket subscriber drops to catch-up from the segments, and the writer never blocks on a reader.
 6. **F12 holds** `wake`, voice `deliver`, `handoff`, `tool.call`, scheduled speak turns and running actions. hear, murmur and publishing continue; the owner's `say` and `decide` still flow.
 7. **Light.** One durable log in SQLite, in-process fan-out for the daemon's own subscribers and `bus.sock` for the rest. No broker process.
 
@@ -80,7 +80,7 @@ Today the pieces exist but are split: `events` in `state.sqlite3` is a rolling t
 
 | Store | Holds | Kind | Milestone |
 |---|---|---|---|
-| `bus/bus-YYYY-MM.sqlite3` + `bus/bus-index.sqlite3` | Every event (owner and voice lines, ideas and revisions, surprises, `exec.out`/`app.in`, recall decisions, responses, `self.changed`, journal entries), one segment a month, closed months read-only; the index holds segments, the global id sequence, subscriptions and cursors | **Irreplaceable.** Kept until the owner's forget | M1b, M2, M5 |
+| The mind's log (`bus/`) + `bus/bus-index.sqlite3` | Every durable message (60 §3.3: speech, mind, world `observe`/`exec.out`/`app.in`, control, durable plumbing). One log file rolled by year or size, never by month; ids are the log's own primary key, a new segment seeded from the last id; the index records segments after the fact, plus subscriptions and cursors (60 §3.6) | **Irreplaceable.** Kept until the owner's forget | M1b, M2, M5 |
 | `state.sqlite3` (the world record) | Latest readings, history, changes, rollups (evictable machine state); `actions`, `tasks`, `llm_calls`, `responses` (irreplaceable) | Exact | M1b (layer), M3 (mind tables leave), M5 (`responses`) |
 | `mind.sqlite3` | The graph: ideas, revisions, links, refs, related, `folded_to`, working-set snapshots | Rebuildable: a fold of the bus | M3 |
 | `knowledge.sqlite3` | World index, library, FTS5, fingerprints, **all vectors as rows** | Rebuildable | M4 |
@@ -90,9 +90,9 @@ Today the pieces exist but are split: `events` in `state.sqlite3` is a rolling t
 
 ### 4.2 What the code must reach
 
-- **One storage layer** (`storage/`) opens every SQLite file one tuned way, keeps connections open, checks the schema once, and runs one writer thread per file that batches inserts. The 31 connect sites move to it with no schema change first (M1b).
-- **The bus write path** (57 §5): assign the id, mask, enforce the byte bound (refuse, never cut), insert event, refs and FTS in one batch transaction, then fan out after commit. p99 under 5 ms, 2,000 events a second.
-- **Routine readings stay off the bus.** `state.changed.<job>` goes to the in-process `world/<job>` channel and the world record. Surprises reach the bus from the mind loop.
+- **One storage layer** (`storage/`) opens every SQLite file one tuned way, keeps connections open and checks the schema once. The log is `synchronous=FULL` (plus `fullfsync`/`checkpoint_fullfsync` on macOS); rebuildable stores stay `NORMAL`. Any process appends under `BEGIN IMMEDIATE`; batching writer threads serve only high-rate files. The SQLite version is read at install: below 3.45 bodies are JSON text, below 3.37 tables aren't `STRICT` (60 §3.6). The 31 connect sites move to it with no schema change first (M1b).
+- **The bus write path** (57 §5, as amended by 60 §3.6): mask, enforce the byte bound (refuse, never cut), insert event (id from the log), refs and FTS in one transaction, acknowledge only once on disk, then the socket owner tails by id and fans out. An act that changes the world record writes its event to the `outbox` in the same transaction (today's `events` table, retention shortened to relayed plus a day). Target: 50 durable messages a second, p99 commit under the batch window plus 10 ms (60 §3.10).
+- **Routine readings stay off the log, not off the wire.** `state.changed.<job>` is a live-lane message: delivered across processes (the Tauri app's tiles, the librarian's perception) and dropped; its record is the world record. What perception judges worth remembering becomes an `observe` on the durable lane (60 §3.4).
 - **Migration by shim:** `store.publish` dual-writes the old `events` table and the bus, subscribers move to the log, the log is seeded from what `events` holds, then the old table stops being written (57 §14).
 - **Forget** deletes rows and lineage, leaves tombstones, rewrites a closed segment atomically, and also cleans the backups that hold the rows (57 §5, §13).
 - **The graph is a fold of the bus** with `folded_to`, so a crash replays with nothing doubled; machine entities leave it and become refs (M3).
@@ -114,7 +114,7 @@ M0 freezes about 1.4 GB per recording. Keep the recorded day, but freeze only wh
   rev?, prev?, confidence?, local_only, body }
 ```
 
-- `kind` values are listed in 52 §3.2, plus the pub/sub kinds `sub`, `unsub` and `schedule` and murmur-authored events (57 §5b). On the bus the envelope's fields are the typed columns of 57 §5 (`src`, `dst`, `kind`, `cause`, `conversation`, `loop`, `intent`, `item`, `rev`, `prev`, `confidence`, `local_only`, `body`); topics are derived from them, never stored separately. Schemas: one JSON Schema per kind under `config/data/schemas/messages/` (M2). The final contracts are recorded in 52 §3, not in a new doc.
+- `kind` values come from the one registry in 60 §3.3 (five families: speech, mind, world, control, plumbing; each durable or live; `response` replaces reply, result and `recall.hits`; retired names listed there). 52 §3.2 and 57 cite it. Every message carries a `lane`; every durable message has a `cause` except the roots `say` and `observe` (NOT NULL in the schema, 60 §3.5). On the bus the envelope's fields are the typed columns of 57 §5 (`src`, `dst`, `kind`, `cause`, `conversation`, `loop`, `intent`, `item`, `rev`, `prev`, `confidence`, `local_only`, `body`); topics are derived from them, never stored separately. Schemas: one JSON Schema per kind under `config/data/schemas/messages/` (M2). The final contracts are recorded in 52 §3, not in a new doc.
 - **One response per ask:** `say`, `deliver`, `assign`, `handoff`, `recall.query` and `tool.call` each get exactly one `response` whose `cause` is the ask's id, revised in place (52 §3.2).
 - **The eight invariants** (52 §3.3) are contract tests over recorded traffic (a real day plus doc 51's simulated day). Invariant 8's size and rate bounds are **transport limits on messages**, not limits on behaviour.
 
@@ -148,8 +148,12 @@ M0 freezes about 1.4 GB per recording. Keep the recorded day, but freeze only wh
 | **No hard caps on behaviour** | Gauges and response dials, never per-voice allowances. Numeric ranges only as internal sanity bounds and transport limits | Contract test M5: no voice behaviour limited by a numeric allowance |
 | **Never touch the live session** | Scratch `LUCYTOP_SOCKET`, `HOME`, `PATH`, `LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test` | CLAUDE.md rules |
 | **Upgrade in place** | Every schema change has a migration run by `--upgrade`, a backup first, a test on a copy of real data | Migration tests |
-| **Performance budgets** | Bus append p99 under 5 ms at 2,000 events a second (M1b); recall p50 under 50 ms and p95 under 150 ms at 100k ideas, a 2 to 3 hop walk under 30 ms (M4); UI frames never wait on the store (state plus deltas, M6, M7) | `slow` + `serial` tests |
+| **Performance budgets** | 50 durable messages a second with p99 commit under the batch window plus 10 ms (M1b, 60 §3.10); recall p50 under 50 ms and p95 under 150 ms at 100k ideas, a 2 to 3 hop walk under 30 ms (M4); UI frames never wait on the store (state plus deltas, M6, M7) | `slow` + `serial` tests |
 | **Tests** | Tests first; the default suite while working, `LUCYTOP_FULL_TESTS=1` before calling a milestone done; evals no worse than M0 | 56a |
+
+### 6.1 Failure modes
+
+Each component's failure degrades a feature and never breaks the owner's terminal, owner doors, F12 or publishing to the log. The table is 60 §5 (collector, librarian, session host, `bus.sock` owner, Mike, Claude offline, power loss, disk loss); every row is a test at the milestone that builds the component. Raise to the owner at once (60 §7): a non-owner door emitting `decide`, `forget`, `pause`, `initiative` or `laws`; a lost acknowledged message; `local_only` text reaching a cloud engine; a voice-to-voice loop adding no new idea past the owner's breaker; a migration that would drop old tables or rewrite git history.
 
 ## 7. Tech choices already made
 
@@ -157,7 +161,7 @@ M0 freezes about 1.4 GB per recording. Keep the recorded day, but freeze only wh
 
 | Area | Choice | Instead of | Why |
 |---|---|---|---|
-| Every store (**pending**) | SQLite (WAL, tuned, one writer per file) | Postgres, DuckDB as primary, LMDB | Standard library, multi-process readers, FTS5 built in, one file per store to back up |
+| Every store (**pending**) | SQLite (WAL, tuned; the log `synchronous=FULL`, any process appends) | Postgres, DuckDB as primary, LMDB | Standard library, multi-process readers, FTS5 built in, one file per store to back up |
 | The bus (**pending**) | Durable SQLite segments plus fan-out over `bus.sock` | NATS JetStream, Redis streams, Kafka | One user, one machine, every producer already in one daemon; the envelope keeps the door open |
 | Vector search (**pending**) | Exact numpy cosine in RAM, vectors durable as rows | FAISS, hnswlib, Qdrant, Chroma, sqlite-vec | Fine to about 200k vectors (2.2 ms measured); an ANN index slots behind the engine interface later, optional |
 | Embedder | MiniLM over onnxruntime (tier 0) | A hosted embedding API | Local, small, already pinned by sha256 |
@@ -201,11 +205,11 @@ The order is fixed (M1b waits for the stack ruling, §7): **M0 ✓ → M1 → M1
 |---|---|---|---|---|
 | M0 ✓ | `--evals`, replay engine in the package | — | Deterministic; baseline written once | — |
 | M1 | `tools/`, `plane/toolhost.py`, catalog loader, `--tool`, `--tools` | M0 | Hash approval; grade floors; timeout kills and journals | Tool runs publish `tool.call` / `tool.result` |
-| M1b | `storage/`, durable bus segments and index, backups and drill, stays-light test | M0 | Pull-the-plug, restore drill, bus p99 under 5 ms at 2k/s, resume across segments | The durable log, cursors and fan-out (P1, P6, P8) |
+| M1b | `storage/`, durable bus segments and index, backups and drill, stays-light test | M0 | Kill and power-cut lose nothing acknowledged; publish with the socket owner down; restore drill; 50 msg/s target; resume across segments; old-SQLite install | The durable log, cursors and fan-out (P1, P6, P8) |
 | M2 | Message schemas, contract tests, tags on recall, MCP, gateway, handoffs | M1b | Every message validates; cause chains end at an owner line, machine event or habit | Envelope with `conversation`; every inter-participant message on the bus (P1, P2, P7) |
 | M3 | `knowledge/mind/` package, idea model, fold loop, migration | M2 | Replay rebuilds exactly; no machine nodes; no memory evicted by collector load | Listening raises attention over ideas (P3) |
-| M4 | Recall walk, ladder, fingerprints, vectors as rows, tiers | M3 | Multi-hop beats M0; latency budgets; tier 0 with no Ollama | `recall.query` / `recall.hits` / `recall.decided` on the bus |
-| M5 | Session host, usage meter, Mike, the Reply, the self | M4 | Mike can't approve; F12 contract; routing accuracy; one response per ask | Subscriptions per voice (hear, murmur, speak); Mike's scheduler; inject from stream-json (P3 to P5) |
+| M4 | Recall walk, ladder, fingerprints, vectors as rows, tiers | M3 | Multi-hop beats M0; latency budgets; tier 0 with no Ollama | `recall.query` / `recall.decided` on the bus; hits return in the asker's `response` |
+| M5 | Session host, usage meter, Mike, the Reply, the self | M4 | Mike can't approve; F12 contract; routing accuracy; one response per ask | Subscriptions per voice (hear, speak; murmur only when measured); code speaker rules, Mike's scorer when measured; ideas blocks from stream-json; wake packet as ranked idea lines (P3 to P5, 60 §3.2) |
 | M6 | Daemon API, PTYs, models manager, topology | M5 | Works with no tmux; PTY outlives client; tier 0 on 8 GB | Clients subscribe through the API |
 | M7 | Tauri app, deck, Behaviour panel, Reply, overlay | M6 | Closing the app stops nothing; door capabilities per window | Conversations and topics visible live (P7) |
 | M8 | Pad, catalogs | M7 | Sandboxed renderers; prompt edits are drafts | `pad.input` published and heard |
@@ -217,4 +221,5 @@ The order is fixed (M1b waits for the stack ruling, §7): **M0 ✓ → M1 → M1
 - **Branching:** CLAUDE.md says to work on `main` unless told otherwise. For Beta 3 milestones the owner has told otherwise: one branch per milestone, `feature/b3-m<n>-<slug>` (56, 56a).
 - **Schema path:** message schemas go under `config/data/schemas/messages/` and the contracts into 52 §3. An older draft's `config/schema/messages/` and a new `52_Communication_Contracts.md` are superseded.
 - **Budgets and caps:** M9's "step budget" means a spend gauge with a dial. "Within Initiative and the hourly budget" means within the acts-on-its-own dial (55, Theory of self). 52 §3.3's "rate cap" is a transport bound on messages.
-- **Where design wins:** a design point in 52 to 55 or 57 wins over this TRD; this TRD wins over CLAUDE.md on Beta 3 scope (what to build next and what not to); CLAUDE.md wins on repo mechanics (tests, the live-session rules, install rules, style).
+- **Doc 60 breaks ties** on the idea unit, message kinds, lanes, durability and forget: where 52, 57, 58 or this TRD disagree with it there, 60 wins until the owner rules otherwise. 57's monthly segments, single bus writer, `synchronous=NORMAL` for the log, ids from `bus-index.sqlite3` and "byte-for-byte" replay are superseded by 60 §3.6 and §3.8.
+- **Where design wins:** a design point in 52 to 55, 57 or 60 wins over this TRD; this TRD wins over CLAUDE.md on Beta 3 scope (what to build next and what not to); CLAUDE.md wins on repo mechanics (tests, the live-session rules, install rules, style).
