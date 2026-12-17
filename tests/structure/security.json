@@ -2658,5 +2658,26 @@
    "[initiative]"
   ],
   "RELAY_BUDGET": "nudges_per_hour"
+ },
+ "storage.forget": {
+  "ACTS": [
+   "action.*",
+   "draft.*",
+   "plan.*",
+   "chain.*",
+   "habit.*",
+   "service.action",
+   "settings.changed",
+   "selfmod.*",
+   "pause.*",
+   "initiative.*",
+   "init.run",
+   "stack.*",
+   "knowledge.erased",
+   "exec.out",
+   "app.in",
+   "decide",
+   "tool.*"
+  ]
  }
 }

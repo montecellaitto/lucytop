@@ -10,6 +10,7 @@ import fnmatch
 import json
 import os
 import re
+import shutil
 import sqlite3
 import time
 import uuid
@@ -20,6 +21,8 @@ import lucytop.core.config as lucy_config
 import lucytop.storage.db as lucy_db
 import lucytop.storage.features as lucy_features
 
+ACTS = ("action.*", "draft.*", "plan.*", "chain.*", "habit.*", "service.action", "settings.changed", "selfmod.*", "pause.*",
+        "initiative.*", "init.run", "stack.*", "knowledge.erased", "exec.out", "app.in", "decide", "tool.*")   # a forget empties these and deletes the rest
 LANES = "config/data/bus_lanes.yaml"
 ROOTS = ("say", "observe")   # the only kinds that need no cause (60 §3.5)
 NAME = re.compile(r"bus-(\d{4})(?:-([b-z]+))?\.sqlite3")
@@ -128,13 +131,10 @@ class Log:
     def _open(self, path):
         closed = not path.stat().st_mode & 0o200
         with lucy_db.pooled(path, lambda: lucy_db.connect(path, "log", "immutable") if closed else self._writable(path)) as db:
-            if self.wait is not None:
-                db.execute(f"PRAGMA busy_timeout={int(self.wait*1000)}")
             yield db
 
-    @staticmethod
-    def _writable(path):
-        db = lucy_db.connect(path, "log", "rw")
+    def _writable(self, path):
+        db = lucy_db.connect(path, "log", "rw", self.wait)
         lucy_db.wal(db)   # a file restored from a backup comes without it
         return db
 
@@ -317,7 +317,8 @@ class Log:
         out = []
         while id and len(out) < most:
             got = self.query(since_id=id-1, until_id=id, limit=1)
-            if not got:
+            if not got:   # forgotten: what it led to still says where it came from
+                out.append({"id": id, "kind": "forgotten"})
                 break
             out += got
             id = got[0]["cause"]   # always older: append() checks it
@@ -349,6 +350,106 @@ class Log:
             return None
         with self._open(files[-1]) as db:
             return db.execute("SELECT first, last FROM relayed WHERE store=?", (store,)).fetchone()
+
+
+    # The owner's forget -------------------------------------------------------------------------------------------------
+
+    def forget(self, needles=(), ids=(), by="owner", target="", now=None):
+        """Every message holding one of needles (texts and refs), those with ids, and the ideas formed from either: deleted,
+        or for ACTS emptied, so the record of what was done and the chains through it stay. Their words leave the search,
+        the files and the WAL. A rolled file is rewritten beside and swapped. The ids; sqlite3.Error when a file is in use
+        (the caller's job stays owed). Only knowledge/erase.py calls it, for an owner door."""
+        now, gone = time.time() if now is None else now, set(ids)
+        if self.folder.is_dir():
+            for left in self.folder.glob(".*.forget*"):   # one that died: it may hold the words
+                left.unlink(missing_ok=True)
+        files = self.segments()
+        for path in files:
+            with self._open(path) as db:
+                gone |= set(self._found(db, needles))
+        for path in files:   # causes are older: oldest file first finds an idea's ideas too
+            with self._open(path) as db:
+                gone |= self._formed(db, gone)
+        for path in files:
+            with self._open(path) as db:
+                held = self._held(db, gone) or db.execute("PRAGMA user_version").fetchone()[0]
+            lucy_db.drop(path)
+            if not held:
+                continue
+            if path.stat().st_mode & 0o200:
+                self._clean_open(path, gone, by, target, now)
+            else:
+                tmp = path.with_name(f".{path.name}.forget")
+                shutil.copyfile(path, tmp)
+                os.chmod(tmp, 0o600)
+                self.clean(tmp, gone, by, target, now)
+                os.chmod(tmp, 0o400)
+                os.replace(tmp, path)
+                self.close_file(path)
+        if gone:
+            with self.index() as db, db:
+                db.execute("UPDATE generation SET n=n+1")
+        return sorted(gone)
+
+    def _found(self, db, needles):
+        out = []
+        needles = list(dict.fromkeys(x for n in needles for x in (n, json.dumps(n, ensure_ascii=False)[1:-1], json.dumps(n)[1:-1])))
+        for i in range(0, len(needles), 50):
+            batch = needles[i:i+50]
+            body, ref = (" OR ".join(f"instr({c}, ?) > 0" for _ in batch) for c in (self.sql.text(), "target"))
+            out += [r[0] for r in db.execute(f"SELECT id FROM events WHERE {body} UNION SELECT event FROM refs WHERE {ref}", batch*2)]
+        return out
+
+    @staticmethod
+    def _formed(db, gone):
+        new = set(gone)
+        for id, cause in db.execute("SELECT id, cause FROM events WHERE kind GLOB 'idea.*' AND cause IS NOT NULL ORDER BY id"):
+            if cause in new:
+                new.add(id)
+        return new
+
+    @staticmethod
+    def _held(db, ids):
+        return [i for i in sorted(ids) if db.execute("SELECT 1 FROM events WHERE id=? AND id NOT IN (SELECT id FROM tombstones)", (i,)).fetchone()]
+
+    def _erase(self, db, ids, by, target, now):
+        for id in self._held(db, ids):
+            kind, body = db.execute(f"SELECT kind, {self.sql.text()} FROM events WHERE id=?", (id,)).fetchone()
+            if said := words(json.loads(body)):
+                db.execute("INSERT INTO events_fts(events_fts, rowid, text) VALUES('delete', ?, ?)", (id, said))
+            db.execute("DELETE FROM refs WHERE event=?", (id,))
+            if any(fnmatch.fnmatchcase(kind, p) for p in ACTS):
+                db.execute(f"UPDATE events SET body={self.sql.body}, item=NULL WHERE id=?",
+                           (json.dumps({"forgotten": target, "by": by, "at": round(now, 3)}), id))
+            else:
+                db.execute("DELETE FROM events WHERE id=?", (id,))
+            db.execute("INSERT INTO tombstones VALUES(?,?,?,?)", (id, now, by, target))
+        db.execute("INSERT INTO events_fts(events_fts) VALUES('optimize')")   # one index, without the words of what went
+
+    def clean(self, path, ids, by, target, now):
+        """_erase in a file nobody else has open (a rolled one's copy, a backup's)."""
+        with contextlib.closing(lucy_db.plain(path)) as db:
+            db.execute("PRAGMA journal_mode=DELETE")
+            db.execute("BEGIN")
+            self._erase(db, ids, by, target, now)
+            db.execute("COMMIT")
+            db.execute("VACUUM")
+        lucy_db.sync_file(path)
+
+    def _clean_open(self, path, ids, by, target, now):
+        """_erase in a file in use. user_version says the old pages are still there, so a crash or a busy file before the
+        last line only means the next forget finishes it."""
+        with contextlib.closing(self._writable(path)) as db:
+            db.execute("PRAGMA temp_store=FILE")   # VACUUM's copy
+            db.execute("BEGIN IMMEDIATE")
+            self._erase(db, ids, by, target, now)
+            db.execute("PRAGMA user_version=1")
+            db.commit()
+            db.execute("VACUUM")
+            db.execute("PRAGMA user_version=0")
+            if db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+                db.execute("PRAGMA user_version=1")
+                raise sqlite3.OperationalError(f"{path.name} is in use: the forget goes on later")
 
 
 def key(store, id):

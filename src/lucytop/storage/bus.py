@@ -59,8 +59,9 @@ class SqliteBus:
             with lucy_store.lucy_db.pooled(file, lambda: lucy_store.open_db(file)) as db:
                 lucy_relay.drain(db, self.log)
 
-    def forget(self, ids, by, reason=""):
-        return self.log.forget(ids, by, reason)
+    def forget(self, needles=(), ids=(), by="owner", target=""):
+        """The owner's forget, for knowledge/erase.py only."""
+        return self.log.forget(needles, ids, by, target)
 
 
 class NatsBus(SqliteBus):

@@ -166,12 +166,25 @@ def _need(data):
     return sum(f.stat().st_size for n in STORES if (f := data/n).is_file())+sum(f.stat().st_size for f in _segments(data)[0])
 
 
-def _owed():
-    """True while an erase is unfinished: a snapshot then would keep what you forgot."""
+def owed(like="erase.%"):
+    """How many erases are unfinished somewhere: a snapshot taken then would keep what you forgot."""
     if not lucy_store.path().is_file():
-        return False
+        return 0
     with contextlib.closing(lucy_store.open_db(create=False)) as db:
-        return db.execute("SELECT 1 FROM meta WHERE key LIKE 'erase.job.%' LIMIT 1").fetchone() is not None
+        return db.execute("SELECT COUNT(*) FROM meta WHERE key LIKE ?", (like,)).fetchone()[0]
+
+
+def settle_owed():
+    """Finish what the log and the backups owe your forgets (knowledge/erase.py copies). How many are still owed."""
+    import lucytop.knowledge.erase as lucy_erase
+    with contextlib.closing(lucy_store.open_db()) as db:
+        return lucy_erase.copies(db)
+
+
+def any_kept():
+    """Whether a forget has anything to do here. A chosen folder whose disk is away counts."""
+    root = folder()
+    return bool(snapshots(root) or (root/"bus").is_dir()) or bool(lucy_config.get("backup.folder", "")) and not root.is_dir()
 
 
 def take(now=None):
@@ -179,10 +192,12 @@ def take(now=None):
     now, data = time.time() if now is None else now, lucy_config.data_dir()
     if not lucy_store.path().is_file():
         raise Refused("there is no LucyTop store yet")
+    if owed("erase.copies.%"):
+        settle_owed()
     with locked() as root:
         for old in root.glob(".part-*"):   # a run that died
             shutil.rmtree(old, ignore_errors=True)
-        if _owed():
+        if owed():
             raise Refused("something you forgot is still being erased: try again in a minute")
         need, free, keep = _need(data), shutil.disk_usage(root).free, float(lucy_config.get("backup.min_free_gb"))*2**30
         if free-need < keep:
@@ -379,6 +394,65 @@ def drill(now=None):
     return got
 
 
+# The owner's forget ---------------------------------------------------------------------------------------------------
+
+def forget(job, now=None):
+    """Take what the owner erased (knowledge/erase.py copies) out of every snapshot. A file that can't be cleaned is deleted:
+    nothing forgotten stays because of a damaged copy. Refused or OSError: try again later."""
+    import lucytop.knowledge.evals as lucy_evals
+    now, live, log = time.time() if now is None else now, lucy_config.data_dir()/"bus", lucy_log.Log()
+    if not any_kept():
+        return
+    with locked(5) as root:
+        for old in root.glob(".part-*"):
+            shutil.rmtree(old, ignore_errors=True)
+        closed = {}
+        for f in sorted((root/"bus").glob("*.sqlite3")):
+            fresh = live/f.name
+            if fresh.is_file() and not fresh.stat().st_mode & 0o200:   # already cleaned: the same file again
+                closed.update(_keep_closed(root, [fresh]))
+            elif _cleaned(f, lambda f=f: log.clean(f, job["log"], job["by"], job["target"], now)):
+                closed[f.name] = sha256(f)
+        bundle = root/f".part-bundle-{os.getpid()}"
+        try:
+            for snap in snapshots(root):
+                got = manifest(snap)
+                for name in list(got["files"]):
+                    file = snap/name
+                    if name == STACKS:
+                        if not job["pages"]:
+                            continue
+                        if not bundle.exists() and not _bundle(bundle):   # its history as it is now, without the page
+                            file.unlink(missing_ok=True)
+                        else:
+                            shutil.copyfile(bundle, file)
+                    elif name in _PROFILE:
+                        _cleaned(file, lambda: lucy_evals.forget_db(file, job, now, job["target"]))
+                    elif name.startswith("bus/bus-2"):
+                        _cleaned(file, lambda: log.clean(file, job["log"], job["by"], job["target"], now))
+                    else:
+                        continue
+                    if not file.exists():
+                        del got["files"][name]
+                        continue
+                    got["files"][name] = {"sha256": sha256(file), "bytes": file.stat().st_size, **({"rows": _counts(file)} if name != STACKS else {})}
+                got["closed"] = {n: closed[n] for n in got["closed"] if n in closed}
+                _note(snap/MANIFEST, got)
+        finally:
+            bundle.unlink(missing_ok=True)
+
+
+def _cleaned(file, work):
+    try:
+        work()
+        return True
+    except Exception as exc:
+        print(f"backup: {file.parent.name}/{file.name} could not be cleaned, so it was deleted ({type(exc).__name__})", file=sys.stderr)
+        for side in ("", "-wal", "-shm", "-journal"):
+            file.with_name(file.name+side).unlink(missing_ok=True)
+        return False
+
+
 # When, status and the CLI ---------------------------------------------------------------------------------------------
 
 def due(now=None):
@@ -402,10 +476,15 @@ class Nightly(threading.Thread):
         self.halt, self.child = stop, None
 
     def run(self):
-        while not self.halt.wait(float(lucy_config.get("backup.check_seconds"))):
+        look = 0.0
+        while not self.halt.wait(min(60.0, float(lucy_config.get("backup.check_seconds")))):
             try:
-                if self.wanted():
-                    self.go()
+                if owed("erase.copies.%") or owed("forget.compact"):   # your forget doesn't wait for the night
+                    self.go("forget")
+                if time.monotonic() >= look:
+                    look = time.monotonic()+float(lucy_config.get("backup.check_seconds"))
+                    if self.wanted():
+                        self.go("nightly")
             except Exception as exc:
                 print(f"collector backup failed: {lucy_store.mask(str(exc))}", file=sys.stderr, flush=True)
 
@@ -417,8 +496,8 @@ class Nightly(threading.Thread):
         import lucytop.knowledge.dream as lucy_dream
         return lucy_dream.idle()[0]
 
-    def go(self):
-        self.child = subprocess.Popen([sys.executable, str(lucy_config.ROOT/"lucytop.py"), "--backup", "nightly"],
+    def go(self, work):
+        self.child = subprocess.Popen([sys.executable, str(lucy_config.ROOT/"lucytop.py"), "--backup", work],
                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
         while self.child.poll() is None:
             if self.halt.wait(1):
@@ -457,6 +536,9 @@ def problems(now=None):
     now, root, out = time.time() if now is None else now, folder(), []
     if not lucy_config.get("backup.enabled"):
         return ["backups are off (backup.enabled)"]
+    n = owed("erase.copies.%")
+    if n:
+        out.append(f"{n} forget{'' if n == 1 else 's'} not yet carried out in the backups"+("" if root.is_dir() else f": {root} isn't there"))
     snaps, last, tested = snapshots(root), _read(root/"last.json"), _read(root/"drill.json")
     if not snaps:
         out.append("no backup yet")
@@ -491,6 +573,9 @@ def run_cli(args, out=None):
     out = out or sys.stdout
     cmd, *rest = args.backup
     try:
+        if cmd == "forget" and not rest:
+            os.nice(10)
+            return 1 if settle_owed() else 0
         if cmd == "nightly" and not rest:
             return 0 if nightly()["ok"] else 1
         if cmd == "now" and not rest:
