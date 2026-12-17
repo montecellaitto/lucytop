@@ -29,6 +29,7 @@ import lucytop.storage.log as lucy_log
 
 STORES = ("state.sqlite3", "mind.sqlite3", "knowledge.sqlite3", "baseline.sqlite3", "catalog.sqlite3")   # state before the log: restored, the log is never behind it
 FILES = ("settings.yaml", "prompts", "knowledge", "init", "plans", "drafts", "tools", "claude_sessions.json", "install.json")
+RETRY = 3600   # seconds after a failed night before the next try
 TOOLCHAIN = ("env", "bin", "micromamba")   # tools/: what the installer fetched, not yours
 MANIFEST, STACKS = "manifest.json", "stacks.bundle"
 _PROFILE = {"mind.sqlite3": "mind", "knowledge.sqlite3": "knowledge", "state.sqlite3": "state"}
@@ -490,7 +491,9 @@ class Nightly(threading.Thread):
 
     @staticmethod
     def wanted():
-        state = due()
+        last, state = _read(folder()/"last.json"), due()
+        if last and not last["ok"] and time.time()-last["at"] < RETRY:
+            return False
         if state != "due":
             return state == "late"
         import lucytop.knowledge.dream as lucy_dream

@@ -193,6 +193,16 @@ def test_the_thread_waits_for_an_idle_machine_unless_late(monkeypatch):
         assert backup.Nightly.wanted() is want, (state, at_rest)
 
 
+def test_a_failed_night_is_tried_again_after_an_hour(settings, monkeypatch):
+    said("x")
+    settings(**{"backup.min_free_gb": 10**6})
+    monkeypatch.setattr(backup, "due", lambda now=None: "late")
+    now = time.time()
+    assert backup.Nightly.wanted() and not backup.nightly(now)["ok"] and not backup.Nightly.wanted()
+    backup.nightly(now-backup.RETRY-1)
+    assert backup.Nightly.wanted()
+
+
 def test_linux_keeps_them_in_the_state_folder(monkeypatch, tmp_path):
     monkeypatch.setattr(backup.sys, "platform", "linux")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))

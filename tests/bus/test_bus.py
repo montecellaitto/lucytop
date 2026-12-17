@@ -148,5 +148,20 @@ def test_two_machines_share_each_message_once(tmp_path):
     assert [m["id"] for m in two.query(ref="one:1")] == [2, 1]            # the answer still names its cause
 
 
+def test_the_cli_shows_what_is_kept():
+    import argparse
+    import io
+    parser, out = argparse.ArgumentParser(), io.StringIO()
+    plane.add_flags(parser)
+    for n in range(3):
+        pub("stream.owner", {"text": f"line {n}"})
+    pub("pause.on")
+    with lucy_store.connect() as db:
+        relay.drain(db)
+    assert plane.run_cli(parser.parse_args(["--bus", "log", "stream.*"]), out) == 0
+    lines = out.getvalue().splitlines()
+    assert [x.split()[0] for x in lines[:3]] == ["#1", "#2", "#3"] and lines[3].startswith("4 messages kept")
+
+
 def test_the_nats_client_is_imported_only_when_chosen():
     assert isinstance(lucy_bus.open_bus(), lucy_bus.SqliteBus) and "nats" not in sys.modules

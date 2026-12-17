@@ -25,3 +25,15 @@ You can make a small program once, approve it, and then you, Lucy, Luke, backgro
 - Your tools are in `<data folder>/tools/`. What each run printed and made is in `<data folder>/artifacts/`.
 - `memory-by-app` comes built in.
 - Lucy Control now restarts itself after LucyTop's code changes, once you're not typing or answering anything. A failed approval shows in red.
+
+## M1b. Storage foundation
+
+What you and the voices say and do is now kept for good, and everything is backed up.
+
+- Every message meant to last goes on a permanent log (`<data folder>/bus/`) and is on disk before LucyTop says it happened. A crash or a power cut loses none of them. `python3 lucytop.py --bus log` shows the last ones.
+- Every night, while the Mac is idle, LucyTop backs up every store, the Stacks with their history, your tools, plans and settings: 7 daily, 4 weekly and 12 monthly copies in `<data folder>/backups/`. Once a week it restores one into a scratch folder to prove it works.
+- `--backup now | status | drill | restore FOLDER`. Restoring never touches the live data folder. `--audit` fails when backups stop working.
+- `--upgrade` now starts with a backup it has checked, and stops if it can't make one.
+- Forgetting something also erases it from the log at once, and from the backups a minute or so later. A copy on another disk or in Time Machine is out of reach.
+- Backups take room: about 1.5 GB each today, up to 35 GB in a year. Nearly all of it is the knowledge library, which can be rebuilt: set `backup.latest_only` to `[knowledge.sqlite3]` to keep only one copy of it. A backup that would leave less than 20 GB free is skipped, and you are told.
+- One new package, `sqlite-vec`. Nothing else is installed without your yes.

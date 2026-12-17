@@ -681,7 +681,7 @@ def _fit(lines, budget):
 
 
 def add_flags(parser):
-    parser.add_argument("--bus", nargs="+", metavar="CMD", help="Event bus: status | tail [PATTERN] (live events until Ctrl-C)")
+    parser.add_argument("--bus", nargs="+", metavar="CMD", help="Event bus: status | tail [PATTERN] (live events until Ctrl-C) | log [PATTERN] (the last 20 messages kept)")
 
 
 def wanted(args):
@@ -707,5 +707,12 @@ def run_cli(args, out=None, stop=None):
         except KeyboardInterrupt:
             pass
         return 0
-    say("usage: --bus status | --bus tail [PATTERN ...]")
+    if cmd == "log":
+        log = lucy_log.Log()
+        got = log.query(limit=20) if not rest else sorted((m for p in rest for m in log.query(kind=p, limit=20)), key=lambda m: -m["id"])[:20]
+        for m in reversed(got):
+            say(format_event(_event(m["id"], m)))
+        say(f"{log.last()} messages kept in {log.folder}" if got else "nothing there")
+        return 0
+    say("usage: --bus status | --bus tail [PATTERN ...] | --bus log [PATTERN ...]")
     return 2
