@@ -26,6 +26,7 @@ from pathlib import Path
 import numpy as np
 
 import lucytop.core.config as lucy_config
+import lucytop.storage.db as lucy_db
 from lucytop.lazy.baseline import private
 from lucytop.knowledge.engine import unit_rows
 from lucytop.plane.store import mask_text, private_dir
@@ -61,10 +62,8 @@ def path():
 
 def _open(file):
     wait = int(_setting("busy_timeout_ms"))
-    db = sqlite3.connect(file, timeout=wait/1000, isolation_level=None)   # autocommit: transactions are explicit
+    db = lucy_db.connect(file, "knowledge", timeout=wait/1000, isolation_level=None)   # autocommit: transactions are explicit
     try:
-        db.execute(f"PRAGMA busy_timeout={wait}")
-        db.execute("PRAGMA journal_mode=WAL")
         if not _has_meta(db) or meta(db, "schema_version") != str(SCHEMA_VERSION):
             with _write(db):
                 for statement in SCHEMA.split(";"):

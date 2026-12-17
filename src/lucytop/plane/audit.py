@@ -22,6 +22,7 @@ from contextlib import closing
 from typing import Callable, NamedTuple
 
 import lucytop.core.config as lucy_config
+import lucytop.storage.db as lucy_db
 import lucytop.plane.store as lucy_store
 
 PASS, FAIL, NOT_BUILT, SKIP = "PASS", "FAIL", "NOT BUILT", "SKIP"
@@ -63,7 +64,7 @@ def read_only(file, wait=2.0):
         raise ValueError(f"{file.name} is a link: refused")
     if not file.is_file():
         return None
-    db = sqlite3.connect(file.as_uri()+"?mode=ro", uri=True, timeout=wait)
+    db = lucy_db.connect(file, "state", "ro", wait)
     db.row_factory = sqlite3.Row
     return db
 

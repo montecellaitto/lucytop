@@ -263,8 +263,8 @@ def fixed_recorded(rel):
     if not path.is_file():
         return set()
     try:
-        import sqlite3
-        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=float(lucy_config.number("knowledge.read_wait", 1.0)))
+        import lucytop.storage.db as lucy_db
+        db = lucy_db.connect(path, "state", "ro", lucy_config.number("knowledge.read_wait", 1.0))
         try:
             row = db.execute("SELECT value FROM meta WHERE key=?", (FIXED_META+rel,)).fetchone()
         finally:

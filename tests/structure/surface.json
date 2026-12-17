@@ -3137,5 +3137,21 @@
   "again",
   "loads",
   "stamp"
+ ],
+ "lucy_db.py": [
+  "Connection",
+  "PROFILES",
+  "SIZES",
+  "close_all",
+  "connect",
+  "plain",
+  "pooled",
+  "pragmas",
+  "size",
+  "sync_file"
+ ],
+ "lucy_features.py": [
+  "Features",
+  "of"
  ]
 }

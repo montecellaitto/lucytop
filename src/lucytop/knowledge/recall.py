@@ -60,6 +60,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 import lucytop.core.config as lucy_config
+import lucytop.storage.db as lucy_db
 import lucytop.core.text as lucy_layout
 import lucytop.knowledge.stacks as lucy_stacks
 import lucytop.plane.bus as lucy_bus
@@ -187,10 +188,7 @@ def open_library(path=None, wait=0.2):
     path = Path(path) if path else library_path()
     if not path.is_file() or path.is_symlink():
         raise FileNotFoundError(str(path))
-    db = sqlite3.connect(path.as_uri()+"?mode=rw", uri=True, timeout=max(.01, wait), isolation_level=None,
-                         check_same_thread=False)
-    db.execute(f"PRAGMA busy_timeout={max(1, int(wait*1000))}")
-    return db
+    return lucy_db.connect(path, "knowledge", "rw", max(.01, wait), isolation_level=None, check_same_thread=False)
 
 
 def _bounded(db, deadline):
@@ -744,7 +742,7 @@ def _state_db():
     if not file.is_file():
         return None
     try:
-        db = sqlite3.connect(file.as_uri()+"?mode=ro", uri=True, timeout=.2)
+        db = lucy_db.connect(file, "state", "ro", .2)
         db.row_factory = sqlite3.Row
         return db
     except sqlite3.Error:

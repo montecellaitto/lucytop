@@ -946,12 +946,13 @@ def heartbeat(wait):
     """True once a collector heartbeat is alive (read-only; never creates the store), within wait seconds."""
     import sqlite3
     import lucytop.plane.store as lucy_store
+    import lucytop.storage.db as lucy_db
     deadline = time.monotonic()+wait
     while True:
         db = lucy_store.path()
         if db.exists():
             try:
-                with closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1)) as conn:
+                with closing(lucy_db.connect(db, "state", "ro", 1)) as conn:
                     if lucy_store.alive(conn, lucy_store.local_host(), float(lucy_config.get("collector.alive_age")), ("all", "service", "interactive")):
                         return True
             except sqlite3.Error:

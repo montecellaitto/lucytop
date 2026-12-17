@@ -33,6 +33,7 @@ import stat as statmod
 from pathlib import Path
 
 import lucytop.core.config as lucy_config
+import lucytop.storage.db as lucy_db
 import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.knowledge.guard as lucy_guard
 import lucytop.knowledge.stacks as lucy_stacks
@@ -188,7 +189,7 @@ def _state():
     if not path.is_file():
         return None
     try:
-        return sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=lucy_config.number("knowledge.read_wait", 1.0))
+        return lucy_db.connect(path, "state", "ro", lucy_config.number("knowledge.read_wait", 1.0))
     except sqlite3.Error:
         return None
 

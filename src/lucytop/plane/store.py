@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import lucytop.core.config as lucy_config
+import lucytop.storage.db as lucy_db
 import lucytop.core.secrets as lucy_secrets
 from lucytop.lazy.baseline import private
 
@@ -162,17 +163,9 @@ def _migrate(db):
 
 
 def _open(file):
-    db = sqlite3.connect(file, timeout=lucy_config.get("collector.busy_timeout_ms")/1000)
+    db = lucy_db.connect(file, "state", timeout=lucy_config.get("collector.busy_timeout_ms")/1000)
     try:
         db.row_factory = sqlite3.Row
-        db.execute(f"PRAGMA busy_timeout={int(lucy_config.get('collector.busy_timeout_ms'))}")
-        try:
-            db.execute("PRAGMA journal_mode=WAL")
-        except sqlite3.OperationalError as exc:
-            if "locked" not in str(exc):
-                raise
-            time.sleep(.03)
-            db.execute("PRAGMA journal_mode=WAL")
         if not _current(db):  # readers must not take the write lock just to open
             _migrate(db)
         return db
@@ -218,9 +211,9 @@ def open_db(file=None, create=True):
 
 @contextmanager
 def connect():
-    """Open, do short operations, leave: never run jobs inside."""
+    """This thread's store connection, for short operations: never run jobs inside, never keep it past the block."""
     file = path()  # fixed once: HOME may change while the connection is open
-    with closing(open_db(file)) as db:
+    with lucy_db.pooled(file, lambda: open_db(file)) as db:
         yield db
     private(file)
 

@@ -75,7 +75,8 @@ def turns(path, project):
 
 
 def lazy_checks(db):
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    import lucytop.storage.db as lucy_db
+    con = lucy_db.connect(db, "lazy", "ro")
     try:
         return [n for (n,) in con.execute(
             "SELECT (SELECT COUNT(*) FROM stages s WHERE s.request_id=r.id AND s.stage LIKE 'check.%') FROM requests r")]
@@ -84,7 +85,8 @@ def lazy_checks(db):
 
 
 def lazy_claude_bytes(db):
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    import lucytop.storage.db as lucy_db
+    con = lucy_db.connect(db, "lazy", "ro")
     try:
         return [n for (n,) in con.execute("SELECT input_bytes FROM stages WHERE stage='claude' AND input_bytes IS NOT NULL")]
     finally:

@@ -40,6 +40,7 @@ from pathlib import Path
 import yaml
 
 import lucytop.core.config as lucy_config
+import lucytop.storage.db as lucy_db
 import lucytop.plane.store as lucy_store
 
 FORMAT = 1
@@ -183,7 +184,7 @@ def _masked(value):
 
 
 def _ro(path):
-    return sqlite3.connect(Path(path).as_uri()+"?mode=ro", uri=True, timeout=10, isolation_level=None)
+    return lucy_db.connect(path, "knowledge", "ro", 10, isolation_level=None)
 
 
 def _private_file(path):
@@ -193,7 +194,7 @@ def _private_file(path):
 def _copy_state(src, dst):
     """Every table of a state store, each text masked again on the way, in one read transaction."""
     _private_file(dst)
-    with contextlib.closing(_ro(src)) as s, contextlib.closing(sqlite3.connect(dst, isolation_level=None)) as d:
+    with contextlib.closing(_ro(src)) as s, contextlib.closing(lucy_db.plain(dst)) as d:
         s.execute("BEGIN")
         d.execute("BEGIN")
         for name, sql in s.execute("SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall():
@@ -213,6 +214,7 @@ def _copy_whole(src, dst):
     """A database whose text is masked already (the library, the mind), without its free pages (VACUUM INTO)."""
     _private_file(dst)
     with contextlib.closing(_ro(src)) as s:
+        s.execute("PRAGMA query_only=OFF")   # VACUUM INTO counts as a write; the file itself is open read-only
         s.execute("VACUUM INTO ?", (str(dst),))
     os.chmod(dst, 0o600)
 
@@ -311,7 +313,7 @@ def _forget_questions(file, needles):
 
 def _forget_db(file, job, now):
     import lucytop.knowledge.erase as lucy_erase
-    with contextlib.closing(sqlite3.connect(file, isolation_level=None, timeout=10)) as db:
+    with contextlib.closing(lucy_db.plain(file)) as db:
         db.execute("PRAGMA journal_mode=DELETE")
         db.execute("PRAGMA secure_delete=ON")   # the freed pages are zeroed too
         if file.name == "state.sqlite3":

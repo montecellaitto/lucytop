@@ -24,6 +24,7 @@ import statistics
 import time
 
 import lucytop.knowledge.outcomes as lucy_outcomes
+import lucytop.storage.db as lucy_db
 import lucytop.knowledge.replay as replay
 import lucytop.plane.initiative as lucy_initiative
 import lucytop.plane.store as lucy_store
@@ -41,7 +42,7 @@ def made_by_mind(topic):
 
 class RealDay(replay.Replay):
     def __init__(self, source, clock, embedder, step=60):
-        self.src = sqlite3.connect(source.as_uri()+"?mode=ro", uri=True)
+        self.src = lucy_db.connect(source, "state", "ro")
         self.t0, self.t1 = self.src.execute("SELECT MIN(at), MAX(at) FROM events").fetchone()
         if self.t0 is None:
             raise ValueError("the recording holds no events")

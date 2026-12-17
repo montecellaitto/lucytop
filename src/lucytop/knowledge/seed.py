@@ -160,11 +160,12 @@ def preview():
     """(pages, memories) a run would write now, for --install --check: nothing is created or written (the Stacks folder
     is not made, the store is read immutable: an estimate that may miss what only its WAL holds)."""
     import sqlite3
+    import lucytop.storage.db as lucy_db
     root, path = lucy_stacks._given(), lucy_store.path()
     db = None
     if path.is_file():
         try:
-            db = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
+            db = lucy_db.connect(path, "state", "immutable")
         except sqlite3.Error:
             db = None
     try:

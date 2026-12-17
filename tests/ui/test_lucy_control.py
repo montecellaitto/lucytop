@@ -193,6 +193,7 @@ def test_compact_runs_vacuum(monkeypatch):
         db.commit()
         db.execute("DELETE FROM events")
         db.commit()
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()   # the kept connection leaves the rows in the WAL
     before = lucy_store.path().stat().st_size
     assert "Compacted" in ctl._compact()
     assert lucy_store.path().stat().st_size < before

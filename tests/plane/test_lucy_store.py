@@ -198,8 +198,9 @@ class OpenIsReadOnlyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp):
             with store.connect():
                 pass
-            with store.connect() as db:
-                self.assertEqual(db.total_changes, 0)
+            db = store.open_db()   # connect() may hand back the first connection, which made the tables
+            self.addCleanup(db.close)
+            self.assertEqual(db.total_changes, 0)
 
 
 class HistoryTests(unittest.TestCase):

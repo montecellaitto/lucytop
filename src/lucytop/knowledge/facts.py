@@ -25,6 +25,7 @@ import re
 import sqlite3
 
 import lucytop.core.config as lucy_config
+import lucytop.storage.db as lucy_db
 import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.knowledge.stacks as lucy_stacks
 import lucytop.plane.store as lucy_store
@@ -111,14 +112,15 @@ def _paths():
     return {"docs": lucy_library.path(), "mind": lucy_mind.path(), "state": lucy_store.path()}
 
 
+PROFILE = {"knowledge.sqlite3": "knowledge", "mind.sqlite3": "mind"}
+
+
 def _open(path):
     """A read-only connection to an existing store, or None (never created)."""
     if not path.is_file() or path.is_symlink():
         return None
     try:
-        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=_n("wait"), check_same_thread=False)
-        db.execute(f"PRAGMA busy_timeout={int(_n('wait')*1000)}")
-        return db
+        return lucy_db.connect(path, PROFILE.get(path.name, "state"), "ro", _n("wait"), check_same_thread=False)
     except sqlite3.Error:
         return None
 
