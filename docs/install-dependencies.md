@@ -27,7 +27,7 @@ the checkout without the installer.
 | Package | Pin / range (pyproject; requirements.txt) | Needed by | Required? | Installed size (measured) | Version measured |
 |---|---|---|---|---|---|
 | PyYAML | none; `pyyaml>=6` | every config read (`core/config.py`); install.sh bootstrap (a throwaway venv when the chosen Python lacks it) | required (`install.modules`) | 0.9 MB | 6.0.3 |
-| mcp | none; `mcp>=1` | the Lucy MCP server (`lucy/mcp.py`), Lucy Claude's tools (F4, F8), `--claude-access` | required (`install.modules`); imported lazily, `lucy/panes.py has_mcp()` | 2.2 MB, plus its dependency tree (below) | 1.27.0 |
+| mcp | `mcp>=1,<2` (2.x dropped the module the server runs on) | the Lucy MCP server (`lucy/mcp.py`), Lucy Claude's tools (F4, F8), `--claude-access` | required (`install.modules`); imported lazily, `lucy/panes.py has_mcp()` | 2.2 MB, plus its dependency tree (below) | 1.27.0 |
 | numpy | none; none | the knowledge library: `knowledge/library.py`, `librarian.py`, `engine.py`, `dream.py` import it at load; `embed.py`, `recall.py`, `memory.py` lazily | in pyproject's dependencies; optional at runtime: without it the knowledge library, the librarian and memories are off (Lazy and recipes say so, never crash) | 32.7 MB | 2.3.0 |
 | onnxruntime | none; none | the MiniLM embedder (`knowledge/embed.py`, lazy import) | in pyproject's dependencies; optional at runtime: keyword-only recall without it | 74.3 MB | 1.27.0 |
 | tokenizers | none; none | MiniLM's `tokenizer.json` (`knowledge/embed.py`, lazy import) | in pyproject's dependencies; optional at runtime: keyword-only recall without it | 8.5 MB | 0.22.2 |

@@ -1259,7 +1259,7 @@ outcomes:                     # doc 51 mechanism 11 (knowledge/outcomes.py): eve
 install:                      # lucytop.py --install | --upgrade | --uninstall and install.sh (never sudo; see docs/design/22_Proposal_Install.md)
   bin_dir: "~/.local/bin"     # where the command links go
   commands: {lucytop: lucytop.py, lazy: lazy}   # link name -> the checkout's front door it points at
-  modules: [yaml, mcp]        # modules the private environment must import (from pyproject.toml's dependencies)
+  modules: [yaml, mcp, mcp.server.fastmcp]   # modules the private environment must import (from pyproject.toml's dependencies; the last is what lucy/mcp.py runs on)
   venv_timeout: 120           # seconds allowed to create the private environment
   pip_timeout: 600            # seconds allowed for one pip install into it
   tool_timeout: 900           # seconds allowed for one brew install or the user-space toolchain
