@@ -1572,7 +1572,8 @@ def tool_draft(name: str, files: dict, why: str) -> str:
     test/<name>.yaml {inputs, expect: [texts]}. tool.yaml: name, purpose and outputs (one line each), grade read|light|heavy, needs
     [screen, input, network, files] (declare honestly; the first three make it heavy), roles [lucy, luke, task], timeout
     (seconds), run (the program's file, default run), inputs {name: {type: text|path|int|float|bool, default, desc}}.
-    Each input reaches the program as --name value. It prints its answer; files it makes go in $LUCYTOP_OUT."""
+    Each input reaches the program as --name value; a bool is --name alone when true and nothing at all when false (so an
+    argparse bool needs action="store_true", and one whose default is true must read a missing flag as false). It prints its answer; files it makes go in $LUCYTOP_OUT."""
     import lucytop.plane.toolhost as lucy_toolhost
     try:
         i = lucy_toolhost.propose(name, files, why, _voice() or "lucy")

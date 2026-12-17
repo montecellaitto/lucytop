@@ -392,6 +392,8 @@ ui:
     buttons: {open: Zoom, dashboard: Dashboard, monitor: Monitor, inspect: Inspect, tree: Tree, find: Find, ask: Ask Lucy, window: ⧉ Pop out, help: Help, quit: Quit…}   # B40: quit asks ⚠ then detaches. The footer's buttons, verb -> label, in order; each shows the key ui.keys binds to the verb (F1 for help) and a click on it presses that key
   console:                    # Lucy Control's console guidance (B5; wording from docs/guide)
     short_names: {Decisions: Decide, Running: Run, Models·GPU: Models, Knowledge: Know}   # the section list's name where the whole one doesn't fit (else the digit alone)
+    update_seconds: 5         # how often Lucy Control checks whether LucyTop's own code changed; it then starts itself again on the new code
+    update_quiet_seconds: 3   # ... once no key was pressed for this long and nothing is being asked, typed, run or edited
     hint_min_rows: 10         # the console shows the selected row's hint line (over the footer) only when at least this many rows tall
     hints:                    # the dim hint line for the selected row, per section name: one text, or row-key patterns (fnmatch, "*" the rest) -> text; plain, never clickable
       Decisions: "a approves · x rejects (each asks ⚠) · Enter shows a summary below (again: raw) · e edits a draft first · ? asks Lucy about it"

@@ -1232,6 +1232,9 @@ def home_pane(screen):
         stop.set()
 
 
+CONSOLE_AT="LUCYTOP_CONSOLE_AT"   # the open section, handed to the console that replaces this one (core/fresh.py)
+
+
 def console_pane(screen,section=None):
     """--console: Lucy Control's console (ui/console.py), its leaf pane follower and the live views' bus subscriber.
     --section N (B9's pop-out, outside the layout): that section, no leaf pane, nothing remembered in tmux."""
@@ -1239,20 +1242,30 @@ def console_pane(screen,section=None):
     import lucytop.plane.views as lucy_views
     import lucytop.ui.console as lucy_console
     import lucytop.ui.leafpane as lucy_leafpane
+    import lucytop.core.fresh as lucy_fresh
     stop=threading.Event()
     lucy_views.start(stop)
+    at=os.environ.pop(CONSOLE_AT,"")
     if section is not None:
         con=lucy_console.Console(tmux=lambda *a:"",pane="")
         con.show(section,remember=False)
+        con.code=lucy_fresh.Watch()
         try:
-            lucy_console.view(screen,read_key,con,None)
+            return lucy_console.view(screen,read_key,con,None)
         finally:
             stop.set()
-        return
     con=lucy_console.Console(leaf=lucy_leafpane.Leaf(heal=start_control))   # a missing leaf pane: --control repairs it
-    con.open_section()
+    if at.isdigit():   # started again on newer code: the section that was open
+        con.show(int(at),remember=False)
+    else:
+        con.open_section()
+    con.code=lucy_fresh.Watch()
     try:
-        lucy_console.view(screen,read_key,con,control_back)
+        got=lucy_console.view(screen,read_key,con,control_back)
+        if got=="outdated":
+            con.marks.shutdown(wait=True)   # its pane marks are cleared (bounded) before the new one sets its own
+            os.environ[CONSOLE_AT]=str(con.current)
+        return got
     finally:
         stop.set()
 
@@ -1940,7 +1953,9 @@ def cli_main():
         raise SystemExit
     if args.console:
         ensure_tmux_path()
-        c.wrapper(console_pane,args.section)
+        if c.wrapper(console_pane,args.section)=="outdated":   # LucyTop was updated: the same pane, the new code
+            import lucytop.core.fresh as lucy_fresh
+            lucy_fresh.again()
         raise SystemExit
     if args.popout or args.popout_return:
         ensure_tmux_path()

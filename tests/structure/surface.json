@@ -3128,5 +3128,14 @@
   "run_main",
   "stale",
   "wanted"
+ ],
+ "lucy_fresh.py": [
+  "CHECK",
+  "IMPORT_SECONDS",
+  "PACKAGE",
+  "Watch",
+  "again",
+  "loads",
+  "stamp"
  ]
 }

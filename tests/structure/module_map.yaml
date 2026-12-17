@@ -5,6 +5,7 @@ lazy: lazy                              # front door, symlinked from ~/.local/bi
 # core
 lucy_config.py: src/lucytop/core/config.py
 lucy_python.py: src/lucytop/core/python.py
+lucy_fresh.py: src/lucytop/core/fresh.py       # new in Beta 3 M1: has the code changed under a running pane
 lucy_secrets.py: src/lucytop/core/secrets.py
 lucy_layout.py: src/lucytop/core/text.py
 lucy_measure.py: src/lucytop/core/measure.py

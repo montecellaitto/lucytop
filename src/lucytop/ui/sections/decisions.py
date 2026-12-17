@@ -178,7 +178,7 @@ def outcome(a, verb):
         got = str(control._decide(a.id, verb))
     except Exception as exc:
         reason = lucy_plain.say(exc, "decisions")   # ValueError keeps its own words (ui.errors)
-        return said["failed"].format(verb=verb, why=reason or said["unknown"])
+        return sources.Failed(said["failed"].format(verb=verb, why=reason or said["unknown"]))
     if verb == "reject":
         return said["rejected"]
     text = said["approved"].format(done=_done_words(a, "done"))
