@@ -1266,8 +1266,8 @@ class Librarian:
             return False
 
     def batch(self, space="fast"):
-        """Texts embedded per locked step (design 38 §3.4): knowledge.spaces.<space>.batch_idle under the dreaming
-        gate, else batch_awake (<= 8, so the engine lock is held about 70 ms at most while the owner works); a space
+        """Texts embedded per batch (design 38 §3.4): knowledge.spaces.<space>.batch_idle under the dreaming
+        gate, else batch_awake (<= 8 while the owner works). A space
         without its own value uses fast's."""
         key = "batch_idle" if self.idle() else "batch_awake"
         return max(1, int(lucy_spaces.cfg(space).get(key) or lucy_spaces.cfg("fast").get(key) or 1))
