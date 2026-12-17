@@ -190,6 +190,8 @@ From the owner's review of the canvas on Dec 17 (flow study boards 3, 5, 6 and 8
 - **Every diagram scrolls and zooms,** with less detail when zoomed out (the system map, the mind graph, the Machine deck's full views).
 - **Buttons do real things (Ish, Dec 17).** An opened Machine tile carries action buttons like an app's: bring an app to the front, quit or restart it, turn Wi-Fi or Bluetooth off, prune Docker. Each button is a catalog tool declared by the tile with its grade. The owner's press is the owner's own act and runs through execution out at once; a risky one asks `y` first. A voice asking for the same act goes to Approvals instead. The button shows working until the next reading confirms the change, and the receipt lands in the Reply, with undo where possible.
 
+- **Fixed heights, own scroll (Ish, Dec 17: "the timeline should clearly scroll, not get longer"; "same with all the sections in the control deck cards").** The system map's timeline and every list or section on a deck card keep a fixed height and scroll inside themselves; they never grow the card or the page. Table headers stay sticky, and the newest chain or row is on top.
+
 ### 12.4 Local models are visible
 The Models view (§3.2): Claude Code, Ollama, OpenAI-compatible servers and plugins; load and unload, start and stop servers, GPU memory, profiles per job with their fallbacks, the `local_only` toggle, and a "lean on local" response dial (no caps). The system map has a Local models box (the gateway to Ollama and the other servers). Today's `--models` and F8 4 (Models·GPU) carry over.
 
