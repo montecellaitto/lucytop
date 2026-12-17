@@ -896,11 +896,14 @@ def _wake(db, r, now):
 def _against(db, id):
     """What speaks against an idea now: the newest live one that contradicts it and came after it, else that it was found no
     longer true; or None."""
-    row = db.execute("SELECT o.text FROM graph.links l JOIN graph.ideas o ON o.id=CASE WHEN l.src=?1 THEN l.dst ELSE l.src END JOIN graph.ideas i ON i.id=?1 "
-                     "WHERE (l.src=?1 OR l.dst=?1) AND l.type='contradicts' AND l.valid_to IS NULL AND o.state='live' AND o.created>i.created "
-                     "ORDER BY o.created DESC LIMIT 1", (id,)).fetchone()
-    if row:
-        return row[0]
+    from lucytop.knowledge.ladder import visible
+    for row in db.execute("SELECT o.* FROM ("
+                          "SELECT dst AS other FROM graph.links WHERE src=?1 AND type='contradicts' AND valid_to IS NULL UNION ALL "
+                          "SELECT src FROM graph.links WHERE dst=?1 AND type='contradicts' AND valid_to IS NULL) "
+                          "CROSS JOIN graph.ideas o ON o.id=other WHERE o.state='live' AND o.created>(SELECT created FROM graph.ideas WHERE id=?1) "
+                          "ORDER BY o.created DESC", (id,)):
+        if visible(row, False):
+            return row["text"]
     gone = db.execute("SELECT 1 FROM graph.ideas WHERE id=? AND state='dormant' AND valid_to IS NOT NULL", (id,)).fetchone()
     return "it was found no longer true" if gone else None
 

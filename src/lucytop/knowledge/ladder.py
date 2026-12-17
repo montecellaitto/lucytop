@@ -112,9 +112,9 @@ def _idea(db, id, local, since):
     return row
 
 
-def _hit(row, score, rung, path=None):
+def _hit(db, row, score, rung, path=None):
     key = MEMORY+row["id"]
-    hit = recall._memories([key]).get(key)
+    hit = recall._memories([key], db).get(key)
     if hit is None or hit.get("hidden"):
         return None
     h = recall._out(hit, score, rung)
@@ -148,7 +148,7 @@ def exact(kdb, query, kinds, since, local, k):
     with closing(db):
         ids = [query.removeprefix(MEMORY).removeprefix("idea:")]
         ids += [r[0] for r in db.execute("SELECT idea FROM graph.refs WHERE target=? LIMIT ?", (query,k))]
-        return [h for id in dict.fromkeys(ids) if (row := _idea(db, id, local, since)) and (h := _hit(row, 1., "exact"))][:k]
+        return [h for id in dict.fromkeys(ids) if (row := _idea(db, id, local, since)) and (h := _hit(db, row, 1., "exact"))][:k]
 
 
 def words(query, n, local):
@@ -217,7 +217,7 @@ def extend(hits, voice, local, since, k, related=(), spread=False):
             if id in direct:
                 direct[id]["score"] += bonus
             elif len(out) < len(hits)+k and (row := _idea(db, id, local, since)):
-                if h := _hit(row, bonus, "walk", path):
+                if h := _hit(db, row, bonus, "walk", path):
                     out.append(h)
         ordered = sorted(out, key=lambda h: -h["score"])
         return stamp(diverse(ordered, k) if ranks else ordered[:k])

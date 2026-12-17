@@ -273,17 +273,18 @@ def _meta(text):
     return meta if isinstance(meta, dict) else {"local_only": True}
 
 
-def _half_life(kind):
-    table = setting("half_life_days") or {}
+def _half_life(kind, table=None):
+    if table is None:
+        table = setting("half_life_days") or {}
     return float(table.get(kind, table.get("default", 30)))*86400
 
 
-def _boost(hit, now):
-    extra = float(setting("w_importance"))*max(0.0, min(1.0, hit["importance"]))
+def _boost(hit, now, cfg):
+    extra = float(cfg["w_importance"])*max(0.0, min(1.0, hit["importance"]))
     if hit.get("owner"):   # doc 51 principle 4: the owner's words never lose to a voice's line on recency alone
-        extra += float(setting("w_recency"))
+        extra += float(cfg["w_recency"])
     elif not hit["hard"]:
-        extra += float(setting("w_recency"))*math.exp(-max(0.0, now-float(hit["at"] or 0))*math.log(2)/max(1.0, _half_life(hit["kind"])))
+        extra += float(cfg["w_recency"])*math.exp(-max(0.0, now-float(hit["at"] or 0))*math.log(2)/max(1.0, _half_life(hit["kind"], cfg["half_life_days"])))
     return extra
 
 
@@ -720,13 +721,14 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
         rows.update(_memories([key for key in score if key.startswith(MEMORY)]))
         stand_in = _chunks(db, [c for c, m in folded.items() if m not in rows])   # no state store: the chunk stands in
         rows.update({folded[c]: {**hit, "id": folded[c], "chunk": None} for c, hit in stand_in.items()})
+        cfg = lucy_config.get("knowledge")
         best = {}
         for key, base in score.items():
             hit = rows.get(key)
             if hit is None or hit.get("archived") or hit.get("hidden") or (kinds and hit["kind"] not in kinds) or (
                     since is not None and float(hit["at"] or 0) < since) or (not local and hit.get("local_only")):
                 continue
-            total = (base+_boost(hit, now))*(_archived_weight(hit) if hit.get("status") == ARCHIVED else 1.0)
+            total = (base+_boost(hit, now, cfg))*(_archived_weight(hit) if hit.get("status") == ARCHIVED else 1.0)
             why = ("both" if len(legs[key]) == 2 else next(iter(legs[key])))+"".join(f" +{sp} skipped" for sp in skipped)
             if hit["id"] not in best or total > best[hit["id"]][0]:
                 best[hit["id"]] = (total, hit, why)
@@ -834,12 +836,14 @@ def memory_hidden(status, hints):
     return status == "superseded" or (status != "active" and bool(_loads(hints, {}).get("forgotten")))
 
 
-def _memories(keys):
+def _memories(keys, db=None):
     """{"memory:<id>": row} for the memories among the hits (active ones from the engine's vectors of knowledge/memory.py,
     any from their library chunks); a faded memory has status "archived"; a superseded or forgotten one is hidden; a
     local-only one (stacks.cloud_ok refuses its hints or sources) is local_only."""
     import lucytop.knowledge.memory as lucy_memory
-    db = _state_db() if keys else None
+    own = db is None
+    if own and keys:
+        db = _state_db()
     if db is None:
         return {}
     try:
@@ -864,7 +868,8 @@ def _memories(keys):
     except sqlite3.Error:
         return {}
     finally:
-        db.close()
+        if own:
+            db.close()
 
 
 LINK_MAX, SET_MAX = 3, 5   # defaults of stacks.recall.link_max / set_max

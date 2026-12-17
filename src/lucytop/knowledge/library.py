@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, kind TEXT, size INTEGER,
   summarised REAL, meta TEXT);
 CREATE TABLE IF NOT EXISTS item_vecs(item TEXT, space TEXT, model TEXT, digest TEXT, dim INTEGER, vec BLOB, at REAL,
   PRIMARY KEY(item,space)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS item_space ON item_vecs(space);
 CREATE TABLE IF NOT EXISTS fingerprints(key TEXT PRIMARY KEY, fp TEXT, summary TEXT, item TEXT, bus_id INTEGER,
   seen_at REAL, local_only INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS spaces(space TEXT PRIMARY KEY, model TEXT, digest TEXT, state TEXT, coverage REAL);
