@@ -69,7 +69,7 @@ def test_spaces_long_off_and_routes_set_through_settings(monkeypatch):
     s = knowledge.Knowledge()
     data = loaded(s)
     rows = s.rows(data)
-    assert {"space:fast", "space:long", "route:manual"} <= set(rows) and "route:memory" in rows
+    assert {"space:fast", "space:long", "route:manual", "route:lucytop", "route:act", "route:line"} <= set(rows) and "route:memory" in rows
     body = text(s.lines(data, 200, None))
     assert "Space long" in body and "off" in body
     q = s.question("toggle", "space:long")
