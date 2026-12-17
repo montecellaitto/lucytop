@@ -1,6 +1,8 @@
 # 57 · Memory and storage: implementation spec
 
 **Status:** DRAFT for review, Dec 17 2026. Written against `main` @ 4580d6b. It expands §K of the architecture working draft (https://claude.ai/artifact/H5iuxodzD3VU5DerNt5B3E) to implementation depth, and it is meant to sit beside docs 52 (architecture and communication), 55 (theory of the mind) and 56 (Beta 3 plan).
+**Review (Dec 17).** An independent review from the cohesion thread was applied: a durable bus (`synchronous=FULL`, `fullfsync`), appends from any process plus a transactional outbox, ids from the log's own key, yearly or size-based segments searched one at a time, an SQLite version check, forget that keeps acts (erased in place), a pure fold with recorded decisions, `cause` required except at roots, ideas with `about` and `may_act`, a live lane for `state.changed`, and a 50 events/s target. Doc 60 (`60_Cohesion_Ideas_Messages_Memory.md`, proposed) is the tie-breaker for the idea unit, kinds, lanes, durability and forget; where this doc and 60 differ, 60 wins once Ish accepts it. Two of its points are open for Ish (§17). The stack study (Dec 17) then added `lucyd`, the `Bus` interface, sqlite-vec, managed model servers and profiles (§1 rule 8, §5, §10, §16).
+
 **Owner's rulings it follows (Ish):**
 - LucyTop is a universal control plane, and the mind serves control.
 - LucyTop is light: open source and universal, with no servers, no new required dependencies, extras opt-in, local models tiered by detected hardware, and the default tier runs on any laptop.
@@ -30,28 +32,29 @@ Marks: **(guess)** = my proposal or estimate, to be checked by measurement or by
 ## 1. Design rules
 
 1. **SQLite for everything, split by lifetime.** Each memory level gets its own file, its own writer, and its own retention and backup rule.
-2. **One writer per file.** That writer is a thread in the process that owns the file. Every other connection is read-only (`query_only=ON`).
+2. **One owner per file, except the bus.** `mind`, `knowledge` and `state` each have one writer thread in the process that owns the file, and every other connection is read-only (`query_only=ON`). The bus log is different: any process may append under SQLite's own lock, so no single process is a point of failure and an act and its event can commit together (§5, write path).
 3. **Every change to memory is a bus event first.** The graph, front of mind and the indexes are folds or caches that can be rebuilt from the bus, the Stacks and the files.
-4. **Typed columns for what is queried; JSONB for the rest.**
-5. **Light.** The base install needs only what `pyproject.toml` already requires (`numpy`, `onnxruntime`, `tokenizers`, `PyYAML`, `mcp`) plus the standard library's `sqlite3`. Extras are opt-in: `[ann]` (usearch), `[parse]` (document parsers), `[local-llm]` (Ollama profiles). A structure test enforces this (§15).
+4. **Typed columns for what is queried; JSONB for the rest.** JSONB needs SQLite 3.45 and `STRICT` needs 3.37. The installer checks `sqlite3.sqlite_version` and falls back to JSON text and plain tables on an older library (a structure test runs both).
+5. **Light.** The base install needs what `pyproject.toml` already requires (`numpy`, `onnxruntime`, `tokenizers`, `PyYAML`, `mcp`), the standard library's `sqlite3`, and one addition: `sqlite-vec` (about 13 MB, pinned). Everything else is an opt-in profile (§16): `local` (managed Ollama and the tier's models; no Python package), `ann` (usearch), `ingest` (Haystack converters, telemetry off), `team` (nats-py). A structure test enforces this (§15).
 6. **Any machine.** Every path comes from `core/config.data_dir()` and the platform layer. Everything here runs on macOS and Linux, and Windows comes later.
 7. **No hard caps on behaviour.** Pacing values (consolidation rate, ideas formed per window, recall breadth) are **dials** in `config/` with gauges on the deck. Only internal sanity bounds (bytes per message, hop limits) are fixed.
+8. **One daemon, `lucyd`.** LucyTop runs exactly one server of its own, on OpenClaw's Gateway pattern (doc 52): a launchd/systemd user service with a Unix socket for the CLI and voices and a loopback WebSocket for the Tauri app, typed frames (`req`, `res`, `event`) and a pinned protocol version. It owns the bus fan-out and outbox relay, Mike's scheduler, model-server leases, the approvals queue and **only the rebuildable files' writers** (`mind`, `knowledge`, `state`). Any process (hooks, the CLI, MCP tools, Lazy, the voices) may append to the durable log under SQLite's lock or through the `state.sqlite3` outbox, **even while `lucyd` is down**; when it is back, `lucyd` relays the outbox and fans out what it missed by id (§5). So a daemon restart never loses an act or its event (doc 60 §3.11).
 
 ## 2. Layout on disk
 
 ```
 <data_dir>/
   bus/
-    bus-2026-12.sqlite3      # open segment (writable)
-    bus-2026-11.sqlite3      # closed segments (read-only, immutable)
-    bus-index.sqlite3        # segment directory + global id sequence
+    bus-2026.sqlite3         # open segment (writable); rolls by year or size (dial)
+    bus-2025.sqlite3         # closed segments (read-only, immutable)
+    bus-index.sqlite3        # segment directory + forget generation
   mind.sqlite3               # the graph (fold of the bus) + working-set snapshots
   state.sqlite3              # world record (collector) + actions, tasks, llm_calls, responses
   knowledge.sqlite3          # world index + library + fingerprints + all vectors
   stacks/                    # git repo: the Stacks (markdown, front matter)
   catalog/                   # git repo: tools, skills, prompts (know-how)
   config/ (overlay)          # settings, Laws, profiles (versioned)
-  cache/                     # rebuildable only: *.npz engine snapshots, ann/*.usearch
+  cache/                     # rebuildable only: ann/*.usearch (the [ann] profile); *.npz only when sqlite-vec can't load
   backups/YYYY-MM-DD/        # nightly snapshots (§13)
   bus.sock                   # live delivery (fallback dir only for path length)
 ```
@@ -75,7 +78,7 @@ storage.checkpoint(name) / storage.snapshot(name, dest) # VACUUM INTO
 | PRAGMA | bus (open) | bus (closed) | mind | state | knowledge |
 |---|---|---|---|---|---|
 | `journal_mode` | WAL | (read-only, `immutable=1` URI) | WAL | WAL | WAL |
-| `synchronous` | NORMAL | n/a | NORMAL | NORMAL | NORMAL |
+| `synchronous` | FULL (+ `fullfsync`, `checkpoint_fullfsync` on macOS) | n/a | NORMAL | NORMAL | NORMAL |
 | `busy_timeout` | 5000 | 0 | 5000 | `collector.busy_timeout_ms` | 5000 |
 | `cache_size` | -32768 (32 MB) | -8192 | -32768 | -16384 | -65536 |
 | `mmap_size` | 268435456 | 268435456 | 268435456 | 134217728 | 268435456 |
@@ -85,32 +88,34 @@ storage.checkpoint(name) / storage.snapshot(name, dest) # VACUUM INTO
 | `journal_size_limit` | 64 MB | n/a | 64 MB | 64 MB | 64 MB |
 | readers | `query_only=ON` | | `query_only=ON` | `query_only=ON` | `query_only=ON` |
 
-Sizes are tier-0 defaults and are dials in `config/` (guess: tune on the M0 harness). `synchronous=NORMAL` with WAL can lose the last commits on power loss but never corrupts the file. The bus writer calls `fsync` at segment close and on every `forget`.
+Sizes are tier-0 defaults and are dials in `config/` (guess: tune on the M0 harness). The bus is the one irreplaceable log, so it runs `synchronous=FULL`, and on macOS also `fullfsync` and `checkpoint_fullfsync` (plain `fsync` there does not reach the platter). Traffic is about 0.1 events a second, so the cost is nil. The rebuildable files keep `NORMAL`, which with WAL can lose the last commits on power loss but never corrupts. The promise, and its test wording, is **nothing acknowledged is lost**.
 
-**The writer thread.** It takes a queue of statements. It commits a batch when 50 ms have passed or 500 statements are queued, whichever comes first (both are dials). It retries `SQLITE_BUSY` with backoff, journals failures, and exposes queue depth as a gauge.
+**The writer thread** (for `mind`, `knowledge` and `state`; the bus uses it only as an in-process batcher). It takes a queue of statements. It commits a batch when 50 ms have passed or 500 statements are queued, whichever comes first (both are dials). It retries `SQLITE_BUSY` with backoff, journals failures, and exposes queue depth as a gauge.
 
-**Schema.** A `meta(key, value)` table holds `schema_version` in every file. Migrations are numbered functions that run once at daemon start, inside one transaction per step. Readers never migrate. This replaces the per-open `_current/_migrate` in `plane/store.py`.
+**Schema.** A `meta(key, value)` table holds `schema_version` in every file. Migrations are numbered functions that run once at `lucyd` start, inside one transaction per step. Readers never migrate. This replaces the per-open `_current/_migrate` in `plane/store.py`.
 
 **Tables are `STRICT`** in every new table. Timestamps are `REAL` Unix seconds (as today). IDs are text ULIDs for items (sortable by time) and integers for bus events.
 
 ## 4. The envelope and ids
 
-Every bus event uses the envelope from doc 52 §3. Typed columns hold the routing fields and the body is JSONB. Event ids are one global `INTEGER` sequence across segments, kept in `bus-index.sqlite3` `seq(next INTEGER)` and handed out by the bus writer only. Item ids (ideas, Stacks pages, tools) are ULIDs.
+Every bus event uses the envelope from doc 52 §3. Typed columns hold the routing fields and the body is JSONB. Event ids are the log's own `INTEGER PRIMARY KEY`, so taking an id is part of the insert, not a second transaction. At a roll the new segment is seeded so its first id is the closed segment's last id plus one, which keeps one global order across segments. Item ids (ideas, Stacks pages, tools) are ULIDs.
 
 ## 5. Level 1: the bus (long-term memory)
 
-**Files.** `bus/bus-YYYY-MM.sqlite3`, one per calendar month. Only the newest is writable. A new segment opens at the first event after midnight UTC on the 1st. The old one is checkpointed, `fsync`ed, set read-only (`chmod 0400`), and registered as closed.
+**One interface, two backends.** All of this sits behind a `Bus` interface (`append`, `subscribe`, `replay`, `query`, `forget`), the shape Open Interpreter's message board uses. `sqlite` is the default and is what this section specifies. `nats` is the opt-in `team` profile: a NATS JetStream bridge that carries the same envelope between machines, with each machine's SQLite log kept as its durable local copy. The envelope, topics and delivery rules (§5b) do not change with the backend.
+
+**Files.** `bus/bus-YYYY.sqlite3`, rolled by year or when the open file passes a size dial (default 4 GB; a second file in a year gets a suffix, `bus-2026-b`). At about 3.6 GB a year that means one or two files a year, far under SQLite's default limit of 10 attached databases, and queries search one segment at a time anyway (read path). Only the newest is writable. At a roll the old one is checkpointed, synced, set read-only (`chmod 0400`), and registered as closed.
 
 **Schema (each segment):**
 
 ```sql
 CREATE TABLE events(
-  id INTEGER PRIMARY KEY,            -- global sequence
+  id INTEGER PRIMARY KEY,            -- global order; seeded at roll
   at REAL NOT NULL,
   kind TEXT NOT NULL,                -- say, response, idea, idea.rev, link, loop.changed, exec.out, app.in, recall.decided, ...
   src TEXT NOT NULL,                 -- component:function, e.g. session:mike, librarian:mind_loop, owner
   dst TEXT,                          -- component or topic
-  cause INTEGER,                     -- id of the event that led to this one
+  cause INTEGER,                     -- id of the event that led to this one; NULL only for roots (kind say or observe), checked on append
   conversation TEXT, loop TEXT,
   intent TEXT,                       -- shell|lazy|plan|act|task|prompt|context|meta|internal|question|answer|discussion|other
   item TEXT,                         -- the idea/page/tool this event is about (ULID), if any
@@ -131,7 +136,7 @@ CREATE VIRTUAL TABLE events_fts USING fts5(text, content='', tokenize='porter un
 CREATE TABLE tombstones(id INTEGER PRIMARY KEY, at REAL, by TEXT, reason TEXT) STRICT;
 ```
 
-`bus-index.sqlite3`: `segments(name TEXT PRIMARY KEY, first_id INTEGER, last_id INTEGER, first_at REAL, last_at REAL, closed INTEGER, sha256 TEXT, bytes INTEGER)`, plus `seq(next INTEGER)`.
+`bus-index.sqlite3`: `segments(name TEXT PRIMARY KEY, first_id INTEGER, last_id INTEGER, first_at REAL, last_at REAL, closed INTEGER, sha256 TEXT, bytes INTEGER)`, plus `generation(n INTEGER)`, bumped by every forget so open readers reopen their files.
 
 **What goes on it:**
 - Owner lines and voice lines.
@@ -142,39 +147,44 @@ CREATE TABLE tombstones(id INTEGER PRIMARY KEY, at REAL, by TEXT, reason TEXT) S
 - Responses and every revision of them.
 - `self.changed`, forget tombstones, and journal entries (`journal.*`).
 
-**What stays off it:** routine `state.changed.<job>`. That goes to an in-process channel and the world record.
+**What stays off it:** routine `state.changed.<job>`. It is not stored on the bus, but it still crosses processes: it rides a **live lane** on `bus.sock` (delivered, never kept, no id) so the Tauri deck tiles update, and the data itself lives in the world record.
 
-**Write path.** `store.publish()` (shim) or `bus.append(envelope)` enqueues to the bus writer. The writer:
-1. assigns the id;
-2. masks secrets, as `publish` does today;
-3. enforces the byte bound (`collector.event_bytes`; over it the event is refused, never cut);
-4. inserts the event, its `refs` and its FTS text in one transaction per batch;
-5. after commit, fans out in process to subscribers and to `bus.sock` clients.
+**Write path.** Any process may call `bus.append(envelope)` (`store.publish()` becomes a shim). It opens the open segment, takes SQLite's write lock (`BEGIN IMMEDIATE`), and:
+1. masks secrets, as `publish` does today;
+2. enforces the byte bound (`collector.event_bytes`; over it the event is refused, never cut);
+3. checks `cause`/`src` (only roots may lack a cause);
+4. inserts the event (the id comes from the insert), its `refs` and its FTS text;
+5. commits, then notifies `bus.sock`, which fans out to subscribers.
 
-Target: p99 under 5 ms from enqueue to commit, and 2,000 events a second sustained (guess, to measure on M0).
+**Acts and their events commit together.** When an act changes `state.sqlite3` (an action row, a task), the act and its event are written in **one transaction** to `state.sqlite3`'s `events` table, which stays as a **transactional outbox**. A relay in `lucyd` copies outbox rows to the log in order and marks them sent; a crash between the two re-sends, and the log ignores a duplicate outbox key. So an act is never on disk without its event, and no single writer process can stall the bus.
+
+Target: p99 under 5 ms from append to commit, and 50 events a second sustained, about 500 times today's traffic (to measure on M0).
 
 **Read path.**
 - **Live:** `bus.sock` speaks the same JSON-lines protocol and resumes by `last_id` as today. A client that falls behind is served from the segments (by `segments.first_id`/`last_id` → `id > ?` in order).
-- **Query:** `bus.query(kind=, src=, cause=, conversation=, item=, text=, since_id=, until_id=)` attaches the relevant segments read-only (`ATTACH ... ?mode=ro&immutable=1` for closed ones) and runs `UNION ALL` over them.
-- **Chains:** `WITH RECURSIVE` over `cause`, within a segment and across attached ones.
+- **Query:** `bus.query(kind=, src=, cause=, conversation=, item=, text=, since_id=, until_id=)` picks the segments whose id or time range fits, newest first, and searches **one segment at a time** (closed ones opened `?mode=ro&immutable=1`), merging results in Python and stopping at the limit. No `ATTACH` of many files.
+- **Chains:** `WITH RECURSIVE` over `cause` inside a segment; a chain that crosses a roll continues in the previous segment.
 
 **Retention.** None by age. The bus is kept until the owner's forget.
 
 **Forget.**
-- Find the target ids and everything in their lineage: the `cause` descendants that are derived items, plus the graph's lineage.
-- Delete their rows from `events`, `refs` and `events_fts`, and insert `tombstones`.
+- Find the target ids and everything in their lineage: the `cause` descendants that are derived **ideas** (idea, idea.rev, link, composite, Stacks pages), plus the graph's lineage.
+- **Ideas are deleted:** their rows go from `events`, `refs` and `events_fts`, and `tombstones` get a row.
+- **Acts are kept and erased in place** (`erase.KEEP`): an `exec.out`, `app.in`, action or response descendant keeps its row, id, kind, src, cause and time, so the record of what Lucy did stays whole, but its body, refs and FTS text are blanked and a tombstone notes why.
 - On a closed segment: copy it writable, apply the deletes, `VACUUM`, verify, swap atomically, re-hash, and update `segments.sha256`.
 - On the open segment: `VACUUM` after the delete, scheduled on idle.
-- Then publish a `forget` event (no content) so folds and indexes drop the items.
-- Backups: forget also runs against every snapshot in `backups/` that holds the rows. Otherwise forgotten words would survive in backups (§13).
+- Then bump `generation` and publish a `forget` event (no content) so folds and indexes drop the items and every open reader reopens its files.
+- Backups: forget also runs against every snapshot in `backups/` that holds the rows. Otherwise forgotten words would survive in backups (§13). **Copies off the machine** (another disk that is not mounted, Time Machine, a cloud backup) cannot be reached. What forget promises there is the owner's decision (§17).
 
 **Size (guess).** About 10k events a day at roughly 1 KB is 10 MB a day, or about 3.6 GB a year with FTS and indexes. Closed segments compress about 3–5× in backups (zstd, an optional extra; gzip from the standard library otherwise).
 
 **Tests:**
-- the global id sequence is gap-free across a segment roll;
+- ids keep one order across a roll (the new segment's first id is the last one plus one);
 - a resume from any id after a roll delivers each event exactly once;
-- killing the writer mid-batch and restarting loses at most the uncommitted batch, and never corrupts;
-- forget removes the words from the segment and from snapshots (grep of the file bytes);
+- nothing acknowledged is lost: kill -9 any appender after `append` returns, and the event is there after restart; nothing corrupts;
+- an act and its outbox event are both present or both absent after a crash, and the relay delivers each outbox row to the log once;
+- `state.changed` reaches a socket client on the live lane and is not stored;
+- forget removes the words of ideas from the segment and from snapshots (grep of the file bytes), keeps erased act rows with their chain intact, and bumps the generation;
 - a closed segment's sha256 matches after reopen;
 - an event over the byte bound is refused.
 
@@ -239,11 +249,11 @@ Subscribing and unsubscribing are themselves bus events (`sub`, `unsub`), so the
 - One conversation can spawn ideas and tasks. Each is its own topic, linked back by `refs`.
 
 **Delivery guarantees.**
-- **Total order:** one writer assigns ids, so every subscriber sees the same order.
+- **Total order:** ids come from the log's primary key under SQLite's write lock, so every subscriber sees the same order.
 - **At-least-once on the wire, exactly-once in effect:** a subscriber records `cursors.last_id` after it handles an event, and handlers are idempotent by event id. A reconnect resumes from `last_id`, as `bus.sock` does today.
 - **Publish after commit:** nobody hears an event that could roll back.
-- **Backpressure:** a slow socket subscriber is dropped to *catch-up mode* and reads from the segments until it is current. The writer never blocks on a reader.
-- **In-process subscribers** (the librarian's hear and murmur, Mike's scheduler) get events from the writer's fan-out queue. Out-of-process ones (the Tauri app, the CLI, tools) use the socket.
+- **Backpressure:** a slow socket subscriber is dropped to *catch-up mode* and reads from the segments until it is current. An appender never blocks on a reader.
+- **Fan-out:** after a commit the appender pokes `bus.sock`; the daemon's fan-out reads new rows by id and delivers them to in-process subscribers (the librarian's hear and murmur, Mike's scheduler) and to socket clients (the Tauri app, the CLI, tools). A missed poke costs nothing, because the next read by id catches up.
 
 **Replay for late joiners.**
 - A new subscriber, or a voice brought into a conversation, starts from `since_id`, which defaults to the topic's first event.
@@ -276,7 +286,7 @@ The graph holds ideas only (55). Machine entities become refs. "A memory" is an 
 ```sql
 CREATE TABLE ideas(
   id TEXT PRIMARY KEY,                 -- ULID
-  kind TEXT NOT NULL,                  -- thought|idea|note|hypothesis|loop|plan|composite|episode|conversation|model|snippet|prompt|context|question|reply|relation
+  kind TEXT NOT NULL,                  -- the idea-kind list is doc 60 §3.1's (it reconciles 52, 55 and this list): thought|idea|note|hypothesis|loop|plan|composite|episode|conversation|model|snippet|prompt|context|question|reply|relation until 60 lands
   text TEXT NOT NULL,                  -- current wording
   rev INTEGER NOT NULL DEFAULT 1,
   author TEXT NOT NULL,                -- owner|lucy|luke|mike|librarian|external:<name>
@@ -294,6 +304,8 @@ CREATE TABLE ideas(
   local_only INTEGER NOT NULL DEFAULT 0,
   gist TEXT,                           -- short form for wake packets
   source BLOB,                         -- JSONB list: [{kind,url|path|app|person|conversation, where, how, at, fp}]
+  about TEXT NOT NULL,                 -- what the idea is about: a ref (world record, file, app) or a link to another idea; checked on fold
+  may_act INTEGER NOT NULL DEFAULT 0,  -- 1 only when the idea may lead to an act (a plan step, a task); acts check it
   bus_first INTEGER NOT NULL, bus_last INTEGER NOT NULL   -- bus ids: lowest level
 ) STRICT;
 CREATE INDEX ideas_state_acc ON ideas(state, acc_base DESC);
@@ -341,7 +353,7 @@ CREATE TABLE fold(key TEXT PRIMARY KEY, value) ;         -- folded_to (last bus 
 - **Mark composites stale** when a part revises.
 
 **Tests:**
-- replaying the bus from 0 reproduces `mind.sqlite3` byte-for-byte in a canonical dump;
+- replaying the bus from 0 reproduces `mind.sqlite3` exactly, compared as a **canonical dump** (sorted rows, fixed float format), not raw file bytes. This needs the fold to be **pure**: it reads only events, never the clock, a model or a random number. Anything decided outside it (a merge, a composite's wording, a recall choice, a model's answer) is recorded as an event **with its inputs**, and the fold applies the recorded decision;
 - the fold is idempotent if an event is applied twice;
 - a dormant idea is found by recall and comes back with its old links;
 - forget removes an idea, its revisions, links, refs, related rows, vectors and derived composites;
@@ -399,7 +411,7 @@ local_only: false
 - Retention is today's `history.*` and `store.*` rules, now applied only to machine state. `actions` and `tasks` are never evicted while open, as today.
 - The pragmas above apply.
 
-**`knowledge.sqlite3` (librarian-owned).** Keeps `docs`, `chunks`, `fts` and `files`, and generalises vectors.
+**`knowledge.sqlite3` (librarian-owned).** Keeps `docs`, `chunks`, `fts` and `files`, and generalises vectors. Vectors become **sqlite-vec `vec0` tables**, one per space (§10). The rows below stay the durable record and the vec0 tables are their index, filled in the same transaction.
 
 ```sql
 -- existing: vecs(hash, model, dim, vec) WITHOUT ROWID for chunk text  (kept; keyed by content hash, dedups)
@@ -420,6 +432,8 @@ CREATE INDEX fingerprints_item ON fingerprints(item);
 CREATE INDEX fingerprints_seen ON fingerprints(kind, seen_at);
 CREATE TABLE spaces(space TEXT PRIMARY KEY, model TEXT, digest TEXT, dim INTEGER, state TEXT, -- filling|active|retired
   created REAL, coverage REAL) STRICT;
+-- one per active space, e.g. space fast (MiniLM, 384 dims), cosine distance:
+CREATE VIRTUAL TABLE vec_fast USING vec0(item TEXT PRIMARY KEY, embedding float[384] distance_metric=cosine);
 ```
 
 **Seen-once path.**
@@ -441,9 +455,12 @@ Every saved look is counted in a gauge ("looks saved, tokens saved").
 - **The `related` field.** At encoding time it is the mean of the vectors of what was in context (the conversation, the task and the front-of-mind ideas), stored as one vector per idea. The ids go in `mind.related`.
 - **The `source` field.** Kept on the idea (`ideas.source`, JSONB) and on the page front matter. Each entry has `{kind, locator, where, how, at, fp}`.
 - **Quantization.** `f32` by default. `i8` (per-vector scale) is a dial for big indexes, tested on the evals before use.
-- **The engine.** `NumpyEngine` loads from `vecs` and `item_vecs` at start (with the `cache/*.npz` snapshot as a fast path when its stamp matches) and appends on each insert. Exact search is used up to about 250k vectors per space (guess). Past that, and only with the `[ann]` extra, a usearch HNSW file in `cache/ann/` is used, rebuilt from rows when missing.
+- **The engine: sqlite-vec.** Each active space has a `vec0` table in `knowledge.sqlite3`, written in the same transaction as its `item_vecs` or `vecs` row, so a vector is never only in a snapshot. KNN is exact, in SQL (`WHERE embedding MATCH ? AND k = ?`). Queries run in a **read-only worker process** (as OpenClaw does), so a slow scan never blocks `lucyd`; the worker retires when idle. The version is pinned (0.1.9, pre-1.0: its exact KNN is solid, its ANN is not used).
+- **Fallbacks and growth.** If the extension can't load (some Python builds disable `enable_load_extension`; `--doctor` checks), `NumpyEngine` loads from the same rows and does exact search, with `cache/*.npz` as a fast start. Past about 250k vectors in one space (guess), and only with the `ann` profile, a usearch HNSW file in `cache/ann/` is used, rebuilt from rows when missing. Past about 5M, or for image and screen embeddings, the LanceDB plugin. SQLite's own `vec1` (IVF-PQ) is watched as the future ANN path.
+- **Bigger embedders** (`qwen3-embedding` 0.6B/4B/8B through Ollama) are a new space after a `model` Decision (§16), never a dependency: embedding every bus line must work with no server running.
 - **Tests:**
-  - the snapshot and the rows agree (count and checksum);
+  - each `vec0` table and its rows agree (count and checksum), and a rebuild from rows gives the same KNN results;
+  - with the extension blocked, the numpy fallback returns the same top-k;
   - deleting the cache loses nothing;
   - a model digest change creates a new space instead of mixing;
   - `local_only` vectors never leave the machine (they are already never sent, since embedding is local).
@@ -455,7 +472,7 @@ Every saved look is counted in a gauge ("looks saved, tokens saved").
 | Rung | Query plan | Stops when |
 |---|---|---|
 | 1. Exact | Id, path, URL or app key: `fingerprints` by `key`, `ideas` by id, `refs_target`, and bus `events_item` / `refs_target` | An exact match exists |
-| 2. Full text | `events_fts MATCH ?` over the open segment plus attached closed ones (newest first, `LIMIT 50`), and `knowledge.fts` | Strong BM25 hits (above the owner's own null distribution, as recall does today) |
+| 2. Full text | `events_fts MATCH ?` over the open segment, then closed ones one at a time (newest first, `LIMIT 50` in all), and `knowledge.fts` | Strong BM25 hits (above the owner's own null distribution, as recall does today) |
 | 3. Vectors | Engine search in the active space over ideas, pages, chunks and fingerprints (`k=50`), with the `local_only` mask applied when the asker is cloud-bound | Fused with rung 2 by reciprocal rank (as today) |
 | 4. Graph walk | Seeds = the fused hits + front of mind + the voice's working set. Personalized PageRank on the RAM CSR adjacency of live links (types weighted, confidence-scaled, damped by hops ≤ 3 and fan-out), 20 power iterations in numpy, no scipy. Related vectors add seeds by similarity to the query context | The rank is stable |
 | 5. Source pointer | For a hit whose detail is needed, follow `source` (re-fetch through `exec.out` one cheap fetch, check `fp`) | The detail is fetched |
@@ -486,7 +503,7 @@ Every saved look is counted in a gauge ("looks saved, tokens saved").
 | consolidate | librarian + one voice turn | idle | merges per idle hour | `supersede`, `composite`, `link` |
 | dream (existing steps) | librarian | idle, nightly | as today | as today |
 | re-embed into a new space | librarian | idle + on power | vectors per minute | `space.progress` |
-| segment close | bus writer | 1st of month | none | `bus.segment.closed` |
+| segment roll | daemon | new year, or the size dial | none | `bus.segment.closed` |
 | checkpoint and optimize | storage | hourly, idle | none | none |
 | retention (machine state) | collector | `store.prune_seconds` | as today | as today |
 | backup | daemon | nightly, idle | none | `backup.done` |
@@ -516,7 +533,7 @@ All pipelines run on the in-house runner (`llm/chains.py` → typed steps). Each
 |---|---|---|
 | 31 `connect` sites | `storage.open/writer` | M1b-1 |
 | no backups | nightly + drill | M1b-2 |
-| `state.events(id, at, topic, source, payload)` | bus `events` (topic→kind, source→src, payload→body); seeded with what remains | M1b-3 (dual-write, then cut over) |
+| `state.events(id, at, topic, source, payload)` | bus `events` (topic→kind, source→src, payload→body), seeded with what remains; the table stays as the transactional outbox for acts (§5) | M1b-3 (dual-write, then cut over) |
 | `store.publish()` | shim → `bus.append` | M1b-3 |
 | `plane/bus.py` tails `events` | tails bus segments | M1b-3 |
 | `journal`, `episodes` | bus `journal.*`, `episode.*` events + derived view | M3 |
@@ -526,7 +543,7 @@ All pipelines run on the in-house runner (`llm/chains.py` → typed steps). Each
 | `mind.nodes` of machine kinds | `refs` on the ideas that mention them; rows dropped | M3 |
 | `mind.nodes` of idea, episode and memory kinds, `edges` | `ideas`, `links` (validity, confidence, created_by→author kept) | M3 |
 | `mind.activation(voice, node, a, t, tag)` | RAM + `mind.activation(voice, idea, a, t)` | M3 |
-| `knowledge-vectors*.npz` only rows (memories, nodes) | `item_vecs` | M4 |
+| `knowledge-vectors*.npz` only rows (memories, nodes) | `item_vecs` + sqlite-vec `vec0` per space | M1b (sqlite-vec), M4 (spaces) |
 | `documents` | `knowledge.docs` | M4 |
 | no fingerprints | `fingerprints` | M4 |
 | `memory_asks` | bus `ask` events + responses | M5 |
@@ -535,7 +552,7 @@ Every step is a numbered migration with a dry-run mode that writes the target to
 
 ## 15. Tests (new suites)
 
-- `tests/storage/`: pragmas applied; one writer per file; readers can't write; batch commit timing; crash mid-batch (kill -9 in a subprocess) loses at most one batch and `integrity_check` passes.
+- `tests/storage/`: pragmas applied (bus `FULL`, `fullfsync` on macOS); one writer per non-bus file; readers can't write; batch commit timing; crash mid-batch (kill -9 in a subprocess) loses nothing acknowledged and `integrity_check` passes; the SQLite version check falls back to JSON text and plain tables below 3.45 / 3.37.
 - `tests/bus/`: id sequence, segment roll, resume exactly once, chains, refusal over the byte bound, forget (bytes gone, also in snapshots).
 - `tests/mind/`: replay = live (canonical dump), idempotent fold, dormancy and rehydration with the contradiction flag, consolidation emits events only.
 - `tests/recall/`: rung stopping, origin on every hit, `local_only` mask, M0 evals do not regress.
@@ -543,22 +560,42 @@ Every step is a numbered migration with a dry-run mode that writes the target to
 - `tests/structure/light.py`: the base install's required deps equal today's list; no required server; every path from the platform layer; runs on macOS and Linux CI.
 - `tests/perf/` (M0 harness, not in the quick suite): targets in §11 and §5, reported as trends, not as fixed fails (no hard caps).
 
-## 16. Why no containers (Ish asked, Dec 17)
+## 16. One daemon, managed model servers, opt-in profiles (stack study, Dec 17)
 
-There is no pub/sub server, no vector database and no Elasticsearch container, by default or required. Each has a light equivalent:
+Ish's rule: if we need servers, we need servers, and we don't reinvent the wheel. The stack study (https://claude.ai/artifact/GrWTnDCEPQRdsjqrwiD1uS) read OpenClaw and Open Interpreter and measured the libraries. Its answer: LucyTop needs **one server of its own** (`lucyd`, §1 rule 8) and **manages model servers** instead of building inference. There are no containers in the base install.
 
-| Container people reach for | What LucyTop uses instead | Why it is enough |
+| Layer | Default | Opt-in profile | Not picked |
+|---|---|---|---|
+| Process | `lucyd`: one supervised daemon on loopback (OpenClaw's Gateway pattern) | remote access over Tailscale or an SSH tunnel, with device pairing | microservices, containers |
+| Bus | durable SQLite log + socket fan-out (§5, §5b), behind the `Bus` interface | `team`: NATS JetStream bridge, same envelope | Redis, Kafka |
+| Vectors | sqlite-vec `vec0` in `knowledge.sqlite3`, read-only worker (§10) | `ann`: usearch; LanceDB plugin past ~5M vectors | Qdrant, Chroma, Milvus servers |
+| Search | SQLite FTS5 (BM25), fused with vectors by rank, plus MMR | none needed | Elasticsearch, OpenSearch, Meilisearch |
+| Pipelines | LucyTop's chain runner (`llm/chains.py`) and the librarian's jobs, on Haystack's component contract (typed inputs and outputs, a YAML-serialisable graph) | `ingest`: Haystack converters for PDF, DOCX, HTML (telemetry forced off) | LangChain, LangGraph, LlamaIndex |
+| Models | Ollama managed on demand with leases (llama.cpp server second; LM Studio or any OpenAI-compatible server adopted when found); MiniLM stays in-process | `local`: managed Ollama + the tier's model | inference inside LucyTop; vLLM by default |
+| Shared store | SQLite | `team`: SQLite on each machine, kept in sync over NATS (Ish, Dec 17) | Postgres |
+
+**Managing model servers (in `lucyd`).**
+- **Server registry:** `config/data/servers.yaml` plus discovery (`models/jobs.py`). Each entry has id, kind, how to install (pinned URL + sha256, Homebrew, or "found"), start argv, health URL, owned or adopted, and dials for idle stop and keep-alive.
+- **Lifecycle with leases:** absent → installed → stopped → starting → ready → busy → idle → stopping (+ unhealthy). A request takes a lease, the server starts if needed, and it stops after the idle dial once the last lease ends. LucyTop stops only what it started and can prove (`actions.proof`). Ollama is spoken to on its native `/api/chat`, never `/v1`.
+- **Hardware probe → tier:** RAM (unified on Apple silicon), GPU memory and free disk give a tier (T0 none by default; T1 `qwen3.5:4b`, only when Ish asks (Ish, Dec 17); T2 `qwen3.5:9b`; T3 `qwen3.8:27b` or a MoE; T4 a q8 27B), shown with download size before anything is fetched. A tier is a starting point; gauges (free memory, tokens/s, queue wait) and dials decide, never a cap.
+- **`lucytop.py --doctor`** explains what is missing (extension loading, servers, models) and offers each fix as a Decision.
+- **Router:** the existing `llm.profiles` (role → provider → model → fallbacks), with local-first or Claude-first per task and local-only routes for the Stacks.
+- **Switching:** a new model becomes a default only after `--evals` does not get worse and a real tool call works.
+- **Bus events:** `server.health`, `model.ready`, `model.pull` (progress, shown in the Reply), all on the bus; leases light the server's box on the system map.
+
+**Who does what.**
+
+| Act | Grade | Who decides |
 |---|---|---|
-| Pub/sub (NATS, Redis, Kafka) | The durable SQLite bus plus the in-process fan-out and `bus.sock` (§5, §5b) | One machine and one daemon. Total order, resume by id and replay are already there. A broker adds a process, ports and ops for no gain |
-| Vector DB (Qdrant, Milvus, Chroma server) | Vectors as rows in `knowledge.sqlite3`, exact numpy search, and an optional `[ann]` HNSW cache (§10) | Exact search is fast to about 250k vectors per space. sqlite-vec is a candidate once its ANN leaves alpha |
-| Elasticsearch / OpenSearch | SQLite FTS5 (`events_fts`, `knowledge.fts`), fused with vectors by rank | BM25 plus hybrid fusion covers single-user search. ES needs a JVM and gigabytes of RAM |
+| Install a server or a profile; pull or remove a model | heavy | Ish, through Mike (size, disk and memory shown) |
+| Start, idle-stop or restart an owned server; load or unload a model that fits | light | Lucy or `lucyd`, journaled |
+| Stop a server LucyTop didn't start | command | typed into the terminal for Ish |
+| Change a profile's default model or an embedding space | draft / model Decision | Ish, after Luke's plan and an eval |
+| Turn on the `team` profile | heavy | Ish |
 
-**What would change this:**
-- **More than one machine sharing one mind** (a team, or a home server plus a laptop). Then a broker plugin (NATS JetStream) carries the same envelope, and the bus becomes its local cache.
-- **A single space past about 5M vectors, or heavy image or screen embeddings.** Then a vector plugin (LanceDB embedded first, a server only if multi-machine).
-- **Search over a very large shared corpus** that FTS5 can't serve in time. Then a search plugin.
+Luke plans upgrades and swaps (pull, re-embed overnight, eval, switch). The librarian is the main consumer: it takes leases and never starts a heavy install.
 
-Each of these is a **plugin behind the same interfaces** (`bus.append/subscribe`, `engine.search`, `fts.query`). The default install never needs one.
+**What would add a server beyond these:** more than one machine sharing one mind (`team`: NATS, with SQLite on each machine); one space past about 5M vectors or image and screen embeddings (LanceDB plugin); search over a very large shared corpus (a search plugin). Each sits behind the same interfaces (`Bus`, `engine.search`, `fts.query`); the base install never needs one.
 
 ## 17. Open questions
 
@@ -566,4 +603,7 @@ Each of these is a **plugin behind the same interfaces** (`bus.append/subscribe`
 2. Forget in git history: is rewriting the Stacks history behind an owner door acceptable, or is a page-level tombstone enough?
 3. Where is the default backup folder on Linux? Lean: `$XDG_STATE_HOME/lucytop/backups`.
 
-**Settled (Dec 17).** Front of mind has no fixed size: it is a dial with gauges, under the no-hard-caps rule (§7). M1b Storage foundation is in doc 56, which now has 12 milestones.
+4. **Forget and off-machine copies.** Forget reaches every snapshot in `backups/`, but not a disk that is not mounted, Time Machine or a cloud backup. Should forget only promise "gone from this machine" and list the outside copies it could not reach, or should LucyTop refuse to back up off the machine unless forget can follow? Lean: promise this machine, and show the list.
+5. **What to build first in the pub/sub and recall (from the review).** The review suggests deferring murmur, Mike's scored turn scheduler, the graph walk (PPR) and per-idea `related` vectors until the M0 evals show they pay. Murmur and the scheduler are part of the conversational pub/sub you asked to keep first-class, so this is your call. Lean: build hear, speak, topics, replay and a simple turn token in M1b–M3, and ship murmur, scoring, PPR and `related` behind dials that start off until M0 evals measure them.
+
+**Settled (Dec 17).** Front of mind has no fixed size: it is a dial with gauges, under the no-hard-caps rule (§7). M1b Storage foundation is in doc 56, which now has 12 milestones. Ish (Dec 17): on T1 (16 GB) machines a local model runs only when Ish asks. The `team` profile's shared store is SQLite on each machine kept in sync over NATS, not Postgres.
