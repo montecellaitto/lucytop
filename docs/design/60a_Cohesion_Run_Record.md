@@ -39,7 +39,7 @@ This is the method layer behind doc 60, kept apart so none of it leaks into the 
     - the `ATTACH` limit;
     - the id sequence kept in a second file;
     - the single writer process;
-    - `state.changed` on or off the bus;
+    - `state.changed` on or off the machine bus;
     - two envelope dialects;
     - nullable `cause` and `source`;
     - forget deleting acts;
