@@ -35,6 +35,12 @@ def settle(db):
 
 def say(db, kind, body, src, commit=True, **given):
     """Publish one change; its outbox id. commit=False: in the caller's transaction, whether it has begun or not."""
+    if kind == "idea.form" and "related" not in body and not body.get("meta", {}).get("migrated"):
+        from lucytop.knowledge import ladder
+        contexts = [n.removeprefix("memory:") for n in ladder.context(body.get("for"))]
+        contexts = [c for c in contexts if ladder._idea(db, c, False, None)]
+        if contexts:
+            body = {**body, "related": contexts[:50]}   # the message contract's bound
     given.setdefault("item", "idea:"+str(body["id"] if "id" in body else body["from"] if "from" in body else body["ids"][0]))
     body = {k: v for k, v in body.items() if v is not None or k in ("half_life", "valid_to")}
     with (db if commit and not db.in_transaction else contextlib.nullcontext()):

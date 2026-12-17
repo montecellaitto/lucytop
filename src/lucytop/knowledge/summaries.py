@@ -24,6 +24,7 @@ import time
 
 import lucytop.core.config as lucy_config
 import lucytop.knowledge.guard as lucy_guard
+from lucytop.knowledge import fingerprint
 import lucytop.knowledge.library as lucy_library
 from lucytop.knowledge.indexers.base import chunk
 from lucytop.plane import store as lucy_store
@@ -79,7 +80,7 @@ def _mark(db, changes):
             db.execute("UPDATE files SET meta=? WHERE path=?", (json.dumps(meta, sort_keys=True) if meta else None, path))
 
 
-def wanted(db, limit=None, now=None):
+def wanted(db, limit=None, now=None, state=None):
     """Paths to summarise now (see the module doc); read-only apart from marking a file that is not text."""
     now = time.time() if now is None else now
     limit = max(0, int(_setting("summary_batch")) if limit is None else int(limit))
@@ -96,7 +97,12 @@ def wanted(db, limit=None, now=None):
             continue
         if not lucy_guard.allowed(path)[0]:
             continue
-        if _text(path) is None:
+        if state is not None:
+            text = fingerprint.look(db, state, path)
+        else:
+            hit = fingerprint.cached(db, path)
+            text = hit[0] if hit else _text(path)
+        if text is None:
             notext[path] = {"notext": mtime}
             continue
         out.append(path)
@@ -104,13 +110,14 @@ def wanted(db, limit=None, now=None):
     return out
 
 
-def request(path):
+def request(path, text=None):
     """The event payload {path, text} for one file, or None (refused, not text, or a path masking would change). The
     text is cut at a line end so the JSON event fits collector.event_bytes whole (a cut event is useless)."""
     from lucytop.plane.store import mask_text
     if mask_text(path)[0] != path:
         return None
-    text = _text(path)
+    if text is None:
+        text = _text(path)
     if text is None:
         return None
     room = int(lucy_config.get("collector.event_bytes"))-SLACK
@@ -131,8 +138,9 @@ def ask(db, store, now=None):
     """Publish knowledge.summary_wanted for each wanted file (source librarian); returns the paths asked."""
     now = time.time() if now is None else now
     asked = []
-    for path in wanted(db, now=now):
-        payload = request(path)
+    for path in wanted(db, now=now, state=store):
+        hit = fingerprint.cached(db, path)
+        payload = request(path, hit[0]) if hit else None
         if payload is None:
             _mark(db, {path: {"notext": (db.execute("SELECT mtime FROM files WHERE path=?", (path,)).fetchone() or [None])[0]}})
             continue
@@ -165,7 +173,8 @@ def apply(db, body, embedder=None, now=None):
         row = db.execute("SELECT mtime, meta FROM files WHERE path=? AND kind='file'", (path,)).fetchone()
         if row is None or _json(row[1]).get("asked") is None or not lucy_guard.allowed(path)[0]:
             continue   # only what was asked for, and the guard decides again now
-        text = _text(path)
+        hit = fingerprint.cached(db, path)
+        text = hit[0] if hit else _text(path)
         if text is None:
             continue
         what, purpose = _line(item.get("what") or "", lucy_config.number("knowledge.summary_line_chars", 300)), _line(item.get("purpose") or "", lucy_config.number("knowledge.summary_line_chars", 300))

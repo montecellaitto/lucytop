@@ -1665,6 +1665,8 @@ def recall(query: str, kinds: str = "", k: int = 8, rerank: bool = False) -> str
             old += ", old: re-check before acting" if h.get("old") else ""
             old += f", something newer says otherwise: {h['against'][:120]}" if h.get("against") else ""
             sure = f", {lucy_wake.STRENGTH_WORDS[h['strength']]}" if lucy_wake.STRENGTH_WORDS.get(h.get("strength")) else ""
+            if origin := h.get("origin"):
+                lines.append("> "+_clean(f"found by {origin['rung']} in {origin['store']} · "+" → ".join(h["path"]), 400))
             lines += ["> "+_clean(f"[{h.get('why')}{sure}{old}] {h.get('title')} — {h.get('ref')}", 400).replace("\n", " "),
                       _quoted(h.get("text"), most)]
     down = bool(note)

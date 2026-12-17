@@ -74,6 +74,7 @@ Kept in code on purpose (security boundaries and fixed facts, not tunables): the
 ## Performance bounds (design 37 §6, plan 35 correction 8)
 
 - R2: `knowledge.recall_deadline` (0.25 s, under `knowledge.recall_wait`): the librarian's own recall answer runs the keyword leg first, bounded by it; vector legs that end after it (or wait past it for the engine lock) are dropped and the answer is the keywords' alone, with the notice "keyword search only — the librarian's answer passed its deadline".
+- `knowledge.walk` controls reach, damping and weight by link type, the influence of related context and attention, and result diversity.
 - M4 uses durable rows and sqlite-vec. `knowledge.vector_idle_seconds` retires the read-only worker.
 - R3 (NumPy fallback only): `knowledge.snapshot_seconds` (600): the vector snapshot (`knowledge-vectors*.npz`) is saved at most this often and at shutdown, never after each batch; it counts towards `knowledge.max_mb`.
 - R5: `mind.degree_cap` (500): open soft links (predicts, similar, mentions) a node may have, no new one past it; a node with more open edges is a hub, and passes on (`degree_cap` / fan-out) ** `mind.hub_damping` (1.0) of what it would when spreading. `mind.branch_limit` (200): strongest open edges each way read for a working-set line's pointers. The working-set lines read structural facts and graph edges through kind and pair indexes, so a hub is never read whole.

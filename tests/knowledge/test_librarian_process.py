@@ -265,7 +265,7 @@ class Writer:
         return {"seen": len(self.docs), "changed": len(self.docs), "removed": 0, "errors": 0}
 
 
-def test_librarian_serves_recall_and_recovers_vectors(fake_embedder):
+def test_librarian_serves_recall_and_keeps_the_snapshot(fake_embedder):
     import lucytop.knowledge.recall as lucy_recall
     reg = {"manuals": Writer("manuals", fake_embedder, [("m:ls", "ls lists directory contents"), ("m:cp", "cp copies files")])}
     lib = lucy_librarian.Librarian("h", registry=reg, embedder=fake_embedder)

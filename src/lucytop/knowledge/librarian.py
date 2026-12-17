@@ -307,6 +307,8 @@ def _voices():
 
 
 class Librarian:
+    recall_mode = "walk"
+
     def __init__(self, host, registry=None, embedder=LOAD, clock=time.time):
         self.host, self.registry, self.embedder, self.clock = host, registry, embedder, clock
         self.engine, self.lock = None, threading.Lock()   # engine: the fast space's (memories live there for good)
@@ -614,14 +616,32 @@ class Librarian:
         return sorted(docs.items(), key=lambda d: -d[1])[:k]
 
     # -- recall ------------------------------------------------------------------------------------------------------
-    def packet_search(self, query, k):
+    def stage(self, mind, voice, topic):
+        """A focus change can bring live ideas to the voice before a turn, without marking them used."""
+        if not topic or lucy_pause.blocks(mind.state(), "task"):
+            return
+        began = time.monotonic()
+        body = {"query": topic, "k": int(lucy_config.get("context.packet.k")), "kinds": ["memory"]}
+        hits = self.answer(body).get("hits", [])
+        nodes = [h["id"] for h in hits if h.get("strength") in ("strong", "fair", "keywords")
+                 or h.get("why") == "walk" and len(h["path"]) > 1]
+        db = mind.state()
+        with db:
+            query = lucy_recall.said(db, body, "librarian:recall", hits, "", lucy_recall.ms_since(began))
+            if nodes:
+                lucy_store.publish(db, "attend", "librarian", {"participant": voice, "in": [{"id": n} for n in nodes]},
+                                   commit=False, cause=query, src="librarian:recall")
+        if nodes:
+            mind.inject(voice, nodes, tag="recall")
+
+    def packet_search(self, query, k, voice=None):
         """The nearest items for a turn's wake packet (knowledge/mind/wake.py build, doc 51 mechanism 9): one fused
         recall over every kind (meaning and keywords, reranked on the stored vectors), local view (build splits it with
         stacks.cloud_ok: a refused item is its title only), within knowledge.recall_deadline. {"hits", "down"}: down
         when finding by meaning is not running (no embedder) or missed the deadline (keywords alone)."""
         if not lucy_library.path().is_file():
             return {"hits": [], "down": self.engine is None}   # no library yet: nothing, not a failure
-        got = lucy_recall.answer({"query": query, "k": k, "local": True, "rerank": True, "collapse": True},
+        got = lucy_recall.answer({"query": query, "k": k, "agent": voice, "local": True, "collapse": True},
                                  lucy_library.path(), self.embedder, self.engine, self.lock, spaces=self.recall_spaces(None))
         if "error" in got:
             raise ValueError(got["error"])
@@ -647,7 +667,7 @@ class Librarian:
             last = self.since_cursor(voice, got_at)
             placed = []   # doc 51: the wake packet's nearest items by this process's own search, no second round trip
             got = lucy_wake.build(voice, prompt if isinstance(prompt, str) else None, refs=refs,
-                                       now=now, since=last, search=self.packet_search, placed=placed,
+                                       now=now, since=last, search=lambda q,k: self.packet_search(q, k, voice), placed=placed,
                                        fresh=message.get("full") is True, down=down,
                                        vectors=(lambda texts: lucy_recall.vectors(texts, self.embedder).get("vectors"))
                                        if self.engine is not None else None)
@@ -677,7 +697,7 @@ class Librarian:
         touched = set()
         kinds = message.get("kinds")
         got = lucy_recall.answer(message, lucy_library.path(), self.embedder, self.engine, self.lock, touched, self.on_recall,
-                                 spaces=self.recall_spaces(kinds if isinstance(kinds, list) else [kinds] if isinstance(kinds, str) else None))
+                                 mode=self.recall_mode, spaces=self.recall_spaces(kinds if isinstance(kinds, list) else [kinds] if isinstance(kinds, str) else None))
         with self.touch_lock:
             self.touched |= touched
         return got
@@ -1348,6 +1368,7 @@ class Librarian:
             import lucytop.knowledge.mind as lucy_mind
             mind = self.mind = lucy_mind.Loop(mind_stop, self.similar)
             self.on_recall = mind.recalled
+            mind.stage = self.stage
             import lucytop.knowledge.selfmod as lucy_selfmod   # plan 46: self-tuning on new samples, not only dreaming
             mind.on_samples = lambda: lucy_selfmod.kick(
                 stop=lambda: stop.is_set() or gone.is_set() or mind_stop.is_set())
