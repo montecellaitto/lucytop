@@ -21,8 +21,10 @@ def test_replay_day_scores(tmp_path, settings, monkeypatch, capsys):
     replay = harness.Replay(data, clock, embedder())
     try:
         replay.seed()
-        for m in data["moments"]:
+        for i, m in enumerate(data["moments"]):
             replay.moment(m)
+            if i == 0:
+                assert replay.searched, "the first wake must reach the librarian’s packet search"
         report = replay.report()
     finally:
         replay.close()

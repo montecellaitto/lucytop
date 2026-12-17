@@ -410,8 +410,8 @@ class Replay:
         self.lib.on_recall = lambda v, got: (self.placed.extend(got), real and real(v, got))
         self.searched, search = {}, self.lib.packet_search   # the packet search's hits, with their strengths
 
-        def searched(query, k):
-            got = search(query, k)
+        def searched(query, k, voice):
+            got = search(query, k, voice)
             self.searched.update({h["id"]: h for h in got.get("hits") or ()})
             return got
         self.lib.packet_search = searched

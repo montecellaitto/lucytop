@@ -636,7 +636,7 @@ class Librarian:
 
     def packet_search(self, query, k, voice=None):
         """The nearest items for a turn's wake packet (knowledge/mind/wake.py build, doc 51 mechanism 9): one fused
-        recall over every kind (meaning and keywords, reranked on the stored vectors), local view (build splits it with
+        recall over every kind (meaning, keywords and the voice’s idea walk), local view (build splits it with
         stacks.cloud_ok: a refused item is its title only), within knowledge.recall_deadline. {"hits", "down"}: down
         when finding by meaning is not running (no embedder) or missed the deadline (keywords alone)."""
         if not lucy_library.path().is_file():
