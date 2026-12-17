@@ -1854,7 +1854,6 @@ class AttentionFeed(Picks, Feed):
     verbs = ("open", "graph", "focus", "find", "zoom", "window", "close")
     labels = {"open": "open", "graph": "graph", "focus": "focus", "find": "filter", "window": "⧉ pop out"}
     from_top = True   # the card reads from the top
-    internals = False   # the dial's Everything: raw process entities too (attention(include_internals=True))
 
     def __init__(self, tmux=None, pane=None, voice=None):
         super().__init__(tmux, pane)
@@ -1866,7 +1865,7 @@ class AttentionFeed(Picks, Feed):
     def load(self):
         import lucytop.knowledge.attention as lucy_attention
         import lucytop.knowledge.mind as lucy_mind
-        got = {v: lucy_attention.attention(v, include_internals=self.internals).as_dict() for v in lucy_mind.VOICES}
+        got = {v: lucy_attention.attention(v).as_dict() for v in lucy_mind.VOICES}
         with self.lock:
             self.got = got
         self.error = None
@@ -1898,12 +1897,8 @@ class AttentionFeed(Picks, Feed):
         return self.text_filter(text)
 
     def set_detail(self, level):
-        """Everything lists the internals too (read again on the pool when that changes)."""
-        before = self.internals
         Feed.set_detail(self, level)
-        self.raw, self.internals = False, self.level == "everything"
-        if self.internals != before:
-            self.event({})
+        self.raw = False   # ideas read the same at every level
 
     def header(self, voice):
         """The voice's one header line (attention.header), masked; None before the first read."""
@@ -1911,7 +1906,7 @@ class AttentionFeed(Picks, Feed):
         return _masked(got.get("header")) if got else None
 
     def stamp(self):
-        return (self.version, self.voice, self.internals)
+        return (self.version, self.voice)
 
     SECTIONS = ("focus", "in_mind", "ideas", "concepts", "brought_back", "set_aside")   # top to bottom
 
@@ -2484,7 +2479,7 @@ class MindWindow(Feed):
             if not item.get("id"):
                 feed.message = (str(words.get("kinds") or ""), True)
                 return
-            arg = item["id"]   # its kind's pattern, worked out on the pool
+            arg = item.get("about") or item["id"]   # what it is about: that kind's pattern, worked out on the pool
         elif got["section"] in ("thinking", "happening"):   # a line steers only by the mind node it names
             if not item.get("nodes"):
                 feed.message = (str(words.get("attention") or ""), True)

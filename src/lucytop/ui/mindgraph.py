@@ -26,14 +26,14 @@ def _cap():
 
 # ---- the data (the feed's pool) -----------------------------------------------------------------------------------
 
-def build(voice, include_internals=False, now=None):
+def build(voice, now=None):
     """{center: {id, label}, nodes: [{id, label, kind, glyph, trend, section}], edges: [{src, dst, rel, dashed}]} of the
     voice's attention: the focus (mind.now) and what attention() lists (In mind, Ideas, Concepts), at most
     mind.graph_nodes things with the centre, and the open statements between them. Read-only, masked."""
     import lucytop.knowledge.attention as lucy_attention
     import lucytop.knowledge.mind as lucy_mind
     now = time.time() if now is None else now
-    got = lucy_attention.attention(voice, include_internals=include_internals, now=now).as_dict()
+    got = lucy_attention.attention(voice, now=now).as_dict()
     db = lucy_mind.read_only()
     try:
         current = lucy_mind.Mind.now_of(lucy_mind.Reader(db), voice) if db is not None else None
@@ -60,11 +60,24 @@ def build(voice, include_internals=False, now=None):
                     if src != dst and (lucy_stacks.STACK_REF not in str(source or "") or lucy_stacks.cloud_ok({"source": source})):   # plan 42 x 44
                         e = {"src": src, "dst": dst, "kind": kind, "rel": rel, "status": status}
                         edges.append({"src": src, "dst": dst, "rel": mw.relation(e, 40), "dashed": bool(mw.dashed(e))})
+            edges += _shared(db, ids, {frozenset((e["src"], e["dst"])) for e in edges})
         except sqlite3.Error:
             pass
         finally:
             db.close()
     return lucy_store.mask({"center": center, "nodes": nodes, "edges": edges})
+
+
+def _shared(db, ids, joined):
+    """Two ideas about the same thing, with no link of their own: a dashed edge that names the thing."""
+    marks, out = ",".join("?"*len(ids)), []
+    for a, b, what in db.execute(f"SELECT a.src, b.src, COALESCE(n.label, a.dst) FROM edges a JOIN edges b ON b.dst=a.dst AND b.src>a.src LEFT JOIN "
+                                 f"main.nodes n ON n.id=a.dst WHERE a.src IN ({marks}) AND b.src IN ({marks}) AND a.kind='about' AND b.kind='about' "
+                                 "AND a.valid_to IS NULL AND b.valid_to IS NULL AND a.dst NOT LIKE 'memory:%' AND a.dst NOT LIKE 'person:%'", (*ids, *ids)):
+        if frozenset((a, b)) not in joined:
+            joined.add(frozenset((a, b)))
+            out.append({"src": a, "dst": b, "rel": f"both about {_plain(mw._masked(what))[:40]}", "dashed": True})
+    return out
 
 
 # ---- the drawing (pure, bounded by the cap) -------------------------------------------------------------------------
@@ -313,12 +326,11 @@ class GraphFeed(mw.Feed):
         self.sel = None        # the selected node (its index; -1 the centre)
         self.detail = None     # the node whose card shows (Enter, a double click)
         self.dirty = False
-        self.internals = False
         self.drawing = None
         self._memo = None
 
     def load(self):
-        data = build(self.voice, self.internals)
+        data = build(self.voice)
         with self.lock:
             self.data = data
             if self.sel is not None and self.sel >= len(data["nodes"]):
@@ -351,11 +363,8 @@ class GraphFeed(mw.Feed):
             self.event({})
 
     def set_detail(self, level):
-        before = self.internals
         mw.Feed.set_detail(self, level)
-        self.raw, self.internals = False, self.level == "everything"
-        if self.internals != before:
-            self.event({})
+        self.raw = False
 
     def head(self):
         return f"{mw.TITLES.get('mind', 'Mind')} · graph · {self.voice}"

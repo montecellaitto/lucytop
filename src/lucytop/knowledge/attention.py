@@ -1,16 +1,12 @@
 """The readable mind (plan 44 T1): what a voice attends to, as plain sentences, and the owner's steering.
 
-- **attention(voice, include_internals=False)** -> Attention: what the Mind window (F10), the header and `--mind show`
-  draw. It reuses the turn hook's assembly (knowledge/monologue.py: the working set as Mind.working_set gives it, the
-  open task focus, the stream entries) and its bounds; it adds no decay, score or lifecycle of its own (owner: "things
-  decay allowing for neuro plasticity"): a ▲/▼ trend is the existing activation decay since the item's last raise
-  (exp(-Δt/mind.tau_minutes) against `mind.attention.rising`/`fading`). Raw process entities (`mind.attention.internal`
-  ids, `internal_labels`) stay out unless include_internals; routine collector entities (`routine_jobs`, and the kinds
-  in `mind.attenuate.<voice>`) are attenuated: listed after the rest, at most `routine_most`. Pages (▤) show only once
-  Stacks exist (plan 42). Every sentence comes from config/data/narratives.yaml (sources `attention.*`), every glyph
-  and bound from lucytop.yaml `mind.attention.*`. Nothing read is proportional to history: the working set (at most
-  mind.working_set), id ranges from MAX(id) (at most `event_scan` newest bus events and journal entries, and the
-  stream and focus readers' `mind.journal_window`), primary-key reads (the marks, the handoffs) and a LIMIT per query.
+- **attention(voice)** -> Attention: what the Mind window (F10), the header and `--mind show` draw. Ideas only (Beta 3 M3): what is
+  in mind is Mind.working_set, live ideas; a thing of the machine is never in mind, it raises the ideas about it. It reuses the
+  turn hook's assembly (the open task focus, the stream entries) and its bounds, with no decay or score of its own: a ▲/▼ trend
+  is the activation decay since the idea's last raise (exp(-Δt/mind.tau_minutes) against `mind.attention.rising`/`fading`).
+  Ideas about a kind the owner ignores (`mind.attenuate.<voice>`) are listed after the rest, at most `routine_most`. Every
+  sentence comes from config/data/narratives.yaml (sources `attention.*`), every glyph and bound from lucytop.yaml
+  `mind.attention.*`. Nothing read is proportional to history.
   Focus is the owner's focus, the open task focus and, for Luke, his open plan (the newest handoff still open).
 - **steer(voice, verb, item, by="owner")**: focus, keep and let_go are the owner's acts, never a voice's (refused when by
   is not the owner or the caller runs in a voice's pane). Each writes one "You" line into the voice's stream (journal
@@ -20,11 +16,10 @@
   a kept one comes first; keep is not a memory pin), and a focus reaches the voice in its next turn's context, never
   mid-turn (the hook reads marks when a turn starts). Marks that cannot be read fail closed: the turn's context has one
   notice line instead of its Working memory, and attention() says attention is unavailable.
-  Plan 44 T4 adds the owner's verdicts through the same door (VERDICTS, no marks): confirm / wrong on an idea record
-  the owner's statement on its hypotheses (the hypothesis path: confirmed, or contradicted with valid_to), and ignore
+  Plan 44 T4 adds the owner's verdicts through the same door (VERDICTS, no marks): confirm / wrong on an idea revise it in the
+  owner's name (as sure as the owner's word, or no longer true and out of mind), and ignore
   adds a kind of thing to `mind.attenuate.<voice>` (lucy_settings; attenuated, never deleted)."""
 import fnmatch
-import importlib.util
 import json
 import math
 import re
@@ -35,6 +30,8 @@ from dataclasses import asdict, dataclass
 import lucytop.core.config as lucy_config
 import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.knowledge.mind as lucy_mind
+import lucytop.knowledge.mind.api as lucy_api
+import lucytop.knowledge.mind.world as lucy_world
 import lucytop.knowledge.monologue as lucy_monologue
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as lucy_store
@@ -53,9 +50,9 @@ Refused = lucy_monologue.Refused
 class Attention:
     """A voice's attention, each list bounded by `mind.attention.*`:
     focus [{kind: now|owner|task|plan|empty|unavailable, text, at, ref, pending}] (at most focus_max; pending: no turn of
-    the voice has started since the owner's focus); in_mind [{id, kind, glyph, trend, text, label, kept, routine}] (at most in_mind, of total);
-    total: the working set's items that could be listed; brought_back [{id, kind, glyph, text, at}]; ideas [{id, glyph,
-    trend, text, supports, contradicts}]; concepts [{id, glyph, text}]; set_aside [{text, at, by: mind|owner}];
+    the voice has started since the owner's focus); in_mind [{id, kind, glyph, trend, text, label, about, kept, routine}] (at most in_mind, of total);
+    total: the working set's items that could be listed; brought_back [{id, kind, glyph, text, at}]; ideas [the same, and
+    supports, contradicts]; concepts [{id, glyph, text, about}]; set_aside [{text, at, by: mind|owner}];
     header: one line ("Lucy · working on: X · 8 in mind · thought 1m ago")."""
     focus: list
     in_mind: list
@@ -95,17 +92,11 @@ def words(source, voice, **record):
 
 
 RAW_ID = re.compile(r"\b(?:remembered )?m:[0-9a-f]{8,}\b:?")   # a memory's id inside a journal record
-PID = re.compile(r"\bpid \d+", re.I)   # a fact naming a process id ("<service> runs pid 65938.")
 
 
 def without_ids(text):
     """A record without its raw memory ids (display only: the record, Enter and the packet keep it whole)."""
     return RAW_ID.sub("", str(text or "")).strip() or str(text or "")
-
-
-def fact_text(line, label):
-    """A thing's facts ("a · b") without those that name a pid; none left: its name. Display only, as above."""
-    return " · ".join(f for f in str(line or "").split(" · ") if not PID.search(f)).strip() or label
 
 
 def episode_text(node_id, label):
@@ -142,14 +133,6 @@ def title(key, voice):
     return words(f"attention.title.{key}", voice)
 
 
-def stacks():
-    """True once Stacks exist (plan 42): only then are pages (▤) shown."""
-    try:
-        return importlib.util.find_spec("lucytop.knowledge.stacks") is not None
-    except (ImportError, ValueError):
-        return False
-
-
 def internal(id, label=None):
     """A raw internal (a pid's process entity and the like: `mind.attention.internal` ids, `internal_labels`)."""
     return any(fnmatch.fnmatchcase(str(id or ""), p) for p in setting("internal") or ()) or \
@@ -157,11 +140,9 @@ def internal(id, label=None):
 
 
 def kind_of(kind, meta):
-    """The attention kind of a mind node: fact (a collector perception, trusted), thing, memory, page, hypothesis (an
-    idea, unconfirmed), concept or episode."""
-    if kind == "entity":
-        return "fact" if (meta or {}).get("jobs") else "thing"
-    return {"idea": "hypothesis"}.get(kind, kind if kind in ("memory", "page", "concept", "episode") else "thing")
+    """The attention kind of what is in mind: memory (someone's, or an idea the owner confirmed), hypothesis (an idea the mind made,
+    unconfirmed) or concept (a group of them)."""
+    return ("memory" if (meta or {}).get("status") == "confirmed" else "hypothesis") if kind == "idea" else "concept" if kind == "concept" else "memory"
 
 
 def glyph(kind):
@@ -179,13 +160,19 @@ def trend(a, t, now):
         str(marks.get("down") or "") if share < float(setting("fading")) else ""
 
 
-def routine(id, kind, meta, voice):
-    """Routine: a collector entity whose jobs are all `routine_jobs`, or a kind or id the owner attenuated for this
-    voice (`mind.attenuate.<voice>`)."""
-    jobs = set((meta or {}).get("jobs") or ())
-    if jobs and jobs <= set(setting("routine_jobs") or ()):
-        return True
-    return any(kind == p or fnmatch.fnmatchcase(str(id), p) for p in (lucy_config.get(f"mind.attenuate.{voice}") or ()))
+def about(mind_db, id):
+    """The things an idea is about (knowledge/mind/world.py), by id."""
+    try:
+        return [r[0] for r in mind_db.execute("SELECT target FROM graph.refs WHERE idea=? ORDER BY target LIMIT 20", (str(id).removeprefix(lucy_world.IDEA),))]
+    except sqlite3.Error:
+        return []
+
+
+def routine(id, things, voice):
+    """Ignored by the owner for this voice (`mind.attenuate.<voice>`): the idea itself, or everything it is about."""
+    kinds = lucy_config.get(f"mind.attenuate.{voice}") or ()
+    ignored = lambda x: any(fnmatch.fnmatchcase(str(x), p) for p in kinds)
+    return bool(kinds) and (ignored(id) or bool(things) and all(map(ignored, things)))
 
 
 # -- the owner's marks --------------------------------------------------------------------------------------------------
@@ -270,7 +257,7 @@ def honour(mind, voice, items, mark=None):
         i["kept"] = any(_matches(i, a) for a in mark["keep"])
     extra = []
     for act in mark["keep"][:_n("in_mind")]:
-        if any(_matches(i, act) for i in out) or not act.get("ref"):
+        if any(_matches(i, act) for i in out) or not str(act.get("ref") or "").startswith(lucy_world.IDEA):
             continue
         try:
             row = mind.db.execute("SELECT kind, label FROM nodes WHERE id=?", (act["ref"],)).fetchone()
@@ -405,15 +392,15 @@ def _focus(state, mind_db, voice, mark, now, current=None):
 def _evidence(mind_db, id):
     """(supports, contradicts) among an idea's strongest `mind.branch_limit` open edges."""
     try:
-        got = dict(mind_db.execute("SELECT kind, COUNT(*) FROM (SELECT kind FROM edges WHERE src=? AND valid_to IS NULL "
-                                   "LIMIT ?) WHERE kind IN ('supports', 'contradicts') GROUP BY kind",
-                                   (id, int(lucy_config.get("mind.branch_limit")))).fetchall())
+        got = dict(mind_db.execute("SELECT kind, COUNT(*) FROM (SELECT kind FROM edges WHERE (src=? OR dst=?) AND kind IN "
+                                   "('supports', 'contradicts') AND valid_to IS NULL LIMIT ?) GROUP BY kind",
+                                   (id, id, int(lucy_config.get("mind.branch_limit")))).fetchall())
     except sqlite3.Error:
         got = {}
     return got.get("supports", 0), got.get("contradicts", 0)
 
 
-def attention(voice, include_internals=False, *, state=None, mind_db=None, now=None) -> Attention:
+def attention(voice, *, state=None, mind_db=None, now=None) -> Attention:
     """The voice's attention (see the module doc). Reads only; an empty or missing mind gives an empty Attention whose
     focus says what the voice is doing ("Lucy isn't working on anything; she's watching.")."""
     lucy_monologue._voice(voice)
@@ -434,32 +421,23 @@ def attention(voice, include_internals=False, *, state=None, mind_db=None, now=N
                     for i in items} if mind else {}
         except sqlite3.Error:
             items, acts = [], {}
-        pages = stacks()
         listed, ideas, concepts, back = [], [], [], []
         for i in items:
             row, meta = _node(mind_db, i["id"])
-            kind = kind_of(row[0] if row else i["kind"], meta)
-            if (not include_internals and internal(i["id"], i["label"])) or (kind == "page" and not pages):
-                continue
+            kind, things = kind_of(row[0] if row else i["kind"], meta), about(mind_db, i["id"])
             a, t = acts.get(i["id"]) or (None, None)
-            label = episode_text(i["id"], i["label"]) if kind == "episode" else i["label"]
-            entry = {"id": i["id"], "kind": kind, "glyph": glyph(kind), "trend": trend(a, t, now), "label": label,
-                     "text": label if kind == "episode" else (i["line"] or i["label"]) if include_internals else fact_text(i["line"], i["label"]), "kept": bool(i.get("kept")), "routine": routine(i["id"], kind, meta, voice)}
+            entry = {"id": i["id"], "kind": kind, "glyph": glyph(kind), "trend": trend(a, t, now), "label": i["label"], "text": i["line"] or i["label"],
+                     "about": things[0] if things else None, "kept": bool(i.get("kept")), "routine": routine(i["id"], things, voice)}
             if kind == "hypothesis":
                 s, c = _evidence(mind_db, i["id"])
-                ideas.append({"id": i["id"], "glyph": entry["glyph"], "trend": entry["trend"],
-                              "text": str(meta.get("text") or i["label"]), "supports": s, "contradicts": c})
+                ideas.append({**entry, "text": i["label"], "supports": s, "contradicts": c})
             elif kind == "concept":
-                concepts.append({"id": i["id"], "glyph": entry["glyph"], "text": i["label"]})
+                concepts.append({k: entry[k] for k in ("id", "glyph", "text", "about")})
             else:
                 listed.append(entry)
-                if kind in ("memory", "page") and entry["trend"] == str((setting("trends") or {}).get("up") or "\0"):
+                if entry["trend"] == str((setting("trends") or {}).get("up") or "\0"):
                     back.append({"id": i["id"], "kind": kind, "glyph": entry["glyph"], "text": entry["text"], "at": t})
-            for p in i.get("pointers") or ():
-                if p.startswith("concept:") and p not in {c["id"] for c in concepts} and len(concepts) < _n("concepts"):
-                    prow, _ = _node(mind_db, p)
-                    if prow:
-                        concepts.append({"id": p, "glyph": glyph("concept"), "text": prow[1]})
+        ideas.sort(key=lambda e: e["routine"])
         seen = set()   # two records with the same words (one task's error twice) are one line
         listed = [e for e in listed if not (e["text"].casefold() in seen or seen.add(e["text"].casefold()))]
         plain = [e for e in listed if not e["routine"] or e["kept"]]
@@ -469,8 +447,8 @@ def attention(voice, include_internals=False, *, state=None, mind_db=None, now=N
             try:   # what the mind anticipated and a turn then used (plan 35 T4)
                 for ref, at, label in mind_db.execute(
                         "SELECT a.ref, a.at, n.label FROM anticipated a LEFT JOIN nodes n ON n.id=a.ref WHERE a.voice=? AND "
-                        "a.used=1 ORDER BY a.at DESC LIMIT ?", (voice, _n("brought_back"))).fetchall():
-                    if ref not in {b["id"] for b in back} and (include_internals or not internal(ref, label)):
+                        f"a.used=1 AND a.ref {lucy_world.NEW} ORDER BY a.at DESC LIMIT ?", (voice, _n("brought_back"))).fetchall():
+                    if ref not in {b["id"] for b in back}:
                         row, meta = _node(mind_db, ref)
                         kind = kind_of(row[0] if row else None, meta)
                         back.append({"id": ref, "kind": kind, "glyph": glyph(kind), "text": label or ref, "at": at})
@@ -485,7 +463,7 @@ def attention(voice, include_internals=False, *, state=None, mind_db=None, now=N
         for _, at, topic, _, p in reversed(recent):
             if topic == SET_ASIDE and p.get("voice") == voice:
                 aside += [{"text": str(l), "at": at, "by": "mind"} for l in p.get("left") or ()
-                          if include_internals or not internal(None, l)]
+                          if not internal(None, l)]
         seen, set_aside = set(), []
         for a in aside:
             if a["text"].casefold() not in seen:
@@ -517,7 +495,8 @@ def _resolve(mind_db, item):
         return None
     try:
         row = mind_db.execute("SELECT id FROM nodes WHERE id=?", (item,)).fetchone() or \
-            mind_db.execute("SELECT id FROM nodes WHERE lower(label)=lower(?) ORDER BY last_seen DESC LIMIT 1", (item,)).fetchone()
+            mind_db.execute("SELECT id FROM nodes WHERE lower(label)=lower(?) ORDER BY kind IN ('memory', 'idea', 'concept') DESC, last_seen DESC "
+                            "LIMIT 1", (item,)).fetchone()   # an idea before a thing of the same name
     except sqlite3.Error:
         return None
     return row[0] if row else None
@@ -525,8 +504,7 @@ def _resolve(mind_db, item):
 
 def steer(voice, verb, item, by=OWNER, *, db=None, mind_db=None) -> dict:
     """The owner steers a voice's attention: verb focus (item "" clears it), keep or let_go; or gives a verdict (plan 44
-    T4, VERDICTS): confirm or wrong on an idea (item: its id; the owner's statement through the hypothesis path,
-    _judge) or ignore a kind of thing for this voice (item: a mind.attenuate pattern such as `process:*`, written
+    T4, VERDICTS): confirm or wrong on an idea (item: its id; a revision in the owner's name, _judge) or ignore a kind of thing for this voice (item: a mind.attenuate pattern such as `process:*`, written
     through lucy_settings). Writes one "You" line into the voice's stream and one `mind.steer` bus act; deletes nothing;
     refused (Refused) unless by is the owner and the caller is not a voice's pane. The voice gets it in its next turn's
     context. {voice, verb, item, ref, text, journal, event}."""
@@ -585,26 +563,24 @@ def _act(voice, verb, item, ref, text, db, mark):
 # -- the owner's verdicts (plan 44 T4, B52) ------------------------------------------------------------------------------
 
 def kind_pattern(id):
-    """The kind of thing a mind node is, as a `mind.attenuate.<voice>` pattern: its id's prefix (`process:*`,
-    `entity:cpu:*`); None when the id names no kind (never a bare attention kind such as every fact)."""
+    """The kind of thing a node is (of an idea: what it is about), as a `mind.attenuate.<voice>` pattern: its id's prefix
+    (`process:*`, `entity:cpu:*`); None when the id names no kind, and never every idea."""
+    if str(id or "").startswith(lucy_world.IDEA):
+        return None
     head, sep, _ = str(id or "").rpartition(":")
     return f"{head}:*" if sep and head else None
 
 
-def _judge(mind_db, idea, verb, now):
-    """confirm / wrong on an idea: the owner's statement on each of its open hypotheses through the existing hypothesis
-    path (Mind.edge with a fact from the owner, grammar.ACTORS: the same statement confirms it, the negated one makes it
-    contradicted, closed with valid_to and kept), and the idea's own status. Returns the idea's label."""
+def _judge(db, mind_db, idea, verb, now):
+    """confirm / wrong on an idea: the owner's word on it, as a revision in the owner's name. Confirmed, it is as sure as what the
+    owner says; wrong, it is no longer true, and leaves mind. Returns its words."""
     row = mind_db.execute("SELECT kind, label FROM nodes WHERE id=?", (idea,)).fetchone()
-    if row is None or row[0] != "idea":
+    if row is None or row[0] not in ("idea", "memory", "concept"):
         raise ValueError("confirm and wrong are for an idea")
-    mind = lucy_mind.Mind(db=mind_db, clock=lambda: now)
-    with mind_db:
-        for src, dst, kind, rel in mind_db.execute("SELECT src, dst, kind, rel FROM edges WHERE src=? AND status='hypothesis' "
-                                                   "AND valid_to IS NULL", (idea,)).fetchall():
-            mind.edge(src, dst, kind, OWNER, now, created_by=OWNER, status="fact", rel=rel,
-                      **({"not_": True} if verb == "wrong" else {}))
-        mind.node(idea, "idea", row[1], now=now, status="confirmed" if verb == "confirm" else "contradicted", by=OWNER)
+    said = {"confidence": float(lucy_config.get("memory.confidence_prior")["owner"]), "access": 1.0, "state": "live", "half_life": float(
+            lucy_config.get("memory.explicit_half_life_days"))} if verb == "confirm" else {"confidence": 0.0, "valid_to": now, "state": "dormant"}
+    lucy_api.revise(db, idea.removeprefix(lucy_world.IDEA), src=lucy_message.door("mind"), at=now, last_use=now,
+                    meta={"status": "confirmed" if verb == "confirm" else "contradicted"}, **said)
     return row[1]
 
 
@@ -624,13 +600,15 @@ def _verdict(voice, verb, item, db, mind_db):
         said, ref = item, None
     else:
         own = mind_db is None
-        if own:
-            if not lucy_mind.path().exists():
-                raise ValueError("there is no state of mind yet")
-            mind_db = lucy_mind.connect()
+        mind_db = lucy_mind.read_only() if own else mind_db
+        if mind_db is None:
+            raise ValueError("there is no state of mind yet")
+        state = lucy_store.open_db() if db is None else db
         try:
-            said, ref = _judge(mind_db, item, verb, time.time()), item
+            said, ref = _judge(state, mind_db, item, verb, time.time()), item
         finally:
+            if db is None:
+                state.close()
             if own:
                 mind_db.close()
     return _act(voice, verb, item, ref, words(f"attention.steer.{verb}", voice, item=said), db, mark=False)
