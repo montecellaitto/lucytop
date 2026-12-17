@@ -3,11 +3,12 @@ of its own. Every step has a time budget (`dream.step_seconds`) and checks it, F
 return between its units; a recompute of the clusters resumes across steps. The librarian calls `Dreamer.dream(stop)` from its loop; it works through small steps in priority order and
 stops between steps as soon as `idle()` says no (inside a long step, `awake()` checks at most every `dream.wake_ms`).
 
-Steps (each a few seconds or one task queued): coalesce one cluster (≥ `memory.merge_min` members at least
-`memory.merge_similarity` alike → task `memory_coalesce`, whose text is only proposed: a `memory` action the owner approves,
-applied by `memory.coalesce` in one transaction) → fragment one memory whose parts don't belong together (at least
-`memory.fragment_min_chars`, its sentences in two or more groups at `memory.fragment_split` → task `memory_fragment`, its
-parts proposed the same way and applied by `memory.fragment`: parts, an `index` memory, links re-pointed; pinned never
+Steps (each a few seconds or one task queued): the pipelines of config/data/pipelines.yaml (knowledge/pipeline.py; what
+each step does: knowledge/consolidate.py): two ideas that say the same become one → coalesce one cluster (≥
+`memory.merge_min` members at least `memory.merge_similarity` alike → task `memory_coalesce`, whose text is only proposed:
+a `memory` action the owner approves, applied by `memory.coalesce` in one transaction) → fragment one memory whose parts
+don't belong together (at least `memory.fragment_min_chars`, its sentences in two or more groups at
+`memory.fragment_split` → task `memory_fragment`, proposed the same way and applied by `memory.fragment`; pinned never
 split) → tidy the Stacks (plan 42 T9, knowledge/stacktidy.py: index pages, stack_merge proposals, gists, cohere,
 concept pages, set proposals; each once per dream) → recompute centroids (when members left) → archive faded memories (and,
 through the librarian's seam, soft chunks) → the uncertain-belief cap (design 32 §16) → a catch-up indexing batch →
@@ -32,7 +33,7 @@ import lucytop.plane.store as lucy_store
 import lucytop.storage.message as lucy_message
 
 STATES = ("awake", "dreaming", "waiting")
-STEPS = ("coalesce", "fragment", "stacks_index", "stacks_merge", "stacks_gist", "stacks_cohere", "stacks_concepts",
+STEPS = ("twins", "coalesce", "fragment", "stacks_index", "stacks_merge", "stacks_gist", "stacks_cohere", "stacks_concepts",
          "stacks_sets", "labels", "reflect", "norms", "test_hypotheses", "selfmod_review", "centroids", "archive",
          "hypotheses", "catch_up", "resummarise")
 ONCE = ("labels", "reflect", "norms", "test_hypotheses", "selfmod_review")   # Stage 4b steps: at most once per dream()
@@ -192,7 +193,7 @@ class Dreamer:
         self.ran = set()   # the ONCE steps already run in this dream()
         self.state, self.woken, self._last = None, False, monotonic()
         self.db, self.deadline, self.dreaming = None, float("inf"), False
-        self._recluster, self._cursor, self._looked, self._split_after = None, 0, {}, ""
+        self._recluster, self.cursor, self.looked, self.split_after = None, 0, {}, ""   # the last three: where knowledge/consolidate.py goes on
 
     def _seam(self, name):
         return self.seams[name] or globals()[name]
@@ -269,136 +270,19 @@ class Dreamer:
 
     # steps --------------------------------------------------------------------------------------------------------
 
-    def _coalesce(self, db):
-        import lucytop.plane.tasks as lucy_tasks
-        if self.engine is None or self._recluster is not None or lucy_pause.blocks(db, "task") or \
-                TASK not in lucy_tasks.definitions():
-            return None   # (not while a cluster recompute is half written)
-        if db.execute("SELECT 1 FROM tasks WHERE name=? AND state IN ('queued','running','waiting')", (TASK,)).fetchone() \
-                or db.execute("SELECT 1 FROM actions WHERE kind='memory' AND state IN ('proposed','approved','running') AND "
-                              "json_extract(payload,'$.op')='coalesce'").fetchone():
-            return None
-        now = self.clock()
-        if db.execute("SELECT COUNT(*) FROM tasks WHERE name=? AND created>=?", (TASK, now-3600)).fetchone()[0] \
-                >= int(_cfg("calls_per_hour")):
-            return None
-        seen = lucy_memory._meta(db, SEEN, [])
-        group = self._group(db, seen)
-        if not group:
-            return None
-        rows = [lucy_memory.get(db, m) for m in group]
-        run = lucy_tasks.queue(db, TASK, "dream", now,
-                               input={"members": [{"id": r["id"], "text": r["text"], "form": r["form"]} for r in rows]})
-        if run is None:
-            return None
-        with db:
-            lucy_memory._set_meta(db, SEEN, (seen+[_key(group)])[-lucy_config.number("dream.seen_keep", SEEN_KEEP):])
-        return f"queued {run} ({len(group)} memories)"
+    def _twins(self, db):
+        return self._pipeline(db, "twins")
 
-    def _group(self, db, seen):
-        """Members of one cluster (merge candidates first, then the rest from where the last step stopped) that are all
-        pairwise at least memory.merge_similarity alike, at least memory.merge_min of them, not sent before. Only the
-        dream.group_max members nearest the centroid are examined, a cluster unchanged since it was last examined is
-        skipped, and stop() is checked between clusters."""
-        groups = lucy_memory.clusters(db)
-        noted = [c for c in lucy_memory._meta(db, lucy_memory.MERGE, []) if c in groups]
-        rest = sorted(c for c in groups if c not in noted)
-        self._cursor %= max(1, len(rest))
-        order = noted+rest[self._cursor:]+rest[:self._cursor]
-        alike, least = lucy_memory.threshold("merge_similarity"), int(lucy_config.get("memory.merge_min"))
-        most = int(_cfg("group_max"))
-        active = {r[0] for r in db.execute("SELECT id FROM memories WHERE status='active'")}
-        active -= lucy_memory.summarised(db)   # doc 51: a summary and its sources stay apart, never merged again
-        examined, places = 0, {c: i for i, c in enumerate(rest)}
-        for cid in order:
-            members = [m for m in groups[cid]["members"] if m in active]
-            looked = _key(members)
-            if len(members) < least or self._looked.get(cid) == looked:
-                continue   # too small or unchanged since examined: not a unit of work
-            if examined and self.stop():
-                break
-            examined += 1
-            if cid in places:
-                self._cursor = (places[cid]+1) % max(1, len(rest))
-            self._looked[cid] = looked
-            pairs = [(m, v) for m in members if (v := self.engine.vector(lucy_memory.PREFIX+m)) is not None]
-            if len(pairs) < least:
-                continue
-            vecs = np.array([v for _, v in pairs], dtype=np.float32)
-            near = np.argsort(-lucy_memory._dot(vecs, groups[cid]["centroid"]), kind="stable")[:most]
-            vecs, names = vecs[near], [pairs[i][0] for i in near]
-            sims = lucy_memory._dot(vecs, vecs.T)
-            best = []
-            for i in range(len(names)):
-                pick = [i]
-                for j in np.argsort(-sims[i], kind="stable"):
-                    if j != i and sims[j, pick].min() >= alike:
-                        pick.append(int(j))
-                if len(pick) > len(best):
-                    best = pick
-            group = sorted(names[i] for i in best)
-            if len(group) >= least and _key(group) not in seen:
-                with db:
-                    lucy_memory._set_meta(db, lucy_memory.MERGE, [c for c in noted if c != cid] or None)
-                return group
-        return None
+    def _coalesce(self, db):
+        return self._pipeline(db, "merge") if self._recluster is None else None   # not while a cluster recompute is half written
 
     def _fragment(self, db):
-        """Queue one memory_fragment run for the first active, unpinned memory (by id, from where the last step stopped)
-        whose sentences fall into two or more groups (memory.splits). Each memory is examined once per text (meta
-        FRAGMENTED); stop() is checked between memories."""
-        import lucytop.plane.tasks as lucy_tasks
-        if self.embedder is None or lucy_pause.blocks(db, "task") or FRAGMENT not in lucy_tasks.definitions():
-            return None
-        if db.execute("SELECT 1 FROM tasks WHERE name=? AND state IN ('queued','running','waiting')", (FRAGMENT,)).fetchone() \
-                or db.execute("SELECT 1 FROM actions WHERE kind='memory' AND state IN ('proposed','approved','running') AND "
-                              "json_extract(payload,'$.op')='fragment'").fetchone():
-            return None
-        now = self.clock()
-        if db.execute("SELECT COUNT(*) FROM tasks WHERE name IN (?,?) AND created>=?", (TASK, FRAGMENT, now-3600)).fetchone()[0] \
-                >= int(_cfg("calls_per_hour")):
-            return None
-        seen = lucy_memory._meta(db, FRAGMENTED, [])
-        known, examined, found = set(seen), 0, None
-        for r in self._long(db):
-            key = _key([r["id"], r["text"]])
-            if key in known:
-                continue
-            if examined and self.stop():
-                break
-            examined += 1
-            self._split_after = r["id"]
-            seen = (seen+[key])[-lucy_config.number("dream.seen_keep", SEEN_KEEP):]
-            known.add(key)
-            if (groups := lucy_memory.splits(r["text"], self.embedder)):
-                found = (r, groups)
-                break
-        if examined:
-            with db:
-                lucy_memory._set_meta(db, FRAGMENTED, seen)
-        if found is None:
-            return None
-        r, groups = found
-        run = lucy_tasks.queue(db, FRAGMENT, "dream", now,
-                               input={"memory": {"id": r["id"], "text": r["text"], "form": r["form"]}, "groups": groups})
-        return f"queued {run} (split {r['id']} into {len(groups)})" if run else None
+        return self._pipeline(db, "split")
 
-    def _long(self, db):
-        """Active, unpinned, non-index memories of at least memory.fragment_min_chars, by id from the cursor round to it
-        again, PAGE rows at a time."""
-        least, start = int(lucy_config.get("memory.fragment_min_chars")), self._split_after
-        for after, upto in ((start, None), ("", start or None)):
-            while True:
-                rows = db.execute("SELECT id, text, form FROM memories WHERE status='active' AND COALESCE(pinned,0)=0 AND "
-                                  "COALESCE(hard,0)=0 AND form!='index' AND length(text)>=? AND id>? ORDER BY id LIMIT ?",
-                                  (least, after, lucy_config.number("memory.page", lucy_memory.PAGE))).fetchall()
-                rows = [r for r in rows if upto is None or r["id"] <= upto]
-                if not rows:
-                    break
-                yield from rows
-                after = rows[-1]["id"]
-            if not start:
-                return
+    def _pipeline(self, db, name):
+        import lucytop.knowledge.pipeline as lucy_pipeline
+        got = None if lucy_pause.blocks(db, "task") else lucy_pipeline.run(db, name, self, now=self.clock())
+        return got and got["said"]
 
     def _centroids(self, db):
         """Recompute the clusters when members left them: resumable across steps (Recluster), within the step's budget."""

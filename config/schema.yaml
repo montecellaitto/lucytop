@@ -617,6 +617,10 @@
 "lucytop.yaml:memory.auto.per_day": {"type": "int", "min": 0, "max": 100000, "desc": "Automatic memories at most per day; 0 = unlimited. Past a non-zero cap, items go to the memory Decision path", "apply": "live"}
 "lucytop.yaml:memory.auto.recent_hours": {"type": "float", "min": 1, "max": 720, "desc": "Control → Knowledge's New automatic memories row (and the brief's memories section) lists those written in the last this many hours", "apply": "live"}
 "lucytop.yaml:memory.auto.recent_rows": {"type": "int", "min": 1, "max": 500, "desc": "New automatic memories listed at most (newest first)", "apply": "live"}
+"lucytop.yaml:pipeline.lease_seconds": {"type": "int", "min": 10, "max": 3600, "desc": "Seconds before an upkeep run whose process died is taken up again", "apply": "live"}
+"lucytop.yaml:pipeline.tries": {"type": "int", "min": 1, "max": 20, "desc": "Times a failing upkeep step is tried before it is given up", "apply": "live"}
+"lucytop.yaml:pipeline.backoff_seconds": {"type": "int", "min": 1, "max": 3600, "desc": "Seconds before the first retry of an upkeep step, doubling each time", "apply": "live"}
+"lucytop.yaml:pipeline.keep_days": {"type": "int", "min": 1, "max": 365, "desc": "Days finished upkeep runs are listed (the log keeps their messages)", "apply": "live"}
 "lucytop.yaml:dream.seen_keep": {"type": "int", "min": 10, "max": 100000, "desc": "Newest cluster member sets remembered as already sent to memory_coalesce", "apply": "live"}
 "lucytop.yaml:mind.note_statements": {"type": "int", "min": 0, "max": 1000, "desc": "Formal statements of one note taken into the mind", "apply": "live"}
 "lucytop.yaml:mind.default_conf": {"type": "float", "min": 0, "max": 1, "desc": "Confidence of a voice's statement that gives none", "apply": "live"}

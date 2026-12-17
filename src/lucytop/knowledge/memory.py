@@ -1145,14 +1145,16 @@ def _repoint(db, olds, new, now, keep=()):
     import lucytop.knowledge.mind.api as lucy_ideas
     olds, made, src = list(olds), set(), "librarian:memory"
     marks = ",".join("?"*len(olds))
-    for l in db.execute(f"SELECT * FROM memory_links WHERE src IN ({marks}) OR dst IN ({marks})", olds+olds).fetchall():
+    for l in db.execute(f"SELECT src, dst, type AS kind, weight, confidence, text AS roles FROM graph.links WHERE valid_to IS NULL AND (src IN ({marks}) OR dst IN ({marks}))",
+                        olds+olds).fetchall():
         a, b = (new if l["src"] in olds else l["src"]), (new if l["dst"] in olds else l["dst"])
         if not (l["src"] in keep or l["dst"] in keep):
             lucy_ideas.say(db, "idea.unlink", {"from": l["src"], "type": l["kind"], "to": l["dst"], "author": src, "at": now}, src, commit=False)
         if a != b and (a, b, l["kind"]) not in made:
             made.add((a, b, l["kind"]))
             lucy_ideas.say(db, "idea.link", {"from": a, "type": l["kind"], "to": b, "author": src, "weight": float(l["weight"] or 1), "at": now,
-                                             "form": (l["roles"] or "").replace(l["src"], a).replace(l["dst"], b)}, src, commit=False)   # the statement names its new ends
+                                             **({"confidence": l["confidence"]} if l["confidence"] is not None else {}),
+                                             **({"form": l["roles"].replace(l["src"], a).replace(l["dst"], b)} if l["roles"] else {})}, src, commit=False)   # the statement names its new ends
 
 
 def fragment(db, id, parts, index, now=None) -> str:

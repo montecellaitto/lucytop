@@ -50,15 +50,6 @@ def test_which_lane_wins():
     assert lucy_log.durable("never.heard.of")   # a topic somebody forgot is kept, not lost
 
 
-def test_the_list_old_windows_read_says_the_same():
-    """config/data/bus_lanes.yaml, kept one milestone for code from before the registry."""
-    lanes = lucy_config.base("config/data/bus_lanes.yaml")
-    live = lambda t: t not in lanes["durable"] and any(fnmatch.fnmatchcase(t, p) for p in lanes["live"])
-    for kind in lucy_message.kinds().values():
-        for topic in kind.topics[1:] or kind.topics:
-            assert ("live" if live(topic.replace("*", "x")) else "durable") == kind.lane, topic
-
-
 def test_a_setting_cannot_take_a_topic_off_the_log(monkeypatch):
     monkeypatch.setattr(lucy_config, "overrides", lambda: {"data/message_kinds.yaml": {"say": {"lane": "live"}}})
     assert lucy_log.lane("stream.owner") == "durable"

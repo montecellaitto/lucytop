@@ -1,0 +1,18 @@
+# What keeps the mind tidy, as steps (knowledge/pipeline.py; repo only). Each step: use (what it does, registered in
+# knowledge/consolidate.py), from (an input: an earlier step and what it gave, checked by type), with (options).
+# Dreaming runs them while you and the machine are idle; each run and step is on the log (pipeline.*).
+twins:
+  why: the same thing was thought twice
+  steps:
+    find: {use: ideas.twins}
+    join: {use: ideas.replace, from: {pairs: find.pairs}}
+merge:
+  why: several memories say nearly the same
+  steps:
+    find: {use: memories.alike}
+    ask: {use: tasks.ask, from: {items: find.items}, with: {task: memory_coalesce}}
+split:
+  why: one memory speaks of several things
+  steps:
+    find: {use: memories.mixed}
+    ask: {use: tasks.ask, from: {items: find.items}, with: {task: memory_fragment}}

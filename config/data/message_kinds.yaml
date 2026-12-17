@@ -8,7 +8,7 @@
 #   ask     true: it wants one response, whose cause is this message
 #   root    true: nothing has to have led to it. An owner door's message never needs a cause
 #   topics  the names the code publishes and subscribes by (fnmatch; an exact one beats a pattern, a longer pattern a
-#           shorter one). The kind's own name is always one of them. A new topic goes here, and in bus_lanes.yaml
+#           shorter one). The kind's own name is always one of them. A new topic goes here
 #   as      topic -> the function part of `from`, when it isn't the topic's first word
 #   since   the milestone that starts using a kind nothing sends yet
 
@@ -87,6 +87,7 @@ knowledge:       {family: plumbing, lane: live, from: [any], to: all, topics: [k
 memory.novel:    {family: plumbing, lane: live, from: [librarian], to: tasks}
 librarian.summary: {family: plumbing, lane: live, from: [librarian], to: all, topics: ["librarian.summary*"], as: {"librarian.summary*": digest}}
 mind:            {family: plumbing, lane: live, from: [session, librarian], to: all, topics: [mind.working_set, mind.now, mind.share]}   # until attend
+pipeline:        {family: plumbing, lane: durable, from: [librarian], to: all, topics: [pipeline.*], as: {pipeline.*: pipeline}}   # upkeep of the mind: each run, and each step of it
 dream:           {family: plumbing, lane: live, from: [librarian], to: all, topics: [dream.*]}
 task:            {family: plumbing, lane: live, from: [tasks], to: all, topics: [task.*]}
 models.pull:     {family: plumbing, lane: live, from: [tasks], to: all}

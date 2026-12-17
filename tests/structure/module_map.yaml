@@ -62,6 +62,8 @@ lucy_index_usage.py: src/lucytop/knowledge/indexers/usage.py  # new in plan 29 T
 lucy_index_stacks.py: src/lucytop/knowledge/indexers/stacks.py  # new in plan 42 Task 4a: Stacks pages and memories into the library (chunks, FTS, fast; read only through guard.read_stack)
 lucy_summaries.py: src/lucytop/knowledge/summaries.py  # new in plan 29 Task 6: file summaries (wanted files, the task's events, the stored answer, decay)
 lucy_memory.py: src/lucytop/knowledge/memory.py      # new in plan 29 Task 8: fluid memories, novelty, links, asks, clusters
+lucy_pipeline.py: src/lucytop/knowledge/pipeline.py        # upkeep as typed steps, each run leased and on the log
+lucy_consolidate.py: src/lucytop/knowledge/consolidate.py  # the steps: twins, merge, split
 lucy_dream.py: src/lucytop/knowledge/dream.py        # new in plan 29 Task 9: dreaming, idle upkeep that wakes on activity
 lucy_librarian.py: src/lucytop/knowledge/librarian.py  # new in plan 29 Task 7: the librarian process (scope librarian): indexing, the engine snapshot, the recall socket
 lucy_recall.py: src/lucytop/knowledge/recall.py  # new in plan 29 Task 7: recall() (hybrid RRF search) and its keyword-only fallback

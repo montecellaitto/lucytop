@@ -949,6 +949,11 @@ dream:                        # dreaming (knowledge/dream.py, design 26 §4.11):
   step_seconds: 3             # time budget of one step: it stops between its units when spent (a cluster recompute resumes in the next step)
   group_max: 50               # members of one cluster examined for coalescing at most (the nearest to its centroid)
   seen_keep: 500              # newest cluster member sets remembered as already sent to memory_coalesce
+pipeline:                     # the mind's upkeep as steps (knowledge/pipeline.py; the pipelines: config/data/pipelines.yaml)
+  lease_seconds: 120          # a run whose process died is taken up again after this long
+  tries: 5                    # a step that fails is tried this many times...
+  backoff_seconds: 60         # ...the first time after this long, doubling
+  keep_days: 7                # finished runs are listed this long (the log keeps their messages)
 init:                         # initialization recipes (plan 35 T14, knowledge/init.py): the recipes themselves (steps, order, pacing, consent items, narration) are data in config/data/init/*.yaml (format config/data/schemas/init.yaml; yours in <data folder>/init/)
   first_start: all            # the recipe the librarian runs once on first start (store meta init.done absent), in the background; empty: none
   idle_wait_minutes: 60       # how long a step marked idle waits for the dream idle gate before it runs anyway (at nice 10, F12 still holds it); a step's own idle_wait_minutes wins

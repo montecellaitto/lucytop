@@ -56,6 +56,9 @@ CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at REAL, topic TEXT, s
 CREATE TABLE IF NOT EXISTS actions(id INTEGER PRIMARY KEY, kind TEXT, title TEXT, risk TEXT, source TEXT, payload TEXT,
   args_hash TEXT, target_base TEXT, created REAL, expires REAL, state TEXT, decided_at REAL, decided_by TEXT,
   result_ref TEXT, note TEXT);
+CREATE TABLE IF NOT EXISTS pipeline_runs(id TEXT PRIMARY KEY, pipeline TEXT, state TEXT, gave TEXT, owner TEXT, until REAL, tries INTEGER,
+  event INTEGER, error TEXT, at REAL);
+CREATE UNIQUE INDEX IF NOT EXISTS pipeline_open ON pipeline_runs(pipeline) WHERE state='open';
 CREATE TABLE IF NOT EXISTS task_results(task TEXT, run TEXT, at REAL, body TEXT, PRIMARY KEY(task, run));
 CREATE INDEX IF NOT EXISTS events_item ON events(json_extract(envelope, '$.item')) WHERE envelope IS NOT NULL;
 CREATE INDEX IF NOT EXISTS history_host_job_at ON history(host,job,at);

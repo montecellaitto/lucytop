@@ -120,7 +120,7 @@ A listener that was away goes on from its last number and misses nothing that is
 
 ## Adding a kind
 
-1. Add it to `config/data/message_kinds.yaml`: family, lane, who may send it, its topics. Add each topic to `config/data/bus_lanes.yaml` too, while panes from before M2 may still be running.
+1. Add it to `config/data/message_kinds.yaml`: family, lane, who may send it, its topics.
 2. Give it a strict shape and an example in `config/data/schemas/messages/<family>.json`.
 3. Run `python3 tests/contracts/protocol.py`, which writes the reference below.
 4. `python3 -m pytest -q tests/contracts` checks all of it.
@@ -640,6 +640,15 @@ Body: an object whose fields aren't fixed; nothing of it is kept.
 
 ```json
 {"voice": "lucy", "entered": ["disk"], "left": []}
+```
+
+**`pipeline`**: durable; from `librarian`; to everyone.
+Topics: `pipeline.*`.
+pipeline.started, .step, .done, .failed: a run of the mind's upkeep (knowledge/pipeline.py). gave: how much a step gave, never what.
+Body: `pipeline` **needed** string; `run` **needed** string; `step` string; `state` `started` / `done`; `ms` integer; `gave` object; `steps` integer; `why` string; `tries` integer; `again` boolean.
+
+```json
+{"pipeline": "twins", "run": "run:01ab", "step": "find", "state": "done", "ms": 12, "gave": {"pairs": 1}}
 ```
 
 **`dream`**: live; from `librarian`; to everyone.

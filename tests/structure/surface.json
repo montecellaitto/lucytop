@@ -3390,5 +3390,24 @@
   "MOST",
   "read",
   "take"
+ ],
+ "lucy_pipeline.py": [
+  "Broken",
+  "STEPS",
+  "Step",
+  "TYPES",
+  "check",
+  "load",
+  "run",
+  "step"
+ ],
+ "lucy_consolidate.py": [
+  "OPS",
+  "alike",
+  "ask",
+  "mixed",
+  "replace",
+  "said",
+  "twins"
  ]
 }

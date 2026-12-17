@@ -1810,7 +1810,7 @@ def _world_snapshot(self, voice, reason, task):
     self.synced = False
     assert set(after)-set(before) == {got} and all(after[k] == v for k, v in before.items())
     row = after[got]
-    assert row["form"] == "snapshot" and row["status"] == "active" and voice in row["sources"]
+    assert row["form"] == "snapshot" and row["status"] == "archived" and voice in row["sources"]
     assert len(row["text"]) <= int(lucy_config.get("mind.snapshot_chars"))
     for l in lucy_memory.links(self.db, got, active=False):
         assert l["kind"] == "about" and l["dst"] in before, l
