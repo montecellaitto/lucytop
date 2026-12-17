@@ -169,9 +169,26 @@ def qualified(kdb, model, digest, coverage, baseline, score):
     return won
 
 
+def comparison_index(kdb, emb, kinds):
+    """Only rows from this model, including its digest, even on a cold restart."""
+    from lucytop.knowledge import engine, recall
+    if not emb.dim:
+        row = kdb.execute("SELECT dim FROM vecs WHERE model=? LIMIT 1", (emb.model,)).fetchone()
+        if not row:
+            return None
+        emb.dim = row[0]
+    index = engine.NumpyEngine(emb.model, emb.dim)
+    import numpy as np
+    for cid, h, kind, at, hard, blob in kdb.execute("SELECT c.id,c.hash,c.kind,c.at,c.hard,v.vec FROM chunks c JOIN vecs v "
+            "ON c.hash=v.hash WHERE v.model=? AND c.archived=0 AND c.kind IN (SELECT value FROM json_each(?))",
+            (emb.model, json.dumps(kinds))):
+        index.add([recall.engine_id(cid,h)], [np.frombuffer(blob, np.float32)], [{"at": at, "kind": kind, "hard": hard}])
+    return index
+
+
 def compare(kdb, models, kinds, stop):
     """Run the owner's questions over the same library twice. A missing recording or no gain keeps MiniLM."""
-    from lucytop.knowledge import evals, recall, engine
+    from lucytop.knowledge import evals, recall
     path = lucy_config.data_dir()/"evals"/"questions.yaml"
     if not path.is_file():
         return False
@@ -179,19 +196,15 @@ def compare(kdb, models, kinds, stop):
     scores = []
     for name in ("fast", "long"):
         emb = models[name]
-        if not emb.dim:
+        index = comparison_index(kdb, emb, kinds)
+        if not index:
             return False
-        index = engine.NumpyEngine(emb.model, emb.dim)
-        import numpy as np
-        for cid, h, kind, at, hard, blob in kdb.execute("SELECT c.id,c.hash,c.kind,c.at,c.hard,v.vec FROM chunks c JOIN vecs v "
-                "ON c.hash=v.hash WHERE v.model=? AND c.archived=0 AND c.kind IN (SELECT value FROM json_each(?))",
-                (emb.model, json.dumps(kinds))):
-            index.add([recall.engine_id(cid,h)], [np.frombuffer(blob, np.float32)], [{"at": at, "kind": kind, "hard": hard}])
         answers = []
         for q in questions:
             if stop():
                 return False
-            answers.append((q, recall.search(kdb, q["question"], emb, index, kinds=kinds, k=evals.AT)))
+            answers.append((q, recall.search(kdb, q["question"], None, None, kinds=kinds, k=evals.AT,
+                                             spaces=[(name, emb, index, None)])))
         scores.append(evals.score(answers))
     before, after = scores
     safe = all(after[m] >= before[m] for m in ("hit_at_5", "all_at_5", "multi_hop_all_at_5") if before[m] is not None)

@@ -587,7 +587,14 @@ def meaning(spaces, query, kinds, since, n, lock=None, found=None, by=None, late
     started, lists, skipped = {}, [], []
     if kinds and "memory" in kinds:
         kinds = [*kinds, ARCHIVED_MEMORY]
-    live = [(name, emb, eng, wait) for name, emb, eng, wait in spaces if emb is not None and eng is not None and eng.size]
+    live = []
+    for name, emb, eng, wait in spaces:
+        if emb is None or eng is None or not eng.size:
+            continue
+        if emb.model != eng.model or (emb.dim and emb.dim != eng.dim):
+            skipped.append(name)
+            continue
+        live.append((name, emb, eng, wait))
 
     def text(name):   # knowledge.spaces.<s>.query_prefix: the query only, never a stored chunk (design 38 §3.7)
         return str(lucy_spaces.cfg(name).get("query_prefix") or "")+query
