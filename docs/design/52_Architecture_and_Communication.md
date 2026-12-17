@@ -3,6 +3,7 @@
 **Status:** DESIGN, Dec 16 (synced late Dec 16 with the architecture doc's purpose sentence, named blocks, app ladder, Insight and §I, and with 55; Dec 17: one response per ask (§3.2) and the interface, front and back (§10, the architecture doc's §J)). Written from the owner's working session of Dec 16 (the "LucyTop architecture (v1)" review of `main` at `24e7563`, end of Beta 2). The owner's rulings are recorded in 23 (Dec 16 section) and marked **(Ish, Dec 16)** here. Everything else is a proposal.
 **Replaces:** 10 as the one-page picture of the system. 10 stays as history. Its diagram predates Lucy Control, the Mind window and the whole knowledge stack.
 **Companions:** 53 (the next-phase plan, which orders this work), 54 (the interface: the Tauri app, the Pad, the control deck). The mind's theory (perception, attention, memory, recall, learning) is 51 and 55 (the theory of the mind); this doc covers the mind only where it touches the architecture. 56 is the Beta 3 implementation plan (milestones M0–M10 with user test points).
+**Cohesion (Dec 17, proposal):** 60 is the tie-breaker for the idea unit, the message kinds, the durable and live lanes, durability and forget. Where this doc and 60 differ on those, 60 wins until the owner rules, and this doc gets fixed. The kind list in §3.2 is kept for history; the registry is 60 §3.3.
 **Laws:** 48 comes first. This doc proposes a new wording for Law 6 (§8), which only the owner can adopt.
 
 ## 1. The system today, in one page
@@ -48,7 +49,7 @@ Two boundaries matter most for the next phase:
 The bus is not a separate store: the `events` table is the record and `bus.sock` is its live delivery.
 
 ### 1.3 Three flows carry most of the system
-1. **The machine changes.** A collector job reads, masks, writes `latest`/`history`/`changes`/metrics and publishes `state.changed.<job>`. The mind loop updates that stream's prediction and scores surprise. Surprise above the learned bound raises attention and, within Initiative and budget and not while paused, may wake a voice.
+1. **The machine changes.** A collector job reads, masks, writes `latest`/`history`/`changes`/metrics and publishes `state.changed.<job>` on the live lane (delivered across processes, not kept on the mind's log; 60 §3.4). The mind loop updates that stream's prediction and scores surprise. Surprise above the learned bound raises attention and, within Initiative and budget and not while paused, may wake a voice.
 2. **The owner says something.** A line goes into the owner's stream; `plane/chat.py` files it into a conversation and delivers it verbatim to that conversation's voices. Today delivery is `tmux send-keys`, gated on busy, typing and F12.
 3. **A voice acts.** On wake the `UserPromptSubmit` hook prepends the wake packet. The voice reads through MCP tools and acts through catalog tools; anything consequential becomes an action row. `knowledge/outcomes.py` pairs the act with readings before and after it, and learning follows.
 
@@ -132,6 +133,8 @@ Every message, on the bus or direct, has the same envelope:
 
 `from` names the function, not only the process (`collector:storage`, `librarian:mind_loop`, `session:mike`). Bus events already carry a topic and journal entries a source; the gaps are recall requests, MCP tool calls, gateway calls and handoffs, which get the same tag where they are already journaled or accounted.
 
+**The registry (60 §3.3).** The kinds above are being folded into one registry of five families (speech, mind, world, control, plumbing), each kind marked durable or live: `idea`/`thought` become `idea.form`, `idea.revise`, `idea.link` and the other movements of 55; `reply`, `result` and `recall.hits` fold into `response`; `state.changed` is live. Every mind message carries ideas as deltas, not free text (60 §3.2). M2 builds its schemas from the registry.
+
 **Input kinds.** Every line the owner types carries its kind in the envelope's `intent` field: `shell`, `lazy`, `plan`, `act`, `task`, `prompt`, `context`, `meta`, `internal`, `question`, `answer`, `discussion` or `other`. The kind decides the route (§5.2), and the system map shows each line's hop from Mike to where it went.
 
 **One response per ask (Ish, Dec 17: one standard place to receive a response).** Every ask (`say`, `deliver`, `assign`, `handoff`, `recall.query`, `tool.call`) gets exactly one `response` back to the asker. Its `cause` is the ask's id, so no new field is needed. Its body is {status: working | answered | needs_you | failed, answer (gist first), origin (memory, rung, voice, source), changes (acts, each with its undo ref), next (what is needed, linking the Approvals item), more (a Pad target)}. Later updates to the same ask are revisions of that one response (`rev`, `prev`), never new messages. Today's `reply`, `result`, `tool.result` and `recall.hits` stay as the steps underneath, and the asker's response is assembled from them. When the asker is the owner, Mike assembles the response from what the voices return, and it lands in the Reply, the one place the interface gives answers (§10.1, 54 §12).
@@ -140,11 +143,11 @@ Every message, on the bus or direct, has the same envelope:
 1. **The owner's words travel verbatim.** Only an owner door emits `say`, and every `deliver` carries the owner's text unchanged.
 2. **Only an owner door emits `decide`, `forget`, `pause`, `initiative` or `laws`.** Nothing else can, including computer control and Mike. Mike gathers and presents every request in one queue; presenting is not deciding.
 3. **Thoughts and ideas never wake anyone.** Only `wake` (from attention, gated) or `deliver` starts a voice's turn.
-4. **Every message has `from`, `to` and `cause`.** Following causes back always ends at an owner line, a machine event or an approved habit, never at nothing.
+4. **Every message has `from`, `to` and `cause`.** Following causes back always ends at an owner line (`say`) or the world (`observe`), never at nothing; a habit's run points at the `observe` it answered (60 §3.5). The schema makes `cause` required for every other kind, and every idea and link carries `author`, `cause` and `source`.
 5. **`local_only` never crosses to a cloud engine.** The session host checks this before writing to a voice's stdin.
 6. **F12 holds `wake`, voice `deliver`, `handoff`, `tool.call` and the running of actions.** The owner's `say` and `decide` still flow.
 7. **Revisions, not overwrites.** A changed thought or idea is a new message with `rev` and `prev`; the history stays.
-8. **Bounded.** Every channel has a size and rate cap. Over the cap a message is refused, never cut, as the gateway does today.
+8. **Bounded.** Every channel has a size bound. Over it a message is refused, never cut, as the gateway does today. How a runaway loop is stopped (circuit breakers or dials, never per-voice allowances) is the owner's open choice (60 §8).
 
 ### 3.4 Named blocks: the way out, the way in, and memory (Ish, Dec 16)
 The system map has to show where work leaves LucyTop, where results come back, and which memory an answer came from. These are named parts of the architecture, each with its own messages. The system map (54 §3.2) uses these names.

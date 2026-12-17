@@ -149,7 +149,8 @@ Arithmetic can form ideas **(Ish)**. To keep that cheap and honest (guess):
 
 - **Plain and marked.** Template wording (“disk latency rises after Dropbox sync”), author `librarian`, low confidence. A voice may reword it later as a revision.
 - **Short-lived unless used.** They start with low accessibility, so they go dormant quickly unless someone recalls or uses them. That keeps the graph from filling with machine chatter.
-- **Rate-capped.** As `ideas.py` already does per window and per hour.
+- **Paced by a dial, not capped** (Ish's no-hard-caps rule): today's per-window and per-hour numbers in `ideas.py` become the dial's starting point.
+- **Signals first.** Most of what arithmetic notices is a signal: it raises activation and shows on the deck, and becomes an idea only when a narrative can word it as one readable claim with what it is about and where it came from (60 §3.1).
 - **Never act.** Like every hypothesis, until evidence or you confirm them.
 
 ### One idea’s life, as an example
@@ -189,6 +190,8 @@ An idea is one unit of meaning with a history. Every kind of idea has the same f
 **Composites are chunks.** A composite is an idea whose parts are ideas (`part_of`), with its own text. Chess studies on chunking found that experts hold familiar groups of pieces as single units, which is what lets them see more at once. A composite works the same way: it enters front of mind as one slot, and recall can open it into its parts. Composites can nest.
 
 **Staleness, not silent edits.** When a part gets a new revision, its composites are marked stale. The librarian queues them for a revisit, and a voice or you rewrites the composite text. The published note-linking system A-MEM lets a model rewrite older notes automatically; the repo’s own research flagged that as drift, so here a rewrite is always a visible revision.
+
+**Every idea is anchored (60 §3.1, proposal).** One claim, readable on its own, naming what it is about in words. It needs at least one ref or link (`about`), the message that formed it (`cause`) and where it came from (`source`); an idea without them is refused. A reply is a message that carries ideas, not an idea; a relation is a link, not a node. Acting is decided by provenance (`may_act`: a confirmed claim from the collector, an index of machine state, or you), never by confidence alone. The compact form of today's grammar of thought (`subject relation object {roles}`) is kept as an optional field, so rules and chains can read an idea without parsing its words.
 
 **Who may form an idea (Ish).** You, every voice, and the silent chamber’s arithmetic. Ideas form naturally as the stream flows, never on a button or a trigger (Ish, Dec 17). Arithmetic-made ideas are marked, low-confidence and short-lived unless used (see “How ideas and memories move”).
 

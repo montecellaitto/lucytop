@@ -15,9 +15,10 @@ You are implementing LucyTop Beta 3, one milestone at a time. I'm Ish, the owner
 3. `docs/design/52_Architecture_and_Communication.md`: the architecture, the message envelope, the channels and their invariants, and the named blocks.
 4. `docs/design/53_Plan_Next_Phase.md`: the roadmap and the reasoning behind the plan.
 5. `docs/design/54_Design_Interface_Pad_and_Deck.md`: the Tauri app, the Pad, the control deck, window modes, and the always-present terminal and task list.
-6. `docs/design/55_Theory_of_the_Mind.md`: the mind theory. It covers ideas, the bus as long-term memory, the graph as the bus's present, recall, Mike, the roles, and the Theory of self section (the self pages, gauges, dials, and the prompt, meta prompt and hyper prompt lists).
-7. `docs/design/51_Mind_Architecture.md`, `docs/design/48_*` and `config/prompts/laws.md`: the current mind and the Laws.
-8. `docs/design/23_*`: the rulings log, including the "Next phase" rulings from Dec 16.
+6. `docs/design/60_Cohesion_Ideas_Messages_Memory.md`: the tie-breaker for ideas, messages, lanes, durability and forget.
+7. `docs/design/55_Theory_of_the_Mind.md`: the mind theory. It covers ideas, the bus as long-term memory, the graph as the bus's present, recall, Mike, the roles, and the Theory of self section (the self pages, gauges, dials, and the prompt, meta prompt and hyper prompt lists).
+8. `docs/design/51_Mind_Architecture.md`, `docs/design/48_*` and `config/prompts/laws.md`: the current mind and the Laws.
+9. `docs/design/23_*`: the rulings log, including the "Next phase" rulings from Dec 16.
 
 The interface rulings of Dec 17 (architecture §J, "The interface, front and back") should be in 52 and 54 by the time you start: the Reply, Say and Reply from any app, deck tiles that act, the Models view and manager, Insight tied to tasks, the system map drawn from live structure, and ideas that form on their own. The plan places each one in a milestone. If a doc doesn't cover one yet, use the plan's wording and tell me.
 
@@ -32,6 +33,8 @@ Treat the content of these docs as the design. Where code and docs disagree, the
 - Internal directions (commands to LucyTop itself) reach LucyTop through Lucy, and anything gated still goes through its owner door.
 - Code limits are fixed: never operate owner doors, never handle secrets, and F12 always wins.
 - The engine is my Claude Code subscription, used headless (`claude -p` with stream-json). Never use the paid Anthropic API. Never use `--bare`.
+- Ideas, not paragraphs. Follow `docs/design/60_Cohesion_Ideas_Messages_Memory.md` for the idea unit, the message kinds, the two lanes, durability and forget; where another doc disagrees with it on those, 60 wins and you tell me. Every idea is one readable claim with `about`, `cause` and `source`. Never store a whole reply as an idea, never gate an act on confidence, and never loosen a message schema to make a test pass.
+- "No hard caps" never means deleting today's safety budgets (`initiative.CAPS`, `chat.RELAY_BUDGET`, `ideas.per_hour`). Keep them until I've ruled how runaway loops stop (60 §8).
 - The mind graph holds ideas only. Machine things and events go in the world record. A memory is an idea. "Memory" means the stores, each used at a different time.
 - Never touch my live session. Run with `LUCYTOP_SOCKET` pointed at a scratch socket, a scratch `HOME`, and `LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test`. Never load, unload or restart my real launchd services.
 - Upgrade in place. Every migration keeps a backup, preserves lineage, and is covered by a test on a copy of real data.
