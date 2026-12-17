@@ -30,7 +30,7 @@ def cfg(monkeypatch):
 
 @pytest.fixture
 def stores(tmp_path, cfg, monkeypatch):
-    state, mind = lucy_store.open_db(tmp_path/"state.sqlite3"), lucy_mind.connect(tmp_path/"mind.sqlite3")
+    state, mind = lucy_store.open_db(tmp_path/"state.sqlite3"), lucy_mind.connect(tmp_path/"world.sqlite3")
     lucy_signals.ensure(mind)
     monkeypatch.setattr(lucy_recall, "LATENCIES", collections.deque([(NOW-10, ms) for ms in (10, 20, 30, 40)]))
     monkeypatch.setattr(lucy_signals, "TICKS", collections.deque([(NOW-10, ms) for ms in (1, 2, 3, 50)]))
@@ -42,9 +42,9 @@ def stores(tmp_path, cfg, monkeypatch):
 
 def mem(state, id, text, *, status="active", uses=0, last=None, created=NOW-DAY*5, maturity="unverified", sources=()):
     state.execute("INSERT INTO main.memories(id, text, form, hard, pinned, explicit, strength, half_life, uses, successes, "
-                  "failures, maturity, status, sources, created, last_used, history, hints) "
-                  "VALUES(?,?,'episode',0,0,0,1,30,?,0,0,?,?,?,?,?,'[]','{}')",
-                  (id, text, uses, maturity, status, json.dumps(list(sources)), created, last))
+                  "failures, maturity, status, sources, created, last_used, history, hints, confidence) "
+                  "VALUES(?,?,'episode',0,0,0,1,30,?,0,0,?,?,?,?,?,'[]','{}',?)",
+                  (id, text, uses, maturity, status, json.dumps(list(sources)), created, last, .9 if maturity == "established" else None))
 
 
 def need(mind, ref, at, used):
@@ -101,12 +101,16 @@ def seed(state, mind):
         state.execute("INSERT INTO main.memory_links(src, dst, kind, weight, at) VALUES('n1', 'e1', 'contradicts', 1, ?)", (NOW-DAY,))
         state.execute("INSERT INTO main.memory_links(src, dst, kind, weight, at) VALUES('n1', 'e2', 'contradicts', 1, ?)", (NOW-40*DAY,))
         state.execute("INSERT INTO meta VALUES(?, ?)", (lucy_signals.SKIP_AUDIT, json.dumps({"t1": True, "t2": False, "t3": False, "t4": False})))
+    import lucytop.knowledge.mind.carry as lucy_carry
+    with state:
+        for id in ("e1", "g1", "g2", "g3"):   # what is in mind is an idea
+            lucy_carry.one(state, id)
     with mind:
         mind.execute("INSERT INTO meta VALUES('anticipated.lucy', ?)", (json.dumps({"made": 10, "used": 3}),))
         for n in ("memory:e1", "memory:g1", "memory:g2", "memory:g3"):
             mind.execute("INSERT INTO activation(voice, node, a, t) VALUES('lucy', ?, 1, ?)", (n, NOW))
         for i, status in enumerate(("confirmed", "confirmed", "contradicted", "contradicted")):
-            mind.execute("INSERT INTO edges(src, dst, kind, weight, source, confidence, valid_from, valid_to, status) "
+            mind.execute("INSERT INTO main.edges(src, dst, kind, weight, source, confidence, valid_from, valid_to, status) "
                          "VALUES(?, 'b', 'runs', 1, 'stack:models/owner.md', 0.9, ?, ?, ?)",   # a voice's model of the owner
                          (f"s{i}", NOW-DAY, NOW-DAY if status == "contradicted" else None, status))
         for i in range(4):
@@ -222,7 +226,7 @@ def test_model_mismatch(stores, cfg, wrong, right, old, value, ok):
     rows += [("contradicted", NOW-DAY)]*10   # a hypothesis from another page: not a model
     for i, (status, at) in enumerate(rows):
         source = "stack:projects/x.md" if i >= wrong+right+old else "stack:models/owner.md"
-        mind.execute("INSERT INTO edges(src, dst, kind, source, valid_from, valid_to, seen, status) VALUES(?,?,?,?,?,?,?,?)",
+        mind.execute("INSERT INTO main.edges(src, dst, kind, source, valid_from, valid_to, seen, status) VALUES(?,?,?,?,?,?,?,?)",
                      (f"a{i}", "b", "statement", source, at-1, at if status == "contradicted" else None, at, status))
     got = lucy_signals.compute(NOW, state=state, mind_db=mind, names=("model_mismatch",))["model_mismatch"]
     assert (got["value"], got["n"], got["ok"]) == (pytest.approx(value), 20, ok)

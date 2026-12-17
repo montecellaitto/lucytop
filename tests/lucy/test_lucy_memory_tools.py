@@ -166,9 +166,11 @@ def test_note_tool_goes_to_the_monologue(monkeypatch):
 
 def test_mind_tool_reads_the_voice_working_set(monkeypatch):
     assert "empty" in lucy_mcp.mind() and not lucy_mind.path().exists()   # never creates the file
+    import lucytop.plane.store as lucy_store
+    from tests.graph_help import idea
     m = lucy_mind.Mind()
-    m.node("entity:db", "entity", f"postgres {SECRET}")
-    m.inject("luke", ["entity:db"], 1.0)
+    with lucy_store.connect() as db:
+        m.inject("luke", [idea(db, f"postgres is reached with {SECRET} from the app")], 1.0)
     m.close()
     monkeypatch.setenv("LUCY_PANE", "CC")
     out = lucy_mcp.mind()

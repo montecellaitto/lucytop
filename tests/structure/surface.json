@@ -1091,7 +1091,6 @@
   "Mind",
   "PRUNABLE",
   "ROLES",
-  "SCHEMA",
   "SOFT",
   "TEST",
   "TEST_CHARS",
@@ -1357,14 +1356,12 @@
   "text_of"
  ],
  "lucy_reflect.py": [
-  "BRIDGE",
   "ITEM_KINDS",
   "LABEL",
   "LABELLED",
   "LABEL_CHARS",
   "LAST",
   "MAX_ITEMS",
-  "MODEL",
   "REFLECT",
   "REJECTED",
   "RELS",
@@ -2884,7 +2881,6 @@
   "name",
   "routine",
   "setting",
-  "stacks",
   "steer",
   "title",
   "trend",
@@ -3373,5 +3369,19 @@
   "add_flags",
   "wanted",
   "run_cli"
+ ],
+ "lucy_mind_world.py": [
+  "COLUMNS",
+  "EDGES",
+  "FILE",
+  "IDEA",
+  "LIVE",
+  "NEW",
+  "NODES",
+  "SCHEMA",
+  "SEEDED",
+  "beside",
+  "said",
+  "seed"
  ]
 }

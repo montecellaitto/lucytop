@@ -13,9 +13,12 @@ import conftest
 import lucytop.knowledge.attention as lucy_attention
 import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.knowledge.mind as lucy_mind
+import lucytop.knowledge.mind.api as api
 import lucytop.knowledge.monologue as lucy_monologue
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as store
+
+from tests import graph_help
 
 
 @pytest.fixture
@@ -67,53 +70,54 @@ def test_empty_mind_speaks_from_config(voice, state, mind, monkeypatch, tmp_path
     assert got.focus[0]["text"] == f"{name} idles; {she} waits" and got.header == f"[{name}] 0"
 
 
-@pytest.mark.parametrize("id, kind, meta, minutes, internals, where, glyph, trend", [
-    ("entity:docker:web", "entity", {"jobs": ["docker"]}, 0, False, "in_mind", "fact", "up"),     # a perception, rising
-    ("entity:docker:db", "entity", {}, 40, False, "in_mind", "thing", "down"),                   # fading past `fading`
-    ("memory:m1", "memory", {}, 10, False, "in_mind", "memory", ""),                             # between the marks
-    ("idea:fan", "idea", {}, 0, False, "ideas", "hypothesis", "up"),                             # an idea, with evidence
-    ("concept:c1", "concept", {}, 0, False, "concepts", "concept", None),
-    ("process:4611", "entity", {"jobs": ["processes"]}, 0, False, None, None, None),            # raw: hidden by default
-    ("process:4611", "entity", {"jobs": ["processes"]}, 0, True, "in_mind", "fact", "up"),       # ... unless asked for
-    pytest.param("page:notes", "page", {}, 0, False, "in_mind", "page", "up",                    # Stacks are here (plan 42): ▤
-                 id="page:notes-page-meta7-0-False-None-None-None"),   # its id from before Stacks (collected.txt)
-    ("episode:lucy-claude|CC|s", "episode", {}, 0, False, "in_mind", "episode", "up"),           # T6: narrated, as Thinking
-])
-def test_kind_and_trend_table(id, kind, meta, minutes, internals, where, glyph, trend, state, mind):
+@pytest.mark.parametrize("made, minutes, where, glyph, trend", [
+    ("memory", 10, "in_mind", "memory", ""),                # between the marks
+    ("memory", 40, "in_mind", "memory", "down"),            # fading past `fading`
+    ("guess", 0, "ideas", "hypothesis", "up"),              # the mind's own, with evidence
+    ("confirmed", 0, "in_mind", "memory", "up"),            # ... until the owner says it is right
+    ("concept", 0, "concepts", "concept", None),
+    ("process:4611", 0, None, None, None),                  # a thing of the machine is never in mind
+    ("job:disk", 0, None, None, None),
+    ("episode:lucy-claude|CC|s", 0, None, None, None)])     # nor a line of a conversation
+def test_only_ideas_are_in_mind(made, minutes, where, glyph, trend, state, mind):
     t = time.time()
-    with mind.db:
-        mind.node(id, kind, "lucy-claude reply: tidy the logs" if kind == "episode" else f"label of {id}", now=t, **meta)
-        if kind == "idea":
-            mind.node("entity:fan", "entity", "fan", now=t)
-            mind.edge(id, "entity:fan", "supports", "test", t, created_by="model", status="hypothesis")
+    text = "The disk is filling up faster than last week"
+    if made in ("memory",):
+        id = graph_help.idea(state, text)
+    elif made == "concept":
+        id = graph_help.guess(state, "Disk trouble: it keeps filling up", by="label", label="Disk trouble")
+    elif made in ("guess", "confirmed"):
+        id = graph_help.guess(state, text)
+        with state:
+            api.link(state, graph_help.idea(state, "Dropbox synced twice as much")[7:], "supports", id[7:], src="session:lucy")
+        if made == "confirmed":
+            lucy_attention.steer("lucy", "confirm", id, db=state, mind_db=mind.db)
+    else:
+        id = made
+        with mind.db:
+            mind.node(id, "episode" if id.startswith("episode") else "entity", "a thing", now=t)
     mind.inject("lucy", [id], now=t-60*minutes)
-    got = lucy_attention.attention("lucy", internals, state=state, mind_db=mind.db, now=t)
+    got = lucy_attention.attention("lucy", state=state, mind_db=mind.db, now=t)
     found = {k: [e for e in getattr(got, k) if e["id"] == id] for k in ("in_mind", "ideas", "concepts")}
     if where is None:
         assert not any(found.values()) and got.total == 0
         return
     (entry,) = found[where]
-    assert entry["glyph"] == lucy_attention.setting("glyphs")[glyph]
-    if where == "in_mind":
-        assert entry["kind"] == glyph and got.total == 1
+    assert entry["glyph"] == lucy_attention.setting("glyphs")[glyph] and entry["about"] == "job:disk"
     if trend is not None:
         assert entry["trend"] == (lucy_attention.setting("trends")[trend] if trend else "")
-    if kind == "idea":
+    if made == "guess":
         assert (entry["supports"], entry["contradicts"]) == (1, 0)
-    if kind == "episode":   # the card, the graph and --mind show all read this label
-        assert entry["label"] == entry["text"] == "Luke replied: tidy the logs"
 
 
-@pytest.mark.parametrize("internals, shown", [(False, "helper"), (True, "helper runs pid 65938.")])
-def test_a_service_fact_hides_its_pid_but_in_everything(internals, shown, state, mind, monkeypatch):
-    """In mind says a service by its name, not "runs pid N"; Everything keeps the raw fact."""
-    t = time.time()
-    with mind.db:
-        mind.node("entity:svc:helper", "entity", "helper", now=t)
-    mind.inject("lucy", ["entity:svc:helper"], now=t)
-    monkeypatch.setattr(lucy_mind.Mind, "_line", lambda self, node, label: "helper runs pid 65938.")
-    got = lucy_attention.attention("lucy", internals, state=state, mind_db=mind.db, now=t)
-    assert [e["text"] for e in got.in_mind] == [shown]
+def test_ideas_about_what_the_owner_ignores_come_last(state, mind, settings):
+    ids = [graph_help.idea(state, f"The {what} needs a look this week", about=about) for what, about in
+           (("fan", "entity:fan:1"), ("disk", "job:disk"), ("backup", "job:backup"))]
+    mind.inject("lucy", ids, now=time.time())
+    settings(**{"mind.attenuate.lucy": [lucy_attention.kind_pattern("entity:fan:1")]})
+    assert lucy_attention.kind_pattern(ids[0]) is None   # never every idea at once
+    got = lucy_attention.attention("lucy", state=state, mind_db=mind.db)
+    assert got.in_mind[-1]["id"] == ids[0] and [e["routine"] for e in got.in_mind] == [False, False, True]
 
 
 @pytest.mark.parametrize("kind, text, shown", [
@@ -127,26 +131,6 @@ def test_activity_rows_leave_out_raw_memory_ids(kind, text, shown):
     assert row.split(kind, 1)[1].strip() == shown
 
 
-@pytest.mark.parametrize("nodes, internals, shown", [
-    ([("episode:task|a", "task action: llm memory_judge claude/default in=10194B out=0B 29ms failed")], False, []),  # an LLM call record
-    ([("entity:applications:x", "Python  lucytop.py  PID 70798")], False, []),                        # a process entity by label
-    ([("entity:applications:x", "Python  lucytop.py  PID 70798")], True, ["Python  lucytop.py  PID 70798"]),   # Everything: shown
-    ([("episode:task|e1", "task error: mind_reflect failed"), ("episode:task|e2", "task error: mind_reflect failed")], False,
-     ["a failure: mind_reflect failed"]),                                                               # in words, once
-    ([("episode:lucy-claude|x", "lucy-claude finding: remembered m:02f2fa71afd3: State of mind")], False, ["State of mind"]),
-])
-def test_attention_hides_records_and_raw_ids_by_default(nodes, internals, shown, state, mind):
-    """Calm and Normal (include_internals False) never list an LLM call record or a process entity, say a record in
-    words without its raw id, and list the same words once."""
-    t = time.time()
-    with mind.db:
-        for id, label in nodes:
-            mind.node(id, "episode" if id.startswith("episode:") else "entity", label, now=t)
-    mind.inject("lucy", [id for id, _ in nodes], now=t)
-    got = lucy_attention.attention("lucy", internals, state=state, mind_db=mind.db, now=t)
-    assert [e["text"] for e in got.in_mind] == shown
-
-
 @pytest.mark.parametrize("case", ["focus", "keep", "let_go", "unreadable", "plan", "listen", "no_nudge"])
 def test_steering_and_listening(case, state, mind, settings):
     """steer: one "You" line in the voice's stream and one mind.steer act from the owner, nothing deleted, honoured
@@ -156,17 +140,12 @@ def test_steering_and_listening(case, state, mind, settings):
     share gain; a stream line alone, through the mind loop's read path,
     publishes no more than itself and the mind's own working-set note (no nudge, no wake-up, no pane touched)."""
     t = time.time()
-    with mind.db:
-        for i in range(3):
-            mind.node(f"entity:svc:{i}", "entity", f"svc{i}", now=t, jobs=["docker"])
-    mind.inject("lucy", ["entity:svc:0", "entity:svc:1", "entity:svc:2"], now=t)
+    ids = [graph_help.idea(state, f"The {n} backup runs at night") for n in ("first", "second", "third")]
+    mind.inject("lucy", ids, now=t)
     if case in ("focus", "keep", "let_go"):
         before = _counts(state, mind)
-        got = lucy_attention.steer("lucy", case, "svc2", db=state, mind_db=mind.db)
-        assert got["ref"] == "entity:svc:2"
-        plan = " ".join(r[3] for r in mind.db.execute("EXPLAIN QUERY PLAN SELECT id FROM nodes WHERE lower(label)=lower(?) "
-                                                      "ORDER BY last_seen DESC LIMIT 1", ("svc2",)))
-        assert "nodes_label" in plan   # the label lookup is indexed
+        got = lucy_attention.steer("lucy", case, "the third backup runs at night", db=state, mind_db=mind.db)
+        assert got["ref"] == ids[2]
         line = state.execute("SELECT source, text, refs FROM journal WHERE id=?", (got["journal"],)).fetchone()
         refs = json.loads(line[2])
         assert line[0] == "user" and line[1] == got["text"] and (refs["monologue"], refs["voice"], refs["from"]) == ("stream", "lucy", "owner")
@@ -180,20 +159,20 @@ def test_steering_and_listening(case, state, mind, settings):
         seen = lucy_attention.attention("lucy", state=state, mind_db=mind.db, now=t)
         if case == "focus":
             assert seen.focus[0]["kind"] == "owner" and seen.focus[0]["pending"]   # waits for her next turn
-            assert lucy_attention.words("attention.context.focus", "lucy", item="svc2") in context
+            assert lucy_attention.words("attention.context.focus", "lucy", item="the third backup runs at night") in context
             for kind, pending in (("reply", True), ("request", False)):   # only a turn that STARTED after it clears it
                 with state:
                     lucy_journal.record_now(state, "lucy-claude", kind, kind, key="C", at=time.time()+1)
                 assert lucy_attention.attention("lucy", state=state, mind_db=mind.db).focus[0]["pending"] is pending
         elif case == "keep":
-            assert seen.in_mind[0]["id"] == "entity:svc:2" and seen.in_mind[0]["kept"]
-            assert "the owner keeps in mind: svc2" in context
+            assert seen.in_mind[0]["id"] == ids[2] and seen.in_mind[0]["kept"]
+            assert "the owner keeps in mind: the third backup runs at night" in context
             settings(mind__working_set=2)   # the marks row is capped: the oldest keep drops
-            for item in ("svc0", "svc1"):
+            for item in ("The first backup runs at night", "The second backup runs at night"):
                 lucy_attention.steer("lucy", "keep", item, db=state, mind_db=mind.db)
-            assert [a["item"] for a in lucy_attention.marks(state, "lucy")["keep"]] == ["svc1", "svc0"]
+            assert [a["item"] for a in lucy_attention.marks(state, "lucy")["keep"]] == ["The second backup runs at night", "The first backup runs at night"]
         else:
-            assert "entity:svc:2" not in [e["id"] for e in seen.in_mind] and seen.set_aside[0]["by"] == "owner"
+            assert ids[2] not in [e["id"] for e in seen.in_mind] and seen.set_aside[0]["by"] == "owner"
     elif case == "unreadable":
         with state:
             state.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (f"{lucy_attention.MARKS}.lucy", "{not json"))

@@ -27,6 +27,8 @@ from lucytop.knowledge import dream
 SECRET = "ghp_" + "c"*36
 NEW = ("labels", "reflect", "norms", "test_hypotheses", "selfmod_review")
 
+from tests.graph_help import idea
+
 
 @pytest.fixture
 def state():
@@ -202,29 +204,31 @@ def test_mind_loop_anticipates_after_a_turn_and_marks_use(state, mind, monkeypat
     assert mind.anticipation_rate("lucy") > 0
     loop.recalled("luke", [{"id": "port:tcp:5432"}])      # a voice's own recall is also use (and activation)
     loop.cycle([], time.monotonic())
-    assert any(i["id"] == "port:tcp:5432" for i in mind.working_set("luke"))
+    assert any(i["id"] == "port:tcp:5432" for i in mind.active("luke"))
 
 
 def test_mind_loop_bridges_on_working_set_change(state, mind, settings):
-    settings(**{"mind.bridge_active": 0.5, "mind.bridge_history": 1})
     loop = lucy_mind.Loop(threading.Event())
     loop.mind = mind
     loop.cycle([], 1000.0)                                 # first attention: the baseline
     now = time.time()
     with mind.db:
         mind.node("entity:x:1", "entity", "a brand new thing", now=now)
+    for text in ("Nginx reloads fail after midnight", "The backup disk fills up every week"):
+        idea(state, text, about="entity:x:1")
     mind.inject("lucy", ["entity:x:1"], 1.0, now=now)
     loop.cycle([{"topic": "mind.share", "payload": {}, "at": now}], 1000.0+lucy_config.get("mind.tick_min_seconds"))
     ideas = [r[0] for r in mind.db.execute("SELECT id FROM nodes WHERE kind='idea'")]
-    assert ideas and loop.changed == set()
+    assert len(ideas) == 1 and loop.changed == set()
 
 
 def test_mind_loop_snapshots_on_notable_events(state, mind):
     now = time.time()
     with mind.db:
         mind.node("process:7", "entity", "nginx worker", now=now)
-    mind.inject("lucy", ["process:7"], 1.0, now=now)
-    mind.inject("luke", ["process:7"], 1.0, now=now)
+    held = idea(state, "The nginx worker dies when the disk is full", about="process:7")
+    mind.inject("lucy", [held], 1.0, now=now)
+    mind.inject("luke", [held], 1.0, now=now)
     mind.tick()
     loop = lucy_mind.Loop(threading.Event())
     loop.mind = mind

@@ -18,7 +18,7 @@ NOW = 1_800_000_000.0 + 12*HOUR   # midday: the window ends at that day's midnig
 def stores(tmp_path):
     state = lucy_store.open_db(tmp_path/"state.sqlite3")
     kdb = lucy_library.connect(tmp_path/"knowledge.sqlite3")
-    mind = lucy_mind.Mind(db=lucy_mind.connect(tmp_path/"mind.sqlite3"), state=state, clock=lambda: NOW)
+    mind = lucy_mind.Mind(db=lucy_mind.connect(tmp_path/"world.sqlite3"), state=state, clock=lambda: NOW)
     yield state, kdb, mind
     for db in (state, kdb, mind.db):
         db.close()

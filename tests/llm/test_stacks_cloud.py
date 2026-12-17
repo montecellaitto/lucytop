@@ -116,8 +116,6 @@ def test_recipe_drops_excluded_kinds_for_cloud_profile(source, fake_server, sett
         with mind.db:
             for rel in pages:
                 mind.page({"id": f"stack:{rel}", "kind": "stack", "title": f"zq{rel[:-3].split('/')[1]} page", "ref": rel, "text": ""})
-            for mid in mids:
-                mind._memory(mid, time.time())   # a memory node: its label is the memory's text
         terms = [x for row in mind.db.execute("SELECT src, dst FROM edges WHERE kind='statement'") for x in row]
         assert len(terms) == 4   # each page's fact: its subject and object terms
         with mind.db:   # a collector reading against the people/ fixed truth: one Decision, kept local

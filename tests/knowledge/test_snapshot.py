@@ -18,7 +18,7 @@ SECRET = "ghp_" + "a"*36
 @pytest.fixture
 def stores(tmp_path):
     state = lucy_store.open_db(tmp_path/"state.sqlite3")
-    mind = lucy_mind.Mind(db=lucy_mind.connect(tmp_path/"mind.sqlite3"), state=state, clock=lambda: NOW)
+    mind = lucy_mind.Mind(db=lucy_mind.connect(tmp_path/"world.sqlite3"), state=state, clock=lambda: NOW)
     yield state, mind
     for db in (state, mind.db):
         db.close()

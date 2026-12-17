@@ -118,7 +118,7 @@ def test_book_recallable_and_enters_attention(folder, fake_embedder, voice):
         mind = lucy_mind.Mind(state=lib._state())
         try:
             mind.on_recall(voice, hits)
-            assert "stack:"+BOOK in [n["id"] for n in mind.working_set(voice, n=lucy_config.number("mind.working_set", 7)+20)]
+            assert "stack:"+BOOK in [n["id"] for n in mind.active(voice, n=lucy_config.number("mind.working_set", 7)+20)]
         finally:
             mind.close()
     finally:

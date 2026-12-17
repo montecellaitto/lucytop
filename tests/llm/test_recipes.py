@@ -11,6 +11,7 @@ import lucytop.lazy.optimize as opt
 import lucytop.llm.gateway as lucy_llm
 import lucytop.llm.recipes as recipes
 import lucytop.plane.store as store
+from tests.graph_help import idea
 
 
 def seed(sections=None, core="Core: macOS test machine\nmodel: test 14\nmemory: 16 GB"):
@@ -225,8 +226,8 @@ def test_recipe_sources_recall_and_memories(monkeypatch):
     with store.connect() as db:
         lucy_memory._ask(db, {"voice": "luke"}, "remember that backups run at 2am?", time.time())
     m = lucy_mind.Mind()
-    m.node("entity:pg", "entity", "postgres")
-    m.inject("luke", ["entity:pg"], 1.0)
+    with store.connect() as db:
+        m.inject("luke", [idea(db, "postgres restarts by itself at night")], 1.0)
     m.close()
     out = recipes.assemble("x", "postgres")
     lines = out["memories"].splitlines()
@@ -277,8 +278,8 @@ def test_every_free_text_source_is_classified_and_the_open_ones_fenced(monkeypat
     with store.connect() as db:
         lucy_memory._ask(db, {"voice": "luke"}, f"remember that {hostile}?", time.time())
     m = lucy_mind.Mind()
-    m.node("entity:x", "entity", hostile)
-    m.inject("lucy", ["entity:x"], 1.0)
+    with store.connect() as db:
+        m.inject("lucy", [idea(db, hostile)], 1.0)
     m.close()
     recipe_with(monkeypatch, *[{"source": name, "field": name.replace(".", "_"), "max_bytes": 4096}
                                for name in recipes.FENCED])

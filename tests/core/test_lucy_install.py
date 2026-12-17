@@ -904,7 +904,7 @@ def test_check_reports_ollama_with_the_embedding_model(box, monkeypatch, server)
 def test_check_reports_free_disk_against_the_caps(box, monkeypatch):
     monkeypatch.setattr(inst, "ollama_probe_url", lambda: f"http://127.0.0.1:{closed_port()}/api/tags")
     caps = inst.data_caps()
-    assert caps == {"state.sqlite3": 2048, "knowledge.sqlite3": 2048, "mind.sqlite3": 256, "Lazy databases": 512}
+    assert caps == {"state.sqlite3": 2048, "knowledge.sqlite3": 2048, "world.sqlite3": 256, "Lazy databases": 512}
     monkeypatch.setattr(inst.shutil, "disk_usage", lambda p: (10 << 30, 9 << 30, 100 << 20))
     assert inst.install(box.ctx(check=True)) == 0
     assert any("free disk: 100 MB" in l and "below" in l and "4864 MB" in l for l in box.lines), box.lines

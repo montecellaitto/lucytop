@@ -113,8 +113,8 @@ def test_note_statements_become_voice_hypotheses(state, mind):
 def test_journaled_note_seeds_its_own_voice(state, mind):
     lucy_monologue.note("luke", "look at /usr/local/etc/nginx.conf later", db=state)
     ingest_journal(mind, state)
-    assert any(i["id"] == "path:/usr/local/etc/nginx.conf" for i in mind.working_set("luke"))
-    assert [i["tag"] for i in mind.working_set("lucy") if i["id"] == "path:/usr/local/etc/nginx.conf"] == ["from luke"]   # she listens
+    assert any(i["id"] == "path:/usr/local/etc/nginx.conf" for i in mind.active("luke"))
+    assert [i["tag"] for i in mind.active("lucy") if i["id"] == "path:/usr/local/etc/nginx.conf"] == ["from luke"]   # she listens
 
 
 # -- the context -----------------------------------------------------------------------------------------------------

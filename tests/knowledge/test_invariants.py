@@ -37,6 +37,7 @@ import lucytop.knowledge.library as lucy_library
 import lucytop.knowledge.lineage as lucy_lineage
 import lucytop.knowledge.memory as lucy_memory
 import lucytop.knowledge.mind as lucy_mind
+import lucytop.knowledge.mind.api as ideas_api
 import lucytop.knowledge.monologue as lucy_monologue
 import lucytop.knowledge.recall as lucy_recall
 import lucytop.knowledge.selfmod as lucy_selfmod   # K3 (T9)
@@ -113,7 +114,7 @@ class World:
         self.db = lucy_store.open_db(state)
         self.emb = FakeEmbedder()
         self.engine = NumpyEngine(self.emb.model, self.emb.dim)
-        self.mind = lucy_mind.Mind(db=lucy_mind.connect(self.root/"mind.sqlite3"), state=self.db, clock=lambda: self.t,
+        self.mind = lucy_mind.Mind(db=lucy_mind.connect(self.root/"world.sqlite3"), state=self.db, clock=lambda: self.t,
                                    similar=self.similar)
         self.kdb = lucy_library.connect(self.root/"knowledge.sqlite3")
         self.items, self.journal_seen, self.synced, self.touched = 0, 0, False, set()
@@ -149,13 +150,13 @@ class World:
         return [dict(r) for r in self.db.execute("SELECT * FROM memory_links")]
 
     def edges(self):
-        cur = self.mind.db.execute("SELECT rowid AS n, * FROM edges")
+        cur = self.mind.db.execute("SELECT rowid AS n, * FROM main.edges")
         names = [d[0] for d in cur.description]
         return [dict(zip(names, r)) for r in cur.fetchall()]
 
     def statements(self):
         """S's truth-bearing roles: (rowid) -> (status, confidence, created_by, source)."""
-        return {r[0]: r[1:] for r in self.mind.db.execute("SELECT rowid, status, confidence, created_by, source FROM edges")}
+        return {r[0]: r[1:] for r in self.mind.db.execute("SELECT rowid, status, confidence, created_by, source FROM main.edges")}
 
     def snapshot(self):
         """Every row of every store (the activation table and last_access aside are part of it too)."""
@@ -167,7 +168,7 @@ class World:
         return out
 
     def memory_rows(self):
-        return {"memories": sorted(repr(tuple(r)) for r in self.db.execute("SELECT * FROM memories").fetchall()),
+        return {"memories": sorted(repr(tuple(r)) for r in self.db.execute("SELECT * FROM memories WHERE form!='hypothesis'").fetchall()),   # not what the mind made itself
                 "links": sorted(repr(tuple(r)) for r in self.db.execute("SELECT src, dst, kind, weight, roles FROM memory_links").fetchall())}
 
     def res(self, mid):
@@ -182,6 +183,11 @@ class World:
                 return mid
             mid = row[1]
         return None
+
+    def made(self):
+        """The ideas arithmetic and tasks made: {node id: its row with refs and links}."""
+        return {"memory:"+i: ideas_api.get(self.db, i) for (i,) in self.db.execute(
+            "SELECT id FROM graph.ideas WHERE json_extract(meta, '$.by') IS NOT NULL").fetchall()}
 
     def node_ids(self):
         return [r[0] for r in self.mind.db.execute("SELECT id FROM nodes ORDER BY id")]
@@ -355,7 +361,7 @@ class World:
         return True
 
     def pin_hypothesis(self, pick):
-        rows = self.mind.db.execute("SELECT src, dst, kind FROM edges WHERE status='hypothesis' AND valid_to IS NULL "
+        rows = self.mind.db.execute("SELECT src, dst, kind FROM main.edges WHERE status='hypothesis' AND valid_to IS NULL "
                                     "ORDER BY rowid").fetchall()
         if rows:
             self.mind.pin(*rows[pick % len(rows)])
@@ -1873,7 +1879,7 @@ def _world_test_hypothesis(self, voice, a, b, claims, acting):
         (lucy_mind.mask(a),)).fetchone())
     # seam 3 I1: only a STORED trusted statement with the same subject, relation and object confirms
     stored = bool(self.mind.db.execute(
-        "SELECT 1 FROM edges WHERE src=? AND dst=? AND COALESCE(rel, kind)='has' AND status IN ('fact', 'confirmed') "
+        "SELECT 1 FROM main.edges WHERE src=? AND dst=? AND COALESCE(rel, kind)='has' AND status IN ('fact', 'confirmed') "
         "AND valid_to IS NULL AND rowid!=?", (h["src"], h["dst"], h["rowid"])).fetchone())
     before, actions = self.statements(), self.db.execute("SELECT COALESCE(MAX(id), 0) FROM actions").fetchone()[0]
     with mock.patch("lucytop.lucy.mcp.lazy_put", side_effect=AssertionError("a test never acts")):
@@ -2043,7 +2049,7 @@ def _world_overlap_hypothesis(self, voice, a, b, rel, other, test, swap):
     with self.mind.db:
         self.mind.edge(b if swap else a, a if swap else b, other, "system_jobs", self.t, rel=other)
     stored = bool(self.mind.db.execute(
-        "SELECT 1 FROM edges WHERE src=? AND dst=? AND COALESCE(rel, kind)=? AND status IN ('fact', 'confirmed') "
+        "SELECT 1 FROM main.edges WHERE src=? AND dst=? AND COALESCE(rel, kind)=? AND status IN ('fact', 'confirmed') "
         "AND valid_to IS NULL AND rowid!=?", (h["src"], h["dst"], rel, h["rowid"])).fetchone())
     got = lucy_hypotest.test(h, self.mind, now=self.t+1)
     row = [e for e in self.edges() if e["n"] == h["rowid"]][0]
@@ -2107,29 +2113,33 @@ import lucytop.knowledge.reflect as lucy_reflect   # noqa: E402
 OPS["bridge"] = st.tuples(st.just("bridge"), voice)
 OPS["reflect"] = st.tuples(st.just("reflect"),
                            st.lists(st.tuples(st.sampled_from(lucy_reflect.ITEM_KINDS), st.lists(pick, min_size=1, max_size=3),
-                                              st.sampled_from(lucy_reflect.RELS), text_i), min_size=0, max_size=4),
+                                              st.sampled_from(tuple(lucy_reflect.RELS)), text_i), min_size=0, max_size=4),
                            st.sampled_from((None, "process:999", f"idea:{SECRET}x", "memory:m:gone")))
 OPS["label"] = st.tuples(st.just("label"), pick, st.sampled_from(("nginx restarts", f"token {SECRET}")))
 
 
+def _ends(idea):
+    """What an idea is tied to, as node ids."""
+    return set(idea["refs"]) | {"memory:"+l["dst"] for l in idea["links"] if "memory:"+l["src"] == "memory:"+idea["id"]}
+
+
 def _world_bridge(self, voice):
-    """bridges(v), no model: at most mind.bridge_max new open ideas, each only with `about` hypotheses created_by mind
-    to nodes that exist; no earlier node or memory is removed."""
+    """bridges(v), no model: at most mind.bridge_max new open ideas, each only about
+    nodes that exist; no earlier node or memory is removed."""
     nodes, rows = set(self.node_ids()), self.memory_rows()
     made = lucy_reflect.bridges(self.mind, voice, now=self.t)
     assert len(made) <= int(lucy_config.get("mind.bridge_max")) and set(made).isdisjoint(nodes)
     assert nodes <= set(self.node_ids()) and self.memory_rows() == rows
-    for e in self.edges():
-        if e["src"] in made:
-            assert e["kind"] == "about" and e["status"] in ("hypothesis", "retired") and e["created_by"] == "mind", e   # retired: the cap
-            assert e["dst"] in nodes, e
+    for id in made:
+        assert self.made()[id]["meta"]["by"] == "bridge" and _ends(self.made()[id]) <= nodes
+    self.synced = self.synced and not made
     event(f"bridges made {min(len(made), 2)}+")
     return made
 
 
 def _world_reflect(self, items, unknown):
     """accept_reflection(body): with an unknown cited id the whole result is rejected (nothing written, counted once);
-    otherwise at most MAX_ITEMS concept/idea nodes whose new edges are all hypotheses created_by model."""
+    otherwise at most MAX_ITEMS ideas and concepts, about what exists, that never act."""
     nodes = self.node_ids()
     if not nodes:
         return None
@@ -2137,7 +2147,7 @@ def _world_reflect(self, items, unknown):
                        "edges": [{"rel": rel, "to": at(nodes, p)} for p in picks]+([{"rel": rel, "to": unknown}] if unknown and i == 0 else [])}
                       for i, (k, picks, rel, t) in enumerate(items)]}
     before, count, rows = (self.node_ids(), self.statements()), lucy_reflect.rejected_citations(self.mind), self.memory_rows()
-    old = {e["n"] for e in self.edges()}
+    old, had = {e["n"] for e in self.edges()}, set(self.made())
     why = lucy_reflect.accept_reflection(body, mind=self.mind, now=self.t)
     assert self.memory_rows() == rows
     if len(items) > lucy_reflect.MAX_ITEMS:   # too many: rejected whole before any id is looked up (not a citation count)
@@ -2149,16 +2159,17 @@ def _world_reflect(self, items, unknown):
         event("reflection rejected: unknown id")
         return why
     assert why is None and lucy_reflect.rejected_citations(self.mind) == count
-    for e in self.edges():
-        if e["n"] not in old:
-            assert e["status"] in ("hypothesis", "retired") and e["created_by"] == "model" and e["dst"] in nodes, e   # retired: the cap
-    event(f"reflection wrote {len(items)}")
+    assert {e["n"] for e in self.edges()} == old   # never an edge among the things
+    for id, i in self.made().items():
+        assert id in had or (i["author"] == "librarian:reflect" and _ends(i) <= set(nodes) and not i["may_act"])
+    self.synced = self.synced and set(self.made()) == had
+    event(f"reflection wrote {len(self.made())-len(had)}")
     return why
 
 
 def _world_label(self, p, label):
-    """accept_label for one group of the label propagation (a fake mind_label answer): the group's concept node gets
-    `about` hypotheses created_by model to memory nodes of active members only (so they resolve, I6)."""
+    """accept_label for one group of the label propagation (a fake mind_label answer): the group's concept is
+    about its active members (so they resolve, I6)."""
     groups = [g for g in sorted(lucy_reflect.propagate(self.db).items()) if len(g[1]) >= 2]
     if not groups:
         return None
@@ -2167,28 +2178,19 @@ def _world_label(self, p, label):
     old = {e["n"] for e in self.edges()}
     why = lucy_reflect.accept_label(self.db, run, {"label": label, "summary": f"about {label}"}, None, mind=self.mind, now=self.t)
     active = set(self.ids("active"))
-    for e in self.edges():
-        if e["n"] in old:
-            continue
-        if e["src"] == f"concept:cluster:{g}":
-            assert e["kind"] == "about" and e["status"] in ("hypothesis", "retired") and e["created_by"] == "model", e
-            assert e["dst"][len("memory:"):] in active, e
-        else:   # a member's memory node joining the mind brings its engine similar edges (the core's ingest)
-            assert (e["kind"], e["created_by"]) == ("similar", "engine"), e
+    assert {e["n"] for e in self.edges()} == old
+    for i in self.made().values():
+        if i["meta"].get("key") == f"cluster {g}" and why is None:
+            assert i["kind"] == "composite" and {e.removeprefix("memory:") for e in _ends(i)} & active
     event(f"label {'written' if why is None else 'refused'}")
     return why
 
 
 def check_k6(w):
-    """Rule 3 and I6 for the T7 writes: every edge the model or a bridge wrote is a hypothesis (or retired by the cap, or
-    contradicted and closed by a trusted test, T8; a confirmed one takes its evidence's source), never a fact; an open one's ends are nodes; the rejected-citation count is a whole number."""
-    nodes = set(w.node_ids())
-    for e in w.edges():
-        if e["created_by"] in ("model", "mind") and e["kind"] in lucy_reflect.RELS:
-            assert e["status"] in ("hypothesis", "retired", "contradicted"), e   # contradicted: by T8's trusted test (closed)
-            assert e["status"] != "contradicted" or e["valid_to"] is not None, e
-            if e["valid_to"] is None:
-                assert e["src"] in nodes and e["dst"] in nodes, e
+    """Rule 3 and I6 for the T7 writes: no idea the model or arithmetic made may act, each is tied to something; the
+    rejected-citation count is a whole number."""
+    for i in w.made().values():
+        assert not i["may_act"] and (i["refs"] or i["links"] or i["state"] != "live"), i
     assert lucy_reflect.rejected_citations(w.mind) >= 0
 
 
@@ -2226,7 +2228,7 @@ KnowledgeMachine.inv_k6 = invariant()(_inv_k6)
            "perceive", "concepts", "bridge", "reflect", "label", min_size=4, max_size=18))
 def test_inv_6_no_dangling_references_with_reflect(seq):
     """I6 with plan 35 T7: reflection, labels and bridges cite only what exists; an unknown id writes nothing."""
-    with World(memory__merge_min=2, mind__bridge_active=0.3) as w:
+    with World(memory__merge_min=2) as w:
         run(w, [("remember", i, False, "owner") for i in range(3)]+[("concepts", [(0, 1)])]+seq, check_6, check_k6)
 
 
@@ -2235,7 +2237,7 @@ def test_inv_6_no_dangling_references_with_reflect(seq):
            "bridge", "reflect", "label", min_size=3, max_size=16))
 def test_inv_3_4_model_writes_only_hypotheses_with_reflect(seq):
     """Rule 3 with plan 35 T7: nothing the model or a bridge writes is a fact or confirmed (I3, I4), all masked (I18)."""
-    with World(memory__merge_min=2, mind__bridge_active=0.3) as w:
+    with World(memory__merge_min=2) as w:
         run(w, [("remember", 3, False, "owner"), ("concepts", [(0, 1)]), ("inject", "lucy", list(CONCEPTS[:2]), 1.0)]+seq,
             check_3, check_4, check_18, check_k6)
 # --- end K6 (T7) ---

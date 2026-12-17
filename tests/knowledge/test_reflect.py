@@ -10,12 +10,15 @@ import pytest
 import lucytop.core.config as lucy_config
 import lucytop.knowledge.memory as lucy_memory
 import lucytop.knowledge.mind as lucy_mind
+import lucytop.knowledge.mind.api as ideas_api
 import lucytop.knowledge.reflect as reflect
 import lucytop.llm.gateway as lucy_llm
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.pause as pause
 import lucytop.plane.store as store
 import lucytop.plane.tasks as tasks
+
+from tests.graph_help import guess, idea
 
 SECRET = "ghp_" + "b"*36
 
@@ -80,46 +83,48 @@ def cluster(db, cid, members):
 
 def edges(m):
     return [dict(zip(("src", "dst", "kind", "status", "created_by", "valid_to"), r)) for r in
-            m.db.execute("SELECT src, dst, kind, status, created_by, valid_to FROM edges ORDER BY rowid")]
+            m.db.execute("SELECT src, dst, kind, status, created_by, valid_to FROM edges")]
 
 
 def snapshot(m):
-    return (m.db.execute("SELECT * FROM nodes ORDER BY id").fetchall(), m.db.execute("SELECT * FROM edges ORDER BY rowid").fetchall())
+    return (m.db.execute("SELECT * FROM nodes ORDER BY id").fetchall(), m.db.execute("SELECT * FROM edges").fetchall())
+
+
+def made(m):
+    return {r[0]: (r[1], r[2], json.loads(r[3])) for r in m.db.execute("SELECT 'memory:'||id, kind, text, meta FROM graph.ideas WHERE "
+                                                                     "json_extract(meta, '$.by') IS NOT NULL")}
 
 
 def test_bridge_idea_without_model(mind, state, monkeypatch):
+    """Something that just became active and ties two ideas together that nothing else does: one readable claim about all three,
+    once. Never from what is only new and active, nor between an idea and one the mind made itself."""
     monkeypatch.setattr(tasks, "_start", lambda *a: pytest.fail("bridges never call a model"))
-    a1, a2 = (lucy_memory.remember(f"nginx reload fails {i}", db=state) for i in range(2))
-    b1, b2 = (lucy_memory.remember(f"backup disk full {i}", db=state) for i in range(2))
-    cluster(state, "ca", [a1, a2])
-    cluster(state, "cb", [b1, b2])
     now = time.time()
+    a = idea(state, "Nginx reloads fail after midnight", about="process:42")
+    b = idea(state, "The backup disk fills up every week", about="process:42")
+    guess(state, "When the fan spins, the disk often moves more than usual", about="process:42", by="link")
     with mind.db:
-        for mid in (a1, a2, b1, b2):
-            mind._memory(mid, now)
         mind.node("process:42", "entity", "postgres", now=now)
-        mind.edge("process:42", f"memory:{a1}", "co_occurs", "mind", now, created_by="mind", hebbian=True)
-        mind.edge("process:42", f"memory:{b1}", "co_occurs", "mind", now, created_by="mind", hebbian=True)
-        mind.edge(f"memory:{a1}", f"memory:{a2}", "co_occurs", "mind", now, created_by="mind", hebbian=True)
         mind.node("port:tcp:9", "entity", "port 9", now=now)
     mind.inject("lucy", ["process:42", "port:tcp:9"], 1.0, now=now)
-    made = reflect.bridges(mind, "lucy", now=now)
-    assert len(made) == 2 and all(i.startswith("idea:") for i in made)
-    ideas = {r[0]: (r[1], json.loads(r[2])) for r in mind.db.execute("SELECT id, kind, meta FROM nodes WHERE kind='idea'")}
-    assert set(ideas) == set(made) and all(meta["status"] == "open" and meta["by"] == "bridge" for _, meta in ideas.values())
-    bridge = next(i for i in made if i.startswith("idea:bridge:"))
-    assert {e["dst"] for e in edges(mind) if e["src"] == bridge} == {"process:42", f"memory:{a1}", f"memory:{b1}"}
-    fresh = next(i for i in made if i.startswith("idea:new:"))
-    assert {e["dst"] for e in edges(mind) if e["src"] == fresh} == {"port:tcp:9"}   # highly active, little history
-    assert all(e["status"] == "hypothesis" and e["created_by"] == "mind" and e["kind"] == "about"
-               for e in edges(mind) if e["src"] in made)
-    assert reflect.bridges(mind, "lucy", now=now) == []   # the same working set: no entrants, nothing new
-    # an edge between the clusters: process:42 no longer bridges them
+    (id,) = reflect.bridges(mind, "lucy", now=now)
+    kind, text, meta = made(mind)[id]
+    assert text.startswith("“") and all(x in text for x in ("Nginx reloads fail after midnight", "The backup disk fills up every week", "postgres"))
+    assert meta["by"] == "bridge" and meta["status"] == "open" and kind == "claim"
+    assert {e["dst"] for e in edges(mind) if e["src"] == id} == {"process:42", a, b}
+    assert reflect.bridges(mind, "lucy", now=now) == []   # the same working set: nothing new came
+    mind.db.execute("DELETE FROM main.meta WHERE key LIKE 'bridge.ws.%'")
+    assert reflect.bridges(mind, "lucy", now=now) == []   # the same bridge is not said twice
+
+
+def test_no_bridge_between_ideas_already_linked(mind, state):
+    now = time.time()
+    a = idea(state, "Nginx reloads fail after midnight", about="process:42")
+    idea(state, "The backup disk fills up every week", about=[{"ref": "process:42"}, {"link": {"type": "similar", "to": a[7:]}}])
     with mind.db:
-        mind.edge(f"memory:{a2}", f"memory:{b2}", "similar", "engine", now, created_by="engine")
-        mind.db.execute("DELETE FROM meta WHERE key LIKE 'bridge.ws.%'")
-        mind.db.execute("DELETE FROM nodes WHERE kind='idea'")
-    assert all(not i.startswith("idea:bridge:") for i in reflect.bridges(mind, "lucy", now=now))
+        mind.node("process:42", "entity", "postgres", now=now)
+    mind.inject("lucy", ["process:42"], 1.0, now=now)
+    assert reflect.bridges(mind, "lucy", now=now) == []
 
 
 def test_reflect_rejects_unknown_citations(mind, state, gateway):
@@ -151,18 +156,20 @@ def test_reflect_writes_hypotheses_only(mind, state, gateway):
     facts = [e for e in edges(mind)]
     body = {"items": [{"kind": "concept", "label": f"database stack {SECRET}", "text": "postgres and its port", "status": "fact",
                        "edges": [{"rel": "about", "to": "process:42"}, {"rel": "about", "to": "port:tcp:5432"}]},
-                      {"kind": "idea", "label": "the port may move", "edges": [{"rel": "contradicts", "to": "port:tcp:5432"}]}]}
+                      {"kind": "idea", "label": "The port of postgres may move", "edges": [{"rel": "contradicts", "to": "port:tcp:5432"}]}]}
     run = tasks.queue(state, "mind_reflect", "test", input={"nodes": [], "edges": []})
     gateway.answer(body)
     drain(gateway, state)
     assert tasks._get(state, run)["state"] == "done"
     new = [e for e in edges(mind) if e not in facts]
-    assert len(new) == 3 and all(e["status"] == "hypothesis" and e["created_by"] == "model" for e in new)
-    nodes = {r[0]: (r[1], r[2], json.loads(r[3])) for r in mind.db.execute("SELECT id, kind, label, meta FROM nodes")}
-    made = {i: n for i, n in nodes.items() if n[0] in ("concept", "idea")}
-    assert sorted(n[0] for n in made.values()) == ["concept", "idea"]
-    assert all(n[2]["created_by"] == "model" and SECRET not in n[1] for n in made.values())
-    assert edges(mind)[:len(facts)] == facts   # the collector's fact untouched
+    assert {e["dst"] for e in new} == {"process:42", "port:tcp:5432"} and all(e["created_by"] == "librarian:reflect" for e in new)
+    got = made(mind)
+    assert sorted((k, m["by"]) for k, _, m in got.values()) == [("claim", "reflection"), ("composite", "label")]
+    assert {r[0] for r in mind.db.execute("SELECT kind FROM nodes WHERE id LIKE 'memory:%'")} == {"idea", "concept"}
+    for id, (_, text, meta) in got.items():
+        row = ideas_api.get(state, id[7:])
+        assert SECRET not in text and not row["may_act"] and row["confidence"] <= .5 and meta["status"] == "open"
+    assert [e for e in edges(mind) if e in facts] == facts   # the collector's fact untouched
     # more than three items, an unknown relation or kind: rejected whole, nothing written (not a citation count)
     before = snapshot(mind)
     item = {"kind": "idea", "label": "x", "edges": [{"rel": "about", "to": "process:42"}]}
@@ -196,15 +203,15 @@ def test_labels_one_call_per_changed_cluster(mind, state, gateway, settings):
     assert len(second) == 1 and second != first
     drain(gateway, state)
     assert reflect.labels(state) == [] and len(gateway.calls) == 2   # nothing changed: no call
-    concepts = {r[0]: r[1] for r in mind.db.execute("SELECT id, label FROM nodes WHERE kind='concept'")}
-    assert set(concepts) == {"concept:cluster:ca", "concept:cluster:cb"} and all(SECRET not in l for l in concepts.values())
-    about = {(e["src"], e["dst"]) for e in edges(mind) if e["kind"] == "about"}
-    assert {("concept:cluster:ca", f"memory:{m}") for m in a} <= about
-    assert all(e["status"] == "hypothesis" and e["created_by"] == "model" for e in edges(mind))
+    concepts = {m["key"]: (i, text) for i, (_, text, m) in made(mind).items()}
+    assert set(concepts) == {"cluster ca", "cluster cb"} and all(SECRET not in t and "reload failures" in t for _, t in concepts.values())
+    group = lambda: {e["dst"] for e in edges(mind) if e["kind"] == "about" and e["src"] == concepts["cluster ca"][0]}
+    assert group() == {f"memory:{m}" for m in a}
     cluster(state, "ca", a+[lucy_memory.remember("nginx reload fails again", db=state)])   # changed: one more call
     assert reflect.labels(state) == ["ca"]
     drain(gateway, state)
     assert reflect.labels(state) == [] and len(gateway.calls) == 3
+    assert len(made(mind)) == 2 and len(group()) == 4   # the same concept, with its new member
 
 
 def test_reflection_budget_and_pause(mind, state, gateway, settings):
@@ -248,8 +255,7 @@ def test_want_reflection_on_queue_and_importance(mind, state, settings):
             mind.node(f"process:{i}", "entity", f"p{i}", now=now)
     mind.inject("lucy", ["process:0", "process:1"], 1.0, now=now)
     assert not reflect.want_reflection(mind, now=now)
-    settings(**{"mind.bridge_active": 0.5, "mind.bridge_history": 0})
-    assert len(reflect.bridges(mind, "lucy", now=now)) == 2
+    mind.inject("lucy", [guess(state, f"The {n} disk may fill up tonight") for n in ("first", "second")], 1.0, now=now)
     assert not reflect.want_reflection(mind, now=now)   # a full queue of open ideas, and nobody to talk to
     lucy_journal.record_now(state, "user", "finding", "the owner says something", at=now-60)
     state.commit()

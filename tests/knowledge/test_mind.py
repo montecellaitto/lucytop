@@ -7,6 +7,8 @@ import time
 
 import pytest
 
+from tests import graph_help
+
 import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.knowledge.mind as lucy_mind
 import lucytop.plane.journal as lucy_journal
@@ -156,7 +158,7 @@ def graph(mind, now):
 
 
 def active(mind, voice, now):
-    return {r["id"]: r["a"] for r in mind.working_set(voice, n=500, now=now)}
+    return {r["id"]: r["a"] for r in mind.active(voice, n=500, now=now)}
 
 
 def test_spread_bounded_and_damped(mind, settings):
@@ -198,13 +200,21 @@ def test_working_set_per_voice_differs(mind, state):
     mind.ingest(journal(state, "lucy-claude", "request", "why is postgres on port 5432 slow", pane="C"))
     mind.ingest(journal(state, "lucy-claude", "request", "plan: tidy /etc/hosts entries", pane="CC"))
     mind.tick()
-    lucy, luke = mind.working_set("lucy"), mind.working_set("luke")
+    lucy, luke = mind.active("lucy"), mind.active("luke")
     assert {"process:42", "port:tcp:5432"} <= {i["id"] for i in lucy}
     assert "path:/etc/hosts" in {i["id"] for i in luke} and "path:/etc/hosts" not in {i["id"] for i in lucy}
     assert set(lucy[0]) >= {"id", "kind", "label", "line", "pointers"}
     port = next(i for i in lucy if i["id"] == "port:tcp:5432")
     assert "listens on port 5432/tcp" in port["line"]
     assert any(i["kind"] == "episode" for i in luke)
+    assert mind.working_set("lucy") == mind.working_set("luke") == []   # none of it is an idea: nothing in mind
+    said = graph_help.idea(state, "Postgres is slow because its volume is full", about="port:tcp:5432")
+    mind.tick()
+    assert said not in {i["id"] for i in mind.working_set("luke")}
+    mind.ingest(journal(state, "lucy-claude", "request", "why is postgres on port 5432 slow", pane="C"))
+    mind.tick()
+    (held,) = mind.working_set("lucy")   # what moves a thing reaches the idea about it
+    assert held["id"] == said and held["line"] == "Postgres is slow because its volume is full"
     text = mind.render("lucy", 200)
     assert len(text.encode()) <= 200 and text.startswith("- ")
 
@@ -218,9 +228,9 @@ def test_share_injects_reduced_gain(mind, state, settings):
     row = state.execute("SELECT id, at, topic, source, payload FROM events WHERE id=?", (eid,)).fetchone()
     assert row[2] == "mind.share"
     mind.ingest({"id": row[0], "at": row[1], "topic": row[2], "source": row[3], "payload": json.loads(row[4])})
-    item = next(i for i in mind.working_set("luke") if i["id"] == "process:1")
+    item = next(i for i in mind.active("luke") if i["id"] == "process:1")
     assert item["a"] == pytest.approx(0.3, abs=1e-3) and item["tag"] == "from lucy"
-    assert next(i for i in mind.working_set("lucy") if i["id"] == "process:1")["a"] == pytest.approx(1.0, abs=1e-3)
+    assert next(i for i in mind.active("lucy") if i["id"] == "process:1")["a"] == pytest.approx(1.0, abs=1e-3)
     with pytest.raises(ValueError):
         mind.share("lucy", "lucy", ["process:1"], "echo")
     settings(mind__gain=1.0, mind__inject_form="add")   # plan 46 T10a: a task's surprise σ scales its gain g·(0.3 + 0.7·σ)
@@ -231,7 +241,7 @@ def test_share_injects_reduced_gain(mind, state, settings):
         mind.node("process:4", "entity", "worker (pid 4)")
     for pid, extra in ((2, {"surprise": 0.0}), (3, {}), (4, {"surprise": "high"})):   # not a number: the base gain
         mind.ingest({"topic": "task.finished", "payload": {"run": "r", "name": "summ", "state": "done", "why": f"pid {pid}", **extra}})
-    got = {i["id"]: i["a"] for i in mind.working_set("lucy")}
+    got = {i["id"]: i["a"] for i in mind.active("lucy")}
     assert got["process:2"] == pytest.approx(0.3, abs=1e-3) and got["process:3"] == got["process:4"] == pytest.approx(1.0, abs=1e-3)
 
 
@@ -243,7 +253,7 @@ def test_prune_keeps_the_cap(mind, settings):
             mind.node(f"n{i}", "entity", f"node {i} "+"x"*80, now=now+i, jobs=["workloads"] if i < 100 else [])
             mind.edge(f"n{i}", f"n{(i+1) % 3000}", "runs", "test", now)
             mind.edge(f"n{i}", f"n{(i+7) % 3000}", "co_occurs", "mind", now, created_by="mind", hebbian=True)
-        mind.db.execute("UPDATE edges SET valid_to=? WHERE kind='runs' AND rowid % 2 = 0", (now+1,))
+        mind.db.execute("UPDATE main.edges SET valid_to=? WHERE kind='runs' AND rowid % 2 = 0", (now+1,))
     before = mind.used_mb()
     settings(mind__max_mb=0.25, mind__prune_batch=200, mind__edge_half_life_days=3650)
     assert before > 0.25
@@ -302,9 +312,9 @@ def test_mind_file_private():
 def test_tick_under_50ms_at_10k_nodes(mind):
     rnd, now = random.Random(7), 10_000.0
     with mind.db:
-        mind.db.executemany("INSERT INTO nodes VALUES(?,?,?,?,?,?,?)",
+        mind.db.executemany("INSERT INTO main.nodes VALUES(?,?,?,?,?,?,?)",
                             [(f"n{i}", "entity", f"node {i}", "", now, now, "{}") for i in range(10_000)])
-        mind.db.executemany("INSERT OR IGNORE INTO edges(src, dst, kind, weight, source, confidence, valid_from, valid_to, "
+        mind.db.executemany("INSERT OR IGNORE INTO main.edges(src, dst, kind, weight, source, confidence, valid_from, valid_to, "
                             "created_by, rel, text, seen, status, pinned) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                             [(f"n{rnd.randrange(10_000)}", f"n{rnd.randrange(10_000)}", "co_occurs", rnd.random(), "test", 1.0,
                               now, None, "test", None, "", now, None, 0) for _ in range(30_000)])
@@ -314,7 +324,7 @@ def test_tick_under_50ms_at_10k_nodes(mind):
     mind.tick(now)
     took = time.perf_counter()-began
     assert took < 0.05, took
-    assert len(mind.working_set("lucy", now=now)) > 10
+    assert len(mind.active("lucy", now=now)) > 10
 
 
 def test_mind_loop_follows_the_bus(state):
@@ -692,9 +702,9 @@ def _big_mind(mind, nodes=100_000, hub_edges=150_000):
     rows |= {("n0", f"n{i}", "runs") for i in range(1, 20)}
     mind.db.execute("BEGIN")   # one transaction (the connection is in autocommit: `with db` alone would not batch)
     try:
-        mind.db.executemany("INSERT INTO nodes VALUES(?,?,?,?,?,?,?)",
+        mind.db.executemany("INSERT INTO main.nodes VALUES(?,?,?,?,?,?,?)",
                             [(f"n{i}", kinds[i % 10], f"label {i}", "", now, now, "{}") for i in range(nodes)])
-        mind.db.executemany("INSERT OR IGNORE INTO edges(src, dst, kind, weight, source, confidence, valid_from, created_by, "
+        mind.db.executemany("INSERT OR IGNORE INTO main.edges(src, dst, kind, weight, source, confidence, valid_from, created_by, "
                             "rel, text, seen, status, roles) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                             [(s, d, k, 0.5, "mind", 1.0, now-rnd.random()*1000, "mind", k, f"{s} {k} {d}", now,
                               "fact" if k == "runs" else None, None) for s, d, k in rows if s != d])
@@ -766,16 +776,17 @@ def test_mind_now(case, mind, state):
     import threading
     t = time.time()
     margin = float(lucy_mind.setting("now.margin"))
+    one, two = (graph_help.idea(state, f"The fan {n} runs louder than usual") for n in ("in front", "behind"))
     with mind.db:
-        for n in ("a", "b"):
-            mind.node(f"entity:x:{n}", "entity", f"thing {n}", now=t)
-    mind.inject("lucy", ["entity:x:a"], gain=.5, now=t)
-    assert mind.update_now("lucy", now=t) and mind.now_of("lucy")["ref"] == "entity:x:a"
+        mind.node("entity:x:loud", "entity", "a thing", now=t)
+    mind.inject("lucy", ["entity:x:loud"], gain=1, now=t)   # a thing of the machine is never what a voice is on
+    mind.inject("lucy", [one], gain=.5, now=t)
+    assert mind.update_now("lucy", now=t) and mind.now_of("lucy")["ref"] == one
     if case == "hysteresis":
-        mind.inject("lucy", ["entity:x:b"], gain=.5+margin/2, now=t)   # ahead, but not by the margin: kept
-        assert not mind.update_now("lucy", now=t) and mind.now_of("lucy")["ref"] == "entity:x:a"
-        mind.inject("lucy", ["entity:x:b"], gain=3*margin, now=t)      # now past it: moves
-        assert mind.update_now("lucy", now=t) and mind.now_of("lucy")["ref"] == "entity:x:b"
+        mind.inject("lucy", [two], gain=.5+margin/2, now=t)   # ahead, but not by the margin: kept
+        assert not mind.update_now("lucy", now=t) and mind.now_of("lucy")["ref"] == one
+        mind.inject("lucy", [two], gain=3*margin, now=t)      # now past it: moves
+        assert mind.update_now("lucy", now=t) and mind.now_of("lucy")["ref"] == two
     else:
         import lucytop.plane.chat as lucy_chat
         top = state.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
@@ -785,8 +796,8 @@ def test_mind_now(case, mind, state):
         loop.cycle([{"id": i, "at": at, "topic": tp, "payload": json.loads(p)} for i, at, tp, p in state.execute(
             "SELECT id, at, topic, payload FROM events WHERE id>? ORDER BY id", (top,))], time.monotonic())
         assert mind.now_of("luke")["what"] == "look at the fans" and mind.now_of("luke")["by"] == "owner"
-        assert mind.now_of("lucy")["ref"] == "entity:x:a"   # the line went to Luke alone
-        mind.inject("luke", ["entity:x:b"], gain=.2, now=t)
+        assert mind.now_of("lucy")["ref"] == one   # the line went to Luke alone
+        mind.inject("luke", [two], gain=.2, now=t)
         assert not mind.update_now("luke") and mind.now_of("luke")["by"] == "owner"   # a weak thing never displaces it
     acts = [json.loads(p)["voice"] for p, in state.execute("SELECT payload FROM events WHERE topic='mind.now' ORDER BY id")]
     assert acts == (["lucy", "lucy"] if case == "hysteresis" else ["lucy", "luke"])

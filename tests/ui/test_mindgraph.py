@@ -4,24 +4,25 @@ import pytest
 
 import lucytop.core.config as lucy_config
 import lucytop.knowledge.mind as lucy_mind
+import lucytop.knowledge.mind.api as ideas_api
 import lucytop.plane.store as store
 import lucytop.ui.mindgraph as mg
 import lucytop.ui.mindwindow as mw
+from tests import graph_help
 
 
 def small_mind(n=5, name="thing"):
-    """lucy holds n things, her focus (mind.now) the first: a chain of facts and one similarity back to the first."""
+    """lucy holds n ideas, her focus (mind.now) the first: a chain of support and one similarity back to the first; a thing too."""
     state = store.open_db()
     m = lucy_mind.Mind(state=state)
-    ids = [f"entity:t{i}" for i in range(n)]
-    for i, x in enumerate(ids):
-        m.node(x, "entity", f"{name} {i}")
-    for a, b in zip(ids, ids[1:]):
-        m.edge(a, b, "part_of", "collector")
-    m.edge(ids[-1], ids[0], "similar", "librarian", weight=0.9)
-    m.inject("lucy", ids)
-    m.db.commit()
-    m.set_now("lucy", "thing 0", ids[0], "owner")
+    ids = [graph_help.idea(state, f"The {name} number {w} may be slow", about=f"entity:t{i}") for i, w in enumerate(("one", "two", "three", "four", "five")[:n])]
+    with state:
+        for a, b in zip(ids, ids[1:]):
+            ideas_api.link(state, a[7:], "supports", b[7:], src="session:lucy")
+        ideas_api.link(state, ids[-1][7:], "similar", ids[0][7:], src="librarian:mind")
+    m.node("entity:t9", "entity", "a thing of the machine")
+    m.inject("lucy", [*ids, "entity:t9"])
+    m.set_now("lucy", "The thing one may be slow", ids[0], "owner")
     m.close()
     state.close()
     return ids
@@ -33,7 +34,7 @@ def test_every_node_and_edge_is_a_click_region(h, w, name):
     """m shows the graph (built on its pool): the focus and each thing in mind is a node region, each statement an edge
     region; a click on a node selects it (the window's selection, what f + - ? act on), on an edge says its statement.
     Control characters in a label never reach curses (a NUL would kill the window, an ESC shift the regions)."""
-    small_mind(name=name)
+    ids = small_mind(name=name)
     win = mw.make(mw.LAYOUT, tmux=lambda *a: "", pane="")
     try:
         win.presence_reads = False
@@ -44,6 +45,7 @@ def test_every_node_and_edge_is_a_click_region(h, w, name):
             f.pool.submit(lambda: None).result()
         rows = win.render(h, w)
         data = win.atlas.data
+        assert {n["id"] for n in data["nodes"]} | {data["center"]["id"]} == set(ids)   # ideas only
         assert not any(ch in text for text, _ in rows+[(mg._box({"label": name, "glyph": "●"}), "")] for ch in "\x00\x1b")
         got = {a for _, _, _, a in win.click_map() if a.startswith("graph:")}
         assert got == {f"graph:node:{i}" for i in range(-1, len(data["nodes"]))} | {f"graph:edge:{j}" for j in range(len(data["edges"]))}
@@ -79,3 +81,15 @@ def test_draw_is_bounded_at_graph_nodes(n, monkeypatch):
     assert len({a for a in regions if a.startswith("node:")}) <= cap
     if n == "within":
         assert {a for a in regions if a.startswith("edge:")} == {f"edge:{j}" for j in range(len(data["edges"]))}
+
+
+def test_two_ideas_about_the_same_thing_are_joined_by_it():
+    state = store.open_db()
+    m = lucy_mind.Mind(state=state)
+    m.node("job:storage", "entity", "storage")
+    ids = [graph_help.idea(state, t, about="job:storage") for t in ("The disk fills up at night", "The backup keeps too many copies")]
+    m.inject("lucy", ids)
+    m.close()
+    state.close()
+    (edge,) = mg.build("lucy")["edges"]
+    assert {edge["src"], edge["dst"]} == set(ids) and edge["rel"] == "both about storage" and edge["dashed"]
