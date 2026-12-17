@@ -247,11 +247,20 @@ def _stacks(name, module, function):
     return run
 
 
+def check_backup(ctx):
+    import lucytop.storage.backup as lucy_backup
+    if not lucy_config.get("backup.enabled"):
+        return Result("backup", SKIP, ["off (backup.enabled)"])
+    bad = lucy_backup.problems(ctx["until"])
+    return Result("backup", FAIL if bad else PASS, bad or [lucy_backup.status_lines(ctx["until"])[0]])
+
+
 CHECKS = (
     Check("changes", "every applied change has a decided action or is a listed exception", check_changes),
     Check("freezes", "no view frame or key over ui.freeze_ms", check_freezes),
     *(Check(f"integrity {n}", f"PRAGMA integrity_check on {n}", _integrity(n))
       for n in ("state.sqlite3", "mind.sqlite3", "knowledge.sqlite3")),
+    Check("backup", "a backup from the last two days, and the last restore drill passed", check_backup),
     *(Check(n, t, _stacks(n, m, f)) for n, t, m, f in STACKS),
 )
 

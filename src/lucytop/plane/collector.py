@@ -85,6 +85,14 @@ def _start_logs(stop):
 START_LOGS = start_logs = _start_logs   # tests swap start_logs; START_LOGS keeps the real one
 
 
+def _start_backups(stop):
+    import lucytop.storage.backup as lucy_backup
+    return lucy_backup.start(stop)
+
+
+START_BACKUPS = start_backups = _start_backups   # tests swap start_backups; START_BACKUPS keeps the real one
+
+
 def _run(name, fn):
     try:
         return fn() or [(name, "No visible entries")], None
@@ -402,6 +410,7 @@ class Collector:
         done = threading.Event()   # set when this collector stops or leaves: its children go with it
         children = supervise(done) if self.scope in ("all", "service") else None
         logs = self._logs(done)
+        backups = start_backups(done) if self.scope in ("all", "service") else None
         try:
             while not stop.is_set():
                 try:
@@ -418,8 +427,9 @@ class Collector:
             lucy_metrics.kill_compiles()   # Swift helper compiles in flight never outlive the collector (bounded)
             for child in children or ():
                 child.join(10)
-            if logs is not None:
-                logs.join(5)
+            for thread in (logs, backups):
+                if thread is not None:
+                    thread.join(5)
             if server is not None:   # subscribers fall back to polling the events table
                 server.stop()
         self.close()

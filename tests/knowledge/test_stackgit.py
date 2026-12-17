@@ -14,7 +14,7 @@ import lucytop.knowledge.stacks as stacks
 
 SECRET = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
 PINNED = json.loads((Path(__file__).resolve().parents[1]/"structure"/"security.json").read_text(encoding="utf-8"))["stacks.git"]
-VALUES = {"paths": ["projects/a.md", "-x.md"], "who": "lucy", "message": "lucy: write projects/a", "src": "ideas/a.md",
+VALUES = {"file": "/x/stacks.bundle", "paths": ["projects/a.md", "-x.md"], "who": "lucy", "message": "lucy: write projects/a", "src": "ideas/a.md",
           "dst": "archive/ideas/a.md", "n": "5", "rev": "0123abc", "path": "projects/a.md",
           "tree": "0123abc", "parents": ["-p", "0123abc"], "mode": "100644", "blob": "0123abc"}   # doc 51: erase's verbs
 

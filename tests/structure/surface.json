@@ -2653,6 +2653,7 @@
   "UNSAFE_CONFIG",
   "argv",
   "available",
+  "bundle",
   "commit",
   "diff",
   "ensure",
@@ -2662,7 +2663,8 @@
   "show",
   "status",
   "subject",
-  "timeout"
+  "timeout",
+  "unbundle"
  ],
  "lucy_freeze.py": [
   "PHASES",
@@ -3153,5 +3155,34 @@
  "lucy_features.py": [
   "Features",
   "of"
+ ],
+ "lucy_backup.py": [
+  "FILES",
+  "MANIFEST",
+  "Nightly",
+  "Refused",
+  "STACKS",
+  "STORES",
+  "STORE_ID",
+  "TOOLCHAIN",
+  "add_flags",
+  "check",
+  "drill",
+  "due",
+  "folder",
+  "kept",
+  "locked",
+  "manifest",
+  "nightly",
+  "problems",
+  "restore",
+  "run_cli",
+  "sha256",
+  "snapshots",
+  "start",
+  "status_lines",
+  "take",
+  "thin",
+  "wanted"
  ]
 }

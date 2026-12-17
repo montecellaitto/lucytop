@@ -584,6 +584,17 @@ storage:                      # how every SQLite file is opened (src/lucytop/sto
     state: {cache_mb: 16, mmap_mb: 128}
     knowledge: {cache_mb: 64, mmap_mb: 256}
     lazy: {cache_mb: 4, mmap_mb: 32}
+backup:                       # snapshots of every store, the Stacks and your own files; lucytop.py --backup now|status|drill|restore FOLDER
+  enabled: true               # the nightly snapshot, made by the collector while the machine is idle
+  folder: ""                  # empty: <data folder>/backups (macOS) or $XDG_STATE_HOME/lucytop/backups (Linux); another disk's folder works while it is mounted, but a forget can't reach copies made from it
+  daily: 7                    # newest snapshots kept
+  weekly: 4                   # weeks of which the newest snapshot is kept as well
+  monthly: 12                 # months of which the newest snapshot is kept as well
+  latest_only: []             # store files kept only in the newest snapshot, to save room: knowledge.sqlite3 is the largest and can be rebuilt
+  min_free_gb: 20             # a snapshot that would leave less free disk than this is not made, and you are told
+  late_hours: 24              # hours past its day after which a snapshot no longer waits for an idle machine
+  drill_days: 7               # days between restore drills (the newest snapshot restored into a scratch folder and checked)
+  check_seconds: 600          # seconds between the collector's looks at whether one is due
 store:                        # global size budget of state.sqlite3 (used pages, so freed space that SQLite reuses does not count)
   max_mb: 2048                # hard ceiling in MB; over it the collector evicts down to target_pct, lowest priority first
   target_pct: 80              # eviction stops at this percent of max_mb (and of a table's table_max_mb)

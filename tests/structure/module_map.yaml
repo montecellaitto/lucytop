@@ -33,6 +33,7 @@ lucy_toolhost.py: src/lucytop/plane/toolhost.py  # new in Beta 3 M1: folder tool
 lucy_audit.py: src/lucytop/plane/audit.py       # new for the beta-exit soak (design 43 Phase 2; no flat-layout file): --audit, the daily read-only audit
 # storage layer (Beta 3 M1b)
 lucy_db.py: src/lucytop/storage/db.py              # every SQLite file opened one tuned way, durable commits, pooled connections
+lucy_backup.py: src/lucytop/storage/backup.py      # nightly snapshots, the restore drill, restore
 lucy_features.py: src/lucytop/storage/features.py  # what this SQLite can do (JSONB, STRICT, FTS delete) and the fallbacks
 # LLM gateway
 lucy_llm.py: src/lucytop/llm/gateway.py                 # new in plan 19 Task 3 (no flat-layout file): profiles, routes, calls, usage
