@@ -28,6 +28,7 @@ from collections import Counter
 import lucytop.core.config as lucy_config
 import lucytop.knowledge.memory as lucy_memory
 import lucytop.knowledge.mind as lucy_mind
+import lucytop.knowledge.mind.policy as lucy_policy
 import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
 
@@ -295,8 +296,9 @@ def accept_reflection(body, mind=None, run=None, now=None) -> str | None:
         if kind == "concept":
             _concept(mind, f"concept {label.casefold()}", label, text, ties, f"task:{REFLECT}", now, run)
         else:
-            lucy_ideas.offer(mind, label, by="reflection", about=ties, src="librarian:reflect", confidence=float(setting("default_conf")), now=now,
-                             cites=[to for _, to in cites], origin=f"task:{REFLECT}", **({"text": text} if text else {}), **({"run": run} if run else {}))
+            said, more = (label, text) if lucy_policy.refusal(text, about=["?"], source=["?"]) else (text, "")   # its sentence, else its name
+            lucy_ideas.offer(mind, said, by="reflection", about=ties, src="librarian:reflect", confidence=float(setting("default_conf")), now=now,
+                             cites=[to for _, to in cites], origin=f"task:{REFLECT}", **({"text": more} if more else {}), **({"run": run} if run else {}))
     return None
 
 

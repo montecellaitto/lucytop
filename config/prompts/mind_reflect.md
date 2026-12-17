@@ -13,7 +13,8 @@ Return one JSON object {"items": [...]} with no surrounding prose or code fences
 nothing is worth saying. Each item requires:
 - kind: concept or idea;
 - label: a short name, at most 120 characters;
-- text: one or two plain sentences, at most 400 characters;
+- text: ONE plain sentence, at most 300 characters, that a person who has seen nothing else understands: name the things in
+  words (never an id, a pid, "it" or "this"), and say one thing only;
 - edges: one or more {rel, to}: rel one of supports, contradicts, derived_from, about, example_of, like; to the id of a
   node in input.nodes, copied exactly. Never cite an id that is not in input.nodes: one unknown id rejects the whole answer.
 For a concept, include the nodes that are examples of it (example_of) and, when one fits, an analogy (like).

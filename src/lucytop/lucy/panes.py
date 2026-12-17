@@ -29,7 +29,7 @@ ALLOWED = tuple("mcp__lucytop__"+name for name in (
     "snapshot", "inspect", "report", "layout", "brief", "summary", "changes", "events", "read_pane", "lazy_feed",
     "focus", "zoom", "dashboard_key", "dashboard_click", "restart_pane", "fix_layout", "runbook", "runbook_save",
     "propose", "drafts", "current", "decisions", "tasks", "task_run", "task_cancel", "providers", "preview",
-    "chains", "chain_run", "chain_propose", "plan_save", "plan_handoff", "plan_status", "plan_result", "recall", "mind", "facts", "remember", "pin", "forget", "note",
+    "chains", "chain_run", "chain_propose", "plan_save", "plan_handoff", "plan_status", "plan_result", "recall", "mind", "facts", "remember", "pin", "forget", "note", "ideas",
     "models", "model_load", "model_unload", "stack_read", "stack_search", "stack_write", "stack_edit", "stack_link",
     "stack_archive", "tool_list", "tool_run", "tool_draft"))
 # Luke's pre-allowed tools (the CC slot): a literal list too, held equal to llm/tools.py allowed("luke"), which the owner
@@ -38,7 +38,7 @@ LUKE_ALLOWED = tuple("mcp__lucytop__"+name for name in (
     "snapshot", "inspect", "report", "layout", "brief", "summary", "changes", "events", "read_pane", "lazy_feed",
     "focus", "zoom", "dashboard_key", "dashboard_click", "restart_pane", "fix_layout", "runbook", "runbook_save",
     "propose", "drafts", "current", "decisions", "tasks", "task_run", "task_cancel", "providers", "preview",
-    "chains", "chain_run", "chain_propose", "plan_save", "plan_handoff", "plan_status", "plan_result", "recall", "mind", "facts", "remember", "pin", "forget", "note",
+    "chains", "chain_run", "chain_propose", "plan_save", "plan_handoff", "plan_status", "plan_result", "recall", "mind", "facts", "remember", "pin", "forget", "note", "ideas",
     "models", "model_load", "model_unload", "stack_read", "stack_search", "stack_write", "stack_edit", "stack_link",
     "stack_archive", "tool_list", "tool_run", "tool_draft"))
 # Claude Code's native tools, refused by name as well (belt and braces over --tools ""): shell, files, web, agents.

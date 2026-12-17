@@ -74,7 +74,7 @@ def of_idea(mind, node=None, label=None, who=None):
 LINES = ("line", "act", "episode")   # conversation: an analogy or a bridge never goes through one (doc 51)
 
 
-def offer(mind, text, *, by, about, because="", src="librarian:ideas", confidence=None, voice=None, key=None, now=None, cites=(), kind=None, origin=None, **meta):
+def offer(mind, text, /, *, by, about, because="", src="librarian:ideas", confidence=None, voice=None, key=None, now=None, cites=(), kind=None, origin=None, **meta):
     """Form an idea arithmetic or a task made: its node id, or None when it is nothing a person could read by itself, was said
     today, or was called wrong. about: node ids it is tied to, or (link type, id). key: what it stands for (a kind of surprise): an idea with
     that key is revised and comes back instead of a second one. It starts unsure and fades fast."""

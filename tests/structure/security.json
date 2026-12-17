@@ -125,6 +125,7 @@
   "mcp__lucytop__pin",
   "mcp__lucytop__forget",
   "mcp__lucytop__note",
+  "mcp__lucytop__ideas",
   "mcp__lucytop__models",
   "mcp__lucytop__model_load",
   "mcp__lucytop__model_unload",
@@ -180,6 +181,7 @@
   "mcp__lucytop__pin",
   "mcp__lucytop__forget",
   "mcp__lucytop__note",
+  "mcp__lucytop__ideas",
   "mcp__lucytop__models",
   "mcp__lucytop__model_load",
   "mcp__lucytop__model_unload",
@@ -324,6 +326,7 @@
   "fix_layout",
   "focus",
   "forget",
+  "ideas",
   "inspect",
   "layout",
   "lazy_feed",
@@ -436,6 +439,7 @@
   "fix_layout",
   "focus",
   "forget",
+  "ideas",
   "inspect",
   "layout",
   "lazy_feed",
@@ -854,6 +858,13 @@
    ]
   ],
   "note": [
+   "light",
+   [
+    "lucy",
+    "luke"
+   ]
+  ],
+  "ideas": [
    "light",
    [
     "lucy",

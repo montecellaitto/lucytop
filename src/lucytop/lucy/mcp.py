@@ -1806,6 +1806,35 @@ def note(text: str, task: str = "", statements: str = "") -> str:
     return _store_bounded(work, "noting")
 
 
+def ideas(block: str) -> str:
+    """Hand in what you now think, as ideas of your own: up to 8 changes in YAML, each one claim that reads by itself and
+    says what it is about (a thing like job:storage or path:/x, or a link to another idea):
+    ideas:
+      - new: {text: "The nightly backup slows the disk", kind: claim, about: [job:storage, link: {supports: m:…}], confidence: 0.6}
+      - revise: {id: m:…, text: "…"}
+      - link: {from: m:…, type: contradicts, to: m:…}
+      - commit: {id: m:…, commitment: tracked, cue: {stream: storage}}
+    kind: claim, question, intent, preference, know_how. link: part_of, supports, contradicts, predicts, refines, about,
+    similar, answers. commitment: tracked, planned, done, dropped; cue: {stream: NAME}, {words: "…"} or {at: "tomorrow 9:00"}.
+    An idea never acts. The answer says what was taken and why the rest was not."""
+    import lucytop.knowledge.mind.api as lucy_ideas
+    import lucytop.knowledge.mind.block as lucy_block
+    import lucytop.plane.store as lucy_store
+    import lucytop.plane.turns as lucy_turns
+    voice = _voice() or "lucy"
+
+    def work():
+        with lucy_store.connect() as db:
+            event = lucy_turns.cause(db, os.environ.get("LUCY_PANE") or "")
+            source = [{"kind": "turn", "locator": f"event:{event}"}] if event else [f"session:{voice}"]
+            try:
+                got = lucy_block.take(db, block, src=f"session:{voice}", source=source)
+            except lucy_ideas.Refused as exc:
+                return f"Error: {exc}"
+        return _clean("\n".join(("OK: " if ok else "Refused: ")+what for ok, what in got), 4000)
+    return _store_bounded(work, "handing in ideas")
+
+
 def dismiss_ask(id: str) -> str:
     """Dismiss an open "remember this?" ask (by id) without remembering anything. Asks the owner first."""
     import lucytop.knowledge.memory as lucy_memory
@@ -2484,7 +2513,7 @@ TOOLS = (snapshot, inspect, report, layout, brief, summary, changes, events, rea
          dashboard_click, dashboard_confirm, restart_pane, fix_layout, lazy_request, runbook, runbook_save, propose, drafts,
          current, setting, run_tests, decisions, tasks, task_run, task_cancel, providers, preview, approve, reject, pause,
          chains, chain_run, chain_propose, plan_save, plan_handoff, plan_status, plan_result, recall, mind, facts, remember, pin,
-         forget, note, dismiss_ask, models, model_load, model_unload, model_pull, model_remove, server_start, server_stop,
+         forget, note, ideas, dismiss_ask, models, model_load, model_unload, model_pull, model_remove, server_start, server_stop,
          service_control, stack_read, stack_search, stack_write, stack_edit, stack_link, stack_archive,
          tool_list, tool_run, tool_run_heavy, tool_draft)
 

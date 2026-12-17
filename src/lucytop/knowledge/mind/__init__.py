@@ -863,6 +863,16 @@ class Mind:
             with self.db:
                 self.edge(src, dst, "similar", "engine", now, weight=score, confidence=score, created_by="engine", hebbian=True)
             return [src, dst]
+        if topic in ("idea.form", "idea.revise", "idea.commit", "idea.rehydrate"):   # thought of now: in mind, its speaker's first
+            who, ids = str(event.get("source") or ""), ["memory:"+str(i) for i in payload.get("ids") or [payload.get("id")] if i]
+            spoken = topic != "idea.revise" or "claim" in payload
+            if who in VOICES+("session",) and spoken and payload.get("state", "live") == "live" and float(payload.get("at") or now) > now-3600:
+                speaker = str(payload.get("author") or (event.get("envelope") or {}).get("src") or "").rpartition(":")[2]
+                self.listen(speaker if speaker in VOICES else "lucy", ids)
+            elif who == "owner" and spoken or topic == "idea.rehydrate" and payload.get("cue"):   # the owner's, or a loop whose cue came: both voices
+                for voice in VOICES:
+                    self.inject(voice, ids)
+            return ids
         if topic == "mind.share":
             to, sender = payload.get("to"), payload.get("from")
             if to in VOICES and sender in VOICES and to != sender:

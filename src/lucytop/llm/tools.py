@@ -157,6 +157,7 @@ CATALOG: dict[str, Tool] = Catalog({t.name: t for t in (
     Tool("pin", "pin a memory so it never fades", "light", _LK, lucy_mcp.pin),
     Tool("forget", "archive a memory (never deleted)", "light", _LK, lucy_mcp.forget),
     Tool("note", "a line in the voice's own stream or a task's focus", "light", _LK, lucy_mcp.note),
+    Tool("ideas", "hand in ideas of your own: new, revise, link, commit (never acts)", "light", _LK, lucy_mcp.ideas),
     Tool("dismiss_ask", "dismiss an open remember-this ask", "heavy", _LK, lucy_mcp.dismiss_ask),
     Tool("models", "model servers, their models, the GPU and free memory (stored readings)", "read", _LKT, lucy_mcp.models),
     Tool("model_load", "load a model (a Decision when memory would run short)", "light", _L, lucy_mcp.model_load),

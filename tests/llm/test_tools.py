@@ -15,7 +15,7 @@ TODAY = ("snapshot", "inspect", "report", "layout", "brief", "summary", "changes
 WIDENED = ("decisions", "tasks", "task_run", "task_cancel", "providers", "preview")
 CHAINS = ("chains", "chain_run", "chain_propose")   # plan 20 Task 12 (owner sees the security.json diff)
 PLANS = ("plan_save", "plan_handoff", "plan_status", "plan_result")   # plan 36 Task 6 (owner sees the security.json diff)
-MEMORY = ("recall", "mind", "facts", "remember", "pin", "forget", "note")   # plan 29 Task 12 (owner-approved; security.json diff)
+MEMORY = ("recall", "mind", "facts", "remember", "pin", "forget", "note", "ideas")   # plan 29 Task 12 (owner-approved; security.json diff)
 MODELS = ("models", "model_load", "model_unload")   # plan 34 Task 4 (23 §9.3: the owner approved the light model tools)
 STACKS = ("stack_read", "stack_search", "stack_write", "stack_edit", "stack_link", "stack_archive")   # plan 42 T5 (read/light)
 FOLDER = ("tool_list", "tool_run", "tool_draft")   # Beta 3 M1: folder tools; tool_run_heavy always asks
@@ -37,7 +37,7 @@ def test_allowed_exact_tuple_updated():
     assert "mcp__lucytop__dismiss_ask" not in lucy_panes.ALLOWED and tools.CATALOG["dismiss_ask"].grade == "heavy"
     grades = {n: tools.CATALOG[n].grade for n in MEMORY}
     assert grades == {"recall": "read", "mind": "read", "facts": "read", "remember": "light", "pin": "light",
-                      "forget": "light", "note": "light"}
+                      "forget": "light", "note": "light", "ideas": "light"}
     for name in MEMORY+("dismiss_ask",):
         assert {"lucy", "luke"} <= tools.CATALOG[name].roles and "native" not in tools.CATALOG[name].roles
         assert ("task" in tools.CATALOG[name].roles) == (name == "recall"), name

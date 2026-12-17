@@ -588,6 +588,8 @@ def check_6(w):
 
     def ok(mid):
         end = w.res(mid)
+        if end is None:   # an idea that is no memory of its own: a concept, one claim of a longer one
+            return ideas_api.get(w.db, mid) is not None
         return end is not None and rows[end]["status"] in ("active", "archived")
     for l in w.links():
         assert ok(l["src"]) and ok(l["dst"]), l
@@ -621,11 +623,12 @@ def check_8(w, h):
     assert h.memories-w.erased <= mems, h.memories-w.erased-mems
     assert h.edges <= edges or w.erased, h.edges-edges
     now = {(l["src"], l["dst"], l["kind"]) for l in w.links()}
+    still = now | {tuple(r) for r in w.db.execute("SELECT src, dst, type FROM graph.links WHERE valid_to IS NULL")}   # an idea's own tie holds it too
     for src, dst, kind in h.links:
         if src in w.erased or dst in w.erased:
             continue
         a, b = w.res(src), w.res(dst)
-        assert (src, dst, kind) in now or (a, b, kind) in now or a == b, (src, dst, kind)
+        assert (src, dst, kind) in still or (a, b, kind) in still or a == b, (src, dst, kind)
     h.memories, h.edges, h.links = mems, edges, now
 
 

@@ -86,3 +86,13 @@ def test_a_weak_match_never_wakes_one(db, strength, want):
     loop._recall("lucy", [{"id": a, "kind": "memory", "status": "archived", "strength": strength}])
     loop.mind.close()
     assert state(db, a) == want
+
+
+def test_a_long_one_goes_and_comes_back_with_its_claims(db):
+    mid = memory.remember("The backup starts at noon. The backup keeps three copies.", source="lucy", now=NOW)
+    parts = [l["src"] for l in ideas.get(db, mid)["links"]]
+    assert len(parts) == 2
+    assert memory.archive_decayed(db, NOW+9000*DAY) == 3
+    assert {ideas.get(db, i)["state"] for i in (mid, *parts)} == {"dormant"}
+    memory.use(db, mid, NOW+9001*DAY)
+    assert {ideas.get(db, i)["state"] for i in (mid, *parts)} == {"live"}

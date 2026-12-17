@@ -863,7 +863,9 @@ def _wake(db, r, now):
     import lucytop.knowledge.mind.api as lucy_ideas
     import lucytop.knowledge.mind.carry as lucy_carry
     lucy_carry.one(db, r["id"])
-    lucy_ideas.say(db, "idea.rehydrate", {"ids": [r["id"]], "at": now}, "librarian:memory", commit=False)
+    parts = [p for (p,) in db.execute("SELECT i.id FROM graph.links l JOIN graph.ideas i ON i.id=l.src WHERE l.dst=? AND l.type='part_of' AND "
+                                      "l.valid_to IS NULL AND i.state='dormant' AND i.valid_to IS NULL", (r["id"],))]
+    lucy_ideas.say(db, "idea.rehydrate", {"ids": [r["id"], *parts], "at": now}, "librarian:memory", commit=False)
     return True
 
 
@@ -1301,6 +1303,10 @@ def archive_decayed(db, now=None, limit=200, stop=lambda: False) -> int:
             break
         after = rows[-1]["id"]
         gone += [r["id"] for r in rows if strength(r, now) < floor]
+    if len(gone) < int(limit) and not stop():   # ideas that are no memory of their own: concepts, the single claims of a longer one
+        gone += [r["id"] for r in db.execute("SELECT id, access AS strength, half_life, last_use AS last_used, created, pinned, 0 AS hard FROM graph.ideas WHERE "
+                                             "memory IS NULL AND state='live' AND pinned=0 AND author NOT LIKE 'owner%' AND commitment NOT IN ('tracked','planned') "
+                                             "ORDER BY last_use LIMIT ?", (lucy_config.number("memory.page", PAGE),)).fetchall() if strength(r, now) < floor]
     gone = gone[:int(limit)]
     if gone:
         with db:

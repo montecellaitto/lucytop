@@ -239,7 +239,7 @@ def test_dream_calls_per_hour(db, engine, fake_embedder, settings):
 
 def test_step_order_centroids_and_archive(db, engine, fake_embedder, settings):
     now = time.time()
-    a = memory.remember("faded memory")
+    a = memory.remember("faded memory", source="lucy")
     keep = memory.remember("pinned memory", pinned=True)
     set_memory(db, a, last_used=now-3650*86400)
     set_memory(db, keep, last_used=now-3650*86400)
@@ -248,7 +248,7 @@ def test_step_order_centroids_and_archive(db, engine, fake_embedder, settings):
     memory.index(db, engine, fake_embedder)                # a left its cluster: centroids are dirty
     d = dream.Dreamer(engine=engine)
     assert d.step(db) == "centroids"
-    set_memory(db, memory.remember("another faded one"), last_used=now-3650*86400)
+    set_memory(db, memory.remember("another faded one", source="lucy"), last_used=now-3650*86400)
     assert d.step(db) == "archive"
     assert memory.get(db, keep)["status"] == "active"
     assert d.step(db) is None                              # nothing left to do
