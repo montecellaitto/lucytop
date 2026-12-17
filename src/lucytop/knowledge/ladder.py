@@ -122,7 +122,14 @@ def _hit(db, row, score, rung, path=None):
         return None
     h = recall._out(hit, score, rung)
     h["strength"] = "strong" if rung == "exact" else "weak" if rung == "walk" else "keywords"
-    return _cite(row, h, rung, path)
+    _cite(row, h, rung, path)
+    if path:
+        for a, kind, b in zip(path[::2], path[1::2], path[2::2]):
+            edge = db.execute("SELECT bus_id FROM graph.links WHERE src=? AND dst=? AND type=? AND valid_to IS NULL",
+                              (a, b, kind)).fetchone()
+            if edge:
+                h["origin"]["log"].append(edge[0])
+    return h
 
 
 def _cite(row, h, rung, path=None):
@@ -132,11 +139,55 @@ def _cite(row, h, rung, path=None):
     ids = list(dict.fromkeys([row["bus_first"], row["bus_last"]]))
     if row["words"] and row["cause"]:
         ids.insert(0, row["cause"])
-    return _origin(h, rung, "graph", ids, path, [recall.mask(row["words"] or row["text"])])
+    _origin(h, rung, "graph", ids, path, [recall.mask(row["words"] or row["text"])])
+    if via := json.loads(row["meta"]).get("via"):
+        h["origin"]["via"] = via
+        h["path"] = [*h["path"], "via", *h["sources"]]
+    return h
+
+
+def follow(db, via):
+    """Resolve the prefix ending at the selected hop. Trust stored evidence only, never supplied words."""
+    from lucytop.knowledge.mind.api import Refused
+    if not isinstance(via, list) or not via or len(via) > 50 or not all(isinstance(i, str) for i in via):
+        raise Refused("via needs an ordered list of idea ids within the lineage limit")
+    ids = [i.removeprefix(MEMORY).removeprefix("idea:") for i in via]
+    rows = [_idea(db, i, False, None) for i in ids]
+    if any(not r or r["state"] != "live" for r in rows):
+        raise Refused("a hop is unavailable")
+    selected = rows[-1]
+    log = Log(wait=.01)
+    first = selected["bus_first"]
+    events = log.query(since_id=first-1, until_id=first)
+    conversation = events[0]["conversation"] if events else None
+    heard, words = [], [r["text"] for r in reversed(rows)]
+    cues = set().union(*(recall.terms(w) for w in words))
+    if conversation:
+        for m in log.query(conversation=conversation, limit=int(config.get("knowledge.recall_candidates"))):
+            if m["local_only"] or m["src"] == selected["author"]:
+                continue
+            body = m["body"]
+            if m["kind"] == "idea.form" and m["src"] in ("session:lucy", "session:luke"):
+                other = _idea(db, body.get("id"), False, None)
+                if not other or other["id"] in ids or other["state"] != "live":
+                    continue
+                text, voice, ref = other["text"], m["src"].split(":")[1], MEMORY+other["id"]
+            elif m["topic"] in ("stream.lucy", "stream.luke") and body.get("text"):
+                text, voice = body["text"], m["topic"].split(".")[1]
+                ref = f"journal:{body['journal']}" if body.get("journal") else f"log:{m['id']}"
+                if body.get("from") or body.get("local_only") or not stacks.cloud_ok({**body, "source": text}):
+                    continue
+            else:
+                continue
+            terms = recall.terms(text)
+            if cues.intersection(terms) and selected["author"] != "session:"+voice:
+                heard.append({"voice": voice, "log": m["id"], "ref": ref})
+                words.append(" ".join(t for t in terms if t not in cues))
+    return rows, heard, words
 
 
 def exact(kdb, query, kinds, since, local, k):
-    if local and query.startswith("/") and (not kinds or "file" in kinds):
+    if kdb is not None and local and query.startswith("/") and (not kinds or "file" in kinds):
         from lucytop.knowledge.fingerprint import cached
         hit = cached(kdb, query)
         if hit:

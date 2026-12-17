@@ -68,7 +68,7 @@ def _need(db, *ids):
             raise Refused(f"there is no idea {id}")
 
 
-def form(db, claim, *, src, about, source, kind="claim", confidence=0.5, form=None, memory="episode", **more):
+def form(db, claim, *, src, about, source, kind="claim", confidence=0.5, form=None, memory="episode", via=None, **more):
     """A new idea; its id. about: [{"ref": thing} | {"link": {"type", "to"}}]; source: [{"kind", "locator"}]."""
     claim = lucy_store.mask_text(" ".join(str(claim or "").split()))[0]
     about = [{"ref": a} if isinstance(a, str) else a for a in about or ()]
@@ -79,8 +79,23 @@ def form(db, claim, *, src, about, source, kind="claim", confidence=0.5, form=No
         raise Refused("only the owner pins")
     _need(db, *(a["link"]["to"] for a in about if "link" in a))
     id = new_id()
-    say(db, "idea.form", {"id": id, "claim": claim, "kind": kind, "author": src, "about": about, "source": source,
-                          "confidence": float(confidence), "form": form, "memory": memory, **more}, src)
+    if via is not None:
+        from lucytop.knowledge import ladder
+        rows, heard, _ = ladder.follow(db, via)
+        parts = [r["id"] for r in rows]
+        if len(set(parts)) < 2:
+            raise Refused("a saved path needs two distinct ideas")
+        source.extend(lucy_policy.origin(f"idea:{r['id']} log#{r['bus_last']}") for r in rows)
+        source.extend(lucy_policy.origin(f"{e['voice']}:log#{e['log']}") for e in heard)
+        if len(source) > 50:
+            raise Refused("shorten the path to fit its evidence")
+        kind = "composite"
+        more.update(meta={"via": parts}, related=parts, made_from=["memory:"+i for i in parts]+[e["ref"] for e in heard])
+    with db if not db.in_transaction else contextlib.nullcontext():
+        cause = say(db, "idea.form", {"id": id, "claim": claim, "kind": kind, "author": src, "about": about, "source": source,
+                                     "confidence": float(confidence), "form": form, "memory": memory, **more}, src, commit=False)
+        if via is not None:
+            say(db, "idea.compose", {"id": id, "parts": parts}, "librarian:ideas", commit=False, cause=cause)
     return id
 
 

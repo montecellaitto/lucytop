@@ -272,3 +272,82 @@ def test_source_walk_keeps_independent_top_and_replaces_archived(data):
     assert recall.search(kdb, "cobalt", None, None, k=1)[0]["id"] == "manual:0"
     kdb.execute("UPDATE chunks SET archived=1 WHERE doc='manual:0'")
     assert len(recall._keywords(kdb, "cobalt", None, None, 3)) == 3
+
+
+def test_continue_at_middle_with_other_voice_and_keep(data, monkeypatch):
+    import io
+    from types import SimpleNamespace
+    from lucytop.knowledge import monologue
+    from lucytop.knowledge.mind import cli
+    from lucytop.lucy import mcp
+    from lucytop.storage import message
+
+    db, kdb = data
+    with message.work(why="shipping discussion", conversation="shipping"):
+        a = idea(db, "Maple cargo needs a permit")
+        b = api.form(db, "The harbor changes shifts", src="session:lucy", about=["job:shipping"], source=["event:7"])
+        monologue.note("luke", "The harbor uses the cobalt locker", db=db)
+        c = idea(db, "Later ferries use the pier")
+    with message.work(why="different conversation", conversation="outside"):
+        monologue.note("luke", "The harbor uses the scarlet locker", db=db)
+        api.link(db, a, "supports", b, src="owner:cli")
+        api.link(db, b, "supports", c, src="owner:cli")
+    for key, text in [("earlier", "Maple"), ("selected", "shifts"), ("other", "cobalt"), ("wrong", "scarlet"), ("later", "ferries")]:
+        library.upsert_doc(kdb, {"id": key, "kind": "manual"}, [text])
+    count = lambda: db.execute("SELECT count(*) FROM graph.ideas").fetchone()[0]
+    before = count()
+    lib = librarian.Librarian("test", registry={}, embedder=None)
+    monkeypatch.setattr(recall, "ask", lambda req, wait: lib.answer(req))
+    hits = recall.recall("inspection", kinds=["manual"], via=[a,b], agent="lucy", quiet=True)
+    assert {h["id"] for h in hits} == {"earlier", "selected", "other"}
+    assert hits[0]["origin"]["via"] == [a,b]
+    assert any(x["voice"] == "luke" and x["log"] for x in hits[0]["origin"]["heard"])
+    private = idea(db, "The harbor has a private ledger", local_only=True)
+    with pytest.raises(api.Refused):
+        recall.recall("inspection", via=[a, private], quiet=True)
+    with pytest.raises(api.Refused):
+        api.form(db, "The ledger records permits", about=["job:shipping"], source=["owner"], src="owner:cli", via=[private,b])
+    assert count() == before + 1
+    with monkeypatch.context() as patch:
+        patch.setattr(recall, "ask", lambda req, wait: None)
+        assert {a, b} <= {h["ref"] for h in recall.recall("inspection", kinds=["memory"], via=[a,b], quiet=True)}
+    assert not recall.recall("inspection", kinds=["manual"], quiet=True)
+    with monkeypatch.context() as patch:
+        patch.setenv("LUCY_PANE", "C")
+        assert "cobalt" in mcp.recall("inspection", kinds="manual", via=[a,b])
+        kept = mcp.ideas(f'ideas: [{{new: {{text: "The permit belongs in the cobalt locker", about: [job:shipping], via: [{a}, {b}]}}}}]')
+        assert "OK: new " in kept
+    saved = kept.split()[-1]
+    hit = lib.answer({"query": saved})["hits"][0]
+    assert hit["origin"]["via"] == [a,b]
+    assert any("luke" in x for x in hit["path"])
+    lineage = {r[0] for r in db.execute("SELECT source FROM graph.lineage WHERE item=?", ("memory:"+saved,))}
+    assert {"memory:"+a, "memory:"+b} <= lineage and any(s.startswith("journal:") for s in lineage)
+    assert [l["type"] for l in api.get(db, saved)["links"]] == ["part_of", "part_of"]
+    out = io.StringIO()
+    args = SimpleNamespace(ideas=["new","Maple permits expire on Monday"], about=["job:shipping"], via=[a,b])
+    assert cli.run_cli(args, out) == 0
+    assert lib.answer({"query": out.getvalue().split()[-1]})["hits"][0]["origin"]["via"] == [a,b]
+    monkeypatch.setattr(recall, "ask", lambda req, wait: None)
+    monkeypatch.setattr(recall, "library_path", lambda: store.path().with_name("missing.sqlite3"))
+    assert recall.recall(saved, quiet=True)[0]["origin"]["via"] == [a,b]
+
+
+def test_ingest_sourced_hypothesis_once(data):
+    from lucytop.knowledge import mind
+    from lucytop.plane import bus
+    from lucytop.storage.log import Log
+    db, kdb = data
+    a = idea(db, "The harbor crane needs a zephyr permit")
+    idea(db, "The harbor crane has a private inspection", local_only=True)
+    b = idea(db, "The harbor crane inspection is due")
+    event = next(e for e in bus.events_since(db, 0) if e["topic"] == "idea.form" and e["payload"]["id"] == b)
+    with closing(mind.Mind(state=db)) as live:
+        live.ingest(event)
+        live.ingest(event)
+    links = Log().query(kind="idea.link")
+    assert len(links) == 1 and links[0]["cause"] == api.get(db, b)["bus_first"]
+    assert links[0]["src"].startswith("librarian:") and links[0]["body"]["confidence"] < 1
+    hit = next(h for h in librarian.Librarian("test", registry={}, embedder=None).answer({"query":"zephyr"})["hits"] if h["ref"] == b)
+    assert hit["path"] == [a, "similar", b]
+    assert links[0]["id"] in hit["origin"]["log"] and hit["strength"] == "weak"

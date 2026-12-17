@@ -675,7 +675,7 @@ def _rerank(ranked, found, own, lock, by):
 
 
 def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, now=None, lock=None, touched=None,
-           deadline=None, rerank=False, spaces=None, late=None, local=False, collapse=False, voice=None, mode="walk"):
+           deadline=None, rerank=False, spaces=None, late=None, local=False, collapse=False, voice=None, mode="walk", keywords=None):
     """Hybrid search over the library connection db (see the module doc). embedder/engine None: keywords only.
     spaces: [(name, embedder, engine, wait)] for recall across embedding spaces (meaning()); None means the one pair
     embedder/engine. A skipped space adds "+<space> skipped" to every hit's why. touched (a set) receives the chunk ids
@@ -705,13 +705,20 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
         except (OSError, sqlite3.Error):
             pass
         try:
-            words = _keywords(db, query, kinds, since, n)
+            keywords = keywords if isinstance(keywords, str) else None
+            words = _keywords(db, keywords or query, kinds, since, n)
         except sqlite3.OperationalError:   # interrupted at the deadline, or an unreadable index: no keyword leg
             words = []
         if ideas and query.strip():
             try:
                 seen = {key for key, _ in words}
-                words.extend((key, None) for key in ladder.words(query, n, local) if key not in seen)
+                for cue in terms(keywords) if keywords else [query]:
+                    if len(words) >= n and keywords:
+                        break
+                    for key in ladder.words(cue, n, local):
+                        if key not in seen:
+                            words.append((key, None))
+                            seen.add(key)
             except (OSError, sqlite3.Error):
                 pass
         lists, skipped = meaning(spaces if spaces is not None else [("fast", embedder, engine, None)], query, kinds, since,
@@ -980,15 +987,21 @@ def _expand(hits):
 
 
 def fallback(req, wait=None):
-    """Keyword-only search in this process, bounded by knowledge.fallback_wait; [] when there is no library."""
+    """Keyword-only search in this process, bounded by knowledge.fallback_wait. Exact ideas need no library."""
     wait = float(setting("fallback_wait")) if wait is None else wait
     try:
         db = open_library(wait=wait)
+    except FileNotFoundError:
+        from lucytop.knowledge import ladder
+        try:
+            return ladder.exact(None, req["query"], req["kinds"], req["since"], req.get("local", False), req["k"])
+        except (OSError, sqlite3.Error):
+            return []
     except (OSError, sqlite3.Error):
         return []
     try:
         return search(db, req["query"], None, None, req["kinds"], req["k"], req["since"], req["expand"],
-                      deadline=time.monotonic()+wait, rerank=req.get("rerank", False), local=req.get("local", False))
+                      deadline=time.monotonic()+wait, keywords=req.get("keywords"), rerank=req.get("rerank", False), local=req.get("local", False))
     except sqlite3.Error:
         return []
     finally:
@@ -1032,13 +1045,28 @@ def ask(message, wait, path=None):
         s.close()
 
 
-def recall(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=False, local=False, quiet=False, src=None):
+def recall(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=False, local=False, quiet=False, src=None, via=None):
     """Hits for query (see the module doc), from the librarian within knowledge.recall_wait, else keywords only.
     rerank: Lucy's and Luke's own recall only (tasks and routing never set it). local: True only for a caller whose
     every route is local (gateway.local_profile); else every hit cloud_ok refuses is dropped (the cloud boundary).
     The question, how it was answered and what was found go on the machine bus once the answer is back (said()), from
     src (default: the voice agent, else LucyTop); quiet: never (what the owner looks up to forget, LucyTop measuring itself)."""
     req, began = request(query, kinds, k, since, agent, expand, rerank, local), time.monotonic()
+    original = req["query"]
+    if via is not None:
+        from lucytop.knowledge import ladder
+        db = _state_db()
+        if db is None:
+            raise ValueError("no idea graph")
+        try:
+            rows, heard, words = ladder.follow(db, via)
+        finally:
+            db.close()
+        # Give each cue a turn before the keyword limit cuts off later evidence.
+        from itertools import zip_longest
+        cues = zip_longest(*(terms(w) for w in [original, *words]))
+        req["keywords"] = " ".join(terms(" ".join(t for group in cues for t in group if t)))
+        req["query"] = mask(" ".join([original, *words]))[:lucy_config.number("knowledge.query_chars", QUERY_MAX)]
     reply = ask(req, float(setting("recall_wait")))
     hits = reply.get("hits") if reply else None
     if isinstance(hits, list) and all(isinstance(h, dict) for h in hits):
@@ -1048,9 +1076,14 @@ def recall(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=Fal
         _state.notice = NOTICE
         hits = fallback(req)
     hits = hits if local else cloud_safe(hits)
+    if via is not None:
+        ids = [r["id"] for r in rows]
+        for h in ladder.stamp(hits):
+            h["origin"].update(via=ids, heard=heard)
+            h["path"] = [*ids, *[f"{e['voice']} log#{e['log']}" for e in heard], *h["path"]]
     if not quiet and lucy_store.path().is_file():   # a look never makes the store
         src = src or (f"session:{agent}" if agent in lucy_message.VOICES else "lucytop:recall")
-        body, notice, ms = {"query": req["query"], "k": req["k"], **({"kinds": list(req["kinds"])} if req["kinds"] else {})}, _state.notice, ms_since(began)
+        body, notice, ms = {"query": original, "k": req["k"], **({"kinds": list(req["kinds"])} if req["kinds"] else {})}, _state.notice, ms_since(began)
         answers = lucy_message.current() or lucy_message.Work(why="LucyTop looked something up")
 
         def write(db):
@@ -1131,7 +1164,7 @@ def answer(message, path, embedder, engine, lock, touched=None, on_recall=None, 
     try:
         hits = search(db, req["query"], embedder, engine, req["kinds"], req["k"], req["since"], req["expand"], lock=lock,
                       touched=touched, rerank=req["rerank"], spaces=spaces, deadline=time.monotonic()+wait, late=late,
-                      local=req["local"], collapse=req["collapse"], voice=req["agent"], mode=mode)
+                      local=req["local"], collapse=req["collapse"], voice=req["agent"], mode=mode, keywords=message.get("keywords"))
     finally:
         db.close()
     LATENCIES.append((time.time(), round((time.monotonic()-began)*1000, 1)))
@@ -1313,6 +1346,7 @@ class Server:
 # ---- command line ---------------------------------------------------------------------------------------------------
 
 def add_flags(parser):
+    parser.add_argument("--via", nargs="+", metavar="ID", help="With --recall or --ideas new: ordered idea ids ending at the selected hop")
     parser.add_argument("--recall", metavar="QUERY", help="Search the knowledge library by meaning and keywords")
     parser.add_argument("--kinds", nargs="+", metavar="KIND", help="With --recall: only these kinds (manual, app, ...)")
     parser.add_argument("-k", type=int, default=10, metavar="N", help="With --recall: at most N hits (default 10)")
@@ -1340,7 +1374,7 @@ def run_cli(args, out=None):
         import lucytop.knowledge.librarian as lucy_librarian
         return lucy_librarian.run_cli(args.knowledge, out)
     try:
-        hits = recall(args.recall, args.kinds, max(1, min(k_max(), int(args.k))), src="owner:cli", local=True)
+        hits = recall(args.recall, args.kinds, max(1, min(k_max(), int(args.k))), src="owner:cli", local=True, via=getattr(args, "via", None))
     except ValueError as exc:
         print(f"recall: {exc}", file=sys.stderr)
         return 2
