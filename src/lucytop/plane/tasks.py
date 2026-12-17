@@ -1239,7 +1239,8 @@ def _carry_model(a, stop):
     import lucytop.models.actions as lucy_model_actions
     with lucy_store.connect() as db:
         try:
-            ok, note = lucy_model_actions.carry(db, a, stop)
+            with lucy_message.work(lucy_message.about(db, f"action:{a.id}", ("action.*",))):
+                ok, note = lucy_model_actions.carry(db, a, stop)
         except Exception as exc:
             ok, note = False, f"{type(exc).__name__}: {exc}"
         lucy_actions.finish(db, a.id, ok, note=str(note)[:500])

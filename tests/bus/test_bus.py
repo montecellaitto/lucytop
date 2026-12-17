@@ -190,11 +190,11 @@ def test_a_trail_shows_what_led_here_and_what_came_of_it():
     assert got[3].startswith("    └ #4") and got[3].endswith("recall ok in 12 ms: 5 found") and got[4].startswith("  └ #5")
     assert cli("trail", "99") == ["there is no message #99"]
     assert [x.split()[0] for x in cli("log", "--conversation", "#7")[:-1]] == ["#1", "#2", "#3", "#4", "#5"]
-    assert cli("status")[0] == "6 messages kept; every one since the contracts says what led to it"
+    assert cli("status")[1] == "6 messages kept; every one since the contracts says what led to it"
     pub("stack.write", {"by": "Lucy"}, "lucy")
     with lucy_store.connect() as db:
         relay.drain(db)
-    assert cli("status")[0] == "8 messages kept, 1 of them since the contracts without a recorded cause"
+    assert cli("status")[1] == "8 messages kept, 1 of them since the contracts without a recorded cause"
 
 
 def test_tail_follows_one_conversation():

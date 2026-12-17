@@ -61,7 +61,7 @@ def test_a_line_typed_into_a_pane_needs_no_deliver(talk):
     assert [m["body"]["why"] for m in of(rows, "observe")] == ["a voice went on by itself, with no new prompt seen"]
     assert not of(rows, "deliver") and say["src"] == "owner:pane" and (answer["cause"], answer["dst"]) == (say["id"], "owner:pane")
     bash, read = of(rows, "tool.result")
-    assert "text" not in bash["body"] and bash["body"]["ms"] == 12 and bash["body"]["bytes"] > 0   # Claude Code's own: never its text
+    assert set(bash["body"]) == {"tool", "ok", "ms", "bytes"} and bash["body"]["ms"] == 12 and bash["body"]["bytes"] > 0   # Claude Code's own: never its text
     assert read["body"]["ok"] is False and read["body"]["ms"] is None
     assert {m["cause"] for m in of(rows, "tool.call")} == {say["id"]}
 
@@ -117,7 +117,7 @@ def test_a_sensitive_line_and_result_are_never_kept(talk):
     rows = kept()
     assert "hunter2" not in json.dumps(rows)
     (result,) = of(rows, "tool.result")
-    assert set(result["body"]) == {"tool", "ok", "ms", "bytes", "sha256"}
+    assert set(result["body"]) == {"tool", "ok", "ms", "bytes"}
 
 
 def test_a_silent_turn_answers_nothing(talk):
@@ -190,3 +190,23 @@ def test_what_is_kept_local_says_so(talk):
     talk.typed("lucy", "open it")
     talk.tool("lucy", page)
     assert of(kept(), "tool.result")[0]["local_only"] == 1
+
+
+# The owner's forget ---------------------------------------------------------------------------------------------------
+
+def test_a_forget_reaches_every_message_of_a_turn(talk):
+    import lucytop.knowledge.erase as lucy_erase
+    import lucytop.knowledge.memory as lucy_memory
+    words = "the zebra sleeps at Quokka street"
+    with lucy_store.connect() as db:
+        memory = lucy_memory.remember(words, db=db)
+    chat.say(f"@lucy remember that {words}", "mind")
+    talk.deliver("lucy")
+    talk.tool("lucy", look, path=words)
+    talk.reply("lucy", f"Noted: {words}.")
+    assert json.dumps(kept()).count("Quokka") >= 4
+    lucy_erase.erase(["memory:"+(memory["id"] if isinstance(memory, dict) else memory)], by="cli")
+    rows = kept()                                                                # what is left still keeps the contracts
+    assert "Quokka" not in json.dumps(rows) and of(rows, "tool.call")[0]["body"]["forgotten"]
+    with lucy_store.connect() as db:
+        assert not db.execute("SELECT COUNT(*) FROM events WHERE instr(payload, 'Quokka')").fetchone()[0]

@@ -8,6 +8,7 @@ turn, a tool call, a task's run), what it answers, and everything published insi
 import contextlib
 import contextvars
 import fnmatch
+import functools
 import json
 import sqlite3
 import threading
@@ -200,6 +201,19 @@ def work(cause=None, conversation=None, why=None, like=None):
         _work.reset(token)
 
 
+def because(why):
+    """A function whose own clock starts it: what it publishes answers why, unless it was called in the course of other work."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def inner(*a, **kw):
+            if current() is not None:
+                return fn(*a, **kw)
+            with work(why=why):
+                return fn(*a, **kw)
+        return inner
+    return wrap
+
+
 def carried(fn):
     """fn, to run on another thread with what this one is answering."""
     context = contextvars.copy_context()
@@ -220,6 +234,8 @@ def lead(db, kind, src, cause=None):
         cause = now.cause
         if cause is None and now.why and (kind is None or kind.lane == "durable") and not may_start(kind, src):
             cause = _observed(db, now)
+    if kind is not None and kind.lane == "live":   # not kept itself: what it names is followed back once something kept needs it
+        return cause, conversation
     return _kept(db, cause), conversation
 
 

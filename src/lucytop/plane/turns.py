@@ -95,9 +95,12 @@ def answered(db, key, text):
 # Sizes ----------------------------------------------------------------------------------------------------------------
 
 def sized(name, text, keep=True):
-    """{name: text}, or its {bytes, sha256} when it is too long for a message, or not to be kept."""
+    """{name: text}; its {bytes, sha256} when it is too long for a message; only its {bytes} when it is not to be kept (a
+    short text can be guessed from its hash)."""
     text = lucy_store.mask_text(str(text))[0]
-    if keep and len(json.dumps(text).encode()) <= int(lucy_config.get("bus.message_bytes"))-ROOM:
+    if not keep:
+        return {"bytes": len(text.encode())}
+    if len(json.dumps(text).encode()) <= int(lucy_config.get("bus.message_bytes"))-ROOM:
         return {name: text}
     raw = text.encode()
     return {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
@@ -120,7 +123,7 @@ def asked(tool, args):
 
 
 def gave(tool, ok, ms, out, keep=True):
-    """The body of a tool.result. keep=False: only the size and the hash of what it gave."""
+    """The body of a tool.result. keep=False: only the size of what it gave."""
     text = out if isinstance(out, str) else json.dumps(out, default=str)
     return {"tool": tool, "ok": bool(ok), "ms": ms, **sized("text", text, keep=keep and not _sensitive(text))}
 

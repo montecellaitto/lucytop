@@ -667,10 +667,13 @@ def says(m):
         return f"by {body.get('rung')}: {body.get('hits', 0)} found in {body.get('ms', 0):.0f} ms"
     if isinstance(body.get("hits"), list):
         return ", ".join(h["id"] for h in body["hits"]) or "nothing found"
+    if m["topic"] == "chat.queued":
+        return "for "+{"C": "Lucy", "CC": "Luke"}.get(body.get("key"), str(body.get("key")))
     if m["kind"] == "llm.call":
         return " ".join(str(body[k]) for k in ("name", "profile", "provider", "model", "outcome") if body.get(k))
+    rest = {k: v for k, v in body.items() if k not in ("by", "door")}   # who is in the line already
     said = next((str(body[k]) for k in SAYS if isinstance(body.get(k), (str, int)) and body[k] != ""), "")
-    return said or (f"{body['bytes']} bytes" if body.get("bytes") else json.dumps(body, ensure_ascii=False, default=str) if body else "")
+    return said or (f"{body['bytes']} bytes" if body.get("bytes") else json.dumps(rest, ensure_ascii=False, default=str) if rest else "")
 
 
 def message_line(m, width=160):
@@ -761,14 +764,14 @@ def run_cli(args, out=None, stop=None):
     conversation = str(getattr(args, "conversation", None) or "").lstrip("#") or None
     if cmd == "status" and not rest:
         st, lost = status(), log.unrecorded()
+        if st["up"]:
+            say(f"bus up: pid {st['pid']}, {st['clients']} subscriber(s), last event #{st['last_id']}, since "
+                f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(st['started']))}")
+        else:
+            say(f"bus down: {st['reason']} (subscribers poll the events table meanwhile)")
         say(f"{log.last()} messages kept, {lost} of them since the contracts without a recorded cause" if lost else
             f"{log.last()} messages kept; every one since the contracts says what led to it")
-        if not st["up"]:
-            say(f"bus down: {st['reason']} (subscribers poll the events table meanwhile)")
-            return 1
-        say(f"bus up: pid {st['pid']}, {st['clients']} subscriber(s), last event #{st['last_id']}, since "
-            f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(st['started']))}")
-        return 0
+        return 0 if st["up"] else 1
     if cmd == "tail":
         import lucytop.storage.bus as lucy_storage_bus
         seen = lucy_storage_bus.SqliteBus(log)

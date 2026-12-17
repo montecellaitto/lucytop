@@ -468,7 +468,7 @@ def _act(db, key, payload, call):
 
 def _native_bus(db, key, payload, call):
     """One of Claude Code's own tools, after it ran (PostToolUse is the only hook that sees it): its tool.call, then its
-    tool.result by size and hash, never the text (a file it read is not LucyTop's). Returns the call's id."""
+    tool.result by size alone, never the text (a file it read is not LucyTop's). Returns the call's id."""
     import lucytop.plane.store as lucy_store
     import lucytop.plane.turns as lucy_turns
     tool, src = call[2]["tool"], f"session:{lucy_turns.VOICE[key]}"

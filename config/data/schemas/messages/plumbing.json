@@ -128,7 +128,7 @@
     "ok",
     "ms"
    ],
-   "description": "What a tool gave back; over the bound, its size and hash in place of the text. ms: null when the runner doesn't say (Claude Code's own tools).",
+   "description": "What a tool gave back. Over the bound: its size and hash in place of the text. Held back (sensitive, or a tool of Claude Code's own): its size alone. ms: null when the runner doesn't say.",
    "examples": [
     {
      "tool": "recall",

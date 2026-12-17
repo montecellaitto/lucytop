@@ -721,6 +721,7 @@ class Librarian:
             done.append(space)
         return done
 
+    @lucy_message.because("the library noted how it is used")
     def _flush(self, kdb):
         with self.touch_lock:
             ids, self.touched = list(self.touched), set()
@@ -844,6 +845,7 @@ class Librarian:
                 lucy_library.set_meta(kdb, LINKS, json.dumps(mark))
         return len(out)
 
+    @lucy_message.because("the Stacks changed")
     def stacks_check(self, kdb, halt=lambda: False):
         """The idle, stat-only check of the Stacks tree (plan 42 T4b; owner: "the stack and its vectors need to be
         indexed for RAG"): at most every stacks.index.check_seconds (never under CHECK_FLOOR), each page's mtime and size
@@ -899,6 +901,7 @@ class Librarian:
         asked = lucy_summaries.ask(kdb, self._state(), self.clock())
         return {"seen": len(asked), "changed": changed, "removed": 0, "errors": 0}
 
+    @lucy_message.because("a file was summed up")
     def summary_done(self, kdb, run):
         """A finished file_summary run: its answer (task_results) is stored as soft docs, and their vectors join the
         engine. Returns the paths stored."""
@@ -1282,6 +1285,7 @@ class Librarian:
         self._seamed = set()
         return self.dreamer.dream(lambda: stop() or self.paused(), self._state())
 
+    @lucy_message.because("the library was gone through")
     def _finished_pass(self, kdb, first):
         now = self.clock()
         docs = kdb.execute("SELECT COUNT(*) FROM docs").fetchone()[0]

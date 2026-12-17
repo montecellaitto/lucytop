@@ -120,6 +120,7 @@ def writer(refs):
     return (NARRATOR_KIND, None) if refs.get("narrator") else (BEFORE, None)
 
 
+@lucy_message.because("older lines were moved to their own streams")
 def migrate(db) -> dict:
     """The old shared monologue into the per-voice form (see the module doc): {stream, narrator, before} counts of the
     entries moved now. Only refs change; nothing is dropped; idempotent (only `shared` rows are touched)."""

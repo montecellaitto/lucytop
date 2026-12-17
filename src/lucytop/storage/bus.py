@@ -63,7 +63,13 @@ class SqliteBus:
         if isinstance(name, str):
             return int(name[1:])
         with contextlib.suppress(sqlite3.Error, OSError), lucy_store.connect() as db:
-            return name and self.log.at(lucy_relay.store_id(db), name)
+            for _ in range(8):   # back through other live ones to the nearest that is kept
+                if name is None or isinstance(name, str):
+                    return name and int(name[1:])
+                if at := self.log.at(lucy_relay.store_id(db), name):
+                    return at
+                row = db.execute("SELECT envelope FROM events WHERE id=?", (name,)).fetchone()
+                name = row and lucy_message.decode(row[0]).get("cause")
 
     def _relay(self):
         file = self.log.folder.parent/"state.sqlite3"

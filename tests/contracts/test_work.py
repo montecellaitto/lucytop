@@ -139,3 +139,17 @@ def test_a_why_is_said_once_and_only_when_something_is_kept():
     rows = kept()
     (why,) = of(rows, "observe")
     assert why["body"]["why"] == "the machine was idle (fragment)" and {m["cause"] for m in of(rows, "stack")} == {why["id"]}
+
+
+# What is kept local ---------------------------------------------------------------------------------------------------
+
+def test_kept_local_never_goes_to_a_cloud_engine():
+    import lucytop.knowledge.stacks as lucy_stacks
+    import lucytop.llm.gateway as lucy_llm
+    lucy_store.open_db().close()
+    call = lucy_llm.start("lazy_answer", "p", lucy_stacks.LOCAL_MARK+"\n> a private page", source="lazy", provider="claude")
+    call.wait(20)
+    lucy_journal.flush(10)
+    with lucy_store.connect() as db:
+        payload, envelope = db.execute("SELECT payload, envelope FROM events WHERE topic='llm.call'").fetchone()
+    assert json.loads(payload)["outcome"] == "refused" and json.loads(envelope)["local_only"] and "private page" not in payload

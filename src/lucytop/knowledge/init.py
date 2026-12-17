@@ -477,6 +477,7 @@ class Runner:
         put(self._db(), CURSOR, self.cursor)
 
     # -- starting -----------------------------------------------------------------------------------------------------
+    @lucy_message.because("LucyTop sets itself up")
     def boot(self):
         """At the librarian's start: resume an unfinished run, else start the init.first_start recipe once when the first
         baseline was never made (store meta init.done absent). True when a run is active."""
@@ -609,11 +610,12 @@ class Runner:
                     box["n"], box["text"] = len(out.splitlines()), f"{step.target}: {out[:200]}"
             except Exception as exc:
                 box["error"] = lucy_store.mask_text(f"{type(exc).__name__}: {exc}")[0][:300]
-        thread = threading.Thread(target=work, name=f"lucytop-init-{step.target}", daemon=True)
+        thread = threading.Thread(target=lucy_message.carried(work), name=f"lucytop-init-{step.target}", daemon=True)
         self.worker, self.started = (step, thread, box), time.monotonic()
         thread.start()
         return None
 
+    @lucy_message.because("LucyTop sets itself up")
     def indexed(self, kdb, name):
         """The librarian finished indexer name: the run's step when it is the one in hand."""
         step = self.current
@@ -706,7 +708,7 @@ class Runner:
                 box["result"] = install_model()
             except Exception as exc:
                 box["error"] = lucy_store.mask_text(f"{type(exc).__name__}: {exc}")[0][:300]
-        thread = threading.Thread(target=work, name="lucytop-init-install", daemon=True)
+        thread = threading.Thread(target=lucy_message.carried(work), name="lucytop-init-install", daemon=True)
         self.installing = (thread, box)
         thread.start()
         self.journal(f"init: installing MiniLM (Decision #{a.id} approved)", kind="action")
