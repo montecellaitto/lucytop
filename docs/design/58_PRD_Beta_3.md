@@ -46,7 +46,7 @@ These are out of scope. Work on them is drift, even when it looks useful.
 3. **No hard caps on behaviour.** No actions per hour, tokens per day or similar allowances for any voice. Every behaviour gets gauges and a response dial (lessen, hold, strengthen). Numeric ranges exist only as sanity bounds inside the arithmetic and as transport limits on message size. Runaway voice loops are stopped by **circuit breakers** (Ish, Dec 17; 59 §6.2), not allowances. Until the breakers ship (M5), today's safety budgets (`initiative.CAPS`, `chat.RELAY_BUDGET`, `ideas.per_hour`) stay in place; once the breakers are built and tested they become their starting dials. A tripped breaker pauses only that loop, tells Ish and offers a resume.
 4. **No new curses features.** The curses views are being replaced by the app. They get only what keeps them working as a client (M6). No new panes, F-keys, glyph rules or text-cutting polish.
 5. **No chat on the Pad, no owner doors on the Pad, no "Generate idea" button.**
-6. **No change to the Laws.** Law 6 is the owner's to word. The coder drafts, the owner decides.
+6. **No change to the Laws.** Law 6 was adopted by the owner on Dec 17; the Laws stay owner-only. The coder never edits them.
 7. **No Windows, no multi-user, no remote hosts.** Linux works through the platform layer and fakes; it is not a release target.
 8. **No vision to Claude by default, no stored window frames.**
 9. **No rewrite of a Beta 2 subsystem a milestone does not name.** Surgical changes only, as CLAUDE.md says.
@@ -173,7 +173,7 @@ Each milestone is done when its tests pass (59 §9 lists the technical ones) **a
 | **M2** Contracts | Runs `lucytop --bus tail`, says something, follows the line to what it caused, and watches one conversation thread with `--bus tail --conversation` | The trail makes sense and the conversation reads as one thread | Every recorded message validates against the kind registry (60 §3.3) and no mind kind allows a free-text body; every cause chain ends at the owner (`say`) or the world (`observe`); every inter-participant message is on the machine bus with its conversation; machine readings cross processes on the live lane and are not on the log |
 | **M3** Ideas | Makes an idea, revises it, turns it into an open loop with a cue, watches the cue bring it back | The graph reads like thoughts, not processes | Replay gives the same canonical dump (60 §3.8); no machine node in the graph; no idea lacks `about`, `cause` or `source`, and none is longer than one claim; Ish reads ten ideas at random and nine make sense alone; Beta 2 memories migrate with lineage; collector flood evicts no memory |
 | **M4** Recall | Asks 10 real questions with `lucytop --recall` at tier 0 | The answers and their "found by" paths are useful | Multi-hop questions beat M0; recall p50 under 50 ms and p95 under 150 ms at 100k ideas; works with no Ollama |
-| **M5** Mike | Starts a discussion that reaches two voices and watches each listen, react and inject on the thread; talks to Mike for a day, sends work to Lucy, approves two requests from the one queue, presses F12, tries every input kind, edits the self, rolls one change back, decides Law 6 | Mike feels like the right front door | Routing accuracy on the labelled set; Mike can't approve; F12 contract; one response per ask; a voice hears only its subscriptions, and a heard line costs no model turn unless it ignites; wake packets are ranked idea lines with handles, fewer bytes than Beta 2's for the same day with recall@5 no worse |
+| **M5** Mike | Starts a discussion that reaches two voices and watches each listen, react and inject on the thread; talks to Mike for a day, sends work to Lucy, approves two requests from the one queue, presses F12, tries every input kind, edits the self, rolls one change back | Mike feels like the right front door | Routing accuracy on the labelled set; Mike can't approve; F12 contract; one response per ask; a voice hears only its subscriptions, and a heard line costs no model turn unless it ignites; wake packets are ranked idea lines with handles, fewer bytes than Beta 2's for the same day with recall@5 no worse |
 | **M6** Daemon | Closes the terminal mid-command and reopens it; reads the suggested tier; loads and unloads a model | It feels as solid as tmux | Works with tmux off PATH; an 8 GB install stays at tier 0 |
 | **M7** App | Uses the app in Work mode for a day; turns two dials; uses the overlay; turns Wi-Fi off and on from a tile; follows one ask on the system map | It is smooth and Ish always knows what is going on | Closing the app stops nothing; no Pad frame calls an owner command; no map wire crosses a box |
 | **M8** Pad | Works one idea on the Pad with Lucy and Luke, edits a prompt, finds a tool by describing it | The Pad feels like a shared desk, not a chat | Generated renderer refused network, files and owner commands; a prompt edit is a draft |
@@ -195,10 +195,9 @@ Reported by `--evals` and `--audit` at M10, against the M0 baseline:
 
 ## 8. Open decisions (the owner's)
 
-Decided Dec 17 (Ish): a 16 GB machine (tier 1) runs a local model **only when Ish asks**; the `team` profile's shared store is **SQLite per machine synced over NATS**, never Postgres.
+Decided Dec 17 (Ish): Law 6 wording adopted (laws.md and doc 48). A 16 GB machine (tier 1) runs a local model **only when Ish asks**; the `team` profile's shared store is **SQLite per machine synced over NATS**, never Postgres.
 
 | Decision | Needed by |
 |---|---|
-| Law 6 wording (proposal in 52 §8) | M5 |
 | Self questions S1 to S4 (55, Theory of self) | M5 |
 | The Beta 3 name | M10 |
