@@ -3,7 +3,7 @@
 **Status:** THEORY, v0.5, Dec 17 (v0.4, Dec 16, plus doc 60's cohesion contracts, the stack study and the owner's Dec 17 rulings; where this doc and 60 differ on the idea unit, message kinds, lanes, durability or forget, 60 wins). Every open question (Q1–Q12) has the owner's answer, recorded in the table near the end. The Theory of self section (near the end) has its own open questions, S1–S4. Copied from the owner's working draft "A theory of LucyTop's mind" (artifact `6LhKkaog5YjdLyXxdSf5SG`, which also holds the reference diagrams) and kept in its own words. "You" in the text is the owner.
 **Relation to 51:** 51's fourteen mechanisms stand. This doc replaces 51's purpose sentence (Ish, Dec 16): "A mind of linked ideas that you and your voices share. It notices what matters on the machine cheaply and all the time, thinks in words only when it is worth the usage, and gets better at both." Where the two differ on what the graph holds (ideas only), what a memory is (an idea), and who referees (Mike), this doc wins.
 **Companions:** 52 (architecture and communication: the named blocks and memory-state blocks follow this doc's levels), 53 (the next-phase plan), 54 (the interface), 56 (the Beta 3 implementation plan: M3 builds the idea model, M4 the recall walk, M5 Mike and the usage budget).
-**Laws:** 48 comes first. The proposed Law 6 wording that follows from the role map here is in 52 §8; only the owner adopts it.
+**Laws:** 48 comes first. Law 6, reworded from the role map here, was adopted by the owner on Dec 17 (48, 52 §8).
 
 ## How to read this
 
