@@ -188,6 +188,16 @@ The owner wants the conversational pub/sub first-class **(Ish)**. It stays, in i
 | Throughput target | 50 durable messages a second, p99 commit under the batch window plus 10 ms | Higher when traffic says so |
 | Vector index | Exact search over vectors stored as rows | An ANN index, past measured size |
 
+### 3.11 With the recommended stack (study of Dec 17)
+
+The stack study (one daemon, borrowed engines, no containers by default) fits these contracts. These are the points where the two must be read together:
+
+- **The daemon (`lucyd`) owns the schemas, the fan-out, the scheduler and the protocol. It doesn't own every append.** A hook, the CLI, an MCP server or Lazy must still be able to record a durable message when `lucyd` is down or restarting. So they write to the log (or their file's outbox) under SQLite's lock, as §3.6 items 2 and 3 say, and `lucyd` relays and fans out when it's back. "Every store writer in the daemon" applies to the rebuildable stores (graph, index, vectors), not to the log.
+- **The `Bus` interface** (SQLite by default, NATS JetStream for the team profile) must meet §3.3 to §3.8 on both backends. JetStream acknowledges a publish only after storage, so "acknowledged means durable" holds there too. Ids are each backend's own sequence.
+- **The log isn't split by month.** The study quotes an older draft of 57. The rule is one file, rolled by year or by size, searched one segment at a time (§3.6 item 5, and 57 as revised).
+- **sqlite-vec** replaces the vector snapshot, with vectors as rows in the same transaction as their text. Its pre-1.0 status and the Python builds that can't load extensions are why the numpy fallback stays, and why the install check covers it (§3.6 item 6).
+- **Managed model servers** (Ollama first, with leases and idle stop) are world-lane acts. Starting, loading and stopping go out as `exec.out`, readiness comes back as `app.in`, and pulls and installs are owner decisions.
+
 ## 4. Workflows, end to end
 
 Each flow is a chain of messages, joined by `cause`. **Bold** marks where ideas are formed or moved.
