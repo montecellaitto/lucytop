@@ -183,7 +183,7 @@ def persistent(key):
 
 def has_mcp():
     try:
-        import mcp  # noqa: F401
+        import mcp.server.fastmcp  # noqa: F401   # what the server runs on: mcp 2.x has no such module
         return True
     except ImportError:
         return False
