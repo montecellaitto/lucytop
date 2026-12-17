@@ -121,7 +121,7 @@ Each movement is one kind of bus event, so it is logged, replayable and visible 
 | # | Movement | From → to | Triggered by | Who | Usage |
 |---|---|---|---|---|---|
 | 1 | **Perceive** | World → bus | A reading departs from its prediction, or an act’s outcome arrives | Arithmetic | None |
-| 2 | **Form** | Bus → graph | A new idea: from you, from a voice’s turn, or from arithmetic (a surprise, a bridge, a learned link) **(Ish: arithmetic can make ideas)** | Anyone | None beyond a turn already taken |
+| 2 | **Form** | Bus → graph | A new idea forms naturally out of the stream, whenever something new is perceived, said or thought that no idea covers yet: from you, from a voice’s turn, or from arithmetic (a surprise, a bridge, a learned link). Nothing is triggered and there is no “generate an idea” command (Ish, Dec 17) **(Ish: arithmetic can make ideas)** | Anyone | None beyond a turn already taken |
 | 3 | **Attend** | Graph → working set → front of mind | Activation rises: heard on the bus, recalled, a loop’s cue fires, you focus on it | Arithmetic; Mike can pin or drop | None |
 | 4 | **Ignite** | Front of mind → a speaking voice | Relevance to a voice’s lens, Initiative allows, budget allows | Mike schedules | Usage |
 | 5 | **Revise, link, compose** | Within the graph, written to the bus first | A voice or you rewords, connects or groups ideas; a part changing marks its composites stale | Voices, you, librarian | Only if a voice does it |
@@ -190,7 +190,7 @@ An idea is one unit of meaning with a history. Every kind of idea has the same f
 
 **Staleness, not silent edits.** When a part gets a new revision, its composites are marked stale. The librarian queues them for a revisit, and a voice or you rewrites the composite text. The published note-linking system A-MEM lets a model rewrite older notes automatically; the repo’s own research flagged that as drift, so here a rewrite is always a visible revision.
 
-**Who may form an idea (Ish).** You, every voice, and the silent chamber’s arithmetic. Arithmetic-made ideas are marked, low-confidence and short-lived unless used (see “How ideas and memories move”).
+**Who may form an idea (Ish).** You, every voice, and the silent chamber’s arithmetic. Ideas form naturally as the stream flows, never on a button or a trigger (Ish, Dec 17). Arithmetic-made ideas are marked, low-confidence and short-lived unless used (see “How ideas and memories move”).
 
 **Who may close, revise and pin (Ish).** The loop’s owner closes it. Anyone may revise a composite, always as a visible revision. Only you pin an idea.
 
@@ -282,7 +282,7 @@ Metacognition is the mind watching and steering itself. Nelson and Narens split 
 
 ## The self (Ish, Dec 16)
 
-The mind keeps a written, versioned model of itself: self description, perceptions, conventions, habits, prompts and dial settings. Ish edits anything; Mike proposes, and applies small watched changes inside Ish's limits; the Laws stay above it and owner-only. Prompts, meta prompts (make prompts) and hyper prompts (about metacognition, reasoning over hyper context) form three levels. The full reference, with gauges, dials and prompt lists, is the Theory of self section near the end.
+The mind keeps a written, versioned model of itself: self description, perceptions, conventions, habits, prompts and dial settings. Ish edits anything; Mike proposes, and applies small watched nudges. There are no hard caps on behaviour (Ish): only metrics and response dials (lessen, hold, strengthen); the Laws stay above it and owner-only. Prompts, meta prompts (make prompts) and hyper prompts (about metacognition, reasoning over hyper context) form three levels. The full reference, with gauges, dials and prompt lists, is the Theory of self section near the end.
 
 ## Recall walks the idea graph: one activation equation
 
