@@ -203,7 +203,7 @@ The three weights of work are two independent properties of ideas: how active an
 
 | Weight | What makes it so | Capacity | Who sees it | Costs usage? |
 |---|---|---|---|---|
-| **Front of mind** | Highest activation across the whole mind, held with hysteresis so it doesn’t flicker | Small: about 4 ideas, a composite counting as one (guess) | You (always), Mike, and every voice in its wake packet | Only if it ignites a turn |
+| **Front of mind** | Highest activation across the whole mind, held with hysteresis so it doesn’t flicker | Small, a composite counting as one; how many is a dial with gauges, not a fixed number (Ish, Dec 17) | You (always), Mike, and every voice in its wake packet | Only if it ignites a turn |
 | **Tracked** (open loop) | `commitment = tracked`: what, who has it, state, the cue that brings it back, the next check | Many; cheap to open and close | You on the task list and the Pad; Mike in its picture | No. Kept by arithmetic |
 | **Planned** | `commitment = planned`: a composite loop whose parts are steps, owned by Luke | Few | You, with each step’s state | Only to make or change the plan |
 
