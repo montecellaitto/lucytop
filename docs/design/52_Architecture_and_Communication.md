@@ -108,7 +108,7 @@ Two kinds of channel. Most messages are **published on the bus**, so anyone who 
 | 6 | Anyone ↔ Pad | Direct | Out: `pad.show`, `pad.edit`. In: `pad.input`, published on the bus | On request |
 | 7 | Owner → owner doors | UI keys, CLI | `decide`, `forget`, `pause`, `initiative`, `laws` | Only the owner |
 | 8 | Owner doors → tools host | Store and bus | `action.decided` releases or cancels; `pause` stops everything | When the owner decides |
-| 9 | Every component ↔ bus | `bus.sock` over `events` | `thought`, `idea` (with revision), `observe`, `loop.changed`, `state.changed`, tool and action events | All the time |
+| 9 | Every component ↔ bus | `bus.sock` over `events` | `idea.*` (form, revise, link, commit…), `utterance`, `observe` (durable); `state.changed` (live lane, not on the log); tool and action events. Kinds and lanes: 60 §3.3, §3.4 | All the time |
 | 10 | Bus ↔ perception and attention | The librarian subscribes | In: everything. Out: `wake` (voice, why, surprise) and attention changes | Within Initiative and the usage budget; never while paused |
 | 11 | Voices ↔ memory and recall | Direct: `recall.sock` | `recall.query` → hits, each with its path, strength and `local_only` | During a turn, bounded |
 
@@ -156,9 +156,9 @@ The system map has to show where work leaves LucyTop, where results come back, a
 |---|---|---|
 | **Execution out** | The one way acts leave LucyTop for the machine and the world: the shell, app routes (§6.1), synthetic input, the browser, anything sent. Every act passes its grade or grant check here and is journaled with a before-and-after snapshot. Nothing changes the world another way. | `exec.out` |
 | **Application in** | The one way results and observations come back from apps and tools: tool output, accessibility snapshots, app events, fetched pages, Insight's structure. Each is fingerprinted and filed by the librarian (seen once, known, §6.3) before a voice uses it. Collector readings keep their own path. | `app.in` |
-| **Librarian on the bus** | The librarian is a full bus member, not only a socket behind recall. It hears everything and publishes `thought`, `idea`, `observe` and `recall.hits`. `recall.sock` stays the fast path, but every query and answer is also put on the bus, so the map sees it. | (all) |
+| **Librarian on the bus** | The librarian is a full bus member, not only a socket behind recall. It hears everything and publishes `idea.*`, `observe`, `recall.decided` and the asker's `response` (60 §3.3). `recall.sock` stays the fast path, but every query and answer is also put on the bus, so the map sees it. | (all) |
 | **Retrieval decision** | Inside the librarian: the function that decides which rung of the recall ladder answers (exact record → full text → vectors → graph walk → source pointer → look at the machine → a model) and why. | `recall.decided` {query, rung, why, cost, hit} |
-| **Memory state** | One block per store of memories (a memory is an idea; these are where memories live), showing what it holds now: the bus (long-term: everything heard and done), the graph (the present: live ideas, episodes, conversations, open loops), front of mind and each voice's working set, the Stacks (saved for later), the world record and index, and know-how (tools, skills, prompts). These follow 55's levels. Every recall answer carries its `origin` (the store, the rung, the memory and its provenance), so the UI can say where it came from. | `memory.state`, `origin` on `recall.hits` |
+| **Memory state** | One block per store of memories (a memory is an idea; these are where memories live), showing what it holds now: the bus (long-term: everything heard and done), the graph (the present: live ideas, episodes, conversations, open loops), front of mind and each voice's working set, the Stacks (saved for later), the world record and index, and know-how (tools, skills, prompts). These follow 55's levels. Every recall answer carries its `origin` (the store, the rung, the memory and its provenance), so the UI can say where it came from. | `memory.state` (a live view), `origin` on the recall `response` |
 
 ### 3.5 Formalizing it (proposal)
 - The envelope and each `kind` become JSON Schema files under `config/data/schemas/messages/`.
@@ -363,7 +363,7 @@ The owner's interface rulings of Dec 17 from the design work (canvas board 8 and
 
 ### 10.1 The Reply: one place every answer lands
 - **Front.** One Reply slot directly above the Say line, in the same place in every mode, a pill in the status strip in Glance. Open answers stack there. Each shows the status, the ask, the answer first, where it came from, what changed with undo, what is needed from the owner (the same item as in Approvals), and one link to more on the Pad. It updates in place.
-- **Back.** Kind `response` (§3.2). A response assembler in the session host keys on the ask's id (`cause`), folds `reply`, `result`, `tool.result` and `recall.hits` into it, and publishes each change as a revision. API: subscribe to open responses; `undo` on a change sends its undo ref through execution out.
+- **Back.** Kind `response` (§3.2). A response assembler in the session host keys on the ask's id (`cause`), folds the steps underneath (`tool.result`, `recall.decided`; `reply`, `result` and `recall.hits` are retired names, 60 §3.3) into it, and publishes each change as a revision. API: subscribe to open responses; `undo` on a change sends its undo ref through execution out.
 - **Stores.** Every revision is a bus event. A `responses` table in `state.sqlite3` holds the current state of each, for fast reload.
 
 ### 10.2 Say and Reply from any app
@@ -418,7 +418,7 @@ LucyTop is open source and meant to be universal, like OpenClaw and Open Interpr
 ### 11.3 Options weighed
 | Option | Verdict |
 |---|---|
-| **SQLite, done properly** (WAL, tuned, one writer per file, typed tables, split by lifetime) | **Recommended** for every store: standard library, multi-process readers, FTS5, one file per store to back up |
+| **SQLite, done properly** (WAL, tuned, any process appends to the log, typed tables, split by lifetime; 60 §3.6) | **Recommended** for every store: standard library, multi-process readers, FTS5, one file per store to back up |
 | NATS JetStream | Not now: a separate server for one user on one machine. The envelope keeps the door open |
 | DuckDB | Optional later, read-only, for dashboards over closed bus segments |
 | LMDB | No: no SQL or FTS |
@@ -428,7 +428,7 @@ LucyTop is open source and meant to be universal, like OpenClaw and Open Interpr
 | **Numpy in RAM, vectors stored as SQLite rows** | **Recommended now**, with an HNSW cache past ~250k vectors (an optional extra, e.g. usearch) |
 
 ### 11.4 One engine, split by lifetime
-Every store stays SQLite, but each memory level gets its own file, one writer in the daemon, and its own retention and backup rule. Today's problems come from mixing lifetimes in one file, not from SQLite.
+Every store stays SQLite, but each memory level gets its own file and its own retention and backup rule. Any process may append under the file's write lock; there is no single writer process (60 §3.6). Today's problems come from mixing lifetimes in one file, not from SQLite.
 
 | Memory level | File | Writer | Kept | Rebuildable from |
 |---|---|---|---|---|
@@ -441,7 +441,7 @@ Every store stays SQLite, but each memory level gets its own file, one writer in
 | Know-how | `catalog/` git repo, indexed in `knowledge.sqlite3` | Owner, voices (drafts) | Forever (git) | Nothing: **irreplaceable** |
 | Settings, Laws, prompts | `config/` (versioned) | Owner | Forever | Nothing: **irreplaceable** |
 
-**One storage layer.** A single `lucytop/storage/` module opens every file the same way and keeps connections open: WAL, `synchronous=NORMAL` (safe with WAL: a power cut can lose only the last commits, never corrupt), `mmap_size` 256 MB, `cache_size` 64 MB, `temp_store=MEMORY`, `foreign_keys=ON`, a busy timeout and `STRICT` tables. Each file has one writer thread that batches inserts into one transaction every ~50 ms; everyone else opens read-only. The schema check runs once at start.
+**One storage layer.** A single `lucytop/storage/` module opens every file the same way and keeps connections open: WAL, `synchronous=NORMAL` for rebuildable stores and `synchronous=FULL` (plus `fullfsync` on macOS) for the mind's log, so nothing acknowledged is lost (60 §3.6), `mmap_size` 256 MB, `cache_size` 64 MB, `temp_store=MEMORY`, `foreign_keys=ON`, a busy timeout and `STRICT` tables. High-rate files (the world record) get a writer thread that batches inserts every ~50 ms; the log takes appends from any process under `BEGIN IMMEDIATE`. The schema check runs once at start.
 
 ### 11.5 The durable bus
 - **Schema** (57 §5). `events(id INTEGER PRIMARY KEY, at, kind, src, dst, cause, conversation, loop, intent, item, rev, prev, confidence, local_only, body BLOB) STRICT`: the envelope's routing fields as typed columns, the body as SQLite JSONB. Partial indexes on `(kind, id)`, `(cause)`, `(conversation, id)`, `(src, id)`, `(item, id)`, `(loop, id)`, `(dst, id)`; contentless FTS5 over body text; `refs(event, target, role)` and `tombstones(id, at, by, reason)` beside it. `bus-index.sqlite3` holds the segment directory, the global id sequence, subscriptions and cursors.
@@ -512,7 +512,7 @@ Nothing here is a rewrite. Each piece replaces the inside of a module that exist
 
 | Module today | What changes inside | What stays the same for callers |
 |---|---|---|
-| `plane/store.py` `_open` / `connect` | Delegates to `lucytop/storage/`: kept connections, tuned pragmas, schema checked once, one writer thread per file | `with store.connect() as db:` |
+| `plane/store.py` `_open` / `connect` | Delegates to `lucytop/storage/`: kept connections, tuned pragmas, schema checked once, batching writers only for high-rate files | `with store.connect() as db:` |
 | `plane/store.py` `publish(db, topic, source, payload)` | A shim: builds an envelope (topic → kind, source → src, the caller's cause if given) and appends to the durable bus; during migration it writes both | The signature; every publisher works unchanged |
 | `plane/bus.py` Server | Tails the bus log instead of `events`; same JSON-lines protocol and resume by id; `bus.gap` only marks a forgotten range; the socket in the data folder | Every subscriber, `--bus tail` |
 | `plane/journal.py` | Entries become bus events (kind `journal.*`); the `journal` table becomes a derived view | Journal readers |
@@ -532,7 +532,7 @@ Storage is light, but the bus is not "a log": it is the mind's conversational pu
 - **Subscriptions** (subscriber, pattern, mode, filter) live in `bus-index.sqlite3`; subscribing and unsubscribing are bus events (`sub`, `unsub`), so the system map shows who listens to what and a replay rebuilds them.
 - **Three ways to listen (55):** *hear* raises activation (arithmetic), *murmur* lets arithmetic act in the subscriber's name (tag, propose a link, set a cue), *speak* makes the subscriber a candidate for a model turn. Only speak costs usage.
 - **Mike schedules who speaks:** code first, a model only when unsure. A score per candidate (lens relevance × activation, addressed, cue fired, minus just spoke) against an ignition threshold that rises as the allowance falls; the owner's asks first; one turn token per conversation; a back-and-forth that adds no new idea or link goes back to the owner. Every decision is a `schedule` event, so "why did Luke speak?" has an answer.
-- **Guarantees:** total order (one writer), exactly-once in effect (cursors and idempotent handlers), publish after commit, and a slow reader drops to catch-up from the segments; the writer never blocks on a reader.
+- **Guarantees:** total order (the log's own id), exactly-once in effect (cursors and idempotent handlers), publish after commit, and a slow reader drops to catch-up from the segments; the writer never blocks on a reader.
 
 ### 11.15 Why no containers (Ish asked, Dec 17; 57 §16)
 No pub/sub server, vector database or search cluster, by default or required. The durable SQLite bus with in-process fan-out and `bus.sock` replaces NATS, Redis or Kafka on one machine; vectors as rows with exact numpy search (and an optional HNSW cache) replace Qdrant, Milvus or Chroma up to about 250k vectors per space; FTS5 fused with vectors replaces Elasticsearch. What would change this: several machines sharing one mind, a space past ~5M vectors or bulk image embeddings, or a very large shared corpus. Each would be a plugin behind the same interfaces (`bus.append/subscribe`, `engine.search`, `fts.query`); the default install never needs one.

@@ -145,7 +145,7 @@ M0 freezes about 1.4 GB per recording. Keep the recorded day, but freeze only wh
 | **Engine** | The owner's Claude Code subscription through headless `claude -p`; the unmodified binary, the owner's login; never the paid API, never `--bare` | `tests/test_guards.py` and the gateway guard |
 | **Platforms** | macOS is the release target; Linux through the platform layer and fakes; Windows later | Storage and stays-light tests run on both |
 | **Security in code** | The catalog and grades, owner doors, the confirm guard, masking, the indexer guard, F12, `local_only`; every new door, grade or never-touch rule gets a structure test | `tests/structure/` |
-| **No hard caps on behaviour** | Gauges and response dials, never per-voice allowances. Numeric ranges only as internal sanity bounds and transport limits | Contract test M5: no voice behaviour limited by a numeric allowance |
+| **No hard caps on behaviour** | Gauges and response dials, never per-voice allowances. Numeric ranges only as internal sanity bounds and transport limits | Contract test M5: no voice behaviour limited by a numeric allowance; runaway loops stopped by circuit breakers (§6.2) |
 | **Never touch the live session** | Scratch `LUCYTOP_SOCKET`, `HOME`, `PATH`, `LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test` | CLAUDE.md rules |
 | **Upgrade in place** | Every schema change has a migration run by `--upgrade`, a backup first, a test on a copy of real data | Migration tests |
 | **Performance budgets** | 50 durable messages a second with p99 commit under the batch window plus 10 ms (M1b, 60 §3.10); recall p50 under 50 ms and p95 under 150 ms at 100k ideas, a 2 to 3 hop walk under 30 ms (M4); UI frames never wait on the store (state plus deltas, M6, M7) | `slow` + `serial` tests |
@@ -154,6 +154,10 @@ M0 freezes about 1.4 GB per recording. Keep the recorded day, but freeze only wh
 ### 6.1 Failure modes
 
 Each component's failure degrades a feature and never breaks the owner's terminal, owner doors, F12 or publishing to the log. The table is 60 §5 (collector, librarian, session host, `bus.sock` owner, Mike, Claude offline, power loss, disk loss); every row is a test at the milestone that builds the component. Raise to the owner at once (60 §7): a non-owner door emitting `decide`, `forget`, `pause`, `initiative` or `laws`; a lost acknowledged message; `local_only` text reaching a cloud engine; a voice-to-voice loop adding no new idea past the owner's breaker; a migration that would drop old tables or rewrite git history.
+
+### 6.2 Circuit breakers (Ish, Dec 17)
+
+Runaway loops are stopped by circuit breakers, not caps. A breaker watches a chain of voice turns or acts (voice to voice, voice to tool, habit to act) and **trips** when the chain keeps going without adding anything new: no new idea, no new fact, no owner line and no changed reading across its recent links (the same "nothing new" test as today's `chat.loops`). Tripping pauses only that chain, publishes a durable `breaker.tripped` message (control family) with the chain's ids and why, and shows it in the Reply and on the deck. The owner resets it (owner door) or lets it close. Breakers never meter a voice's ordinary work and never count per hour or per day. How sensitive each one is is a dial with a gauge (trips and false trips), per 55's Theory of self. Message size bounds stay as transport bounds (60 §3.9). Today's safety budgets (`initiative.CAPS`, `chat.RELAY_BUDGET`, `ideas.per_hour`) stay until the breaker that replaces each one ships and passes its test (M5): a scripted voice-to-voice loop with no new ideas trips within its dial setting, and an ordinary busy day trips nothing.
 
 ## 7. Tech choices already made
 
@@ -184,7 +188,7 @@ Each item below is drift. If a milestone seems to need one, stop and ask the own
 1. **No servers or brokers** (pending the stack ruling, §7; until then this holds): Postgres, Redis, NATS, Kafka, a vector database, a graph database, an HTTP backend besides the daemon's loopback API.
 2. **No framework dependencies** (pending the stack ruling, §7; until then this holds): LangChain, LlamaIndex, Haystack, NetworkX, an ORM. Borrow their shapes, not their packages.
 3. **No paid API, Agent SDK or `--bare`.** No new model provider beyond the registry.
-4. **No hard caps on behaviour:** no actions per hour, tokens per day, step budgets or nudge quotas. Use gauges and dials. (Where an older text says "step budget" or "hourly budget", read it as a spend gauge with a dial.)
+4. **No hard caps on behaviour:** no actions per hour, tokens per day, step budgets or nudge quotas. Use gauges and dials. Runaway loops are stopped by circuit breakers (§6.2); don't remove today's safety budgets before their breaker ships. (Where an older text says "step budget" or "hourly budget", read it as a spend gauge with a dial.)
 5. **No new curses features.** No new panes, F-keys, glyphs, text-cut rules or Mind window polish. Curses gets only what keeps it working as an API client (M6).
 6. **No chat on the Pad, no owner doors on the Pad or for Mike, no "Generate idea" command.**
 7. **No storing window frames, no screen content to Claude without the vision grant.**
