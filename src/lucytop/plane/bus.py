@@ -23,6 +23,7 @@ from contextlib import closing
 from pathlib import Path
 
 import lucytop.core.config as lucy_config
+import lucytop.core.text as lucy_layout
 import lucytop.plane.store as lucy_store
 import lucytop.storage.log as lucy_log
 import lucytop.storage.message as lucy_message
@@ -386,7 +387,7 @@ class Server:
             if text not in reported:
                 reported.add(text)
                 print(text, file=sys.stderr, flush=True)
-        self.report, self.log = report, lucy_log.Log(self.file.parent, wait=.25)
+        self.report, self.log, tidied = report, lucy_log.Log(self.file.parent, wait=.25), False
         try:
             while not self.stopping.is_set():
                 if db is None and time.monotonic() >= next_open:
@@ -399,6 +400,13 @@ class Server:
                             db.close()
                         db = None
                         report("store open", exc)
+                if db is not None and not tidied:   # what programs from before the contracts went on adding meanwhile
+                    tidied = True
+                    try:
+                        if self.log.segments():
+                            self.log.tidy()
+                    except (sqlite3.Error, OSError) as exc:
+                        report("tidy", exc)
                 now = time.monotonic()
                 due = next_open if db is None else next_tail   # no store: wait for the next open try, never spin
                 for key, mask in sel.select(timeout=max(0.0, min(due-now, _num("bus.poll_seconds")))):
@@ -639,6 +647,59 @@ def format_event(e):
     return f"#{e['id']} {time.strftime('%H:%M:%S', time.localtime(e['at']))} {e['topic']} {e['source']} {payload}"
 
 
+SAYS = ("text", "answer", "what", "query", "title", "name", "tool", "why", "path", "key", "kind", "state", "status")
+
+
+def says(m):
+    """What a message says, on one line: the words of its body that a person would look for."""
+    body = m.get("body")
+    if not isinstance(body, dict):
+        return "" if body is None else str(body)
+    if m["kind"] == "tool.call":
+        args = body.get("args")
+        return f"{body.get('tool')}({', '.join(f'{k}={v}' for k, v in args.items()) if args else ''})"
+    if m["kind"] == "tool.result":
+        head = f"{body.get('tool')} {'ok' if body.get('ok') else 'failed'}" + (f" in {body['ms']:.0f} ms" if body.get("ms") is not None else "")
+        return head+(f": {body['text']}" if body.get("text") else f" ({body['bytes']} bytes)" if body.get("bytes") else "")
+    if m["kind"] == "recall.query" and body.get("for"):
+        return f"for the {body['for']}"
+    if m["kind"] == "recall.decided":
+        return f"by {body.get('rung')}: {body.get('hits', 0)} found in {body.get('ms', 0):.0f} ms"
+    if isinstance(body.get("hits"), list):
+        return ", ".join(h["id"] for h in body["hits"]) or "nothing found"
+    if m["kind"] == "llm.call":
+        return " ".join(str(body[k]) for k in ("name", "profile", "provider", "model", "outcome") if body.get(k))
+    said = next((str(body[k]) for k in SAYS if isinstance(body.get(k), (str, int)) and body[k] != ""), "")
+    return said or (f"{body['bytes']} bytes" if body.get("bytes") else json.dumps(body, ensure_ascii=False, default=str) if body else "")
+
+
+def message_line(m, width=160):
+    """#id time kind from → to ← #cause (conversation) words. A live message has no id: it isn't kept."""
+    text = " ".join(lucy_layout._clean(says(m)).split())
+    head = " ".join(x for x in (f"#{m['id']}" if m["id"] else "live", time.strftime("%H:%M:%S", time.localtime(m["at"])),
+                                m["kind"] if m["topic"] == m["kind"] else f"{m['kind']} ({m['topic']})", f"{m['src']} → {m.get('dst') or '?'}",
+                                f"← #{m['cause']}" if m.get("cause") else "", f"[{m['conversation']}]" if m.get("conversation") else "") if x)
+    return f"{head}  {text if len(text) <= width else text[:width-1]+'…'}".rstrip()
+
+
+def trail(log, id, most=200):
+    """Lines: what led to a message, from the first of it, then the message (▸) and everything it caused, each under what
+    led to it."""
+    led = log.causes(id)
+    if not led or "at" not in led[0]:
+        return [f"there is no message #{id}"]
+    out = ["forgotten" if "at" not in m else message_line(m) for m in led[:0:-1]]
+    todo, n = [(led[0], 0)], 0
+    while todo:
+        m, deep = todo.pop()
+        if (n := n+1) > most:
+            out.append(f"… more than {most} messages came of it; follow one of them: --bus trail ID")
+            break
+        out.append("  "*deep+("▸ " if not deep else "└ ")+message_line(m))
+        todo += [(x, deep+1) for x in log.query(cause=m["id"], since_id=m["id"], limit=most)]   # newest first: the oldest is popped next
+    return out
+
+
 def events_text(topic="*", since="", now=None):
     """The outbox as lines for Lucy's events(): newest first-cut by limits.read_pane_lines, total by bus.mcp_chars.
     since: '' (the newest events), an id ('1234' or '#1234': events after it), or 30m, 6h, 2d or an ISO time."""
@@ -683,7 +744,10 @@ def _fit(lines, budget):
 
 
 def add_flags(parser):
-    parser.add_argument("--bus", nargs="+", metavar="CMD", help="Event bus: status | tail [PATTERN] (live events until Ctrl-C) | log [PATTERN] (the last 20 messages kept)")
+    parser.add_argument("--bus", nargs="+", metavar="CMD", help="The machine bus: status | tail [PATTERN] (messages as they "
+                        "come, until Ctrl-C; no pattern: those that are kept, '*': the live ones too) | trail ID (what led to a message and what it caused) | "
+                        "log [PATTERN] (the last 20 kept)")
+    parser.add_argument("--conversation", metavar="ID", help="With --bus tail or log: one conversation, so far and as it goes on")
 
 
 def wanted(args):
@@ -693,9 +757,12 @@ def wanted(args):
 def run_cli(args, out=None, stop=None):
     out = out or sys.stdout
     say = lambda text: print(text, file=out, flush=True)
-    cmd, rest = args.bus[0], args.bus[1:]
+    cmd, rest, log = args.bus[0], args.bus[1:], lucy_log.Log()
+    conversation = str(getattr(args, "conversation", None) or "").lstrip("#") or None
     if cmd == "status" and not rest:
-        st = status()
+        st, lost = status(), log.unrecorded()
+        say(f"{log.last()} messages kept, {lost} of them since the contracts without a recorded cause" if lost else
+            f"{log.last()} messages kept; every one since the contracts says what led to it")
         if not st["up"]:
             say(f"bus down: {st['reason']} (subscribers poll the events table meanwhile)")
             return 1
@@ -703,18 +770,29 @@ def run_cli(args, out=None, stop=None):
             f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(st['started']))}")
         return 0
     if cmd == "tail":
+        import lucytop.storage.bus as lucy_storage_bus
+        seen = lucy_storage_bus.SqliteBus(log)
+        after = log.last()
         try:
-            for e in subscribe(rest or ["*"], None, stop):
-                say(format_event(e))
+            for m in reversed(log.query(conversation=conversation, limit=200)) if conversation else ():
+                say(message_line(m))
+                after = max(after, m["id"])
+            for m in seen.subscribe(rest or ["*"], after, stop):
+                if (m["id"] or rest) and conversation in (None, m["conversation"]):
+                    say(message_line(m))
         except KeyboardInterrupt:
             pass
         return 0
+    if cmd == "trail" and len(rest) == 1 and re.fullmatch(r"#?\d+", rest[0]):
+        for line in trail(log, int(rest[0].lstrip("#"))):
+            say(line)
+        return 0
     if cmd == "log":
-        log = lucy_log.Log()
-        got = log.query(limit=20) if not rest else sorted((m for p in rest for m in log.query(kind=p, limit=20)), key=lambda m: -m["id"])[:20]
+        got = sorted({m["id"]: m for p in rest or [None] for m in log.query(kind=p, conversation=conversation, limit=20)}.values(),
+                     key=lambda m: -m["id"])[:20]
         for m in reversed(got):
-            say(format_event(_event(m["id"], m)))
+            say(message_line(m))
         say(f"{log.last()} messages kept in {log.folder}" if got else "nothing there")
         return 0
-    say("usage: --bus status | --bus tail [PATTERN ...] | --bus log [PATTERN ...]")
+    say("usage: --bus status | --bus tail [PATTERN ...] [--conversation ID] | --bus trail ID | --bus log [PATTERN ...] [--conversation ID]")
     return 2

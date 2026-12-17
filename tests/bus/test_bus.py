@@ -162,6 +162,67 @@ def test_the_cli_shows_what_is_kept():
     assert plane.run_cli(parser.parse_args(["--bus", "log", "stream.*"]), out) == 0
     lines = out.getvalue().splitlines()
     assert [x.split()[0] for x in lines[:3]] == ["#1", "#2", "#3"] and lines[3].startswith("4 messages kept")
+    assert lines[1].split(maxsplit=2)[2] == "say (stream.owner) owner → all [m2]  line 1"
+
+
+def cli(*args, stop=None):
+    import argparse
+    import io
+    parser, out = argparse.ArgumentParser(), io.StringIO()
+    plane.add_flags(parser)
+    assert plane.run_cli(parser.parse_args(["--bus", *args]), out, stop) in (0, 1)
+    return out.getvalue().splitlines()
+
+
+def test_a_trail_shows_what_led_here_and_what_came_of_it():
+    with lucy_store.connect() as db:
+        line = lucy_store.publish(db, "stream.owner", "owner", {"text": "what fills\nthe \x1b[31mdisk?", "thread": {"id": 7, "topic": "disk"}}, src="owner:mind")
+        given = lucy_store.publish(db, "deliver", "lucytop", {"text": "x", "of": "note"}, src="session:host", dst="session:lucy", cause=line)
+        call = lucy_store.publish(db, "tool.call", "lucy", {"tool": "recall", "args": {"query": "disk"}}, cause=given)
+        lucy_store.publish(db, "tool.result", "tools", {"tool": "recall", "ok": True, "ms": 12.0, "text": "5 found"}, src="tools:recall", dst="session:lucy", cause=call)
+        lucy_store.publish(db, "response", "lucy", {"status": "answered", "answer": "caches"}, cause=given)
+        lucy_store.publish(db, "stream.owner", "owner", {"text": "other"}, src="owner:cli")
+        relay.drain(db)
+    got = cli("trail", "#2")
+    assert got[0].endswith("say (stream.owner) owner:mind → all [7]  what fills the [31mdisk?") and got[1].startswith("▸ #2")
+    assert "\x1b" not in "".join(got) and [x.lstrip(" ▸└").split()[0] for x in got] == ["#1", "#2", "#3", "#4", "#5"]
+    assert got[2].endswith("tool.call session:lucy → tools ← #2 [7]  recall(query=disk)") and got[2].startswith("  └ #3")
+    assert got[3].startswith("    └ #4") and got[3].endswith("recall ok in 12 ms: 5 found") and got[4].startswith("  └ #5")
+    assert cli("trail", "99") == ["there is no message #99"]
+    assert [x.split()[0] for x in cli("log", "--conversation", "#7")[:-1]] == ["#1", "#2", "#3", "#4", "#5"]
+    assert cli("status")[0] == "6 messages kept; every one since the contracts says what led to it"
+    pub("stack.write", {"by": "Lucy"}, "lucy")
+    with lucy_store.connect() as db:
+        relay.drain(db)
+    assert cli("status")[0] == "8 messages kept, 1 of them since the contracts without a recorded cause"
+
+
+def test_tail_follows_one_conversation():
+    with lucy_store.connect() as db:
+        lucy_store.publish(db, "stream.owner", "owner", {"text": "before", "thread": {"id": 7, "topic": "disk"}}, src="owner:mind")
+        relay.drain(db)
+    stop, got = threading.Event(), []
+
+    class Out:
+        def write(self, text):
+            got.append(text.strip())
+            if "last" in text:
+                stop.set()
+
+        def flush(self):
+            pass
+    import argparse
+    parser = argparse.ArgumentParser()
+    plane.add_flags(parser)
+    t = threading.Thread(target=plane.run_cli, args=(parser.parse_args(["--bus", "tail", "--conversation", "7"]), Out(), stop))
+    t.start()
+    with lucy_store.connect() as db:
+        a = lucy_store.publish(db, "stream.owner", "owner", {"text": "elsewhere"}, src="owner:mind")
+        b = lucy_store.publish(db, "stream.owner", "owner", {"text": "more", "thread": {"id": 7, "topic": "disk"}}, src="owner:mind")
+        lucy_store.publish(db, "stream.lucy", "lucy", {"text": "elsewhere too"}, cause=a)
+        lucy_store.publish(db, "stream.lucy", "lucy", {"text": "last"}, cause=b)
+    t.join(10)
+    assert not t.is_alive() and [x.rsplit("  ", 1)[1] for x in got if x] == ["before", "more", "last"]
 
 
 def test_the_nats_client_is_imported_only_when_chosen():

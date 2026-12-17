@@ -49,8 +49,10 @@ class SqliteBus:
                 for e in live.drain():
                     if lucy_log.lane(e["topic"]) == "live":
                         kind, said = lucy_message.of(e["topic"], e["source"], e.get("envelope"))
-                        yield {"id": None, "at": e["at"], "topic": e["topic"], **said, "kind": kind, "body": e["payload"],
-                               "cause": self._cause(said.get("cause"))}
+                        cause = self._cause(said.get("cause"))
+                        led = self.query(since_id=cause-1, until_id=cause, limit=1) if cause else None
+                        yield {"id": None, "at": e["at"], "topic": e["topic"], "conversation": led[0]["conversation"] if led else None,
+                               **said, "kind": kind, "body": e["payload"], "cause": cause}
                 if len(got) < lucy_log.BATCH:
                     stop.wait(float(lucy_config.get("bus.poll_seconds")))
         finally:

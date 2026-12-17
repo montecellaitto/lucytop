@@ -446,6 +446,18 @@ class Log:
                     break
         return row[0] if row else None
 
+    def unrecorded(self):
+        """How many messages since CONTRACTS were kept without anybody having recorded what led to them."""
+        files, n, since = self.segments(), 0, None
+        for path in reversed(files):
+            with self._open(path) as db:
+                if since is None:
+                    since = (db.execute("SELECT id FROM marks WHERE name=?", (CONTRACTS,)).fetchone() or (0,))[0]
+                n += db.execute("SELECT COUNT(*) FROM events WHERE id>? AND kind='observe' AND src='lucytop:relay'", (since,)).fetchone()[0]
+                if db.execute("SELECT id FROM seed").fetchone()[0] <= since:
+                    break
+        return n
+
     def cursor(self, store):
         """(first, last) outbox ids of a store that are through, or None before its first."""
         files = self.segments()
