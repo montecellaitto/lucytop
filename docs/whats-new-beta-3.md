@@ -12,3 +12,15 @@ LucyTop can now measure its own mind, so every later change is judged by numbers
 - The first `--evals report` writes the baseline. Later ones never replace it; `--evals rebaseline` does.
 - Your questions are in `<data folder>/evals/questions.yaml`. They, the recordings and the reports never go in the repo, and forgetting something erases it from them too.
 - The numbers describe recall with nothing in its way. Live, a busy librarian can miss its deadline and fall back to keywords, and that isn't measured.
+
+## M1. Tools folder and tool host
+
+You can make a small program once, approve it, and then you, Lucy, Luke, background tasks and shortcuts can all run it.
+
+- `python3 lucytop.py --tools new NAME` makes a folder to edit, `--tools approve NAME` shows you every file and asks, and `--tool NAME input=value` runs it.
+- Any later change to a tool, even one character, stops it until you approve it again.
+- Ask Lucy for a tool and she drafts it. It waits in Decisions (F8, 0); Enter shows its code, and nothing is saved or run until you approve.
+- A tool that needs the screen, your keyboard and mouse, or the network asks you every time a voice wants to run it.
+- Nothing checks that a tool declared everything it needs, so read the code before you approve it.
+- Your tools are in `<data folder>/tools/`. What each run printed and made is in `<data folder>/artifacts/`.
+- `memory-by-app` comes built in.
