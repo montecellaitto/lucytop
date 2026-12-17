@@ -1,0 +1,680 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "mind.json",
+ "title": "The bodies of the mind kinds, one schema each",
+ "$defs": {
+  "idea.form": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9:._-]{1,200}$"
+    },
+    "claim": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 400
+    },
+    "form": {
+     "type": "string",
+     "maxLength": 400
+    },
+    "kind": {
+     "enum": [
+      "claim",
+      "question",
+      "intent",
+      "preference",
+      "composite",
+      "episode",
+      "conversation",
+      "know_how"
+     ]
+    },
+    "author": {
+     "type": "string",
+     "maxLength": 400
+    },
+    "for": {
+     "type": "string",
+     "maxLength": 400
+    },
+    "about": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "oneOf": [
+       {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "ref": {
+          "type": "string",
+          "maxLength": 400
+         }
+        },
+        "required": [
+         "ref"
+        ]
+       },
+       {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "link": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+           "type": {
+            "enum": [
+             "part_of",
+             "supports",
+             "contradicts",
+             "predicts",
+             "refines",
+             "about",
+             "similar",
+             "answers"
+            ]
+           },
+           "to": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9:._-]{1,200}$"
+           }
+          },
+          "required": [
+           "type",
+           "to"
+          ]
+         }
+        },
+        "required": [
+         "link"
+        ]
+       }
+      ]
+     }
+    },
+    "source": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "kind": {
+        "type": "string",
+        "maxLength": 400
+       },
+       "locator": {
+        "type": "string",
+        "maxLength": 400
+       },
+       "where": {
+        "type": "string",
+        "maxLength": 400
+       },
+       "how": {
+        "type": "string",
+        "maxLength": 400
+       },
+       "at": {
+        "type": "number"
+       },
+       "fp": {
+        "type": "string",
+        "maxLength": 400
+       }
+      },
+      "required": [
+       "kind",
+       "locator"
+      ]
+     },
+     "minItems": 1
+    },
+    "confidence": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1
+    },
+    "commitment": {
+     "enum": [
+      "none",
+      "tracked",
+      "planned",
+      "done",
+      "dropped"
+     ]
+    }
+   },
+   "required": [
+    "id",
+    "claim",
+    "kind",
+    "author",
+    "about",
+    "source",
+    "confidence"
+   ],
+   "description": "One claim, anchored and sourced. Refused without about or source.",
+   "examples": [
+    {
+     "id": "01JF8",
+     "claim": "Photos re-sync causes the disk latency",
+     "kind": "claim",
+     "author": "session:lucy",
+     "about": [
+      {
+       "ref": "disk:Macintosh HD"
+      }
+     ],
+     "source": [
+      {
+       "kind": "log",
+       "locator": "#812"
+      }
+     ],
+     "confidence": 0.6
+    }
+   ]
+  },
+  "idea.revise": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9:._-]{1,200}$"
+    },
+    "claim": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 400
+    },
+    "form": {
+     "type": "string",
+     "maxLength": 400
+    },
+    "confidence": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1
+    },
+    "source": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "kind": {
+        "type": "string",
+        "maxLength": 400
+       },
+       "locator": {
+        "type": "string",
+        "maxLength": 400
+       },
+       "where": {
+        "type": "string",
+        "maxLength": 400
+       },
+       "how": {
+        "type": "string",
+        "maxLength": 400
+       },
+       "at": {
+        "type": "number"
+       },
+       "fp": {
+        "type": "string",
+        "maxLength": 400
+       }
+      },
+      "required": [
+       "kind",
+       "locator"
+      ]
+     },
+     "minItems": 1
+    },
+    "stale": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "examples": [
+    {
+     "id": "01JF8",
+     "confidence": 0.8,
+     "source": [
+      {
+       "kind": "log",
+       "locator": "#830"
+      }
+     ]
+    }
+   ]
+  },
+  "idea.link": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "from": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9:._-]{1,200}$"
+    },
+    "type": {
+     "enum": [
+      "part_of",
+      "supports",
+      "contradicts",
+      "predicts",
+      "refines",
+      "about",
+      "similar",
+      "answers"
+     ]
+    },
+    "to": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9:._-]{1,200}$"
+    },
+    "author": {
+     "type": "string",
+     "maxLength": 400
+    },
+    "confidence": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1
+    }
+   },
+   "required": [
+    "from",
+    "type",
+    "to",
+    "author"
+   ],
+   "examples": [
+    {
+     "from": "01JF9",
+     "type": "contradicts",
+     "to": "01JE2",
+     "author": "session:luke",
+     "confidence": 0.5
+    }
+   ]
+  },
+  "idea.unlink": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "from": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9:._-]{1,200}$"
+    },
+    "type": {
+     "enum": [
+      "part_of",
+      "supports",
+      "contradicts",
+      "predicts",
+      "refines",
+      "about",
+      "similar",
+      "answers"
+     ]
+    },
+    "to": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9:._-]{1,200}$"
+    },
+    "author": {
+     "type": "string",
+     "maxLength": 400
+    }
+   },
+   "required": [
+    "from",
+    "type",
+    "to",
+    "author"
+   ],
+   "examples": [
+    {
+     "from": "01JF9",
+     "type": "contradicts",
+     "to": "01JE2",
+     "author": "session:luke"
+    }
+   ]
+  },
+  "idea.commit": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9:._-]{1,200}$"
+    },
+    "commitment": {
+     "enum": [
+      "none",
+      "tracked",
+      "planned",
+      "done",
+      "dropped"
+     ]
+    },
+    "cue": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "stream": {
+       "type": "string",
+       "maxLength": 400
+      },
+      "at": {
+       "type": "number"
+      }
+     }
+    }
+   },
+   "required": [
+    "id",
+    "commitment"
+   ],
+   "examples": [
+    {
+     "id": "01JFA",
+     "commitment": "tracked",
+     "cue": {
+      "stream": "dropbox.sync"
+     }
+    }
+   ]
+  },
+  "idea.dormant": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "ids": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9:._-]{1,200}$"
+     }
+    }
+   },
+   "required": [
+    "ids"
+   ],
+   "examples": [
+    {
+     "ids": [
+      "01JF8"
+     ]
+    }
+   ]
+  },
+  "idea.rehydrate": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "ids": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9:._-]{1,200}$"
+     }
+    },
+    "cue": {
+     "type": "string",
+     "maxLength": 400
+    }
+   },
+   "required": [
+    "ids"
+   ],
+   "examples": [
+    {
+     "ids": [
+      "01JF8"
+     ],
+     "cue": "disk:Macintosh HD"
+    }
+   ]
+  },
+  "idea.compose": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9:._-]{1,200}$"
+    },
+    "parts": {
+     "type": "array",
+     "minItems": 2,
+     "items": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9:._-]{1,200}$"
+     }
+    }
+   },
+   "required": [
+    "id",
+    "parts"
+   ],
+   "examples": [
+    {
+     "id": "01JFC",
+     "parts": [
+      "01JF8",
+      "01JF9"
+     ]
+    }
+   ]
+  },
+  "idea.supersede": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9:._-]{1,200}$"
+    },
+    "by": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9:._-]{1,200}$"
+    }
+   },
+   "required": [
+    "id",
+    "by"
+   ],
+   "examples": [
+    {
+     "id": "01JE2",
+     "by": "01JF8"
+    }
+   ]
+  },
+  "idea.pin": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9:._-]{1,200}$"
+    },
+    "pinned": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "id",
+    "pinned"
+   ],
+   "examples": [
+    {
+     "id": "01JF8",
+     "pinned": true
+    }
+   ]
+  },
+  "attend": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "participant": {
+     "type": "string",
+     "maxLength": 400
+    },
+    "in": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "id": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9:._-]{1,200}$"
+       },
+       "heat": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "id"
+      ]
+     }
+    },
+    "out": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9:._-]{1,200}$"
+     }
+    }
+   },
+   "required": [
+    "participant",
+    "in"
+   ],
+   "examples": [
+    {
+     "participant": "lucy",
+     "in": [
+      {
+       "id": "01JF8",
+       "heat": 0.7
+      }
+     ],
+     "out": [
+      "01JE2"
+     ]
+    }
+   ]
+  },
+  "wake": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "voice": {
+     "type": "string",
+     "maxLength": 400
+    },
+    "event": {
+     "type": "string",
+     "maxLength": 400
+    },
+    "why": {
+     "type": "string",
+     "maxLength": 400
+    },
+    "thread": {
+     "$ref": "envelope.json#/$defs/thread"
+    },
+    "id": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "voice",
+    "event",
+    "why"
+   ],
+   "description": "Why a voice's turn was started, when nobody spoke to it.",
+   "examples": [
+    {
+     "voice": "Lucy",
+     "event": "mind.surprise",
+     "why": "the disk is filling up: full in about 5 days"
+    }
+   ]
+  },
+  "schedule": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "topic": {
+     "type": "string",
+     "maxLength": 400
+    },
+    "chosen": {
+     "type": "string",
+     "maxLength": 400
+    },
+    "candidates": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "who": {
+        "type": "string",
+        "maxLength": 400
+       },
+       "score": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "who",
+       "score"
+      ]
+     }
+    },
+    "why": {
+     "type": "string",
+     "maxLength": 400
+    }
+   },
+   "required": [
+    "topic",
+    "chosen",
+    "candidates"
+   ],
+   "examples": [
+    {
+     "topic": "c:812",
+     "chosen": "luke",
+     "candidates": [
+      {
+       "who": "luke",
+       "score": 0.7
+      },
+      {
+       "who": "lucy",
+       "score": 0.4
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

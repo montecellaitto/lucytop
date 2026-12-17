@@ -523,7 +523,7 @@
   "Tab",
   "Up"
  ],
- "CONFIRMING": "\u26a0 .*\\?|\\bY\\s+(yes|Close all)",
+ "CONFIRMING": "⚠ .*\\?|\\bY\\s+(yes|Close all)",
  "SECRET_RULES": [
   "(?i)(authorization[\\\"']?\\s*[:=]\\s*[\\\"']?(?>(?:(?:bearer|basic|digest|token)\\s+)?))(?!\\[redacted\\])[^\\s\\\"',;}]+",
   "(?i)\\b(bearer\\s+)(?!\\[redacted\\])[\\w.~+/=-]+",
@@ -2071,6 +2071,67 @@
   "erase",
   "newtool"
  ],
+ "messages": {
+  "OWNER_ONLY": [
+   "say",
+   "decide",
+   "forget",
+   "pause",
+   "initiative",
+   "laws",
+   "grant",
+   "act",
+   "steer",
+   "idea.pin",
+   "pad.input"
+  ],
+  "DOORS": [
+   "control",
+   "cli",
+   "lazy",
+   "owner-chat",
+   "lucy-prompt",
+   "mind",
+   "pane",
+   "install"
+  ]
+ },
+ "storage.forget": {
+  "ACTS": [
+   "action.*",
+   "draft.*",
+   "plan.*",
+   "chain.*",
+   "habit.*",
+   "service.action",
+   "settings.changed",
+   "selfmod.*",
+   "pause.*",
+   "initiative.*",
+   "init.run",
+   "stack.*",
+   "knowledge.erased",
+   "exec.out",
+   "app.in",
+   "decide",
+   "tool.*",
+   "handoff",
+   "wake",
+   "draft",
+   "chain",
+   "habit",
+   "selfmod",
+   "pause",
+   "initiative",
+   "stack",
+   "forget",
+   "steer",
+   "act",
+   "grant",
+   "laws",
+   "recall.*"
+  ]
+ },
  "knowledge.erase": {
   "DOORS": [
    "lazy",
@@ -2297,7 +2358,7 @@
    "git_timeout": 60,
    "lock_wait": 30
   },
-  "LOCAL_FENCE": "\u27e6lucytop:local-only\u27e7",
+  "LOCAL_FENCE": "⟦lucytop:local-only⟧",
   "LOCAL_FENCE_ASCII": "<<lucytop:local-only>>",
   "MEMBER": "(memory|stack|set):([A-Za-z0-9][\\w:.-]{0,79})",
   "SETS_DEPTH": [
@@ -2659,26 +2720,5 @@
    "[initiative]"
   ],
   "RELAY_BUDGET": "nudges_per_hour"
- },
- "storage.forget": {
-  "ACTS": [
-   "action.*",
-   "draft.*",
-   "plan.*",
-   "chain.*",
-   "habit.*",
-   "service.action",
-   "settings.changed",
-   "selfmod.*",
-   "pause.*",
-   "initiative.*",
-   "init.run",
-   "stack.*",
-   "knowledge.erased",
-   "exec.out",
-   "app.in",
-   "decide",
-   "tool.*"
-  ]
  }
 }

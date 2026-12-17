@@ -14,6 +14,7 @@ import lucytop.core.config as lucy_config
 import lucytop.plane.bus as lucy_bus
 import lucytop.plane.store as lucy_store
 import lucytop.storage.log as lucy_log
+import lucytop.storage.message as lucy_message
 import lucytop.storage.relay as lucy_relay
 
 
@@ -36,7 +37,7 @@ class SqliteBus:
         """Every durable message after an id (default: from now), each once and in the log's order, then as they come; live
         ones among them, with id None. It works with no server: what waits in the outbox is moved on from here."""
         stop, last = stop or threading.Event(), self.log.last() if after is None else after
-        live = lucy_bus.Follower(list(patterns or ["*"]))
+        live = lucy_bus.Follower(lucy_message.topics_of(patterns))
         try:
             while not stop.is_set():
                 with contextlib.suppress(sqlite3.Error, OSError):
@@ -47,11 +48,28 @@ class SqliteBus:
                     yield m
                 for e in live.drain():
                     if lucy_log.lane(e["topic"]) == "live":
-                        yield {"id": None, "at": e["at"], "kind": e["topic"], "src": e["source"], "body": e["payload"]}
+                        kind, said = lucy_message.of(e["topic"], e["source"], e.get("envelope"))
+                        cause = self._cause(said.get("cause"))
+                        led = self.query(since_id=cause-1, until_id=cause, limit=1) if cause else None
+                        yield {"id": None, "at": e["at"], "topic": e["topic"], "conversation": led[0]["conversation"] if led else None,
+                               **said, "kind": kind, "body": e["payload"], "cause": cause}
                 if len(got) < lucy_log.BATCH:
                     stop.wait(float(lucy_config.get("bus.poll_seconds")))
         finally:
             live.close()
+
+    def _cause(self, name):
+        """A live message's cause (an outbox id, or "#<id>") as the log's id; None when it isn't there."""
+        if isinstance(name, str):
+            return int(name[1:])
+        with contextlib.suppress(sqlite3.Error, OSError), lucy_store.connect() as db:
+            for _ in range(8):   # back through other live ones to the nearest that is kept
+                if name is None or isinstance(name, str):
+                    return name and int(name[1:])
+                if at := self.log.at(lucy_relay.store_id(db), name):
+                    return at
+                row = db.execute("SELECT envelope FROM events WHERE id=?", (name,)).fetchone()
+                name = row and lucy_message.decode(row[0]).get("cause")
 
     def _relay(self):
         file = self.log.folder.parent/"state.sqlite3"
@@ -96,8 +114,11 @@ class NatsBus(SqliteBus):
                 refs = [(f"{m['machine']}:{m['id']}", "origin"), *([(f"{m['machine']}:{m['cause']}", "cause")] if m["cause"] else [])]
                 with self.log.writing() as db:
                     if not db.execute("SELECT 1 FROM events WHERE outbox=?", (name,)).fetchone():
+                        said = {k: m[k] for k in ("topic", "dst", "intent", "item", "confidence") if m.get(k) is not None}
+                        if m.get("conversation"):   # its number counts on that machine only, as its id does
+                            said["conversation"] = f"{m['machine']}/{m['conversation']}"
                         self.log.insert(db, m["at"], m["kind"], f"{m['machine']}/{m['src']}", lucy_log.encode(lucy_store.mask(m["body"])), refs,
-                                        outbox=name, conversation=m["conversation"])
+                                        outbox=name, **said)
                         n += 1
             ack()
         return n

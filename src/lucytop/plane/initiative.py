@@ -31,6 +31,7 @@ import lucytop.plane.handoff as lucy_handoff
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
+import lucytop.storage.message as lucy_message
 
 MAX_LEVEL = 3
 NAMES = {0: "Quiet", 1: "Notice", 2: "Suggest", 3: "Act light"}
@@ -128,7 +129,8 @@ def set_level(voice, n, *, by, db=None) -> int:
             lucy_journal.record_now(d, SOURCE, "setting", lucy_grammar.say("initiative.level", record),
                                     refs={"initiative": "level", "voice": voice, "level": n, "was": was, "by": by,
                                           "version": version}, at=at)
-            lucy_store.publish(d, "initiative.level", by, {**record, "voice": voice, "was": was}, commit=False)
+            lucy_store.publish(d, "initiative.level", by, {**record, "voice": voice, "was": was}, commit=False,
+                               src=lucy_message.speaker(by))
     finally:
         if own:
             d.close()
@@ -460,7 +462,7 @@ class Nudger:
             mark = begin_turn(self.voice, event.get("topic"), db, now)   # the claim: committed with the checks above
             line = nudge_line(self.voice, n, event, mark["nonce"])
             import lucytop.plane.chat as lucy_chat
-            typed = lucy_chat.mark(db, self.key, line)   # 42x44: the one "LucyTop typed this" mark (committed by use())
+            typed = lucy_chat.mark(db, self.key, line, event.get("id"), "wake")   # 42x44: the one "LucyTop typed this" mark (committed by use())
             if not use(self.voice, "nudges_per_hour", db=db, now=now):
                 self._unmark(now, typed)
                 return "over budget"
@@ -475,7 +477,7 @@ class Nudger:
         except Exception:   # missing, retitled, not Claude, waiting on a question, or anything unforeseen
             self._undo(now, typed)
             return "not open"
-        self._record(event, n, out)
+        self._record(event, n, out, typed)
         return out
 
     def _undo(self, at, typed=None):
@@ -495,7 +497,7 @@ class Nudger:
                 if isinstance(mark, dict) and mark.get("at") == at:
                     db.execute("DELETE FROM meta WHERE key=?", (_META_TURN+self.voice,))
 
-    def _record(self, event, n, out):
+    def _record(self, event, n, out, typed=None):
         import lucytop.knowledge.grammar as lucy_grammar
         import lucytop.knowledge.monologue as lucy_monologue
         why = _why(event)
@@ -506,7 +508,10 @@ class Nudger:
                 lucy_journal.record_now(db, SOURCE, "action", said,
                                         refs={"initiative": "nudge", "voice": self.voice, "level": n, "pane": self.key,
                                               "event": event.get("id"), "topic": record["event"], "delivery": out})
-                lucy_store.publish(db, "initiative.nudge", self.voice, record, commit=False)
+                wake = lucy_store.publish(db, "initiative.nudge", self.voice, record, commit=False, src="librarian:initiative",
+                                          dst=f"session:{self.voice}", cause=event.get("id"))
+                if typed is not None:   # the turn it began answers it (plane/turns.py)
+                    db.execute("UPDATE delivery_marks SET event=? WHERE id=?", (wake, typed))
                 lucy_monologue.narrate(said, by=SOURCE, db=db)   # visible in the Thoughts chat
 
     def run(self, stop=None):

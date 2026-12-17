@@ -10,6 +10,7 @@ from pathlib import Path
 
 import lucytop.plane.store as lucy_store
 import lucytop.storage.log as lucy_log
+import lucytop.storage.message as lucy_message
 
 STORE = "store.id"   # meta: which store this is; a restored one gets a new name (storage/backup.py)
 BATCH = 500
@@ -31,7 +32,7 @@ def store_id(db):
 
 
 def _rows(db, after):
-    return db.execute("SELECT id, at, topic, source, payload FROM events WHERE id>? ORDER BY id LIMIT ?", (after, BATCH)).fetchall()
+    return db.execute("SELECT id, at, topic, source, payload, envelope FROM events WHERE id>? ORDER BY id LIMIT ?", (after, BATCH)).fetchall()
 
 
 def step(db, log=None, whole=False):
@@ -49,15 +50,30 @@ def step(db, log=None, whole=False):
         first, last = got or (rows[0][0], rows[0][0]-1)
         rows = _rows(db, last)   # again, inside the lock: another process may have moved some
         db.durable()             # they are on disk before the log says they are through
-        for id, when, topic, source, payload in rows:
+        for id, when, topic, source, payload, envelope in rows:
             if lucy_log.durable(topic):
-                body = _body(payload)
+                body, (_, given) = _body(payload), lucy_message.of(topic, source, lucy_message.decode(envelope))
+                for name in ("cause", "prev"):
+                    given[name] = _on_log(log, out, store, given.get(name), id)
                 thread = body.get("thread") if isinstance(body, dict) else None
-                log.insert(out, when, topic, source or "unknown", json.dumps(body, ensure_ascii=False),
-                           outbox=lucy_log.key(store, id), conversation=str(thread["id"]) if isinstance(thread, dict) and thread.get("id") else None)
+                if isinstance(thread, dict) and thread.get("id"):   # the conversation an owner's or a voice's line is filed in
+                    given["conversation"] = str(thread["id"])
+                log.put(out, when, topic, text=json.dumps(body, ensure_ascii=False), outbox=lucy_log.key(store, id),
+                        refs=[tuple(r) if isinstance(r, list) else r for r in given.pop("refs", ())], **given)
         if rows:
             out.execute("INSERT OR REPLACE INTO relayed VALUES(?,?,?)", (store, first, rows[-1][0]))
     return len(rows)
+
+
+def _on_log(log, out, store, name, before):
+    """The log's id for a cause: "#<id>" is one, a number is this store's outbox row. None when it isn't there (forgotten, or
+    not older than its effect)."""
+    if isinstance(name, str):
+        id = int(name[1:]) if name[1:].isdigit() else 0
+        return id if 0 < id <= log._last(out) else None
+    if not isinstance(name, int) or not 0 < name < before:
+        return None
+    return log.at(store, name, out)
 
 
 def _body(payload):

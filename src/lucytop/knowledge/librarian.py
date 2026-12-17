@@ -44,6 +44,7 @@ import lucytop.knowledge.stacks as lucy_stacks
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
+import lucytop.storage.message as lucy_message
 
 ORDER = ("manuals", "apps", "settings", "lucytop", "stacks", "memories", "filemap", "usage", "summaries")
 FRESH = ("stacks", "memories")  # queued at every start (versioned: cheap when nothing changed), before any sweep
@@ -665,7 +666,8 @@ class Librarian:
                         self.built.pop(k)
             if refs and self.mind is not None:   # what this turn uses of the voice's mind (mark_used on the mind loop)
                 self.mind.used(voice, refs)
-            return {"context": got, "token": token}
+            return {"context": got, "token": token, "placed": [{k: p[k] for k in ("id", "local_only") if p.get(k)} for p in placed],
+                    "notice": "" if self.engine is not None else lucy_recall.UNEMBEDDED}
         if "erase" in message:   # doc 51 ruling (a): the library and vectors part of an owner's erase, named by its job
             import lucytop.knowledge.erase as lucy_erase   # (state meta, written by the owner door): nothing else erases here
             return lucy_erase.serve(self, str(message["erase"]))
@@ -719,6 +721,7 @@ class Librarian:
             done.append(space)
         return done
 
+    @lucy_message.because("the library noted how it is used")
     def _flush(self, kdb):
         with self.touch_lock:
             ids, self.touched = list(self.touched), set()
@@ -842,6 +845,7 @@ class Librarian:
                 lucy_library.set_meta(kdb, LINKS, json.dumps(mark))
         return len(out)
 
+    @lucy_message.because("the Stacks changed")
     def stacks_check(self, kdb, halt=lambda: False):
         """The idle, stat-only check of the Stacks tree (plan 42 T4b; owner: "the stack and its vectors need to be
         indexed for RAG"): at most every stacks.index.check_seconds (never under CHECK_FLOOR), each page's mtime and size
@@ -897,6 +901,7 @@ class Librarian:
         asked = lucy_summaries.ask(kdb, self._state(), self.clock())
         return {"seen": len(asked), "changed": changed, "removed": 0, "errors": 0}
 
+    @lucy_message.because("a file was summed up")
     def summary_done(self, kdb, run):
         """A finished file_summary run: its answer (task_results) is stored as soft docs, and their vectors join the
         engine. Returns the paths stored."""
@@ -1280,6 +1285,7 @@ class Librarian:
         self._seamed = set()
         return self.dreamer.dream(lambda: stop() or self.paused(), self._state())
 
+    @lucy_message.because("the library was gone through")
     def _finished_pass(self, kdb, first):
         now = self.clock()
         docs = kdb.execute("SELECT COUNT(*) FROM docs").fetchone()[0]
@@ -1391,7 +1397,8 @@ class Librarian:
                     queue.append("stacks")
                 if self.experience_ready():   # bounded (knowledge.experience.batch), between indexer steps
                     try:
-                        self.experience(kdb, halt)
+                        with lucy_message.work(why="what happened was indexed"):
+                            self.experience(kdb, halt)
                     except Exception as exc:
                         self.report("experience", exc)
                 if not queue and not self.paused():
@@ -1403,7 +1410,8 @@ class Librarian:
                 if queue and not self.paused():
                     full = len(queue) == len(ORDER) or not self.first_done.is_set()
                     try:
-                        done = self._index(kdb, queue[0], halt)
+                        with lucy_message.work(why=f"the library indexed {queue[0]}"):
+                            done = self._index(kdb, queue[0], halt)
                     except Exception as exc:
                         self.report(f"indexer {queue[0]}", exc)
                         done = True   # one failing indexer never stalls the rest; the next sweep tries again
@@ -1424,9 +1432,10 @@ class Librarian:
                 self.halted = bool(queue)
                 if not self.paused():   # an initialization step (F12 holds it), then the consent's approved download
                     try:
-                        if self.init.consent_step(kdb) and "lucytop" not in queue:
-                            queue.append("lucytop")   # a pass embeds every chunk still missing a vector
-                        got = self.init.next(kdb) if not queue else None
+                        with lucy_message.work(why="LucyTop sets itself up"):
+                            if self.init.consent_step(kdb) and "lucytop" not in queue:
+                                queue.append("lucytop")   # a pass embeds every chunk still missing a vector
+                            got = self.init.next(kdb) if not queue else None
                     except Exception as exc:
                         self.report("init", exc)
                         got = None
@@ -1449,15 +1458,18 @@ class Librarian:
                 if not queue and time.monotonic()-last_memory >= lucy_config.number("knowledge.memory_seconds", MEMORY_SECONDS):
                     last_memory = time.monotonic()
                     try:
-                        self.focus(kdb)
+                        with lucy_message.work(why="a focus went quiet"):
+                            self.focus(kdb)
                     except Exception as exc:
                         self.report("focus", exc)
                     try:
-                        self.memories(kdb)
+                        with lucy_message.work(why="new memories were looked at"):
+                            self.memories(kdb)
                     except Exception as exc:
                         self.report("memories", exc)
                     try:
-                        self.outcomes(kdb)
+                        with lucy_message.work(why="what came of an act was checked"):
+                            self.outcomes(kdb)
                     except Exception as exc:
                         self.report("outcomes", exc)
                     mark = self.memory_mark()   # a memory written, pinned or forgotten: into chunks and FTS too
@@ -1466,7 +1478,8 @@ class Librarian:
                             queue.append("memories")
                         memory_mark = mark
                     try:
-                        self.spaces_step(kdb, halt)
+                        with lucy_message.work(why="the library changed how it finds things"):
+                            self.spaces_step(kdb, halt)
                     except Exception as exc:
                         self.report("spaces", exc)
                 if not queue and self.first_done.is_set() and time.monotonic()-last_dream >= lucy_config.number("knowledge.dream_seconds", DREAM_SECONDS) and not self.paused():

@@ -20,6 +20,7 @@ import uuid
 from pathlib import Path
 
 import lucytop.core.config as lucy_config
+import lucytop.storage.message as lucy_message
 
 HERE = Path(__file__).resolve()
 # Fixed in code: the MCP server name, its command and the tools Lucy Claude may use without a prompt (a literal list; a
@@ -465,6 +466,22 @@ def _act(db, key, payload, call):
         db.execute("RELEASE act")
 
 
+def _native_bus(db, key, payload, call):
+    """One of Claude Code's own tools, after it ran (PostToolUse is the only hook that sees it): its tool.call, then its
+    tool.result by size alone, never the text (a file it read is not LucyTop's). Returns the call's id."""
+    import lucytop.plane.store as lucy_store
+    import lucytop.plane.turns as lucy_turns
+    tool, src = call[2]["tool"], f"session:{lucy_turns.VOICE[key]}"
+    ms = payload.get("duration_ms")
+    with db:
+        id = lucy_store.publish(db, "tool.call", src, lucy_turns.asked(tool, payload.get("tool_input") or {}), commit=False,
+                                src=src, cause=lucy_turns.cause(db, key))
+        lucy_store.publish(db, "tool.result", "tools", lucy_turns.gave(
+            tool, call[3], ms if isinstance(ms, (int, float)) else None, payload.get("tool_response"), keep=False),
+            commit=False, src=f"tools:{tool}", dst=src, cause=id)
+    return id
+
+
 def _hook_write(key, payload, deadline):
     import lucytop.plane.journal as lucy_journal
     import lucytop.plane.store as lucy_store
@@ -475,8 +492,9 @@ def _hook_write(key, payload, deadline):
         try:
             db.execute(f"PRAGMA busy_timeout={max(1, int((deadline-time.monotonic())*1000))}")
             if time.monotonic() < deadline:
-                lucy_actions.record_decided(db, call[0], call[1], "spends", "lucy", call[2], "lucy-prompt", call[3])
-                _act(db, key, payload, call)
+                with lucy_message.work(_native_bus(db, key, payload, call)):
+                    lucy_actions.record_decided(db, call[0], call[1], "spends", "lucy", call[2], "lucy-prompt", call[3])
+                    _act(db, key, payload, call)
         finally:
             db.close()
         return
@@ -492,25 +510,19 @@ def _hook_write(key, payload, deadline):
             usage = None
         if usage:
             refs["tokens"] = usage
+    import lucytop.plane.turns as lucy_turns
     db = lucy_store.open_db(create=False)   # a hook never makes the data folder
     try:
         db.execute(f"PRAGMA busy_timeout={max(1, int((deadline-time.monotonic())*1000))}")
+        since = time.time()
         begun = _turn_mark(key, payload, entry, db) == "begun"
-        if entry[0] == "reply" and entry[1] not in (lazy_omit(), "(no reply text)"):
-            import lucytop.knowledge.monologue as lucy_monologue
-            try:   # the turn's reply joins that voice's stream, condensed (plan 44 T4d), inside the turn's episode
-                voice = lucy_monologue.PANES[key]
-                line, extra = lucy_monologue.inner(entry[1], lucy_monologue.surprised(db, voice))
-                import lucytop.plane.chat as lucy_chat
-                extra = {**(extra or {}), **lucy_chat.thread_refs(db, key)}   # the conversation it joins (doc 51 mechanism 7)
-                lucy_monologue.note(voice, line, db=db, extra=extra)
-                for said in lucy_monologue.proposals(entry[1]):   # a plan: or agree: line shows too (plan 44 T6)
-                    if said not in line:
-                        lucy_monologue.note(voice, said, db=db, extra={"condensed": False, "expanded": "proposal"})
-            except Exception:
-                db.rollback()
-        if entry[1] != lazy_omit() and not begun:   # a silent turn ("(no reply text)") is heard as silence
-            _chat(db, key, entry, payload)   # an initiative turn's own prompt (MARK and its nonce) is LucyTop's, never the owner's
+        cause = lucy_turns.answered(db, key, None if entry[1] == "(no reply text)" else entry[1]) if entry[0] == "reply" else None
+        if entry[0] == "request":
+            lucy_turns.put(db, key)   # whatever came before: this prompt starts a turn of its own, of what is found out below
+        with lucy_message.work(cause):
+            _hook_heard(db, key, payload, entry, begun)
+        if entry[0] == "request":
+            _hook_turn(db, key, payload["prompt"], entry[1], since)
         lucy_journal.record_now(db, "lucy-claude", entry[0], entry[1], key=key, end=entry[2], refs=refs)
         if time.monotonic() < deadline:
             db.commit()
@@ -518,6 +530,44 @@ def _hook_write(key, payload, deadline):
             db.rollback()
     finally:
         db.close()
+
+
+def _hook_turn(db, key, prompt, held, since):
+    """What this prompt's turn answers (plane/turns.py), when the group chat's part (chat.prompted) didn't say: a line
+    LucyTop typed, else the owner's line that was held back as sensitive."""
+    import lucytop.plane.chat as lucy_chat
+    import lucytop.plane.turns as lucy_turns
+    if held == lazy_omit():
+        lucy_chat.marked(db, key, prompt)
+    mark = lucy_chat.used(db, key, prompt, since)
+    if mark is not None:
+        lucy_turns.delivered(db, key, mark, held)
+    elif held == lazy_omit():
+        lucy_turns.unsure(db, key, "a line held back as sensitive was typed into a voice's pane")
+    import lucytop.knowledge.monologue as lucy_monologue
+    with lucy_message.work(lucy_turns.cause(db, key), why="a voice's turn began"):
+        lucy_monologue.looked(db, lucy_turns.VOICE[key])
+
+
+def _hook_heard(db, key, payload, entry, begun):
+    """The reply in the voice's stream, and the group chat's part of either hook."""
+    if entry[0] == "reply" and entry[1] not in (lazy_omit(), "(no reply text)"):
+        import lucytop.knowledge.monologue as lucy_monologue
+        db.execute("SAVEPOINT reply")
+        try:   # the turn's reply joins that voice's stream, condensed (plan 44 T4d), inside the turn's episode
+            voice = lucy_monologue.PANES[key]
+            line, extra = lucy_monologue.inner(entry[1], lucy_monologue.surprised(db, voice))
+            import lucytop.plane.chat as lucy_chat
+            extra = {**(extra or {}), **lucy_chat.thread_refs(db, key)}   # the conversation it joins (doc 51 mechanism 7)
+            lucy_monologue.note(voice, line, db=db, extra=extra)
+            for said in lucy_monologue.proposals(entry[1]):   # a plan: or agree: line shows too (plan 44 T6)
+                if said not in line:
+                    lucy_monologue.note(voice, said, db=db, extra={"condensed": False, "expanded": "proposal"})
+        except Exception:
+            db.execute("ROLLBACK TO reply")
+        db.execute("RELEASE reply")
+    if entry[1] != lazy_omit() and not begun:   # a silent turn ("(no reply text)") is heard as silence
+        _chat(db, key, entry, payload)   # an initiative turn's own prompt (MARK and its nonce) is LucyTop's, never the owner's
 
 
 def _turn_mark(key, payload, entry, db):
@@ -565,7 +615,7 @@ def _within(fn, deadline):
             box.append(fn())
         except Exception:
             box.append(None)
-    thread = threading.Thread(target=work, daemon=True)
+    thread = threading.Thread(target=lucy_message.carried(work), daemon=True)
     thread.start()
     thread.join(max(0.0, deadline-time.monotonic()))
     return box[0] if box else None

@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 import lucytop.core.config as lucy_config
+import lucytop.storage.message as lucy_message
 
 LUCYTOP = Path(__file__).resolve().parents[3]/"lucytop.py"   # the root launcher
 SECTIONS = ("all", "resources", "info", "docker", "access", "network", "storage", "apps", "connections")
@@ -93,7 +94,7 @@ def _bounded(fn, wait):
             box.append(("ok", fn()))
         except Exception as exc:
             box.append(("err", exc))
-    thread = threading.Thread(target=work, daemon=True)
+    thread = threading.Thread(target=lucy_message.carried(work), daemon=True)
     thread.start()
     thread.join(wait)
     if not box:
@@ -2508,8 +2509,9 @@ def _journal(name, kwargs):
 def _journaled(fn):
     @functools.wraps(fn)
     def tool(**kwargs):
+        import lucytop.plane.turns as lucy_turns
         _journal(fn.__name__, kwargs)
-        return fn(**kwargs)
+        return lucy_turns.called(fn.__name__, kwargs, lambda: fn(**kwargs), src="session:claude", like=_session)
     return tool
 
 
@@ -2562,7 +2564,7 @@ def _lucy_journaled(fn, allowed=None):
     def tool(**kwargs):
         _lucy_record(kind, fn.__name__, json.dumps(kwargs, default=str, sort_keys=True))
         try:
-            out = fn(**kwargs)
+            out = _on_bus(fn, kwargs)
         except Exception as exc:
             _lucy_record("error", fn.__name__, f"{type(exc).__name__}: {exc}")
             raise
@@ -2572,6 +2574,19 @@ def _lucy_journaled(fn, allowed=None):
             out += _retrieval_note()
         return out
     return tool
+
+
+def _on_bus(fn, kwargs):
+    """fn(**kwargs) for a voice, with its tool.call and tool.result on the machine bus (plane/turns.py), answering what
+    started this pane's turn. A server of no voice's pane has no turn to answer: it just runs."""
+    import lucytop.plane.turns as lucy_turns
+    key, voice = os.environ.get("LUCY_PANE") or "", _voice()
+    if voice is None:
+        return fn(**kwargs)
+    return lucy_turns.called(fn.__name__, kwargs, lambda: fn(**kwargs), src=f"session:{voice}", lead=lambda db: lucy_turns.cause(db, key))
+
+
+_session = lucy_message.Work(why="a Claude Code session asked LucyTop")   # this server's: said once, when it first asks
 
 
 def _native_brief() -> str:
@@ -2602,15 +2617,19 @@ def _task_paused():
         return True
 
 
-def _granted(name):
-    """A granted catalog tool served to a task: the catalog fn's signature, run through tools.dispatch (masked, capped)."""
+def _granted(name, run):
+    """A granted catalog tool served to a task: the catalog fn's signature, run through tools.dispatch (masked, capped),
+    its call and result on the machine bus as the run's."""
     import lucytop.llm.tools as lucy_tools
+    import lucytop.plane.tasks as lucy_tasks
+    import lucytop.plane.turns as lucy_turns
 
     @functools.wraps(lucy_tools.CATALOG[name].fn)
     def tool(**kwargs):
         if _task_paused():
             return "Error: paused (F12); the run resumes when the owner resumes"
-        return lucy_tools.dispatch(name, kwargs, role="task")
+        return lucy_turns.called(name, kwargs, lambda: lucy_tools.dispatch(name, kwargs, role="task"), src="tasks:"+run.partition(":")[0],
+                                 lead=lambda db: lucy_tasks.cause(db, run))
     return tool
 
 
@@ -2648,7 +2667,7 @@ def task_tools(grant, run):
         except Exception as exc:
             return f"Error: {type(exc).__name__}: {exc}"
         return REQUESTED.format(id=i)
-    return (*(_granted(n) for n in grant), request_tool)
+    return (*(_granted(n, run) for n in grant), request_tool)
 
 
 def luke_tools():

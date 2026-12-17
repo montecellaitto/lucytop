@@ -872,3 +872,8 @@ The owner's rulings from the Dec 16 working session. The designs are 52 (archite
 - (owner, Dec 16, M1b: "do it as directed and figure it out") **M1b is one milestone.** The log keeps only the durable lane (`config/data/bus_lanes.yaml`); system log lines, readings and the journal stay off it. `tool.call` and `tool.result` join it in M2 with the envelope.
 - (owner, Dec 17, M1b go: "35 Gbs is fine but should be adjustable") **Backups keep 7 daily, 4 weekly and 12 monthly copies,** about 35 GB in a year; the counts, `backup.latest_only` and `backup.min_free_gb` are the owner's to change in F8 Settings (owner-only).
 - (owner, Dec 17, M1b go: "gone from the machine is fine") **Forget promises "gone from this machine".** Backups here are rewritten; a copy on another disk, in Time Machine or a cloud is out of reach, and LucyTop says so (60 §8 question 3).
+- (owner, Dec 17, M2 plan approved) **An act at one of the owner's doors may start a chain of causes** when nothing led to it; a `decide` on a request still points at the request.
+- (owner, Dec 17, same) **The registry names every kind LucyTop sends,** today's topics included, beyond 60 §3.3's table.
+- (owner, Dec 17, same) **A missing cause never blocks an act.** The message is kept, says "cause not recorded", and is counted; tests fail on any.
+- (owner, Dec 17, same) **One response per voice until Mike** (M5) puts them together.
+- (owner, Dec 17: "create the exact protocol documentation and uses") **The protocol has its own exact page,** `docs/message-protocol.md`, kept equal to the code by a test.

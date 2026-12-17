@@ -1,0 +1,97 @@
+# The kinds of message on the machine bus (Beta 3 M2; 60 §3.3). One entry per kind; docs/message-protocol.md shows how each
+# is used, config/data/schemas/messages/<family>.json is the exact shape of its body. Not a setting: the shipped file is
+# the one read. Who may send the owner's kinds is fixed in code too (storage/message.py OWNER_ONLY, DOORS).
+#
+#   lane    durable: kept on the log until you forget it. live: delivered, never kept
+#   from    the components that may send it (the part of `from` before the colon); any: whoever
+#   to      who it is for when the sender doesn't say; all: whoever listens
+#   ask     true: it wants one response, whose cause is this message
+#   root    true: nothing has to have led to it. An owner door's message never needs a cause
+#   topics  the names the code publishes and subscribes by (fnmatch; an exact one beats a pattern, a longer pattern a
+#           shorter one). The kind's own name is always one of them. A new topic goes here, and in bus_lanes.yaml
+#   as      topic -> the function part of `from`, when it isn't the topic's first word
+#   since   the milestone that starts using a kind nothing sends yet
+
+# Speech: what participants say to each other ----------------------------------------------------------------------------
+say:        {family: speech, lane: durable, from: [owner], to: all, ask: true, root: true, topics: [stream.owner]}
+deliver:    {family: speech, lane: durable, from: [session], ask: true}
+ask:        {family: speech, lane: durable, from: [session], to: owner, ask: true, since: M5}
+response:   {family: speech, lane: durable, from: [session, librarian, tools, tasks], topics: [plan.result]}
+utterance:  {family: speech, lane: durable, from: [session, librarian, pane], to: all, topics: [stream.*, focus.*, mind.monologue]}
+handoff:    {family: speech, lane: durable, from: [session], to: "session:lucy", ask: true, topics: [plan.handoff]}
+propose:    {family: speech, lane: durable, from: [session], to: all, ask: true, since: M5}
+agree:      {family: speech, lane: durable, from: [session], to: all, topics: [chat.agreed]}
+chat:       {family: speech, lane: durable, from: [session, librarian], to: all, topics: [chat.*]}   # a conversation queued, marked, merged, closed
+
+# Mind: what changes in the graph of ideas, as deltas, never as free text ------------------------------------------------
+idea.form:      {family: mind, lane: durable, from: [any], to: all, since: M3}
+idea.revise:    {family: mind, lane: durable, from: [any], to: all, since: M3}
+idea.link:      {family: mind, lane: durable, from: [any], to: all, since: M3}
+idea.unlink:    {family: mind, lane: durable, from: [any], to: all, since: M3}
+idea.commit:    {family: mind, lane: durable, from: [any], to: all, since: M3}
+idea.dormant:   {family: mind, lane: durable, from: [librarian], to: all, since: M3}
+idea.rehydrate: {family: mind, lane: durable, from: [librarian], to: all, since: M3}
+idea.compose:   {family: mind, lane: durable, from: [librarian, session], to: all, since: M3}
+idea.supersede: {family: mind, lane: durable, from: [any], to: all, since: M3}
+idea.pin:       {family: mind, lane: durable, from: [owner], to: all, root: true, since: M3}
+attend:         {family: mind, lane: live, from: [librarian], to: all, since: M3}
+wake:           {family: mind, lane: durable, from: [librarian], topics: [initiative.nudge], as: {initiative.nudge: initiative}}
+schedule:       {family: mind, lane: durable, from: [session], to: all, since: M5}
+
+# World: what the machine does, and what LucyTop does to it --------------------------------------------------------------
+observe:       {family: world, lane: durable, from: [librarian, collector, tools, lucytop, tasks, session], to: all, root: true,
+                topics: [mind.surprise, mind.forecast, mind.forecast_hit, mind.episode],
+                as: {mind.surprise: surprise, mind.forecast: surprise, mind.forecast_hit: surprise, mind.episode: surprise}}
+state.changed: {family: world, lane: live, from: [collector, lucytop], to: all, root: true, topics: [state.changed.*], as: {state.changed.*: readings}}
+logs.batch:    {family: world, lane: live, from: [collector, lucytop], to: all, root: true}
+exec.out:      {family: world, lane: durable, from: [owner, tools, librarian], to: machine, topics: [service.action], as: {service.action: services}}
+app.in:        {family: world, lane: durable, from: [tools], to: all, since: M9}
+
+# Control: what the owner decides, and what follows from it --------------------------------------------------------------
+decide:          {family: control, lane: durable, from: [owner], to: all, root: true, topics: [action.approved, action.rejected]}
+forget:          {family: control, lane: durable, from: [owner], to: all, root: true, topics: [knowledge.erased]}
+pause:           {family: control, lane: durable, from: [owner], to: all, root: true, topics: [pause.*]}
+initiative:      {family: control, lane: durable, from: [owner], to: all, root: true, topics: [initiative.level]}
+laws:            {family: control, lane: durable, from: [owner], to: all, root: true, since: M5}
+grant:           {family: control, lane: durable, from: [owner], to: all, root: true, since: M9}
+act:             {family: control, lane: durable, from: [owner], to: all, root: true, since: M8}   # a tile's button pressed
+steer:           {family: control, lane: durable, from: [owner], to: all, root: true, topics: [mind.steer, mind.focus, chat.filed, chat.unmarked]}
+action.proposed: {family: control, lane: durable, from: [any], to: owner}
+action.decided:  {family: control, lane: durable, from: [any], to: all, topics: [action.*]}   # every later step of an action: started, finished, expired, stale
+draft:           {family: control, lane: durable, from: [owner, session, tasks, librarian], to: owner, topics: [draft.*]}
+settings.changed: {family: control, lane: durable, from: [owner, librarian], to: all}
+chain.saved:     {family: control, lane: durable, from: [owner], to: all, topics: [chain.*], as: {chain.*: control}}
+habit:           {family: control, lane: durable, from: [librarian], to: all, topics: [habit.*]}
+selfmod:         {family: control, lane: durable, from: [librarian, owner, tasks], to: all, topics: [selfmod.*]}
+init.run:        {family: control, lane: durable, from: [owner, session, tasks], to: librarian}
+initiative.act:  {family: control, lane: durable, from: [session], to: all, topics: [initiative.*]}
+stack:           {family: control, lane: durable, from: [owner, session, librarian], to: all, topics: [stack.*]}
+
+# Plumbing: how the parts ask each other for things, and how they are doing ----------------------------------------------
+recall.query:    {family: plumbing, lane: durable, from: [any], to: "librarian:recall", ask: true}
+recall.decided:  {family: plumbing, lane: durable, from: [librarian, tools]}   # tools: looked up in the asker's own process, when the librarian is down
+tool.call:       {family: plumbing, lane: durable, from: [session, tasks], to: tools, ask: true}
+tool.result:     {family: plumbing, lane: durable, from: [tools]}
+idea.strong:     {family: plumbing, lane: durable, from: [librarian], to: all}   # until M3 says it as idea.form
+memory.auto:     {family: plumbing, lane: durable, from: [librarian], to: all}   # the same
+llm.call:        {family: plumbing, lane: live, from: [any], to: gateway, topics: [llm.*]}   # its record is llm_calls
+pad.show:        {family: plumbing, lane: live, from: [any], to: pad, since: M8}
+pad.edit:        {family: plumbing, lane: live, from: [any], to: pad, since: M8}
+pad.input:       {family: plumbing, lane: durable, from: [owner], to: all, root: true, since: M8}
+sub:             {family: plumbing, lane: durable, from: [owner, session, librarian], to: all, since: M5}
+unsub:           {family: plumbing, lane: durable, from: [owner, session, librarian], to: all, since: M5}
+system.topology: {family: plumbing, lane: live, from: [lucytop], to: all, root: true, since: M7}
+system.map:      {family: plumbing, lane: live, from: [lucytop], to: all, root: true, since: M7}
+journal:         {family: plumbing, lane: live, from: [any], to: all, topics: [journal.*, episode.ended], as: {journal.*: journal, episode.ended: journal}}
+knowledge:       {family: plumbing, lane: live, from: [any], to: all, topics: [knowledge.*], as: {knowledge.*: index}}
+memory.novel:    {family: plumbing, lane: live, from: [librarian], to: tasks}
+librarian.summary: {family: plumbing, lane: live, from: [librarian], to: all, topics: ["librarian.summary*"], as: {"librarian.summary*": digest}}
+mind:            {family: plumbing, lane: live, from: [session, librarian], to: all, topics: [mind.working_set, mind.now, mind.share]}   # until attend
+dream:           {family: plumbing, lane: live, from: [librarian], to: all, topics: [dream.*]}
+task:            {family: plumbing, lane: live, from: [tasks], to: all, topics: [task.*]}
+models.pull:     {family: plumbing, lane: live, from: [tasks], to: all}
+summary:         {family: plumbing, lane: live, from: [any], to: all, root: true, topics: [summary.*]}
+store:           {family: plumbing, lane: live, from: [any], to: all, root: true, topics: [store.*]}
+backup:          {family: plumbing, lane: live, from: [collector], to: all, root: true, topics: [backup.*]}
+ui.freeze:       {family: plumbing, lane: live, from: [any], to: all, root: true}
+bus:             {family: plumbing, lane: live, from: [any], to: all, root: true, topics: [bus.*]}

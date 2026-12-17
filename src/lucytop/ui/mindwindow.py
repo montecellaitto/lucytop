@@ -1209,7 +1209,7 @@ def write_focus(focus, publish=True):
     if publish and lucy_store.path().exists():
         try:
             with lucy_store.connect() as db:
-                lucy_store.publish(db, "mind.focus", "control", {"focus": focus})
+                lucy_store.publish(db, "mind.focus", "control", {"focus": focus}, src="owner:mind")
         except Exception:
             pass
     return focus

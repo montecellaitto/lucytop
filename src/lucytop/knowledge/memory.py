@@ -52,6 +52,7 @@ from contextlib import contextmanager
 import lucytop.core.config as lucy_config
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as lucy_store
+import lucytop.storage.message as lucy_message
 
 class Unavailable(ImportError):
     """numpy is missing: memory clustering, novelty and fragmenting are off (the one-line reason is the message).
@@ -721,7 +722,8 @@ def _propose(db, engine, item, text, vec, auto=None):
     payload = {"id": _clean(item.get("id"))[:FIELD], "kind": _clean(item.get("kind") or "")[:FIELD],
                "ref": _clean(item.get("ref") or item.get("id"))[:FIELD], "at": item.get("at"),
                "text": text[:int(_cfg("item_chars"))], "near": shown, **({"auto": auto} if auto else {})}
-    event = lucy_store.publish(db, "memory.novel", "librarian", fit(payload, int(lucy_config.get("collector.event_bytes"))))
+    event = lucy_store.publish(db, "memory.novel", "librarian", fit(payload, int(lucy_config.get("collector.event_bytes"))),
+                               cause=_line_of(db, item) or lucy_message.cause_now(db))
     try:
         lucy_tasks.queue(db, "memory_propose", "memory.novel", event=event)
     except ValueError:
@@ -927,6 +929,12 @@ def auto_verdict(db, text, similarity, now=None) -> str | None:
     if similarity is not None and float(similarity) <= float(_cfg("auto.max_similar")):
         return "unique"
     return None
+
+
+def _line_of(db, item):
+    """The message a conversation line came by, when the item is one (line:<journal id>), else None."""
+    kind, _, entry = str(item.get("id") or "").rpartition(":")
+    return lucy_message.line(db, int(entry)) if kind in ("line", "act") and entry.isdigit() else None
 
 
 def _hypothesis(line):

@@ -38,6 +38,7 @@ import lucytop.knowledge.mind as lucy_mind
 import lucytop.knowledge.monologue as lucy_monologue
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as lucy_store
+import lucytop.storage.message as lucy_message
 
 OWNER = "owner"
 VERBS = ("focus", "keep", "let_go")
@@ -562,7 +563,7 @@ def _act(voice, verb, item, ref, text, db, mark):
     try:
         entry = lucy_journal.record_now(d, "user", "finding", text, key=pane, refs=refs)
         event = lucy_store.publish(d, TOPIC, OWNER, {"voice": voice, "verb": verb, "item": item, "ref": ref, "by": OWNER,
-                                                     "text": text, "journal": entry}, commit=False)
+                                                     "text": text, "journal": entry}, commit=False, src=lucy_message.door("mind"))
         if mark:
             current = marks(d, voice)
             if current is None:   # unreadable or broken marks: the owner's act starts them afresh (the bus keeps the record)

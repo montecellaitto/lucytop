@@ -33,6 +33,7 @@ Wiring: _tools is llm/tools.py (the catalog: check_grant, dispatch, CATALOG); _c
 _start is the gateway call, which hands a task with a grant its task tool server, task_server(grant, run) (lucy/mcp.py
 --profile task --grant a,b --run <id>: the grant plus request_tool, whose request becomes an action through ask())."""
 import base64
+import contextlib
 import fnmatch
 import hashlib
 import json
@@ -52,6 +53,7 @@ import lucytop.plane.actions as lucy_actions
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
+import lucytop.storage.message as lucy_message
 
 STATES = ("queued", "running", "waiting", "done", "failed", "cancelled", "skipped")
 OPEN = ("queued", "running", "waiting")
@@ -319,6 +321,32 @@ def _event(db, topic, run, name, **more):
     lucy_store.publish(db, topic, "task", {"run": run, "name": name, **more}, commit=False)
 
 
+def cause(db, run):
+    """What a run answers: what was going on when it was queued, else its newest event, else that its trigger came (said
+    once, and kept with the run)."""
+    row = db.execute("SELECT name, input FROM tasks WHERE id=?", (run,)).fetchone()
+    body = row and _decode(row[1]) or {}
+    if body.get("cause") is not None or body.get("events"):
+        return body["cause"] if body.get("cause") is not None else body["events"][-1]
+    if row is None:
+        return None
+    with db:
+        made = lucy_store.publish(db, "observe", "task", {"why": f"the task {row[0]} was due ({body.get('trigger') or 'demand'})"},
+                                  commit=False, src="tasks:runner", cause=None)
+        db.execute("UPDATE tasks SET input=json_set(input, '$.cause', ?) WHERE id=?", (made, run))
+    return made
+
+
+@contextlib.contextmanager
+def _answering(db, r):
+    """Everything published inside answers run r's cause."""
+    body = r["input"]
+    if body.get("cause") is None and not body.get("events"):
+        body["cause"] = cause(db, r["id"])
+    with lucy_message.work(body["cause"] if body.get("cause") is not None else (body.get("events") or [None])[-1]):
+        yield
+
+
 def _trial_prompt(db, r, d, body):
     """A self-modification trial's candidate prompt for this run (knowledge/trial.py prompt_for: selfmod.trial_share of a
     knowledge task's runs by a stable hash; the variant is recorded in the run's input), else None. Never fails a run."""
@@ -356,11 +384,12 @@ def queue(db, name, trigger: str, now=None, *, input=None, meta=None, event=None
                 db.execute("UPDATE tasks SET input=? WHERE id=?", (json.dumps(body), queued["id"]))
             return None
         run = f"{name}:{int(now)}:{secrets.token_hex(3)}"
+        led = None if event is not None else lucy_message.cause_now(db)
         body = {"trigger": lucy_store.mask_text(str(trigger))[0], "messages": [], "waiting_action": None, "calls": 0,
                 **({"input": lucy_store.mask_lines(input)} if input is not None else {}),
                 **({"meta": lucy_store.mask_lines(meta)} if meta is not None else {}),
                 **({"events": [int(event)]} if event is not None else {}),
-                **({"origin": origin} if origin else {})}
+                **({"origin": origin} if origin else {}), **({"cause": led} if led is not None else {})}
         db.execute("INSERT INTO tasks(id,name,state,created,input) VALUES(?,?,'queued',?,?)", (run, name, now, json.dumps(body)))
     return run
 
@@ -791,12 +820,14 @@ class Runner:
             got = call.poll()
             if got is not None:
                 del self.inflight[run]
-                if began == CHAIN:
-                    self._chained(db, r, got)
-                else:
-                    self._finished(db, r, defs.get(r["name"]), got, began)
+                with _answering(db, r):
+                    if began == CHAIN:
+                        self._chained(db, r, got)
+                    else:
+                        self._finished(db, r, defs.get(r["name"]), got, began)
         for r in [_run(x) for x in db.execute("SELECT * FROM tasks WHERE state='waiting' ORDER BY created")]:
-            self._decided(db, r, paused)
+            with _answering(db, r):
+                self._decided(db, r, paused)
         self._models(db, lucy_pause.blocks(db, "action"))
         if not paused:
             self._settle(db)
@@ -847,7 +878,8 @@ class Runner:
                 self._end(db, r, "skipped", "task not runnable")
                 continue
             if "chain" in d:
-                self._chain(db, r, d, now)
+                with _answering(db, r):
+                    self._chain(db, r, d, now)
                 continue
             if json.loads(row["input"] or "{}").get("trigger") != "demand" and self._waits(db, d, now):
                 continue   # held: stays queued (one open run per task), tried again once the wait is over
@@ -859,7 +891,8 @@ class Runner:
                 else:
                     self._end(db, r, "skipped", "budget")
                 continue
-            self._call(db, r, d, now)
+            with _answering(db, r):
+                self._call(db, r, d, now)
 
     def _chain(self, db, r, d, now, resume=None):
         """Start (or resume) a chain run with no model call: the chain runs on its own thread (chains.Call), held in
@@ -1146,7 +1179,10 @@ class Runner:
                                   else "arguments changed since approval"):
             return
         try:
-            out, ok = _tools.dispatch(tool, a.payload.get("args") or {}), True
+            import lucytop.plane.turns as lucy_turns
+            args = a.payload.get("args") or {}
+            out, ok = lucy_turns.called(tool, args, lambda: _tools.dispatch(tool, args), src="tasks:"+r["name"].replace(":", "-"),
+                                        lead=lambda db: lucy_message.about(db, f"action:{a.id}", ("action.*",))), True
         except Exception as exc:
             out, ok = f"failed: {exc}", False
         most = int(lucy_config.get("tasks.tool_result_bytes"))
@@ -1203,7 +1239,8 @@ def _carry_model(a, stop):
     import lucytop.models.actions as lucy_model_actions
     with lucy_store.connect() as db:
         try:
-            ok, note = lucy_model_actions.carry(db, a, stop)
+            with lucy_message.work(lucy_message.about(db, f"action:{a.id}", ("action.*",))):
+                ok, note = lucy_model_actions.carry(db, a, stop)
         except Exception as exc:
             ok, note = False, f"{type(exc).__name__}: {exc}"
         lucy_actions.finish(db, a.id, ok, note=str(note)[:500])

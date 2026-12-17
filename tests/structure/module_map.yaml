@@ -35,6 +35,7 @@ lucy_audit.py: src/lucytop/plane/audit.py       # new for the beta-exit soak (de
 lucy_db.py: src/lucytop/storage/db.py              # every SQLite file opened one tuned way, durable commits, pooled connections
 lucy_backup.py: src/lucytop/storage/backup.py      # nightly snapshots, the restore drill, restore
 lucy_log.py: src/lucytop/storage/log.py            # the durable lane: segments, append, read, query
+lucy_message.py: src/lucytop/storage/message.py    # the kinds of message, their envelope, and what the running work answers
 lucy_machine_bus.py: src/lucytop/storage/bus.py    # the Bus interface: sqlite, or nats (team extra)
 lucy_relay.py: src/lucytop/storage/relay.py        # the outbox relay: events rows to the log, once, in order
 lucy_vec.py: src/lucytop/storage/vec.py            # sqlite-vec, or why numpy goes on searching
@@ -67,6 +68,7 @@ lucy_monologue.py: src/lucytop/knowledge/monologue.py  # new in plan 29 Task 11:
 lucy_digest.py: src/lucytop/knowledge/digest.py  # new in mind2: the librarian's readable collector lines for the Bus chat
 lucy_attention.py: src/lucytop/knowledge/attention.py  # new in plan 44 T1: the readable mind (attention, the owner's steering)
 lucy_chat.py: src/lucytop/plane/chat.py              # new in plan 44 T4b: the group chat (stream.owner, deliveries, consensus)
+lucy_turns.py: src/lucytop/plane/turns.py            # Beta 3 M2: what a voice's turn answers, and the tools used on the way
 lucy_selfmod.py: src/lucytop/knowledge/selfmod.py  # new in plan 35 Task 9: guarded self-modification (SCOPE in code, versions, checkpoints, freeze; I21)
 lucy_trial.py: src/lucytop/knowledge/trial.py  # new in plan 35 Task 10: self-modification trials (measures, probes, decide, watch and rollback)
 lucy_outcomes.py: src/lucytop/knowledge/outcomes.py  # new in doc 51 mechanism 11: outcomes, every act with its readings before and after (pointers), the owner's labels

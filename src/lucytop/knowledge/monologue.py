@@ -65,6 +65,7 @@ import lucytop.knowledge.mind as lucy_mind
 import lucytop.knowledge.stacks as lucy_stacks
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as lucy_store
+import lucytop.storage.message as lucy_message
 
 NOTICE = ("wake packet unavailable — the librarian is not running: finding by meaning is down, so not found means not "
           "sure; your tools still answer (recall by keywords only)")
@@ -119,6 +120,7 @@ def writer(refs):
     return (NARRATOR_KIND, None) if refs.get("narrator") else (BEFORE, None)
 
 
+@lucy_message.because("older lines were moved to their own streams")
 def migrate(db) -> dict:
     """The old shared monologue into the per-voice form (see the module doc): {stream, narrator, before} counts of the
     entries moved now. Only refs change; nothing is dropped; idempotent (only `shared` rows are touched)."""
@@ -605,8 +607,8 @@ def _since(db, voice, since, now, mind_db=None, own=False, placed=None):
         for c in closed_focus(db, since, now):
             out.append(_since_words("closed", who=c["voice"], task=clean(c["task"], 120, False)))
         floor = db.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]-int(since_setting("event_window"))
-        top = db.execute("SELECT topic, COUNT(*) FROM events WHERE id>? AND at>? AND topic NOT LIKE 'journal.%' AND topic NOT LIKE "
-                         "'stream.%' GROUP BY topic ORDER BY COUNT(*) DESC, topic", (floor, since)).fetchall()
+        top = [r for r in db.execute("SELECT topic, COUNT(*) FROM events WHERE id>? AND at>? GROUP BY topic ORDER BY COUNT(*) DESC, topic",
+                                     (floor, since)) if not r[0].startswith(("journal.", "stream.", *lucy_message.QUIET))]
     except (sqlite3.Error, ValueError):
         top = []
     if top:
@@ -1142,7 +1144,7 @@ def _nearest(voice, prompt, search, now, state, marks, placed=()):
         if cut and len(cut) < len(text):
             cut = cut.encode()[:max(0, most-len("…".encode()))].decode("utf-8", "ignore").rstrip()+"…"
         entries.append(line+("\n"+cut if cut else ""))
-        placed.append({f: h.get(f) for f in ("id", "kind", "title", "ref", "text", "stack_kind", "cite", "status", "at", "folded")})
+        placed.append({f: h.get(f) for f in ("id", "kind", "title", "ref", "text", "stack_kind", "cite", "status", "at", "folded", "strength", "local_only")})
     if down:
         entries.append(DOWN)
     elif not entries:
@@ -1278,19 +1280,34 @@ def write_token(voice, token):
         pass
 
 
+LOOKED = {}   # voice -> what its last wake packet found ({hits, notice, ms}), for the hook to say once the turn is known
+
+
+def looked(db, voice):
+    """The wake packet's look into memory on the machine bus, inside the hook's transaction, answering the turn's start."""
+    import lucytop.knowledge.recall as lucy_recall
+    got = LOOKED.pop(voice, None)
+    if got is not None:
+        lucy_recall.said(db, {"for": "wake packet"}, f"session:{voice}", got["hits"], got["notice"], got["ms"])
+
+
 def _context(voice, prompt, wait, full):
     """(context, token) from the librarian within wait; (NOTICE, None) when it does not answer."""
     import lucytop.knowledge.recall as lucy_recall
     _voice(voice)
-    wait = float(lucy_config.get("knowledge.hook_wait")) if wait is None else wait
+    wait, began = float(lucy_config.get("knowledge.hook_wait")) if wait is None else wait, time.monotonic()
     reply = lucy_recall.ask({"context": voice, "prompt": clean(prompt or "", lucy_config.number("mind.prompt_chars", PROMPT_CHARS)),
                              "full": bool(full), "since": "" if full else read_token(voice)}, wait)
     got = reply.get("context") if isinstance(reply, dict) else None
     token = reply.get("token") if isinstance(reply, dict) and isinstance(reply.get("token"), str) else None
+    LOOKED[voice] = {"hits": [h for h in reply.get("placed") or () if isinstance(h, dict) and h.get("id")] if isinstance(reply, dict) else [],
+                     "notice": reply.get("notice") or "" if isinstance(reply, dict) else lucy_recall.NOTICE, "ms": lucy_recall.ms_since(began)}
     if not isinstance(got, str) or not got.strip():   # doc 51 principle 10: degrade and say so, never blank
         try:   # the exact parts from state.sqlite3 here, nearest by keywords (recall's fallback, knowledge.fallback_wait)
             now = time.time()
-            got, token = build(voice, prompt, fresh=True, now=now), f"{DOWN_TOKEN}{now:.3f}:{_heartbeat()}"
+            placed = []
+            got, token = build(voice, prompt, fresh=True, now=now, placed=placed), f"{DOWN_TOKEN}{now:.3f}:{_heartbeat()}"
+            LOOKED[voice]["hits"] = placed
             got = got if DOWN in got else got+"\n"+DOWN   # confirmed like any (DOWN_TOKEN): the next "last turn" is right
         except Exception:
             return NOTICE, None

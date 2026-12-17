@@ -65,7 +65,7 @@ def test_held_handoffs_shown_and_rewritten_on_pause_events():
     handoff.save("tidy", PLAN)
     handoff.handoff("read the logs", "tidy them", "tidy", 1, sender="CC")
     with store.connect() as db:
-        lucy_pause.on(db, "test")
+        lucy_pause.on(db, "cli")
     views.subscribe(threading.Event(), subscribe=events_from({"id": 3, "topic": "pause.on", "payload": {}}), initial=False)
     text = (views.folder()/"console-plans"/"tidy.md").read_text()
     assert "1 handoff(s) held for Lucy" in text and "paused (F12)" in text

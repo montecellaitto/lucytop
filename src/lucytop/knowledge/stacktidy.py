@@ -35,6 +35,7 @@ import lucytop.knowledge.stacks as lucy_stacks
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.pause as lucy_pause
 import lucytop.plane.store as lucy_store
+import lucytop.storage.message as lucy_message
 
 AUTHOR = "librarian"
 TASK = "stacks_refresh"
@@ -258,7 +259,7 @@ def archive_folded(fold, keep, draft_id, door):
                                     lucy_grammar.say("stack.archive", record),
                                     refs={"stack": ref, "act": "stack.archive", "by": lucy_stacks.OWNER, "door": door,
                                           "draft": draft_id})
-            lucy_store.publish(db, "stack.archive", lucy_stacks.OWNER, record, commit=False)
+            lucy_store.publish(db, "stack.archive", lucy_stacks.OWNER, record, commit=False, src=lucy_message.speaker(door))
     return dest
 
 

@@ -32,6 +32,7 @@ from types import MappingProxyType
 
 import lucytop.core.config as lucy_config
 import lucytop.plane.store as lucy_store
+import lucytop.storage.message as lucy_message
 
 PROMPTS = ("memory_propose", "memory_coalesce", "memory_fragment", "file_summary", "mind_reflect", "mind_label")
 # The recall recency carve-out (plan 46 amendment, owner Dec 14): exactly these keys under knowledge.*, with these ranges
@@ -361,11 +362,11 @@ def _version(db, name, body):
     return n
 
 
-def _decided(db, mark, verb, title, payload, kind="optimizer"):
+def _decided(db, mark, verb, title, payload, kind="optimizer", by=None):
     """The event and a closed action (✓ self-applied, ↺ rolled back) in the caller's transaction, so the owner sees it in
     Command & Decisions. Recorded by the librarian, decided_by selfmod: never an owner door."""
     import lucytop.plane.actions as lucy_actions
-    lucy_store.publish(db, f"selfmod.{verb}", "librarian", payload, commit=False)
+    lucy_store.publish(db, f"selfmod.{verb}", "librarian", payload, commit=False, src=lucy_message.speaker(by) if by else None)
     lucy_actions.record_self_applied(db, kind, f"{mark} {title}"[:200], payload)
 
 
@@ -493,7 +494,7 @@ def _back(name, version, by, evidence, explain=None):
         _decided(db, "↺", "rolled_back" if auto else "reverted",
                  f"{'rolled back' if auto else 'reverted'} {name} to before v{version} (v{out['n']})",
                  {"name": name, "version": out["n"], "reverts": int(version), **({"evidence": evidence} if auto else {})},
-                 kind="rollback")
+                 kind="rollback", by=by)
         if explain is not None:
             _explained(db, name, "rolled_back", explain(out["n"]), out["n"])
     note = f"self-modification: {name} {'rolled back' if auto else 'reverted'}"
@@ -506,7 +507,7 @@ def _back(name, version, by, evidence, explain=None):
     return out["n"]
 
 
-def checkpoint(label=None):
+def checkpoint(label=None, by=None):
     """A named snapshot of every self-modifiable prompt and tunable (their overrides; None = the repo default).
     Labels are unique. Returns the label."""
     with lucy_store.connect() as db:
@@ -527,7 +528,8 @@ def checkpoint(label=None):
         db.execute("INSERT INTO versions(kind,version,created,body,active,metrics) VALUES(?,?,?,?,0,NULL)",
                    (CHECKPOINT_KIND, label, time.time(), json.dumps({**lucy_store.mask({"tunables": tunables}),
                                                                      "prompts": prompts, "redacted": redacted}, sort_keys=True)))
-        lucy_store.publish(db, "selfmod.checkpoint", "librarian", {"label": label}, commit=False)
+        lucy_store.publish(db, "selfmod.checkpoint", "librarian", {"label": label}, commit=False,
+                           src=lucy_message.speaker(by) if by else None)
     return label
 
 
@@ -563,7 +565,7 @@ def restore(label, *, by):
             record.update({"text": want} if name in PROMPTS else {"value": want})
             _version(db, name, record)
         _decided(db, "↺", "restored", f"restored checkpoint {label} ({len(values)+len(prompts)} changed)",
-                 {"checkpoint": str(label), "names": sorted((*values, *prompts))}, kind="rollback")
+                 {"checkpoint": str(label), "names": sorted((*values, *prompts))}, kind="rollback", by=by)
     lucy_settings.selfmod_restore(values, prompts, f"self-modification: checkpoint {label} restored", by=by, also=also)
     return sorted((*values, *prompts))
 
@@ -573,7 +575,7 @@ def freeze():
     import lucytop.lucy.settings as lucy_settings
     lucy_settings.set_value("lucytop.yaml:selfmod.enabled", False)
     with lucy_store.connect() as db:
-        lucy_store.publish(db, "selfmod.frozen", "librarian", {"enabled": False})
+        lucy_store.publish(db, "selfmod.frozen", "librarian", {"enabled": False}, src=lucy_message.door("control"))
 
 
 def unfreeze(*, by):
@@ -584,7 +586,7 @@ def unfreeze(*, by):
         raise ValueError(f"only the owner, from Control or the CLI, may unfreeze self-modification, not {by!r}")
     lucy_settings.set_value("lucytop.yaml:selfmod.enabled", True)
     with lucy_store.connect() as db:
-        lucy_store.publish(db, "selfmod.frozen", "librarian", {"enabled": True})
+        lucy_store.publish(db, "selfmod.frozen", "librarian", {"enabled": True}, src=lucy_message.speaker(by))
 
 
 # Self-tuning (plan 46 T3; design 45 §3, 45a §2 and §5) -------------------------------------------------------------------
@@ -1001,7 +1003,8 @@ def kick(stop=None, idle=None):
     def run():
         try:
             if not (stop and stop()) and (idle or _idle)() and enabled() and not (stop and stop()):
-                tune_step()
+                with lucy_message.work(why="new samples of how LucyTop does"):
+                    tune_step()
         except Exception as exc:
             lucy_config.warn(f"selfmod: event-driven tune failed: {lucy_store.mask_text(repr(exc))[0][:200]}")
         finally:
@@ -1091,7 +1094,7 @@ def run_cli(args, out=None):
             n = revert(rest[0], int(rest[1]), by="cli")
             text = f"reverted {rest[0]} to before v{rest[1]} (v{n})"
         elif cmd == "checkpoint" and len(rest) <= 1:
-            text = f"checkpoint {checkpoint(rest[0] if rest else None)} taken"
+            text = f"checkpoint {checkpoint(rest[0] if rest else None, by='cli')} taken"
         elif cmd == "restore" and len(rest) == 1:
             moved = restore(rest[0], by="cli")
             text = f"restored checkpoint {rest[0]}: " + (", ".join(moved) if moved else "nothing differed")

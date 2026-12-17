@@ -26,6 +26,7 @@ import lucytop.core.keys as lucy_keys
 import lucytop.core.text as lucy_layout
 import lucytop.ui.control as control
 import lucytop.ui.sources as sources
+import lucytop.storage.message as lucy_message
 
 FOLDER, CHANGES = "folder", "changes"
 CHANGE, KIND, PAGE = "change:", "kind:", "page:"
@@ -200,7 +201,7 @@ def _owner_act(topic, door, ref, **record):
         with db:
             lucy_journal.record_now(db, DOORS[door], "action", lucy_grammar.say(topic, record),
                                     refs={"stack": ref, "act": topic, "by": "owner", "door": door})
-            lucy_store.publish(db, topic, "owner", record, commit=False)
+            lucy_store.publish(db, topic, "owner", record, commit=False, src=lucy_message.door(door))
 
 
 def revert_change(rel, sha, door):

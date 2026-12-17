@@ -40,6 +40,7 @@ from lucytop.llm.adapters.http import Ollama, OpenAICompatible
 
 import lucytop.plane.pause as lucy_pause
 import lucytop.knowledge.stacks as lucy_stacks
+import lucytop.storage.message as lucy_message
 
 REGISTRY = "config/data/llm_providers.yaml"
 KINDS, APIS = ("cli", "http"), ("ollama", "openai")
@@ -349,6 +350,7 @@ class Call:
         self._http, self._sock, self._scratch = False, None, None
         self._adapter = None   # the chosen route's adapter (its unwrap() reads a CLI's JSON answer and token counts)
         self._began = time.monotonic()   # the timeout counts from start(), route choice included
+        self.work = lucy_message.current()   # what the caller was answering, for the llm.call
         self.local_only, self.route_local = False, None   # the call carried the local-only mark; its route was local
 
     def _finish(self, outcome, error="", text="", out_bytes=0, truncated=False, ms=0, tokens=None):
@@ -622,7 +624,9 @@ def _account(call, result):
         db.execute("INSERT INTO llm_calls(at,role,provider,model,ms,in_bytes,out_bytes,outcome,task,tokens_in,tokens_out,tokens_cache_read) "
                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", row)
         lucy_journal.record_now(db, call.source, "action", text, key=call.task)   # Lazy's calls join the request's episode
-        lucy_store.publish(db, "llm.call", call.source, {**fields, "source": call.source}, commit=False)
+        with lucy_message.work(like=call.work):   # what the caller was answering when it asked
+            lucy_store.publish(db, "llm.call", call.source, {**fields, "source": call.source}, commit=False, dst=f"engine:{provider}",
+                               local_only=fields["local_only"] or None)
     lucy_journal.later(write)
 
 

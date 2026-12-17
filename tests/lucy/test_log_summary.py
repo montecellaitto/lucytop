@@ -176,10 +176,10 @@ def test_live_summary_says_runner_off(db, summaries):
     summaries.apply(summaries.sync(db, time.time()))
     assert summaries.status == "Live summary off — the task runner isn't running" and not batches(db)
     beat(db)
-    lucy_pause.on(db, "test")
+    lucy_pause.on(db, "cli")
     summaries.apply(summaries.sync(db, time.time()))
     assert summaries.status == "paused (F12)" and not batches(db) and summaries.pending == 1
-    lucy_pause.off(db, "test")
+    lucy_pause.off(db, "cli")
     summaries.apply(summaries.sync(db, time.time()))
     assert len(batches(db)) == 1 and summaries.status.startswith("Queued")
 

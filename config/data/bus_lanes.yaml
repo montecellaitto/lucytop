@@ -1,3 +1,5 @@
+# For windows still running code from before Beta 3 M2, which read this; message_kinds.yaml is what decides now, and a test
+# keeps the two saying the same. It goes in the next milestone.
 # The two lanes of the machine bus (60 §3.4), by topic. durable: kept on the log until you forget it. live: delivered and
 # dropped; its record, if any, is the store or the journal. An exact name beats a pattern, live beats durable, and a topic
 # named nowhere is durable. A new topic goes here: tests/storage/test_lanes.py fails until it does.
@@ -21,6 +23,10 @@ live:
   - backup.*
   - ui.freeze
   - bus.*
+  - attend                    # from here to durable: new in M2
+  - pad.show
+  - pad.edit
+  - system.*
 durable:
   - stream.*                  # your lines and the voices' own streams
   - focus.*

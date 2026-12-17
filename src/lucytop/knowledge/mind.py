@@ -59,6 +59,7 @@ import lucytop.core.text as lucy_layout
 import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.knowledge.stacks as lucy_stacks
 import lucytop.plane.store as lucy_store
+import lucytop.storage.message as lucy_message
 from lucytop.lazy.baseline import private
 
 FILE = "mind.sqlite3"
@@ -1805,6 +1806,11 @@ class Loop(threading.Thread):
         return made
 
     def cycle(self, events, now):
+        """_cycle(), what comes of it answering that something was noticed (a surprise and what was heard say more)."""
+        with lucy_message.work(why="the mind noticed something"):
+            self._cycle(events, now)
+
+    def _cycle(self, events, now):
         """One pass of the loop over a batch of bus events: recalls and uses applied, events ingested, the thoughts
         view, then a tick (on events, at most every mind.tick_min_seconds, design 37 R6; and every mind.tick_seconds)
         with attention; after it bridges for the voices
@@ -1869,7 +1875,7 @@ class Loop(threading.Thread):
                 refs = entry[3] if entry else {}
                 if refs.get("monologue") == STREAM and refs.get("voice") in (*VOICES, "owner") and refs.get("from") != "owner?":
                     if self.ideas is not None:
-                        self.ideas.hear(refs["voice"], entry[2])
+                        self.ideas.hear(refs["voice"], entry[2], lucy_message.line(self.mind.state(), p["id"]))
                     if refs["voice"] == "owner":   # the owner's latest line is the focus at once (plan 44 T4d)
                         to = [v for v in (refs.get("to") or VOICES) if v in VOICES] or list(VOICES)
                         for v in to:
@@ -2140,7 +2146,8 @@ class Loop(threading.Thread):
             why = lucy_ideas.words("forecast", stream=name, value=f"{s.value:.3g}", bound=f"{s.bound:.3g}",
                                    lead=_ago(s.lead))
         kind = lucy_surprise.kind(s.stream, s.value, s.expected, s.lead, s.full, s.bound)   # a full forecast may trigger a habit too
-        habit = self._habit(kind) if s.raised else None   # mechanism 12: an approved habit answers it, no voice woken
+        with lucy_message.work(why=mask(why)):   # the surprise itself is said below, once it is known whether a habit answered
+            habit = self._habit(kind) if s.raised else None   # mechanism 12: an approved habit answers it, no voice woken
         detail = {"stream": s.stream, "value": s.value, "expected": round(s.expected, 4), "z": s.z, "felt": s.felt,
                   "wake": s.raised and habit is None, "kind": kind, **({"habit": habit} if habit else {}),
                   **({"episode": True} if s.lead is None and not s.stream.startswith("gone:") else {}),   # it opened an episode (open_kinds): closed by mind.episode
