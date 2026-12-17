@@ -439,12 +439,13 @@ def describe():
     kinds the library serves from another target, and the open switch."""
     import json
     import sqlite3
+    import lucytop.storage.db as lucy_db
     kind = str(lucy_config.get("knowledge.embedder") or "minilm")
     line = f"knowledge embedder: {kind}" + (f" ({lucy_config.get('knowledge.ollama_model')})" if kind == "ollama" else "")
     path, got = lucy_config.data_dir()/"knowledge.sqlite3", {}
     if path.is_file() and not path.is_symlink():
         try:
-            db = sqlite3.connect(path.as_uri()+"?mode=ro", uri=True, timeout=.2)
+            db = lucy_db.connect(path, "knowledge", "ro", .2)
             try:
                 got = dict(db.execute("SELECT key, value FROM meta WHERE key IN (?, ?)", (SWITCH, ACTIVE)).fetchall())
             finally:

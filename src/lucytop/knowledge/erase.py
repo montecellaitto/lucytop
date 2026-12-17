@@ -23,18 +23,24 @@ passages of one):
   vectors, and the engine rows, the snapshots rewritten at once: by the running librarian (a request on recall.sock
   naming a job written in state meta JOB in the same transaction, so the socket itself can erase nothing), else here;
 - the views (<data folder>/views/*.md) where they quote it;
+- the log (storage/log.py forget: a message goes, an act is emptied and keeps its place in the chain) and then every
+  backup on this machine (storage/backup.py forget), owed in state meta COPIES until done. A copy elsewhere (another
+  disk, Time Machine, a cloud) is out of reach;
 - a page: removed from the tree and from every commit (stackgit.erase, the only history rewrite); a passage: cut from
   the page and from every version of it.
 One journal tombstone per erase says who erased what and when, with no content. Nothing here calls a model."""
+import contextlib
 import json
 import os
 import re
+import sqlite3
 import time
 
 import lucytop.core.config as lucy_config
 import lucytop.knowledge.lineage as lucy_lineage
 import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as lucy_store
+import lucytop.storage.db as lucy_db
 
 DOORS = ("lazy", "control", "cli", "owner-chat")   # the owner's doors (plane/actions.DOORS without lucy-prompt)
 MIN_NEEDLE = 12          # shortest erased text matched inside other rows (shorter ones only as whole values)
@@ -45,6 +51,8 @@ ROUNDS = 8               # closure rounds at most (derived of derived ...)
 KEEP = ("memories", "memory_links", "lineage", "meta", "latest", "history", "changes", "metrics", "demand", "heartbeat",
         "cursors", "hosts", "llm_calls", "versions", "sqlite_sequence")   # handled apart, or exact machine records
 EVALS = "erase.evals."   # state meta: the evaluation copies (knowledge/evals.py) an erase still owes, until done
+COPIES = "erase.copies."  # state meta: what the log and the backups (storage/) still owe an erase, until done
+COMPACT = "forget.compact"   # state meta: the live stores still have old bytes in their unused space
 JOB = "erase.job."       # state meta: the library and vectors part an erase still owes (texts and ids), until done
 PAGE_NEEDLES = 200       # paragraphs of an erased page matched elsewhere at most
 MEMORY = "memory:"
@@ -319,7 +327,7 @@ def _scrub_meta(db, needles, erased):
                     db.execute("DELETE FROM meta WHERE key=?", (key,))
                 lucy_memory._set_meta(db, lucy_memory.DIRTY, True)
             continue
-        if key.startswith((JOB, EVALS)) or not any(n in str(value) for n in needles):
+        if key.startswith((JOB, EVALS, COPIES)) or not any(n in str(value) for n in needles):
             continue
         got = lucy_memory._loads(value, None)
         if isinstance(got, dict):
@@ -513,6 +521,55 @@ def evals(db, now=None):
             db.execute("DELETE FROM meta WHERE key=?", (key,))
 
 
+def copies(db, now=None, backups=True):
+    """What the log and the backups still owe the owner's erases. The log's part is done at once; the backups' can take
+    minutes, so the collector does it (storage/backup.py Nightly) unless backups. How many erases are still owed."""
+    import lucytop.storage.backup as lucy_backup
+    import lucytop.storage.relay as lucy_relay
+    owed = 0
+    for key, value in db.execute("SELECT key, value FROM meta WHERE key LIKE ?", (COPIES+"%",)).fetchall():
+        job = json.loads(value)
+        try:
+            if "log" not in job:
+                job["log"] = lucy_relay.log_of(db).forget(job["needles"], by=job["by"], target=job["target"], now=now)
+                with db:
+                    db.execute("UPDATE meta SET value=? WHERE key=?", (json.dumps(job), key))
+            if backups:
+                lucy_backup.forget(job, now)
+            elif lucy_backup.any_kept():
+                owed += 1
+                continue
+        except (sqlite3.Error, OSError, lucy_backup.Refused):   # in use, or the disk isn't there: later
+            owed += 1
+            continue
+        with db:
+            db.execute("DELETE FROM meta WHERE key=?", (key,))
+            db.execute("INSERT OR REPLACE INTO meta VALUES(?, '1')", (COMPACT,))
+    if backups and db.execute("SELECT 1 FROM meta WHERE key=?", (COMPACT,)).fetchone():
+        _compact(db)
+    return owed
+
+
+def _compact(db):
+    """A deleted row's bytes can stay in its page and its words in the index: the stores are rewritten whole, after which
+    none hold them (seconds; readers go on meanwhile). Not now when one is in use."""
+    import lucytop.knowledge.mind as lucy_mind
+    try:
+        lucy_store.compact(db)
+        for file, profile in ((lucy_mind.path(), "mind"), (lucy_config.data_dir()/"knowledge.sqlite3", "knowledge")):
+            if file.is_file():
+                with contextlib.closing(lucy_db.connect(file, profile, "rw")) as other:
+                    if profile == "knowledge":
+                        with other:
+                            other.execute("INSERT INTO fts(fts) VALUES('optimize')")
+                    other.execute("PRAGMA temp_store=FILE")
+                    lucy_store.compact(other)
+    except sqlite3.OperationalError:
+        return
+    with db:
+        db.execute("DELETE FROM meta WHERE key=?", (COMPACT,))
+
+
 def finish(db, key, wait=None):
     """Have the job done now: by the running librarian (bounded by knowledge.recall_wait x 4), else here."""
     import lucytop.knowledge.recall as lucy_recall
@@ -587,10 +644,11 @@ def erase(items, *, by, passages=(), texts=(), now=None, db=None, mind_db=None, 
             docs = [MEMORY+m for m in erased]+["stack:"+r for r in p["pages"] if not p["passages"]]
             db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (JOB+key, json.dumps(
                 {"memories": ids, "docs": docs, "needles": p["needles"]})))
+            whole = {"memories": ids, "derived": list(p["derived"]), "pages": list(p["pages"]), "passages": list(p["passages"]),
+                     "docs": docs, "needles": p["needles"], "target": target, "by": by}
             if (lucy_config.data_dir()/"evals").is_dir():   # Beta 3 M0: the frozen copies forget too
-                db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (EVALS+key, json.dumps(
-                    {"memories": ids, "derived": list(p["derived"]), "pages": list(p["pages"]), "passages": list(p["passages"]),
-                     "docs": docs, "needles": p["needles"]})))
+                db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (EVALS+key, json.dumps(whole)))
+            db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (COPIES+key, json.dumps(whole)))   # M1b: the log and the backups
             lucy_journal.record_now(db, "user" if by != "control" else "control", "action", tombstone(target, by, now),
                                     refs={"forgotten": target, "by": by, "at": round(now, 3)})
             lucy_store.publish(db, "knowledge.erased", "owner", {"forgotten": target, "by": by, "at": round(now, 3),
@@ -615,7 +673,8 @@ def erase(items, *, by, passages=(), texts=(), now=None, db=None, mind_db=None, 
             where = finish(db, key)
         _views(p["needles"], tombstone(target, by, now))
         evals(db, now)
-        return {**p, "done": {"rows": rows, "mind": mind, "library": where, "stacks": stacks}}
+        owed = copies(db, now, backups=False)
+        return {**p, "done": {"rows": rows, "mind": mind, "library": where, "stacks": stacks, "owed": owed}}
     finally:
         if own:
             db.close()
@@ -781,6 +840,7 @@ def card_for(items, db=None) -> list:
     return card({"items": list(items), "said": [], "passages": {}, "left_out": []}, db)
 
 
+OWED = " (your backups follow in a minute or two)"
 SAID_BY_YOU = "you said: "
 REMEMBERED = re.compile(r"^remembered m:[0-9a-f]{6,}: ")   # the journal's line for a kept memory: no raw id on the card
 KINDS = (("memory: ", "memory", "memories"), ("summary", "summary", "summaries"), ("made from it: ", "thing made from it", "things made from it"),
@@ -836,13 +896,14 @@ def describe_found(found, db=None) -> str:
 def erase_found(found, *, by) -> str:
     """Erase what find() selected (after the owner's y on the ⚠ card): the memories and the selected texts, then each
     page's lines."""
-    done = []
+    done, owed = [], 0
     if found["items"] or found["said"]:
         got = erase(found["items"], by=by, texts=found["said"])
+        owed = got["done"]["owed"]
         n, said = len(got["memories"]), len(found["said"])
         done += [f"{n} memor{'y' if n == 1 else 'ies'}"] if n else []
         done += [f"{said} earlier line{'' if said == 1 else 's'}"] if said else []
     for rel, lines in found["passages"].items():
-        erase(["stack:"+rel], by=by, passages=lines)
+        owed = erase(["stack:"+rel], by=by, passages=lines)["done"]["owed"] or owed
         done.append(f"{len(lines)} line{'' if len(lines) == 1 else 's'} in {rel}")
-    return "erased everywhere: "+", ".join(done) if done else "nothing to erase"
+    return "erased everywhere: "+", ".join(done)+(OWED if owed else "") if done else "nothing to erase"

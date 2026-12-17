@@ -12,6 +12,7 @@ import time
 from contextlib import closing
 
 import lucytop.core.config as lucy_config
+import lucytop.storage.db as lucy_db
 import lucytop.plane.store as lucy_store
 
 COUNTED = ("ok", "failed", "timeout", "cancelled")   # outcomes that reached a provider (paused, refused, gate skips did not)
@@ -117,7 +118,7 @@ def format_rows(rows):
 def _read_only(file):
     if file.is_symlink() or not file.is_file():
         return None
-    return sqlite3.connect(file.as_uri()+"?mode=ro", uri=True, timeout=2)
+    return lucy_db.connect(file, "state", "ro", 2)
 
 
 def add_flags(parser):

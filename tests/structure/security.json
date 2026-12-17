@@ -523,7 +523,7 @@
   "Tab",
   "Up"
  ],
- "CONFIRMING": "⚠ .*\\?|\\bY\\s+(yes|Close all)",
+ "CONFIRMING": "\u26a0 .*\\?|\\bY\\s+(yes|Close all)",
  "SECRET_RULES": [
   "(?i)(authorization[\\\"']?\\s*[:=]\\s*[\\\"']?(?>(?:(?:bearer|basic|digest|token)\\s+)?))(?!\\[redacted\\])[^\\s\\\"',;}]+",
   "(?i)\\b(bearer\\s+)(?!\\[redacted\\])[\\w.~+/=-]+",
@@ -2297,7 +2297,7 @@
    "git_timeout": 60,
    "lock_wait": 30
   },
-  "LOCAL_FENCE": "⟦lucytop:local-only⟧",
+  "LOCAL_FENCE": "\u27e6lucytop:local-only\u27e7",
   "LOCAL_FENCE_ASCII": "<<lucytop:local-only>>",
   "MEMBER": "(memory|stack|set):([A-Za-z0-9][\\w:.-]{0,79})",
   "SETS_DEPTH": [
@@ -2389,7 +2389,8 @@
   ],
   "SETTINGS_OWNER_ONLY": [
    "lucytop.yaml:initiative.*",
-   "lucytop.yaml:stacks.*"
+   "lucytop.yaml:stacks.*",
+   "lucytop.yaml:backup.*"
   ]
  },
  "stacks.git": {
@@ -2578,6 +2579,27 @@
     "gc",
     "--prune=now",
     "-q"
+   ],
+   "bundle": [
+    "bundle",
+    "create",
+    "-q",
+    "{file}",
+    "main"
+   ],
+   "unbundle": [
+    "fetch",
+    "-q",
+    "--no-tags",
+    "--update-head-ok",
+    "{file}",
+    "+refs/heads/main:refs/heads/main"
+   ],
+   "reset": [
+    "reset",
+    "-q",
+    "--hard",
+    "main"
    ]
   },
   "ENV": [
@@ -2637,5 +2659,26 @@
    "[initiative]"
   ],
   "RELAY_BUDGET": "nudges_per_hour"
+ },
+ "storage.forget": {
+  "ACTS": [
+   "action.*",
+   "draft.*",
+   "plan.*",
+   "chain.*",
+   "habit.*",
+   "service.action",
+   "settings.changed",
+   "selfmod.*",
+   "pause.*",
+   "initiative.*",
+   "init.run",
+   "stack.*",
+   "knowledge.erased",
+   "exec.out",
+   "app.in",
+   "decide",
+   "tool.*"
+  ]
  }
 }

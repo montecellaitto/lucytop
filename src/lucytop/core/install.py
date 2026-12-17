@@ -249,6 +249,19 @@ def have_tmux():
 
 # Steps ---------------------------------------------------------------------------------------------------------------
 
+def _sqlite():
+    """This Python's SQLite, what it lacks for the log, and whether it can hold vector tables."""
+    import lucytop.storage.db as lucy_db
+    import lucytop.storage.features as lucy_features
+    import lucytop.storage.vec as lucy_vec
+    has = lucy_features.of()
+    less = [what for ok, what in ((has.jsonb, "message bodies are kept as text (JSONB needs 3.45)"), (has.strict, "tables aren't STRICT (3.37)")) if not ok]
+    with closing(lucy_db.plain(":memory:")) as db:
+        version, why = lucy_vec.load(db)
+    return f"SQLite {'.'.join(map(str, has.version))}: "+"; ".join(
+        [*less, f"vector tables: sqlite-vec {version.lstrip('v')}" if version else f"vectors are searched with numpy ({why})"])
+
+
 def step_preflight(ctx, rec):
     if ctx.platform not in ("darwin", "linux"):
         ctx.line(FAILED, f"LucyTop runs on macOS and Linux, not {ctx.platform}")
@@ -258,7 +271,7 @@ def step_preflight(ctx, rec):
     found = {name: shutil.which(name) for name in ("swiftc", "claude")}
     cols, rows = shutil.get_terminal_size((0, 0))
     want = (int(setting("min_columns")), int(setting("min_rows")))
-    notes = [f"Python {py} ({sys.executable})", f"tmux: {lucy_config.tmux() if have_tmux() else 'missing'}"]
+    notes = [f"Python {py} ({sys.executable})", _sqlite(), f"tmux: {lucy_config.tmux() if have_tmux() else 'missing'}"]
     if ctx.mac:
         notes.append("swiftc: " + (found["swiftc"] or "missing (sensors and the app list are reduced)"))
     else:
@@ -729,6 +742,7 @@ DOC = "docs/install-dependencies.md"
 IMPORT_NAMES = {"pyyaml": "yaml"}   # pyproject distribution name (lower case) -> import name, where they differ
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 WITHOUT = {"numpy": "the knowledge library, its librarian and memories are off without it",
+           "sqlite_vec": "vectors are searched with numpy without it",
            "mcp": "Lucy Claude's tools need it"}   # what an absent package costs; the rest: keyword-only recall
 _PACKAGES = """
 import importlib, importlib.metadata as md, json, sys
@@ -933,7 +947,7 @@ def step_dependencies(ctx, rec):
     only), nothing written, nothing downloaded."""
     if not ctx.check:
         return True
-    items = _packages(ctx)+_tools(ctx)+[(_ollama(), False), (_minilm(), False), (_disk(), False)]
+    items = _packages(ctx)+[(_sqlite(), False)]+_tools(ctx)+[(_ollama(), False), (_minilm(), False), (_disk(), False)]
     short = [note.split(":", 1)[0] for note, need in items if need]
     ctx.line(CHANGED if short else OK, "dependencies: " + (f"missing {', '.join(short)}" if short else "everything required is present"),
              *[note for note, _ in items], f"{DOC}: everything LucyTop needs or may fetch, with sizes and sources")
@@ -946,12 +960,13 @@ def heartbeat(wait):
     """True once a collector heartbeat is alive (read-only; never creates the store), within wait seconds."""
     import sqlite3
     import lucytop.plane.store as lucy_store
+    import lucytop.storage.db as lucy_db
     deadline = time.monotonic()+wait
     while True:
         db = lucy_store.path()
         if db.exists():
             try:
-                with closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1)) as conn:
+                with closing(lucy_db.connect(db, "state", "ro", 1)) as conn:
                     if lucy_store.alive(conn, lucy_store.local_host(), float(lucy_config.get("collector.alive_age")), ("all", "service", "interactive")):
                         return True
             except sqlite3.Error:
@@ -977,6 +992,29 @@ def step_verify(ctx, rec):
         ctx.line(FAILED, "verify", *problems, *notes)
         return False
     ctx.line(OK, "verify: lazy doctor and --snapshot info ran", *notes)
+    return True
+
+
+def step_backup(ctx, rec):
+    """Before an upgrade changes any store: a snapshot, unpacked and checked. False stops the upgrade."""
+    import sqlite3
+    import lucytop.plane.store as lucy_store
+    import lucytop.storage.backup as lucy_backup
+    if ctx.check or not lucy_store.path().is_file():
+        return True
+    if not lucy_config.get("backup.enabled"):
+        ctx.line(OK, "backup: off (backup.enabled), so nothing is kept from before this upgrade")
+        return True
+    try:
+        where = lucy_backup.take()
+        tested = lucy_backup.drill()
+    except (lucy_backup.Refused, OSError, sqlite3.Error) as exc:
+        ctx.line(FAILED, f"backup: {exc}", "nothing was upgraded; fix this, or set backup.enabled to false to go on without one")
+        return False
+    if not tested["ok"]:
+        ctx.line(FAILED, f"backup: the one just made can't be restored: {tested['why']}", "nothing was upgraded")
+        return False
+    ctx.line(CHANGED, f"backup: {where}, restored once to check it")
     return True
 
 
@@ -1066,6 +1104,8 @@ def upgrade(ctx, door="cli"):
     rec = json.loads(json.dumps(before))
     ctx.out(f"Upgrading LucyTop {before.get('version', '?')} -> {checkout_version(ctx.run)}")
     lucy_config.use_tmux()
+    if not step_backup(ctx, rec):
+        return 1
     step_settings(ctx, rec)
     step_venv(ctx, rec)
     step_commands(ctx, rec, upgrade=True)

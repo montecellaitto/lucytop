@@ -321,6 +321,12 @@ sources:
   bus.llm.online:
     prose: true
     say: ["${line}", "the AI provider is available again"]
+  bus.backup.done:
+    prose: true
+    say: ["backed up tonight's copy of everything"]
+  bus.backup.failed:
+    prose: true
+    say: ["the backup didn't work: ${why}", "the backup didn't work"]
   bus.ui.freeze:
     prose: true
     say: ["the ${view} view froze for ${ms} ms (${phase})", "a view froze"]

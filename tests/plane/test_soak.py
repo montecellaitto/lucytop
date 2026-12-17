@@ -237,7 +237,7 @@ def test_audit_pass_fail(settings, real_tools, make, failing, request):
     real_tools("git")
     if make is voice_reads_kept_local:
         request.getfixturevalue("people_kept_local")
-    settings(**{"soak.match_seconds": 120})
+    settings(**{"soak.match_seconds": 120, "backup.enabled": False})   # backups have their own check (tests/backup)
     t = time.time()-60
     with lucy_store.connect() as db:
         make(db, t)

@@ -31,6 +31,14 @@ lucy_freeze.py: src/lucytop/plane/freeze.py     # new for the beta-exit soak (de
 lucy_tokens.py: src/lucytop/plane/tokens.py     # new for the beta-exit soak (design 43 Phase 2; no flat-layout file): --tokens, tokens per day by source
 lucy_toolhost.py: src/lucytop/plane/toolhost.py  # new in Beta 3 M1: folder tools, their approval by hash and the host that runs them
 lucy_audit.py: src/lucytop/plane/audit.py       # new for the beta-exit soak (design 43 Phase 2; no flat-layout file): --audit, the daily read-only audit
+# storage layer (Beta 3 M1b)
+lucy_db.py: src/lucytop/storage/db.py              # every SQLite file opened one tuned way, durable commits, pooled connections
+lucy_backup.py: src/lucytop/storage/backup.py      # nightly snapshots, the restore drill, restore
+lucy_log.py: src/lucytop/storage/log.py            # the durable lane: segments, append, read, query
+lucy_machine_bus.py: src/lucytop/storage/bus.py    # the Bus interface: sqlite, or nats (team extra)
+lucy_relay.py: src/lucytop/storage/relay.py        # the outbox relay: events rows to the log, once, in order
+lucy_vec.py: src/lucytop/storage/vec.py            # sqlite-vec, or why numpy goes on searching
+lucy_features.py: src/lucytop/storage/features.py  # what this SQLite can do (JSONB, STRICT, FTS delete) and the fallbacks
 # LLM gateway
 lucy_llm.py: src/lucytop/llm/gateway.py                 # new in plan 19 Task 3 (no flat-layout file): profiles, routes, calls, usage
 lucy_llm_claude.py: src/lucytop/llm/adapters/claude.py  # new in plan 19 Task 3: the claude adapter (its argv is the sandbox flags)

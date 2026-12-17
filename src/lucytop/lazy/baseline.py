@@ -5,6 +5,7 @@ import math
 import os
 from pathlib import Path
 import lucytop.core.config as lucy_config
+import lucytop.storage.db as lucy_db
 from lucytop.core.config import private  # the 0600 helper lives in core
 import secrets
 import sqlite3
@@ -27,16 +28,8 @@ def connect(catalog=False):
     if not lucy_store.private_dir(root) or path.is_symlink():
         raise PermissionError("Expected private Lazy directory")
     private(path)
-    with closing(sqlite3.connect(path,timeout=2)) as db:
+    with closing(lucy_db.connect(path,"lazy",timeout=2)) as db:
         db.row_factory=sqlite3.Row
-        # Two fresh panes may try to switch an empty database to WAL at once.
-        try:
-            db.execute("PRAGMA journal_mode=WAL")
-        except sqlite3.OperationalError as exc:
-            if "locked" not in str(exc):
-                raise
-            time.sleep(.03)
-            db.execute("PRAGMA journal_mode=WAL")
         db.executescript("""
         CREATE TABLE IF NOT EXISTS examples(
           id TEXT PRIMARY KEY, session TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -223,7 +216,7 @@ def prune(now,folder=None,deadline=None):
         path=folder/f"{name}.sqlite3"
         if not path.exists() or path.is_symlink():
             continue
-        with closing(sqlite3.connect(path,timeout=float(lucy_config.get("collector.busy_timeout_ms"))/1000)) as db:
+        with closing(lucy_db.connect(path,"lazy","rw",float(lucy_config.get("collector.busy_timeout_ms"))/1000)) as db:
             if db.execute("SELECT COUNT(*) FROM sqlite_master WHERE name=?",(parent,)).fetchone()[0]==0:
                 continue
             young=f"rowid IN (SELECT rowid FROM {parent} ORDER BY rowid DESC LIMIT ?)"   # the newest lazy_keep: never removed

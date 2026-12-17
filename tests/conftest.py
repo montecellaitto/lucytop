@@ -509,6 +509,7 @@ def no_task_child(request, monkeypatch):
     import lucytop.plane.collector as lucy_collector
     monkeypatch.setattr(lucy_collector, "supervise", lambda stop: None)
     monkeypatch.setattr(lucy_collector, "start_logs", lambda stop: None)   # nor the logs.batch publisher (log stream)
+    monkeypatch.setattr(lucy_collector, "start_backups", lambda stop: None)   # nor the nightly backup's child
 
 
 @pytest.fixture(autouse=True)

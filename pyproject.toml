@@ -4,9 +4,13 @@ version = "0.2.0"
 description = "macOS terminal dashboard (curses + tmux) with Lazy Terminal and Lucy Claude"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["PyYAML", "mcp", "numpy", "onnxruntime", "tokenizers"]
+dependencies = ["PyYAML", "mcp", "numpy", "onnxruntime", "tokenizers", "sqlite-vec==0.1.9"]   # the base install: a structure test keeps it to these
 
-[project.optional-dependencies]
+[project.optional-dependencies]   # none of local, ann, ingest and team is installed without your yes, or imported unless you chose it
+local = []                        # managed Ollama: a program, not a package (M6)
+ann = ["usearch"]                 # an approximate vector index, past a few hundred thousand vectors
+ingest = ["haystack-ai", "pypdf", "python-docx"]   # reading PDF, DOCX and HTML
+team = ["nats-py"]                # sharing durable messages between your machines (bus.backend: nats)
 test = ["pytest", "pytest-xdist", "hypothesis==6.173.3"]   # xdist optional: without it the suite runs serially; hypothesis: property tests
 
 [tool.pytest.ini_options]

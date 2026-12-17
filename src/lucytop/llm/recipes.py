@@ -15,6 +15,7 @@ import threading
 import time
 
 import lucytop.core.config as lucy_config
+import lucytop.storage.db as lucy_db
 import lucytop.knowledge.stacks as lucy_stacks
 import lucytop.plane.store as lucy_store
 
@@ -272,7 +273,7 @@ def _working_set(ctx, arg, entry):
     if not path.is_file():
         return ""
     voice = str(entry.get("voice") or "lucy")
-    db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1)
+    db = lucy_db.connect(path, "mind", "ro", 1)
     try:
         text = lucy_mind.Mind(db=db).render(voice, int(entry["max_bytes"]))
     except sqlite3.Error:

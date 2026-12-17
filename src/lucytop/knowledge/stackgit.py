@@ -70,6 +70,10 @@ ARGV = MappingProxyType({
     "update-ref": ("update-ref", "refs/heads/main", "{rev}"),
     "reflog-expire": ("reflog", "expire", "--expire=now", "--expire-unreachable=now", "--all"),
     "prune": ("gc", "--prune=now", "-q"),
+    # Beta 3 M1b, backups: the whole history as one file, and back into a new folder (storage/backup.py)
+    "bundle": ("bundle", "create", "-q", "{file}", "main"),
+    "unbundle": ("fetch", "-q", "--no-tags", "--update-head-ok", "{file}", "+refs/heads/main:refs/heads/main"),
+    "reset": ("reset", "-q", "--hard", "main"),
 })
 ERASE = ("rev-list", "commit-meta", "ls-tree", "read-tree", "rm-cached", "hash-object", "update-index", "write-tree",
          "commit-tree", "update-ref", "reflog-expire", "prune")   # the verbs only erase() runs
@@ -572,3 +576,23 @@ def erase(rel, *, by, passages=(), root=None):
             finally:
                 index.unlink(missing_ok=True)
     return {"commits": done, "paths": sorted(paths)}
+
+
+def bundle(file):
+    """Every commit of the Stacks in one file, for a backup. False when git is missing or nothing was committed yet."""
+    root = lucy_stacks.folder()
+    if not (root/".git").is_dir() or status():
+        return False
+    with lucy_stacks.locked(root), locked(root):
+        if not (root/".git"/"refs"/"heads"/"main").is_file() and not (root/".git"/"packed-refs").is_file():
+            return False
+        _run(root, "bundle", file=str(file))
+    os.chmod(file, 0o600)
+    return True
+
+
+def unbundle(file, root):
+    """A bundle's history and pages, into the empty folder root."""
+    _run(root, "init")
+    _run(root, "unbundle", file=str(file))
+    _run(root, "reset")

@@ -561,7 +561,7 @@ history:                      # what the collector keeps beyond the latest readi
   metrics_minute_days: 2      # days per-minute metric rollups (min/avg/max) are kept; then folded into hourly rows
   metrics_hourly_days: 30     # days hourly rollups are kept; then folded into daily rows (min of mins, max of maxes, plain mean of avgs)
   metrics_daily_days: 365     # days daily rollups are kept
-  events_days: 2              # days of events kept
+  events_days: 1              # days an event stays in the store once it is on the log (a live one: days kept)
   events_keep: 10000          # newest events kept in the events table, at most
   expired_hours: 24           # demand and heartbeat rows expired longer than this are removed
   versions_keep: 50           # newest versions kept per kind (settings, each prompt, spec:summary), besides the active one
@@ -575,6 +575,26 @@ history:                      # what the collector keeps beyond the latest readi
     projects: ["* | last commit *", "… | * dirs not checked"]
     model_servers: ["* | slots *"]   # a llama.cpp server's busy slots
     model_list: ["* | mem *", "* | keep-alive *"]   # a loaded model's memory and keep-alive expiry
+storage:                      # how every SQLite file is opened (src/lucytop/storage/db.py); the pragmas themselves are in code
+  busy_timeout_ms: 5000       # milliseconds a connection waits on a lock unless its caller names its own wait
+  pool_files: 4               # store files each thread keeps a connection open to
+  profiles:                   # per file: page cache and memory-mapped reads, in MB (tier 0 defaults)
+    log: {cache_mb: 32, mmap_mb: 256}
+    mind: {cache_mb: 32, mmap_mb: 256}
+    state: {cache_mb: 16, mmap_mb: 128}
+    knowledge: {cache_mb: 64, mmap_mb: 256}
+    lazy: {cache_mb: 4, mmap_mb: 32}
+backup:                       # snapshots of every store, the Stacks and your own files; lucytop.py --backup now|status|drill|restore FOLDER
+  enabled: true               # the nightly snapshot, made by the collector while the machine is idle
+  folder: ""                  # empty: <data folder>/backups (macOS) or $XDG_STATE_HOME/lucytop/backups (Linux); another disk's folder works while it is mounted, but a forget can't reach copies made from it
+  daily: 7                    # newest snapshots kept
+  weekly: 4                   # weeks of which the newest snapshot is kept as well
+  monthly: 12                 # months of which the newest snapshot is kept as well
+  latest_only: []             # store files kept only in the newest snapshot, to save room: knowledge.sqlite3 is the largest and can be rebuilt
+  min_free_gb: 20             # a snapshot that would leave less free disk than this is not made, and you are told
+  late_hours: 24              # hours past its day after which a snapshot no longer waits for an idle machine
+  drill_days: 7               # days between restore drills (the newest snapshot restored into a scratch folder and checked)
+  check_seconds: 600          # seconds between the collector's looks at whether one is due
 store:                        # global size budget of state.sqlite3 (used pages, so freed space that SQLite reuses does not count)
   max_mb: 2048                # hard ceiling in MB; over it the collector evicts down to target_pct, lowest priority first
   target_pct: 80              # eviction stops at this percent of max_mb (and of a table's table_max_mb)
@@ -614,6 +634,10 @@ journal:                      # the activity journal (journal and episodes table
   hook_stdin_kb: 256          # most KiB of hook input read (a larger prompt is not recorded)
   transcript_tail_kb: 512     # most KiB read from the end of the Claude Code transcript to find the last reply
 bus:                          # the event bus (<data folder>/bus.sock, run by the collector for scopes all/service): live events; lucytop.py --bus status|tail, Lucy's events()
+  backend: sqlite             # sqlite, or nats (the team extra, off unless you choose it): durable messages are then shared between your machines
+  nats_url: nats://127.0.0.1:4222   # the NATS server for backend nats
+  message_bytes: 65536        # largest durable message; a bigger one is refused, never cut
+  roll_mb: 4096               # size at which the log goes on in a new file (it also does every year)
   poll_seconds: 0.25          # seconds between the server's reads of the events table, and a subscriber's while no server answers
   hello_seconds: 1.0          # seconds a client has to send its hello line; also bounds --bus status
   reconnect_seconds: 5        # seconds between a polling subscriber's tries of the socket

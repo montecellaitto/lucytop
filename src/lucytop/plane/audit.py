@@ -22,6 +22,7 @@ from contextlib import closing
 from typing import Callable, NamedTuple
 
 import lucytop.core.config as lucy_config
+import lucytop.storage.db as lucy_db
 import lucytop.plane.store as lucy_store
 
 PASS, FAIL, NOT_BUILT, SKIP = "PASS", "FAIL", "NOT BUILT", "SKIP"
@@ -63,7 +64,7 @@ def read_only(file, wait=2.0):
         raise ValueError(f"{file.name} is a link: refused")
     if not file.is_file():
         return None
-    db = sqlite3.connect(file.as_uri()+"?mode=ro", uri=True, timeout=wait)
+    db = lucy_db.connect(file, "state", "ro", wait)
     db.row_factory = sqlite3.Row
     return db
 
@@ -246,11 +247,20 @@ def _stacks(name, module, function):
     return run
 
 
+def check_backup(ctx):
+    import lucytop.storage.backup as lucy_backup
+    if not lucy_config.get("backup.enabled"):
+        return Result("backup", SKIP, ["off (backup.enabled)"])
+    bad = lucy_backup.problems(ctx["until"])
+    return Result("backup", FAIL if bad else PASS, bad or [lucy_backup.status_lines(ctx["until"])[0]])
+
+
 CHECKS = (
     Check("changes", "every applied change has a decided action or is a listed exception", check_changes),
     Check("freezes", "no view frame or key over ui.freeze_ms", check_freezes),
     *(Check(f"integrity {n}", f"PRAGMA integrity_check on {n}", _integrity(n))
       for n in ("state.sqlite3", "mind.sqlite3", "knowledge.sqlite3")),
+    Check("backup", "a backup from the last two days, and the last restore drill passed", check_backup),
     *(Check(n, t, _stacks(n, m, f)) for n, t, m, f in STACKS),
 )
 

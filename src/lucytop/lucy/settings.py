@@ -14,8 +14,8 @@ import lucytop.plane.store as lucy_store
 
 MAX_PROMPT_CHARS = 20000
 # plan 42: Initiative and Stacks settings are the owner's: never changed from a voice's server (LUCY_PANE set) nor
-# through a draft (a voice's proposal route); Control and the CLI still change them.
-OWNER_ONLY = ("lucytop.yaml:initiative.*", "lucytop.yaml:stacks.*")
+# through a draft (a voice's proposal route); Control and the CLI still change them. So are the backups' (fewer deletes some).
+OWNER_ONLY = ("lucytop.yaml:initiative.*", "lucytop.yaml:stacks.*", "lucytop.yaml:backup.*")
 OWNER_ONLY_REFUSAL = "owner-only — change it in Lucy Control"
 
 

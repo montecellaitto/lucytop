@@ -54,6 +54,7 @@ from collections import deque
 from pathlib import Path
 
 import lucytop.core.config as lucy_config
+import lucytop.storage.db as lucy_db
 import lucytop.core.text as lucy_layout
 import lucytop.knowledge.grammar as lucy_grammar
 import lucytop.knowledge.stacks as lucy_stacks
@@ -230,10 +231,8 @@ def connect(file=None):
         raise PermissionError("Expected a private LucyTop data directory for the state of mind")
     private(file)
     busy = lucy_config.number("mind.busy_timeout_ms", 5000)
-    db = sqlite3.connect(file, timeout=busy/1000, isolation_level=None, check_same_thread=False)
+    db = lucy_db.connect(file, "mind", timeout=busy/1000, isolation_level=None, check_same_thread=False)
     try:
-        db.execute(f"PRAGMA busy_timeout={busy}")
-        db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
         have = {r[1] for r in db.execute("PRAGMA table_info(edges)")}   # files made before soft decay and the cap
         for column, kind in (("seen", "REAL"), ("status", "TEXT"), ("pinned", "INTEGER DEFAULT 0"),
@@ -256,10 +255,9 @@ def read_only(file=None, wait=0.5):
     if file.is_symlink() or not file.is_file() or not lucy_store.private_dir(file.parent):
         return None
     try:
-        db = sqlite3.connect("file:"+str(file).replace("%", "%25").replace("?", "%3f").replace("#", "%23")+"?mode=ro", uri=True, timeout=wait, check_same_thread=False)
+        db = lucy_db.connect(file, "mind", "ro", wait, check_same_thread=False)
     except sqlite3.Error:
         return None
-    db.execute(f"PRAGMA busy_timeout={max(1, int(wait*1000))}")
     db.create_function("mind_decay", 3, edge_decay, deterministic=True)
     return db
 

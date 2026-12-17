@@ -1400,3 +1400,18 @@ def test_default_label_from_a_scratch_home_never_reaches_launchctl(box, monkeypa
     lucy_config.write_private(inst.record_path(), json.dumps(rec))
     assert inst.uninstall(box.ctx()) == 1
     assert [c for c in box.run.calls if c[:1] == ["launchctl"] and c[1:2] != ["print"]] == []
+
+
+def test_an_upgrade_starts_with_a_checked_backup(box, monkeypatch):
+    """Nothing is changed before a snapshot was made and restored once; without one, nothing is upgraded."""
+    import lucytop.plane.store as lucy_store
+    import lucytop.storage.backup as lucy_backup
+    lucy_store.open_db().close()
+    ctx = box.ctx(yes=True)
+    real = lucy_config.get
+    monkeypatch.setattr(lucy_config, "get", lambda key, *a: 0 if key == "backup.min_free_gb" else real(key, *a))
+    assert inst.step_backup(ctx, {}) and len(lucy_backup.snapshots()) == 1
+    monkeypatch.setattr(lucy_backup, "drill", lambda now=None: {"ok": False, "why": "damaged"})
+    assert not inst.step_backup(ctx, {}) and "can't be restored" in box.lines[-2] + box.lines[-1]
+    monkeypatch.setattr(lucy_config, "get", lambda key, *a: 10**9 if key == "backup.min_free_gb" else real(key, *a))
+    assert not inst.step_backup(ctx, {})
