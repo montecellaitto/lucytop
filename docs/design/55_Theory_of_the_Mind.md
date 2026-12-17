@@ -395,7 +395,7 @@ Reference section, Dec 16, copied from the "Theory of self" tab of the working d
 
 ### In one paragraph
 
-The self is a model the mind keeps of itself, not a hidden essence. LucyTop writes that model down as a readable, versioned set of pages: who each voice is, how it sees Ish, itself and the others, the conventions it works by, the habits it has learned, the prompts it thinks with, and the dial settings it runs at. The Laws sit above the self and only Ish changes them. Ish can edit anything in the self. Mike can propose any change and can apply small, measured, reversible ones inside limits Ish sets. Every voice wakes with the shared self plus its own section, so the one mind speaks with several voices that still know they are one.
+The self is a model the mind keeps of itself, not a hidden essence. LucyTop writes that model down as a readable, versioned set of pages: who each voice is, how it sees Ish, itself and the others, the conventions it works by, the habits it has learned, the prompts it thinks with, and the dial settings it runs at. The Laws sit above the self and only Ish changes them. Ish can edit anything in the self. Mike can propose any change and can apply small, measured, reversible nudges that the gauges then judge. Every voice wakes with the shared self plus its own section, so the one mind speaks with several voices that still know they are one.
 
 ### What the research says, and what we take from it
 
@@ -439,11 +439,11 @@ Outside the self and above it: **the Laws** and the Stacks `instructions/` pages
 |---|---|---|---|
 | Laws, `instructions/` | Edits | Quotes only | Quote only |
 | Guarded lines (anything Ish pins in the self) | Edits | Proposes | Propose via Mike |
-| Initiative levels, budgets, usage split | Edits | Proposes | — |
+| Initiative and usage dials | Edits | Proposes | — |
 | Hyper prompts | Edits | Proposes **(guess: owner approves, because these change how the mind judges itself)** | — |
 | Self description, conventions, voice prompts, meta prompts | Edits | Drafts, shows, applies on Ish's OK, can undo (Law 8) | Propose for their own section |
 | Habits, perceptions | Edits | Applies small evidence-backed changes, visible in the change log (Law 9) | Propose |
-| Tunable dials, inside Ish's ranges | Edits ranges and values | Self-tunes slowly, watched, rolled back if worse (Law 9) | — |
+| Attention, memory and prediction dials (no caps; Ish's rule) | Turns any dial | Nudges slowly, watched, rolled back if the gauges get worse (Law 9) | — |
 
 Rules that hold everywhere: one voice never edits another voice's section; every change is visible on the Behaviour panel and in Talk if it touches how a voice speaks; nothing in the self can loosen a Law.
 
@@ -452,7 +452,7 @@ Rules that hold everywhere: one voice never edits another voice's section; every
 When Mike wakes a voice, the wake packet is assembled in a fixed order **(guess at order)**:
 
 1. The Laws.
-2. **Self core**, always in: the shared self description plus that voice's own description, conventions and current dial values that change how it speaks. Size-capped (a dial) and kept stable at the top so it changes rarely.
+2. **Self core**, always in: the shared self description plus that voice's own description, conventions and current dial values that change how it speaks. Kept small (a dial: more or less) and kept stable at the top so it changes rarely.
 3. **Recalled self**: the habits, perceptions and conventions that recall finds relevant to this task, from the lowest level up, like any other recall.
 4. For Mike and the librarian only: **hyper context** (below) and the hyper prompts in play.
 5. Front of mind, the task, and its context.
@@ -483,21 +483,19 @@ The protoself and the monitoring side. Today's `signals.py` names are kept; new 
 
 ### Dials (adjustable)
 
-Owner = only Ish. Mike = Mike may self-tune inside Ish's range. Propose = Mike may suggest, Ish applies.
+Ish's rule (Dec 17): **no hard caps on behaviour.** No allowances such as "6 out of 10" or "so many actions an hour". Every behaviour has metrics (the gauges above) and a **response dial** that says which way to move it: **lessen, hold or strengthen**, a little or a lot. A turn of a dial is a nudge, not a limit. The voice shifts that way, and the gauges under the dial show whether it moved.
 
-**Character and style, per voice** (all Propose, presets plus fine sliders **(guess)**): verbosity; warmth to formality; directness; humour; explanation depth; ask-versus-assume threshold; how often it volunteers ideas; how firmly it disagrees with Ish.
+Under each dial sit the numbers the code needs (thresholds, gains, half-lives). A nudge moves them, but they are internal arithmetic, not limits on what a voice may do **(guess: today's selfmod ranges stay only as sanity bounds on that arithmetic)**.
 
-**Initiative and budget** (Owner): Initiative 0 Quiet, 1 Notice, 2 Suggest, 3 Act light, per voice; actions per hour and tokens per day per voice; usage split between Mike, Luke, Lucy and the librarian; self core size cap.
+Who turns them: Ish turns any dial. **Mike** = Mike may nudge it himself, logged and watched. **Propose** = Mike suggests, Ish applies.
 
-**Thinking** (Propose): front-of-mind size (default 4, range 3 to 7); ignition threshold (how much it takes to wake a voice); self-check depth (none, quick check, full critique); confidence needed to act without asking; when to get a second voice's view; reflection rate (lesson after every task, notable tasks only, weekly).
-
-**Attention** (Mike, today's tunables): `mind.gain`, `share_gain`, `recall_gain`, `spread_factor`, `spread_min`, `floor`, `tau_minutes`, `working_set`, `edge_half_life_days`, `surprise_rate`, `surprise_floor`, `surprise_attend`, `surprise_raise`, `habituation_rate`, `habituation_minutes`.
-
-**Memory** (Mike, today's tunables, plus one Owner dial): the fast similarity thresholds (novel, join, merge, fragment split), `archive_floor`, `link_discount`, `access_half_life_days`, `access_gain`, `access_spacing_hours`, `access_growth`, `confidence_step`; dormancy window (Owner).
-
-**Prediction** (Mike): `rhythm_rate`, `trend_rate`, `forecast_hours`, `association_rate`, `split_radius`.
-
-**Self-change** (Owner): self-tuning on or off per class (fast, thresholds, slow); watch days per class; most self changes per week; how much a gauge must worsen before rollback.
+- **Character, per voice** (Propose): talks more or less; warmer or more formal; more or less direct; more or less humour; explains more or less; asks more or assumes more; volunteers ideas more or less; pushes back on Ish more or less. *Gauges:* character drift, `owner_corrections`, `agreement_rate`.
+- **Initiative and usage, per voice** (Ish): acts on its own more or less (today's levels Quiet, Notice, Suggest, Act light become named stops along this dial, not caps **(guess)**); spends usage more or less freely; leans the shared usage toward or away from this voice. *Gauges:* usage, `proposals_accepted`, `false_wakes`, approvals waiting.
+- **Thinking** (Propose): holds more or fewer things in front of mind; wakes voices more or less readily; checks its own work more or less; asks before acting more or less; seeks a second voice's view more or less; reflects more or less often; carries more or less of the self into each wake. *Gauges:* `focus_flicker`, `handled_without_voice`, `false_wakes`, `confidence_calibration`, `owner_corrections`, usage.
+- **Attention** (Mike): notices change more or less; gets used to repeats faster or slower; spreads attention wider or narrower; lets the moment fade faster or slower. Underneath: the `mind.*` gain, spread, surprise and habituation numbers. *Gauges:* `surprise_wakes`, `false_wakes`, `working_set_hit`, `anticipation_hit`.
+- **Memory** (Mike; dormancy is Ish's): merges similar ideas more or less; keeps ideas accessible longer or shorter; links more or less freely; lets ideas go dormant sooner or later. Underneath: the `memory.*` thresholds and access numbers. *Gauges:* `near_duplicate_share`, `singleton_share`, `recall_usefulness`, `resurrection`.
+- **Prediction** (Mike): forecasts further or nearer; picks up rhythms and trends faster or slower. *Gauges:* `forecast_hits`, `prediction_error`.
+- **Self-change** (Ish): changes itself more or less readily; watches its changes longer or shorter; rolls back more or less eagerly. *Gauges:* self changes, changes under watch, rollbacks.
 
 ### Prompt lists
 
