@@ -132,7 +132,7 @@ def migrate(db) -> dict:
             refs = json.loads(refs)
             kind, voice = writer(refs)
             refs.update(monologue=kind, was=SHARED, **({"voice": voice} if voice else {}))
-            db.execute("UPDATE journal SET refs=? WHERE id=?", (json.dumps(refs), id))
+            db.execute("UPDATE record.journal SET refs=? WHERE id=?", (json.dumps(refs), id))
             got[kind] += 1
     return got
 

@@ -133,7 +133,7 @@ def memory(line):
     verb, rest = found.group(1).lower(), found.group(2).strip()
     if verb == "remember":
         try:
-            mid = lucy_memory.remember(rest, source="owner")
+            mid = lucy_memory.remember(rest, source="owner", door="lazy")
         except ValueError as exc:
             return f"Not remembered: {exc}"
         return f"Remembered {mid}: {lucy_store.mask_text(rest)[0]}"

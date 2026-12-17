@@ -17,6 +17,7 @@ import lucytop.knowledge.mind as lucy_mind
 import lucytop.knowledge.recall as lucy_recall
 import lucytop.knowledge.signals as lucy_signals
 import lucytop.knowledge.stacks as lucy_stacks
+from tests.graph_help import set_memory
 
 
 @pytest.fixture
@@ -103,8 +104,7 @@ def test_every_page_and_memory_indexed_and_recalled(lib, monkeypatch, case):
     if case == "memory forgotten":
         lucy_memory.forget(other, db=db)
     elif other:
-        with db:
-            db.execute("UPDATE memories SET status=? WHERE id=?", ("archived" if "faded" in case else "superseded", other))
+        set_memory(db, other, status="archived" if "faded" in case else "superseded")
     index(lib, kdb, "memories")
     hits = {h["id"]: h for h in find(lib, kdb, f"{word} key garden shed")}
     assert hits["memory:"+kept]["why"] == "both" and hits["memory:"+kept]["cite"] == "memory:"+kept

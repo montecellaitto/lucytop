@@ -352,7 +352,7 @@ def pin_memory(id):
     import lucytop.knowledge.memory as lucy_memory
     import lucytop.plane.store as lucy_store
     with lucy_store.connect() as db:
-        return f"pinned {id}" if lucy_memory.pin(id, db=db, source="owner") else f"{id} was pinned already"
+        return f"pinned {id}" if lucy_memory.pin(id, db=db, source="owner", door="control") else f"{id} was pinned already"
 
 
 SECTION = Knowledge()

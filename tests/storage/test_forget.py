@@ -11,6 +11,7 @@ import lucytop.knowledge.erase as lucy_erase
 import lucytop.knowledge.library as lucy_library
 import lucytop.knowledge.memory as lucy_memory
 import lucytop.knowledge.stacks as lucy_stacks
+import lucytop.plane.journal as lucy_journal
 import lucytop.plane.store as lucy_store
 import lucytop.storage.backup as lucy_backup
 import lucytop.storage.db as lucy_db
@@ -114,6 +115,8 @@ def test_the_owners_forget_reaches_the_log_and_every_backup(settings):
             lucy_store.publish(db, "stream.owner", "owner", {"text": SECRET if i % 9 == 0 else f"line {i}", "pad": "y"*900})
             relay.drain(db)
         lucy_store.publish(db, "action.approved", "owner", {"title": SECRET})
+        with db:
+            lucy_journal.record_now(db, "lazy", "request", SECRET)
         relay.drain(db)
     with contextlib.closing(lucy_library.connect()) as kdb:
         lucy_library.upsert_doc(kdb, {"id": "line:3", "kind": "line", "source": "experience", "ref": "x", "title": "x", "hard": 0,

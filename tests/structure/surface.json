@@ -341,7 +341,6 @@
   "FIELD_SEP",
   "KEY_SCHEME",
   "LEGACY",
-  "LINK_ENDS_GONE",
   "MB",
   "NEWEST",
   "NEWEST_RESULT",
@@ -1121,6 +1120,12 @@
   "wanted",
   "write_graph_view",
   "write_view"
+ ],
+ "lucy_mind_loop.py": [
+  "Loop",
+  "METRIC_ROWS",
+  "OPEN_KEY",
+  "SPACE_KEY"
  ],
  "lucy_monologue.py": [
   "DONE",
@@ -3312,5 +3317,61 @@
   "put",
   "sized",
   "unsure"
+ ],
+ "lucy_mind_api.py": [
+  "Refused",
+  "new_id",
+  "settle",
+  "say",
+  "get",
+  "form",
+  "revise",
+  "link",
+  "unlink",
+  "commit",
+  "compose",
+  "supersede",
+  "pin"
+ ],
+ "lucy_mind_policy.py": [
+  "claims",
+  "single",
+  "short",
+  "refusal",
+  "may_act",
+  "anchor"
+ ],
+ "lucy_mind_carry.py": [
+  "waiting",
+  "one",
+  "all",
+  "up_to_date"
+ ],
+ "lucy_graph.py": [
+  "SCHEMA",
+  "TABLES",
+  "fold",
+  "rebuild",
+  "dump",
+  "apply",
+  "messages",
+  "opened",
+  "path"
+ ],
+ "lucy_beside.py": [
+  "attach",
+  "late"
+ ],
+ "lucy_mind_loops.py": [
+  "parse",
+  "due",
+  "fire",
+  "listing",
+  "cue_text"
+ ],
+ "lucy_mind_cli.py": [
+  "add_flags",
+  "wanted",
+  "run_cli"
  ]
 }

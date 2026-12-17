@@ -108,7 +108,7 @@ def _node(text):
 
 
 PREFIX = "console-"            # every file this module writes; plan 29 owns the rest of views/
-LINKED = ("mind.md", "thoughts.md")   # plan 29's views (knowledge/mind.py write_view): linked, never written here
+LINKED = ("mind.md", "thoughts.md")   # plan 29's views (knowledge/mind write_view): linked, never written here
 
 
 def doc(view, plan=None):

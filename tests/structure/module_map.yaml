@@ -37,6 +37,8 @@ lucy_backup.py: src/lucytop/storage/backup.py      # nightly snapshots, the rest
 lucy_log.py: src/lucytop/storage/log.py            # the durable lane: segments, append, read, query
 lucy_message.py: src/lucytop/storage/message.py    # the kinds of message, their envelope, and what the running work answers
 lucy_machine_bus.py: src/lucytop/storage/bus.py    # the Bus interface: sqlite, or nats (team extra)
+lucy_graph.py: src/lucytop/storage/graph.py        # the graph of ideas: tables, and the replay of the log that makes them
+lucy_beside.py: src/lucytop/storage/beside.py      # what a store connection sees beside its own tables
 lucy_relay.py: src/lucytop/storage/relay.py        # the outbox relay: events rows to the log, once, in order
 lucy_vec.py: src/lucytop/storage/vec.py            # sqlite-vec, or why numpy goes on searching
 lucy_features.py: src/lucytop/storage/features.py  # what this SQLite can do (JSONB, STRICT, FTS delete) and the fallbacks
@@ -63,7 +65,13 @@ lucy_memory.py: src/lucytop/knowledge/memory.py      # new in plan 29 Task 8: fl
 lucy_dream.py: src/lucytop/knowledge/dream.py        # new in plan 29 Task 9: dreaming, idle upkeep that wakes on activity
 lucy_librarian.py: src/lucytop/knowledge/librarian.py  # new in plan 29 Task 7: the librarian process (scope librarian): indexing, the engine snapshot, the recall socket
 lucy_recall.py: src/lucytop/knowledge/recall.py  # new in plan 29 Task 7: recall() (hybrid RRF search) and its keyword-only fallback
-lucy_mind.py: src/lucytop/knowledge/mind.py  # new in plan 29 Task 10: the state of mind (mind.sqlite3: perceptions, links, activation, working sets)
+lucy_mind.py: src/lucytop/knowledge/mind/__init__.py  # new in plan 29 Task 10: the state of mind (mind.sqlite3: perceptions, links, activation, working sets)
+lucy_mind_loop.py: src/lucytop/knowledge/mind/loop.py
+lucy_mind_api.py: src/lucytop/knowledge/mind/api.py          # Beta 3 M3: the only way to change the graph of ideas
+lucy_mind_policy.py: src/lucytop/knowledge/mind/policy.py    # what counts as an idea
+lucy_mind_loops.py: src/lucytop/knowledge/mind/loops.py      # open loops and the cues that bring them back
+lucy_mind_cli.py: src/lucytop/knowledge/mind/cli.py          # --ideas, --loops
+lucy_mind_carry.py: src/lucytop/knowledge/mind/carry.py      # memories from before M3 into the graph  # Beta 3 M3: the mind loop, out of mind.py
 lucy_monologue.py: src/lucytop/knowledge/monologue.py  # new in plan 29 Task 11: monologues, the working memory in every turn, the stream of consciousness
 lucy_digest.py: src/lucytop/knowledge/digest.py  # new in mind2: the librarian's readable collector lines for the Bus chat
 lucy_attention.py: src/lucytop/knowledge/attention.py  # new in plan 44 T1: the readable mind (attention, the owner's steering)

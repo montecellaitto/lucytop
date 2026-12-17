@@ -115,7 +115,7 @@ def _act(db, kind, at, by, state="done"):
 
 
 def _memory(db, at, explicit=0, hints=None):
-    db.execute("INSERT INTO memories(id,text,form,explicit,status,created,hints) VALUES(?,?,'episode',?,'active',?,?)",
+    db.execute("INSERT INTO main.memories(id,text,form,explicit,status,created,hints) VALUES(?,?,'episode',?,'active',?,?)",
                (f"m:{at}", "x", explicit, at, json.dumps(hints) if hints else None))
 
 

@@ -1,7 +1,7 @@
 """Ideas on the fly (plan 44 T4c; owner: "the librarian can create on the fly ideas from the context in the stream of
 consciousness that luke and lucy can use").
 
-A thread of nothing new: the librarian's mind loop (knowledge/mind.py Loop) calls hear() for each new stream line of a
+A thread of nothing new: the librarian's mind loop (knowledge/mind Loop) calls hear() for each new stream line of a
 voice or the owner and surprise() for a surprise (a missed anticipation: a turn used nothing the mind predicted; a
 machine surprise: a stream departing from its prediction past mind.surprise_raise, knowledge/surprise.py), then step() on its own
 cycle. No timer of its own: step() runs only with something heard, and at most once per `ideas.window_seconds`

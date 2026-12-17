@@ -14,7 +14,7 @@ archive/), page_id, path, by (the last author), fixed, statements. People pages 
 boundary is applied at recall (T3), never here. Statements: a page's ```statements and compact lines are hypotheses
 `from: stack:<path>` (grammar.md_statements); the statements inside the owner's fixed text (```fixed blocks, or the whole
 body of a `fixed: true` page) are owner facts (`from: owner@stack:<path>`, may_act), hard in the mind
-(knowledge/mind.py fixed()), but only where an owner door recorded that text's hash (stacks.record_fixed: write() or a
+(knowledge/mind fixed()), but only where an owner door recorded that text's hash (stacks.record_fixed: write() or a
 revert by the owner from the CLI or the console; git authorship proves nothing): fixed text written any other way (plain
 file access, the MCP, a voice) is a hypothesis, never acted on; so is an archived page's. Walks are bounded by stacks.index.max_depth and stacks.index.max_pages.
 

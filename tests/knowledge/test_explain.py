@@ -111,7 +111,7 @@ def test_the_journal_is_append_only(monkeypatch, start, pruned):
     monkeypatch.setattr(lucy_config, "warn", warned.append)
     gone = [explain("skipped", {"why": f"reason {i}"}) for i in range(pruned)]
     with lucy_store.connect() as db, db:   # the store pruned them (journal.days) before Stacks existed
-        db.execute("DELETE FROM journal WHERE source='librarian' AND json_extract(refs, '$.serial')<=?", (pruned,))
+        db.execute("DELETE FROM record.journal WHERE source='librarian' AND json_extract(refs, '$.serial')<=?", (pruned,))
     first = [explain(k, FACTS[k], v) for k, v in (("applied", 1), ("skipped", None))]
     assert lucy_explain.journal() == 0 and lucy_explain.journal() == 0 and len(warned) == 1   # no Stacks: said once
     pages = {lucy_explain.JOURNAL: start} if start else {}

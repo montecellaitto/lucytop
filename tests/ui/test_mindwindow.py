@@ -12,6 +12,7 @@ import lucytop.lucy.mcp as lucy_mcp
 import lucytop.plane.store as store
 import lucytop.ui.leafpane as leafpane
 import lucytop.ui.mindwindow as mw
+from tests.graph_help import set_memory
 
 SECRET = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"
 
@@ -614,7 +615,7 @@ def test_header_is_always_present(width, state):
     tmux = None
     if state == "thinking":
         db = store.open_db()
-        db.execute("INSERT INTO episodes(id, source, started) VALUES (?, 'lucy-claude', 1)", ("lucy-claude|C|t1",))
+        db.execute("INSERT INTO record.episodes(id, source, started) VALUES (?, 'lucy-claude', 1)", ("lucy-claude|C|t1",))
         db.commit()
         db.close()
         tmux = lambda *a: "%1" if a[0] == "show-options" else "0"
@@ -1135,8 +1136,8 @@ def test_scenario_12_forget_through_the_chat_door(tmp_path, settings):
     gist = lucy_memory.remember("Ana lives abroad", source="auto")
     calls = lucy_memory.remember("call Ana on Sundays", source="owner")   # cites the page, not the passage: kept
     with store.connect() as db:
+        set_memory(db, calls, sources=["owner", "stack:people/ana.md"])
         with db:
-            db.execute("UPDATE memories SET sources=? WHERE id=?", ('["owner", "stack:people/ana.md"]', calls))
             paged = lucy_memory.auto_write(db, "Ana: family notes", "small", sources=["stack:people/ana.md"])
             lucy_memory._set_meta(db, lucy_stacktidy.GISTS, {"people/ana.md": {"sha": "x", "memory": paged}})
             lucy_lineage.record(db, "memory:"+gist, ["memory:"+mid])   # a summary citing it

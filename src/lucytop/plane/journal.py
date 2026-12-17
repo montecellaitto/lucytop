@@ -26,7 +26,6 @@ _inflight = 0         # items the writer has taken and not yet committed; they c
 _dropped = {}         # store file -> [entries dropped, source of the newest dropped entry, newest error text | None]
 _last = {}            # (store file, source) -> (kind, text, time) of the newest entry, for dedupe
 _writer = None
-_indexed = set()
 _atexit = []
 last_error = None   # masked text of the newest error that dropped an entry (never printed: panes are curses)
 
@@ -61,13 +60,6 @@ def _clean(text, refs):
     return text, None if refs is None else json.dumps(lucy_store.mask(refs), default=str)
 
 
-def _ensure_index(db):
-    file = db.execute("PRAGMA database_list").fetchone()[2]
-    if file not in _indexed:
-        db.execute("CREATE INDEX IF NOT EXISTS journal_episode ON journal(episode, at)")
-        _indexed.add(file)
-
-
 def _episode(db, source, key, host, at):
     """The open episode this entry joins, or a new one (inserted)."""
     if key is not None:
@@ -86,7 +78,7 @@ def _episode(db, source, key, host, at):
     start = at
     while True:
         ident = f"{prefix}{start:.3f}"
-        if db.execute("INSERT OR IGNORE INTO episodes(id,started,ended,host,source,summary) VALUES(?,?,NULL,?,?,NULL)",
+        if db.execute("INSERT OR IGNORE INTO record.episodes(id,started,ended,host,source,summary) VALUES(?,?,NULL,?,?,NULL)",
                       (ident, at, host, source)).rowcount:
             return ident
         start += .001
@@ -94,15 +86,14 @@ def _episode(db, source, key, host, at):
 
 def _end(db, ident, source, at):
     entries = db.execute("SELECT COUNT(*) FROM journal WHERE episode=?", (ident,)).fetchone()[0]
-    db.execute("UPDATE episodes SET ended=? WHERE id=? AND ended IS NULL", (at, ident))
+    db.execute("UPDATE record.episodes SET ended=? WHERE id=? AND ended IS NULL", (at, ident))
     lucy_store.publish(db, "episode.ended", source, {"id": ident, "source": source, "entries": entries}, commit=False)
 
 
 def _write(db, source, kind, text, refs, key, end, host, at):
     """One entry (text and refs already masked and capped) inside the caller's transaction. Returns its id."""
-    _ensure_index(db)
     episode = _episode(db, source, key, host, at)
-    ident = db.execute("INSERT INTO journal(at,host,source,kind,episode,text,refs) VALUES(?,?,?,?,?,?,?)",
+    ident = db.execute("INSERT INTO record.journal(at,host,source,kind,episode,text,refs) VALUES(?,?,?,?,?,?,?)",
                        (at, host, source, kind, episode, text, refs)).lastrowid
     lucy_store.publish(db, f"journal.{source}", source, {"id": ident, "kind": kind, "episode": episode}, commit=False)
     if end:
@@ -305,7 +296,6 @@ def reset():
 
 def sweep(db, now):
     """End open episodes whose newest entry is older than journal.episode_gap_seconds. Returns how many ended."""
-    _ensure_index(db)
     cut = now-_num("journal.episode_gap_seconds")
     found = db.execute("SELECT e.id, e.source, e.started, (SELECT MAX(at) FROM journal WHERE episode=e.id) AS last "
                        "FROM episodes e WHERE ended IS NULL").fetchall()

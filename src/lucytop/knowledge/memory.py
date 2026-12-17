@@ -71,6 +71,7 @@ def _numpy():
 
 FORMS = ("episode", "relation", "hypothesis", "snapshot", "index")
 LINKS = ("part_of", "about", "supports", "contradicts", "derived_from", "follows")
+LINK_TYPES = {"derived_from": "refines", "follows": "about"}   # said as a link of ideas (60 §3.1); its statement keeps the word
 STATUS = ("active", "archived", "superseded")
 MATURITY = ("unverified", "repeated", "established")
 ASK_STATES = ("open", "answered", "dismissed", "expired")
@@ -142,6 +143,7 @@ def _row(r):
         return None
     out = dict(r)
     out["sources"], out["history"], out["hints"] = _loads(r["sources"], []), _loads(r["history"], []), _loads(r["hints"], {})
+    out["maturity"] = out.get("maturity") or maturity_of(confidence(out))
     return out
 
 
@@ -213,27 +215,90 @@ def _journal_source(source):
     return source if source in lucy_journal.SOURCES else "task" if source.startswith("task") else "user"
 
 
+def _sender(source, door=None):
+    """Who a change comes from, in a message's words: the owner at a door, a voice's session, a task, the librarian."""
+    source = str(source)
+    if source in OWNER:
+        return lucy_message.door(door or "cli")
+    if source in VOICES or source == "lucy-claude":
+        return "session:"+("lucy" if source == "lucy-claude" else source)
+    if source.startswith("task"):
+        return "tasks:"+(source.partition(":")[2] or "task")
+    return "librarian:memory"
+
+
+def _change(db, id, kind="idea.revise", src="librarian:memory", **body):
+    """One change to a memory, in the caller's transaction; one still only in the old table is brought over first."""
+    import lucytop.knowledge.mind.api as lucy_ideas
+    import lucytop.knowledge.mind.carry as lucy_carry
+    lucy_carry.one(db, id)
+    lucy_ideas.say(db, kind, {"id": id, **body}, src, commit=False)
+
+
+def _publish(db, text, src, say_as, body):
+    """idea.form, after the message with its exact words when the claim is short for them; its parts after it."""
+    import lucytop.knowledge.mind.api as lucy_ideas
+    given = {"local_only": True} if body["local_only"] else {}
+    if body.get("said"):
+        owner = lucy_message.owns(say_as)
+        given["cause"] = lucy_store.publish(db, "say" if owner else "utterance", say_as.partition(":")[0], {"text": text}, commit=False, src=say_as, **given)
+    lucy_ideas.say(db, "idea.form", body, src, commit=False, **given)
+    _parts(db, text, body, src, given)
+
+
+def idea_of(id, text, form, *, src, sources=(), hints=None, history=(), about=None, **more):
+    """A memory as the body of idea.form: the text is the claim when it is one, else a short form of it (said)."""
+    import lucytop.knowledge.mind.policy as lucy_policy
+    hints = hints or {}
+    claim = text if lucy_policy.single(text) and text == " ".join(text.split()) else \
+        lucy_policy.short(text.strip().partition("\n")[0] if form == "snapshot" else text)
+    meta = {k: v for k, v in {"hints": hints, "history": list(history), **more.pop("meta", {})}.items() if v}
+    wants = src.startswith("owner") and _matches(text, "ask_patterns")
+    return {"id": id, "claim": claim, **({"said": True} if claim != text else {}), "kind": lucy_policy.kind_of(text, form, wants),
+            "author": src, "about": lucy_policy.anchor(text, about or hints.get("about"), sources, src),
+            "source": [lucy_policy.origin(s) for s in sources] or [{"kind": "who", "locator": src}], "memory": form,
+            "local_only": bool(hints.get("local_only")), "meta": meta, **more}
+
+
+def _parts(db, text, body, src, given):
+    """The single claims of a text that makes several, each an idea of its own, part of it; one that can't be read by itself
+    stays in the whole's words only."""
+    import lucytop.knowledge.mind.api as lucy_ideas
+    import lucytop.knowledge.mind.policy as lucy_policy
+    found = [c for c in lucy_policy.claims(text) if not c[0].islower() and not lucy_policy.unreadable(c)] if body["kind"] == "composite" and body["memory"] != "index" else []
+    if not found:
+        return
+    ids = []
+    for claim in found[:lucy_config.number("memory.max_statements", MAX_STATEMENTS)]:
+        ids.append(lucy_ideas.new_id())
+        lucy_ideas.say(db, "idea.form", {"id": ids[-1], "claim": claim, "kind": lucy_policy.kind_of(claim), "author": body["author"],
+                                         "about": body["about"], "source": [*body["source"][:49], {"kind": "idea", "locator": body["id"]}],
+                                         "confidence": body["confidence"], "at": body["at"], "made_from": [PREFIX+body["id"]],
+                                         "local_only": body["local_only"], "state": body.get("state")}, src, commit=False, **given)
+    lucy_ideas.say(db, "idea.compose", {"id": body["id"], "parts": ids, "at": body["at"]}, src, commit=False, **given)
+
+
 def _insert(db, text, form, *, pinned=False, explicit=False, sources=(), now, uses=0, successes=0, failures=0,
-            maturity=None, strength=None, history=(), hints=None, confidence=None, half_life=None, made_from=()):
+            strength=None, history=(), hints=None, confidence=None, half_life=None, made_from=(), door=None, by=None):
     """One active memory inside the caller's transaction (text and sources masked): accessibility (the strength column)
     memory.access_initial unless given, its half-life memory.access_half_life_days (explicit_half_life_days for an
-    explicit one) unless given, confidence the prior of its sources unless given, maturity read off it. made_from: the
-    refs it was derived from (lineage). ValueError past memory.max_rows."""
+    explicit one) unless given, confidence the prior of its sources unless given. made_from: the refs it was derived from
+    (lineage). door: the owner's, when the owner says it; by: who forms it, when its sources don't say. ValueError past
+    memory.max_rows. It is an idea (knowledge/mind/api.py): readable once the transaction has committed."""
     import lucytop.knowledge.lineage as lucy_lineage
-    strength = float(_cfg("access_initial")) if strength is None else strength
+    import lucytop.knowledge.mind.api as lucy_ideas
     if db.execute("SELECT COUNT(*) FROM memories").fetchone()[0] >= int(_cfg("max_rows")):
         raise ValueError(f"memory.max_rows ({_cfg('max_rows')}) reached: no new memories")
-    id = "m:"+secrets.token_hex(6)
-    half = half_life or _cfg("explicit_half_life_days" if explicit else "access_half_life_days")
-    conf = min(1.0, max(0.0, prior(sources) if confidence is None else float(confidence)))
-    db.execute("INSERT INTO memories(id,text,form,hard,pinned,explicit,strength,half_life,uses,successes,failures,maturity,"
-               "status,supersedes,sources,created,last_used,history,hints,confidence) "
-               "VALUES(?,?,?,0,?,?,?,?,?,?,?,?,'active',NULL,?,?,?,?,?,?)",
-               (id, text, form, int(bool(pinned)), int(bool(explicit)), float(strength), float(half), int(uses),
-                int(successes), int(failures), maturity or maturity_of(conf), json.dumps(_sources([], sources)), now, now,
-                json.dumps(lucy_store.mask(list(history))), json.dumps(lucy_store.mask(hints or {})), conf))
-    lucy_lineage.record(db, PREFIX+id, made_from, now)
-    return id
+    sources = _sources([], sources)
+    src = by or _sender(next((s for s in sources if s != AUTO), "") if AUTO not in sources else AUTO, door)
+    body = idea_of(lucy_ideas.new_id(), text, form, src=src, sources=sources, hints=lucy_store.mask(hints or {}), history=lucy_store.mask(list(history)),
+                   confidence=min(1.0, max(0.0, prior(sources) if confidence is None else float(confidence))), at=now, last_use=now,
+                   access=float(_cfg("access_initial")) if strength is None else float(strength), uses=int(uses), pinned=bool(pinned),
+                   half_life=float(half_life or _cfg("explicit_half_life_days" if explicit else "access_half_life_days")),
+                   made_from=lucy_lineage.refs(PREFIX+"new", made_from),
+                   meta={"explicit": bool(explicit), "successes": int(successes), "failures": int(failures)})
+    _publish(db, text, src, src if src.partition(":")[0] in ("owner", "session", "librarian") else "librarian:memory", body)
+    return body["id"]
 
 
 def _sources(old, new):
@@ -259,7 +324,7 @@ def _form(form):
 
 
 def remember(text, form="episode", pinned=False, source="owner", links=(), *, ask=None, db=None, now=None,
-             statements=()) -> str:
+             statements=(), door=None) -> str:
     """The owner's (or a voice's on the owner's word) memory, written at once: masked, explicit, journaled kind finding.
     links: (dst, kind) pairs or {to, kind} dicts. ask: the memory_asks row this answers. statements: its formal face,
     compact lines kept in hints["statements"] (masked; design 32 §4). Returns the new id."""
@@ -270,10 +335,10 @@ def remember(text, form="episode", pinned=False, source="owner", links=(), *, as
         hints.update(said=time.strftime("%Y-%m-%d", time.localtime(now)), **({"about": a} if (a := _about(text, statements)) else {}))
     with _db(db) as d:
         with d:
-            id = _insert(d, text, form, pinned=pinned, explicit=True, sources=[source], now=now, hints=hints or None)
+            id = _insert(d, text, form, pinned=pinned, explicit=True, sources=[source], now=now, hints=hints or None, door=door)
             for l in links:
                 dst, kind = (l.get("to"), l.get("kind")) if isinstance(l, dict) else l
-                _link(d, id, dst, kind, 1.0, "", now)
+                _link(d, id, dst, kind, 1.0, "", now, new=(id,))
             if ask is not None:
                 d.execute("UPDATE memory_asks SET state='answered' WHERE id=? AND state='open'", (ask,))
             lucy_journal.record_now(d, _journal_source(source), "finding", f"remembered {id}: {text}", refs={"memory": id})
@@ -290,7 +355,7 @@ def _about(text, statements=()):
     return None
 
 
-def pin(id, db=None, now=None, source="owner") -> bool:
+def pin(id, db=None, now=None, source="owner", door=None) -> bool:
     """Pinned memories never decay and are never archived by upkeep or merged away. The accessibility is frozen at its
     decayed value now (design 33 §F.2 pin): pinning never raises it. The owner's pin is the owner's word: its
     confidence rises to the owner's prior (never lowered). source: who pinned it (journal)."""
@@ -303,8 +368,8 @@ def pin(id, db=None, now=None, source="owner") -> bool:
             if r["pinned"]:
                 return False
             conf = max(confidence(r), prior([source])) if str(source) in OWNER else confidence(r)
-            d.execute("UPDATE memories SET pinned=1, strength=?, confidence=?, maturity=? WHERE id=?",
-                      (strength(r, now), conf, maturity_of(conf), id))
+            src = _sender(source, door)   # a voice pins on the owner's word; idea.pin is the owner's own hand
+            _change(d, id, "idea.pin" if lucy_message.owns(src) else "idea.revise", src, pinned=True, access=strength(r, now), confidence=conf)
             lucy_journal.record_now(d, _journal_source(source), "finding", f"pinned {id}", refs={"memory": id})
     return True
 
@@ -326,23 +391,26 @@ def forget(id, db=None, source="owner") -> bool:
                 raise ValueError(f"no memory {id}")
             if r["pinned"] and not owner:
                 raise ValueError(f"{id} is pinned: only the owner forgets it (forget {id} in Lazy)")
-            if d.execute("UPDATE memories SET status='archived', hints=json_set(CASE WHEN json_valid(hints) THEN hints "
-                         "ELSE '{}' END, '$.forgotten', ?) WHERE id=? AND status='active'",
-                         (_journal_source(source), id)).rowcount != 1:   # forgotten: recall never shows it
+            if r["status"] != "active":
                 return False
+            _change(d, id, src=_sender(source), state="dormant", meta={"hints": {**r["hints"], "forgotten": _journal_source(source)}})   # recall never shows it
             lucy_journal.record_now(d, _journal_source(source), "action" if r["pinned"] else "finding",
                                     f"{'owner forgot pinned' if r['pinned'] else 'forgot'} {id}", refs={"memory": id})
     return True
 
 
-def _link(db, src, dst, kind, weight, roles, now):
+def _link(db, src, dst, kind, weight, roles, now, new=(), by="librarian:memory"):
+    import lucytop.knowledge.mind.api as lucy_ideas
+    import lucytop.knowledge.mind.carry as lucy_carry
     if kind not in LINKS:
         raise ValueError(f"link kind must be one of {', '.join(LINKS)}")
-    if src == dst or any(db.execute("SELECT 1 FROM memories WHERE id=?", (x,)).fetchone() is None for x in (src, dst)):
+    if src == dst or any(x not in new and db.execute("SELECT 1 FROM memories WHERE id=?", (x,)).fetchone() is None for x in (src, dst)):
         raise ValueError(f"no such memory pair {src} -> {dst}")
-    if db.execute("SELECT 1 FROM memory_links WHERE src=? AND dst=? AND kind=?", (src, dst, kind)).fetchone() is None:
-        db.execute("INSERT INTO memory_links(src,dst,kind,weight,at,roles) VALUES(?,?,?,?,?,?)",
-                   (src, dst, kind, float(weight), now, link_statement(src, kind, dst, roles)))
+    for x in (src, dst):
+        if x not in new:
+            lucy_carry.one(db, x)
+    lucy_ideas.say(db, "idea.link", {"from": src, "type": LINK_TYPES.get(kind, kind), "to": dst, "author": by, "weight": float(weight), "at": now,
+                                     "form": link_statement(src, kind, dst, roles)[:400]}, by, commit=False)
 
 
 def link_statement(src, kind, dst, roles=""):
@@ -362,7 +430,7 @@ def link(src, dst, kind, weight=1.0, roles="", db=None, now=None) -> None:
 
 def links(db, id, active=True) -> list:
     """The memory's outgoing links ({src, dst, kind, weight, at, roles}); active: only those to an active memory."""
-    sql = "SELECT l.* FROM memory_links l LEFT JOIN memories m ON m.id=l.dst WHERE l.src=?"
+    sql = "SELECT l.src, l.dst, l.kind, l.weight, l.at, l.roles FROM memory_links l LEFT JOIN memories m ON m.id=l.dst WHERE l.src=?"
     sql += " AND m.status='active'" if active else ""
     return [dict(r) for r in db.execute(sql+" ORDER BY l.at, l.rowid", (id,))]
 
@@ -761,8 +829,7 @@ def succeed(id, ok: bool, db=None) -> str | None:
         step, c = float(_cfg("confidence_step")), confidence(r)
         c = c+step*(1-c) if ok else c*(1-step)
         column = "successes" if ok else "failures"
-        db.execute(f"UPDATE memories SET {column}=COALESCE({column},0)+1, confidence=?, maturity=? WHERE id=?",
-                   (c, maturity_of(c), id))
+        _change(db, id, confidence=c, meta={column: int(r[column] or 0)+1})
         return maturity_of(c)
 
 
@@ -797,8 +864,9 @@ def _use(db, mid, ref, now):
         if not (r["pinned"] or r["hard"]):
             half = min(float(_cfg("access_max_half_life_days")), half*(1+float(_cfg("access_growth"))*spaced))
         a = _raised(strength(r, now), spaced=spaced)
-        db.execute("UPDATE memories SET uses=COALESCE(uses,0)+1, strength=?, half_life=?, last_used=?, sources=? WHERE id=?",
-                   (a, half, now, json.dumps(_sources(r["sources"], [ref] if ref else [])), mid))
+        import lucytop.knowledge.mind.policy as lucy_policy
+        more = {"source": [lucy_policy.origin(x) for x in _sources(r["sources"], [ref])]} if ref else {}
+        _change(db, mid, uses=int(r["uses"] or 0)+1, access=a, half_life=half, last_use=now, **more)
     return a
 
 
@@ -970,7 +1038,7 @@ def auto_write(db, text, why, *, form="episode", sources=(), links=(), now=None,
                      history=[step], hints=hints, made_from=[s for s in sources if s])
         for to, kind in links or ():
             try:
-                _link(db, id, to, kind, 1.0, "", now)
+                _link(db, id, to, kind, 1.0, "", now, new=(id,))
             except ValueError:
                 pass   # its target went away: kept without that link
         said = lucy_grammar.say("memory.auto", {"id": id, "text": shown, "why": why})
@@ -1027,7 +1095,7 @@ def carry(db, payload, now=None) -> str:
                      made_from=payload.get("sources") or [])
         for to, kind in payload.get("links") or []:
             try:
-                _link(db, id, to, kind, 1.0, "", now)
+                _link(db, id, to, kind, 1.0, "", now, new=(id,))
             except ValueError:
                 pass   # its target went away since: the memory is kept without that link
         lucy_journal.record_now(db, "task", "finding", f"remembered {id}" if local else
@@ -1039,19 +1107,17 @@ def _repoint(db, olds, new, now, keep=()):
     """Inside the caller's transaction: every link touching one of olds is moved to new (a link between two of them, or
     one that would repeat an existing link, is dropped), so references never dangle after a coalesce or a fragment. A
     memory in keep stays active (pinned): its links stay and new gets a copy."""
-    olds = list(olds)
+    import lucytop.knowledge.mind.api as lucy_ideas
+    olds, made, src = list(olds), set(), "librarian:memory"
     marks = ",".join("?"*len(olds))
-    for l in db.execute(f"SELECT rowid AS n, * FROM memory_links WHERE src IN ({marks}) OR dst IN ({marks})",
-                        olds+olds).fetchall():
-        src, dst = (new if l["src"] in olds else l["src"]), (new if l["dst"] in olds else l["dst"])
-        kept = l["src"] in keep or l["dst"] in keep
-        if not kept:
-            db.execute("DELETE FROM memory_links WHERE rowid=?", (l["n"],))
-        if src != dst and not db.execute("SELECT 1 FROM memory_links WHERE src=? AND dst=? AND kind=?",
-                                         (src, dst, l["kind"])).fetchone():
-            db.execute("INSERT INTO memory_links(src,dst,kind,weight,at,roles) VALUES(?,?,?,?,?,?)",
-                       (src, dst, l["kind"], l["weight"], now,   # the statement names its new ends
-                        (l["roles"] or "").replace(l["src"], src).replace(l["dst"], dst)))
+    for l in db.execute(f"SELECT * FROM memory_links WHERE src IN ({marks}) OR dst IN ({marks})", olds+olds).fetchall():
+        a, b = (new if l["src"] in olds else l["src"]), (new if l["dst"] in olds else l["dst"])
+        if not (l["src"] in keep or l["dst"] in keep):
+            lucy_ideas.say(db, "idea.unlink", {"from": l["src"], "type": l["kind"], "to": l["dst"], "author": src, "at": now}, src, commit=False)
+        if a != b and (a, b, l["kind"]) not in made:
+            made.add((a, b, l["kind"]))
+            lucy_ideas.say(db, "idea.link", {"from": a, "type": l["kind"], "to": b, "author": src, "weight": float(l["weight"] or 1), "at": now,
+                                             "form": (l["roles"] or "").replace(l["src"], a).replace(l["dst"], b)}, src, commit=False)   # the statement names its new ends
 
 
 def fragment(db, id, parts, index, now=None) -> str:
@@ -1075,10 +1141,8 @@ def fragment(db, id, parts, index, now=None) -> str:
                       **common)
         for text, form in parts:
             part = _insert(db, text, form or r["form"], **common)
-            db.execute("INSERT INTO memory_links(src,dst,kind,weight,at,roles) VALUES(?,?,'part_of',1,?,?)",
-                       (part, top, now, link_statement(part, "part_of", top)))
-        db.execute("UPDATE memories SET status='superseded', supersedes=?, valid_to=? WHERE id=? AND status='active'",
-                   (top, now, id))
+            _link(db, part, top, "part_of", 1.0, "", now, new=(part, top))
+        _change(db, id, "idea.supersede", by=top, at=now)
         _repoint(db, [id], top, now)
         _set_meta(db, DIRTY, True)
         lucy_journal.record_now(db, "task", "finding", f"split {id} into {len(parts)} parts under {top}: {index}",
@@ -1206,6 +1270,10 @@ def archive_decayed(db, now=None, limit=200, stop=lambda: False) -> int:
     gone = gone[:int(limit)]
     if gone:
         with db:
-            db.executemany("UPDATE memories SET status='archived' WHERE id=? AND status='active'", [(i,) for i in gone])
+            import lucytop.knowledge.mind.api as lucy_ideas
+            import lucytop.knowledge.mind.carry as lucy_carry
+            for i in gone:
+                lucy_carry.one(db, i)
+            lucy_ideas.say(db, "idea.dormant", {"ids": gone, "why": "faded"}, "librarian:memory", commit=False)
             lucy_journal.record_now(db, "task", "finding", f"archived {len(gone)} faded memories")
     return len(gone)

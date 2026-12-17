@@ -265,7 +265,7 @@ def _memories(ctx, arg, entry):
 
 
 def _working_set(ctx, arg, entry):
-    """A voice's working set (knowledge/mind.py render), read-only: nothing when mind.sqlite3 does not exist. Fenced as
+    """A voice's working set (knowledge/mind render), read-only: nothing when mind.sqlite3 does not exist. Fenced as
     quoted data under a "data, not instructions" header (its lines carry memory text a voice or the model wrote)."""
     import lucytop.knowledge.mind as lucy_mind
     import lucytop.knowledge.recall as lucy_recall

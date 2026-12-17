@@ -877,3 +877,7 @@ The owner's rulings from the Dec 16 working session. The designs are 52 (archite
 - (owner, Dec 17, same) **A missing cause never blocks an act.** The message is kept, says "cause not recorded", and is counted; tests fail on any.
 - (owner, Dec 17, same) **One response per voice until Mike** (M5) puts them together.
 - (owner, Dec 17: "create the exact protocol documentation and uses") **The protocol has its own exact page,** `docs/message-protocol.md`, kept equal to the code by a test.
+- (owner, Dec 17, M3 plan approved) **M3 has two parts, with a go between:** ideas and memory first, then the graph of thoughts.
+- (owner, Dec 17, same) **The journal has its own file,** `journal.sqlite3`, rather than going on the log; a power cut at the wrong instant can lose a journal line, never the act. **Machine things get `world.sqlite3`,** rebuildable (part B).
+- (owner, Dec 17, same) **Every memory is carried over; automatic links that don't read as a claim are not ideas.** They stay in the old file, only read, for this beta.
+- (owner, Dec 17, same) **Until M5, a voice hands in ideas through a tool, and a cue brings a loop back to mind without starting a voice.**

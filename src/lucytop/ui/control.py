@@ -1085,7 +1085,7 @@ def knowledge_row():
 
 
 def mind_row():
-    """The Mind row's data (knowledge/mind.py overview, read-only; None before the mind has started)."""
+    """The Mind row's data (knowledge/mind overview, read-only; None before the mind has started)."""
     import lucytop.knowledge.mind as lucy_mind
     return lucy_mind.overview()
 

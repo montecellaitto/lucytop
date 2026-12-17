@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import lucytop.core.config as lucy_config
+import lucytop.storage.beside as lucy_beside
 import lucytop.storage.db as lucy_db
 import lucytop.storage.log as lucy_log
 import lucytop.storage.message as lucy_message
@@ -69,8 +70,6 @@ CREATE INDEX IF NOT EXISTS memory_links_dst ON memory_links(dst);
 SCHEMA_NAMES = tuple(sorted({line.split("EXISTS ", 1)[1].split("(", 1)[0].split()[0] for line in SCHEMA.splitlines()
                              if line.startswith("CREATE")}))
 CLOSED = "state NOT IN ('proposed','approved','running')"   # actions an owner no longer waits on (plane/actions.py OPEN)
-LINK_ENDS_GONE = ("NOT EXISTS (SELECT 1 FROM memories m WHERE m.id=memory_links.src AND m.status='active') AND "
-                  "NOT EXISTS (SELECT 1 FROM memories m WHERE m.id=memory_links.dst AND m.status='active')")   # no active end
 RUNS_CLOSED = "state IN ('done','failed','cancelled','skipped')"   # task runs that are over (plane/tasks.py)
 NEWEST_RESULT = "SELECT MAX(rowid) FROM task_results GROUP BY task"   # each task's latest result: never pruned or evicted
 
@@ -169,11 +168,13 @@ def _migrate(db):
 
 
 def _open(file):
-    db = lucy_db.connect(file, "state", timeout=lucy_config.get("collector.busy_timeout_ms")/1000)
+    # IMMEDIATE: a write takes the store's lock and the journal's together, always in that order, so two writers never wait on each other
+    db = lucy_db.connect(file, "state", timeout=lucy_config.get("collector.busy_timeout_ms")/1000, isolation_level="IMMEDIATE")
     try:
         db.row_factory = sqlite3.Row
         if not _current(db):  # readers must not take the write lock just to open
             _migrate(db)
+        lucy_beside.attach(db, file.parent)
         return db
     except BaseException:
         db.close()
@@ -477,7 +478,7 @@ def joined(parts):
 MB = 1024*1024
 NEWEST = "SELECT MAX(rowid) FROM history GROUP BY host, job"   # each job's diff baseline: never thinned or evicted
 TIERS = {   # evictable tiers: table, the rows that belong to the tier, oldest first. Never latest, heartbeat, demand,
-            # cursors, an active version, an open episode or a job's newest history row.
+            # cursors, an active version or a job's newest history row. The journal has its own file.
     "history": ("history", f"rowid NOT IN ({NEWEST})", "at, rowid"),
     "metrics.minute": ("metrics", "minute>=?", "minute, rowid"),   # by the fold cuts (_cuts): minute, then hourly rows
     "metrics.hourly": ("metrics", "minute<? AND minute>=?", "minute, rowid"),
@@ -485,15 +486,12 @@ TIERS = {   # evictable tiers: table, the rows that belong to the tier, oldest f
     "events": ("events", "id<=? AND id<(SELECT MAX(id) FROM events)", "id"),   # by _passed: what the log has; the newest keeps the ids counting
     "changes": ("changes", "1", "at, rowid"),
     "versions": ("versions", "COALESCE(active,0)=0", "rowid"),
-    "journal": ("journal", "1", "id"),
-    "episodes": ("episodes", "ended IS NOT NULL", "ended, rowid"),
     "llm_calls": ("llm_calls", "1", "id"),
     "actions": ("actions", CLOSED, "created, id"),   # never an open (proposed, approved, running) action
     "tasks": ("tasks", RUNS_CLOSED, "created, rowid"),   # never a queued, running or waiting run
     "task_results": ("task_results", f"rowid NOT IN ({NEWEST_RESULT})", "at, rowid"),
     "memory_asks": ("memory_asks", "state!='open'", "at, rowid"),   # never an open ask
-    "memory_links": ("memory_links", LINK_ENDS_GONE, "at, rowid"),   # only links with no active end
-}   # memories rows are never evicted: dreaming archives them and memory.max_rows compacts archived history (_retain)
+}   # memories are not here: they are ideas, in the graph (storage/graph.py), out of the collector's way
 
 
 def _num(key):
@@ -636,11 +634,9 @@ def _retain(p, now, passed):
     heartbeat rows, versions past versions_keep per kind (never the active one), journal entries and ended episodes
     older than journal.days, llm_calls older than llm.usage_days (skipped while that key is missing), and closed actions
     created before actions.retention_days, closed task runs created before tasks.run_days and task results older than
-    tasks.result_days (each task's newest result always kept); closed or expired memory asks older than memory.asks_days,
-    memory links with no active end older than memory.links_days, and past memory.max_rows the history (never the row)
-    of the oldest archived memories."""
+    tasks.result_days (each task's newest result always kept); closed or expired memory asks older than memory.asks_days."""
     full, hour, day, m_minute, m_hourly, m_day = _cuts(now)
-    gone = dict.fromkeys(("history", "changes", "metrics", "events", "versions", "expired", "journal", "episodes", "llm_calls", "actions", "tasks", "task_results", "memory_asks", "memory_links", "memory_history"), 0)
+    gone = dict.fromkeys(("history", "changes", "metrics", "events", "versions", "expired", "journal", "episodes", "llm_calls", "actions", "tasks", "task_results", "memory_asks"), 0)
     gone["history"] += _thin(p, hour, full, 3600)
     gone["history"] += _thin(p, day, hour, 86400)
     gone["history"] += p.delete("history", f"at<? AND rowid NOT IN ({NEWEST})", (day,), "at, rowid")[0]
@@ -657,8 +653,10 @@ def _retain(p, now, passed):
     keep = "SELECT rowid FROM versions v WHERE v.kind=versions.kind ORDER BY rowid DESC LIMIT ?"
     gone["versions"] += p.delete("versions", f"COALESCE(active,0)=0 AND rowid NOT IN ({keep})", (int(_num("history.versions_keep")),))[0]
     cut = now-_num("journal.days")*86400
-    gone["journal"] += p.delete("journal", "at<?", (cut,), "id")[0]
-    gone["episodes"] += p.delete("episodes", "ended IS NOT NULL AND ended<?", (cut,), "ended, rowid")[0]
+    for old in ("journal", "episodes"):   # the copies from before the journal's own file keep no longer than it does
+        p.delete("main."+old, "at<?" if old == "journal" else "ended<?", (cut,))
+    gone["journal"] += p.delete("record.journal", "at<?", (cut,), "id")[0]
+    gone["episodes"] += p.delete("record.episodes", "ended IS NOT NULL AND ended<?", (cut,), "ended, rowid")[0]
     try:
         usage = _num("llm.usage_days")
     except KeyError:
@@ -671,14 +669,6 @@ def _retain(p, now, passed):
                                      (now-_num("tasks.result_days")*86400,), "at, rowid")[0]
     gone["memory_asks"] += p.delete("memory_asks", "(state!='open' OR expires<?) AND at<?",
                                     (now, now-_num("memory.asks_days")*86400), "at, rowid")[0]
-    gone["memory_links"] += p.delete("memory_links", f"{LINK_ENDS_GONE} AND at<?", (now-_num("memory.links_days")*86400,),
-                                     "at, rowid")[0]
-    over = _count(p.db, "memories")-int(_num("memory.max_rows"))
-    if over > 0:   # never a memory row: the history of the oldest archived ones is compacted
-        with p.db:
-            gone["memory_history"] += p.db.execute(
-                "UPDATE memories SET history=NULL WHERE rowid IN (SELECT rowid FROM memories WHERE status!='active' AND "
-                "history IS NOT NULL ORDER BY COALESCE(last_used, created), rowid LIMIT ?)", (over,)).rowcount
     return gone
 
 
@@ -715,6 +705,8 @@ def prune(db, now, source="collector"):
     plus "evicted" ({tier: rows}), "full" and "used" (bytes)."""
     p = _Pass(db)
     passed = _passed(db)
+    import lucytop.knowledge.mind.carry as lucy_carry
+    lucy_carry.up_to_date(db)   # before an old table's lines reach their age
     gone = _retain(p, now, passed)
     order = [t for t in (lucy_config.get("store.evict_order") or []) if t in TIERS]
     pct, evicted = _num("store.target_pct")/100, {}
@@ -744,7 +736,7 @@ def prune(db, now, source="collector"):
         _set_meta(db, "store.evicted", {"at": now, "rows": evicted, "used": used})
         try:
             db.execute(f"PRAGMA busy_timeout={int(_num('store.checkpoint_ms'))}")
-            db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+            db.execute("PRAGMA main.wal_checkpoint(TRUNCATE)").fetchall()
         except sqlite3.OperationalError:
             pass   # busy: the next checkpoint gets it
         finally:
@@ -760,7 +752,7 @@ def compact(db):
     file = Path(db.execute("PRAGMA database_list").fetchone()[2])
     before = file.stat().st_size
     db.execute("VACUUM")
-    db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+    db.execute("PRAGMA main.wal_checkpoint(TRUNCATE)").fetchall()
     return before, file.stat().st_size
 
 

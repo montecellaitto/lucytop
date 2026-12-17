@@ -599,8 +599,8 @@ store:                        # global size budget of state.sqlite3 (used pages,
   max_mb: 2048                # hard ceiling in MB; over it the collector evicts down to target_pct, lowest priority first
   target_pct: 80              # eviction stops at this percent of max_mb (and of a table's table_max_mb)
   evict_batch: 2000           # rows deleted per batch; each batch is its own short transaction
-  evict_order: [history, metrics.minute, events, changes, metrics.hourly, metrics.daily, llm_calls, memory_asks, memory_links, journal, episodes, tasks, task_results, actions, versions]   # lowest priority first, oldest rows first within each; latest, heartbeat, demand, cursors, active versions, open episodes, open actions, open task runs, each task's newest result and each job's newest history row are never evicted
-  table_max_mb: {history: 0, changes: 0, metrics: 0, events: 0, versions: 0, journal: 0, episodes: 0, llm_calls: 0, actions: 0, tasks: 0, task_results: 0, memory_asks: 0, memory_links: 0}   # per-table soft maxes in MB (the table and its indexes; 0 = none), evicted the same way
+  evict_order: [history, metrics.minute, events, changes, metrics.hourly, metrics.daily, llm_calls, memory_asks, tasks, task_results, actions, versions]   # lowest priority first, oldest rows first within each; latest, heartbeat, demand, cursors, active versions, open episodes, open actions, open task runs, each task's newest result and each job's newest history row are never evicted
+  table_max_mb: {history: 0, changes: 0, metrics: 0, events: 0, versions: 0, llm_calls: 0, actions: 0, tasks: 0, task_results: 0, memory_asks: 0}   # per-table soft maxes in MB (the table and its indexes; 0 = none), evicted the same way
   pass_seconds: 10            # most seconds one retention pass works; the rest waits for the next pass
   check_seconds: 60           # seconds between the collector's cheap size checks; over max_mb starts a pass early
   checkpoint_ms: 500          # most milliseconds the WAL checkpoint after an eviction waits on readers
@@ -913,7 +913,6 @@ memory:                       # fluid memories (state.sqlite3 memories, memory_l
   context_memories: 3         # nearest memories shown to memory_propose with each novel item (so it can link to them)
   max_rows: 100000            # memories at most; past it new ones are refused and the oldest archived ones lose their history (rows are never deleted)
   asks_days: 30               # answered, dismissed or expired asks older than this are pruned
-  links_days: 30              # links with no active end older than this are pruned
   max_sources: 50             # newest sources kept per memory
   max_statements: 20          # statements one memory carries
   link_discount: 0.5          # a memory reached through a link scores this share of the hit that led to it
@@ -1008,6 +1007,11 @@ mind:                         # the state of mind (design 26 §4.7): mind.sqlite
   journal_window: 20000       # newest journal entries the stream and focus readers look through (an id range: never the whole history); a focus older than this reads closed
   note_chars: 400             # longest note() entry kept (masked first); longer ones are cut with …
   focus_idle_hours: 8         # a focus with no entry for this many hours closes (as note(voice, "done", task) does) and becomes experience; a conversation with no line for this long is over (plane/chat.py)
+  loops:                      # what an open loop says when its cue brings it back to mind (knowledge/mind/loops.py)
+    back: "⏰ back in mind: ${claim} (${why})"
+    time: "you set it for ${at}"
+    stream: "${stream} moved"
+    heard: "someone said “${heard}”"
   split_radius: 0.6           # doc 51 mechanism 7 (plane/chat.py): a chat or stream line joins a conversation only within this cosine distance (fast space) of one of its lines, else it starts its own (a group splits easily); selfmod pin 0.4-0.8
   graph_nodes: 30             # nodes in the mind graph (views/mind.md, --mind graph): a voice's top working set
   graph_pane_nodes: 8         # the Mind pane's slice (F10): things it draws or lists (the active voice's top working set, or f's ego graph)

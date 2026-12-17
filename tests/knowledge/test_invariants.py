@@ -43,6 +43,7 @@ import lucytop.knowledge.selfmod as lucy_selfmod   # K3 (T9)
 import lucytop.plane.store as lucy_store
 from lucytop.knowledge.engine import NumpyEngine
 from tests.knowledge.conftest import FakeEmbedder
+from tests.graph_help import set_memory
 
 settings.register_profile("lucytop-inv", derandomize=True, database=None, deadline=None, print_blob=False,
                           suppress_health_check=[HealthCheck.too_slow, HealthCheck.function_scoped_fixture,
@@ -250,14 +251,12 @@ class World:
     def experience(self, mid, uses, successes, failures, maturity):
         """Test-only state: counters as experience would leave them (doc 51: they no longer move maturity, which is read
         off confidence; maturity is ignored here)."""
-        with self.db:
-            self.db.execute("UPDATE memories SET uses=uses+?, successes=successes+?, failures=failures+? WHERE id=?",
-                            (uses, successes, failures, mid))
+        r = lucy_memory.get(self.db, mid)
+        set_memory(self.db, mid, uses=r["uses"]+uses, successes=r["successes"]+successes, failures=r["failures"]+failures)
 
     def make_hard(self, mid):
         """Test-only state: a hard memory (memory.py only writes soft ones; hard items are the baseline's)."""
-        with self.db:
-            self.db.execute("UPDATE memories SET hard=1 WHERE id=?", (mid,))
+        set_memory(self.db, mid, hard=1)
 
     def coalesce(self, ids, text):
         before, rows = self.memory_rows(), self.memories()

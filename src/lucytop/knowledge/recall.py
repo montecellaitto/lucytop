@@ -693,7 +693,7 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
             if hit is None or hit.get("archived") or hit.get("hidden") or (kinds and hit["kind"] not in kinds) or (
                     since is not None and float(hit["at"] or 0) < since) or (not local and hit.get("local_only")):
                 continue
-            total = (base+_boost(hit, now))*(_archived_weight() if hit.get("status") == ARCHIVED else 1.0)
+            total = (base+_boost(hit, now))*(_archived_weight(hit) if hit.get("status") == ARCHIVED else 1.0)
             why = ("both" if len(legs[key]) == 2 else next(iter(legs[key])))+"".join(f" +{sp} skipped" for sp in skipped)
             if hit["id"] not in best or total > best[hit["id"]][0]:
                 best[hit["id"]] = (total, hit, why)
@@ -751,9 +751,11 @@ def _state_db():
         return None
 
 
-def _archived_weight():
-    """knowledge.archived_weight in [0, 1]: what an archived page's or memory's score is multiplied by."""
-    return max(0.0, min(1.0, float(lucy_config.number("knowledge.archived_weight", 0.5))))
+def _archived_weight(hit):
+    """What an archived hit's score is multiplied by: knowledge.archived_weight in [0, 1] for a page or a memory that has
+    quite faded, nearer 1 the more easily a memory put to rest still comes to mind (its accessibility)."""
+    least = max(0.0, min(1.0, float(lucy_config.number("knowledge.archived_weight", 0.5))))
+    return least+(1-least)*max(0.0, min(1.0, float(hit.get("access") or 0)))
 
 
 def _fold(db, keys):
@@ -789,20 +791,21 @@ def _memories(keys):
     """{"memory:<id>": row} for the memories among the hits (active ones from the engine's vectors of knowledge/memory.py,
     any from their library chunks); a faded memory has status "archived"; a superseded or forgotten one is hidden; a
     local-only one (stacks.cloud_ok refuses its hints or sources) is local_only."""
+    import lucytop.knowledge.memory as lucy_memory
     db = _state_db() if keys else None
     if db is None:
         return {}
     try:
         found = {}
         ids = [k[len(MEMORY):] for k in keys]
-        for r in db.execute(f"SELECT id, form, text, created, last_used, hard, status, hints, sources, explicit FROM memories WHERE "
+        for r in db.execute(f"SELECT id, form, text, created, last_used, hard, pinned, strength, half_life, status, hints, sources, explicit FROM memories WHERE "
                             f"id IN ({','.join('?'*len(ids))})", ids):
             found[MEMORY+r["id"]] = {"id": MEMORY+r["id"], "kind": "memory", "ref": r["id"], "title": r["form"] or "",
                                      "text": r["text"] or "", "at": r["created"] or 0,   # when said or made, never its last use (doc 51 mechanism 5)
                                      "hard": bool(r["hard"]),
                                      "importance": 1.0 if r["explicit"] else 0.0, "archived": False, "cite": MEMORY+r["id"],
                                      **({"owner": True} if r["explicit"] else {}),   # the owner's own memory
-                                     **({"status": ARCHIVED} if r["status"] != "active" else {}),
+                                     **({"status": ARCHIVED, "access": lucy_memory.accessibility(r)} if r["status"] != "active" else {}),
                                      **({"hidden": True} if memory_hidden(r["status"], r["hints"]) else {}),
                                      **({"local_only": True} if not lucy_stacks.cloud_ok(
                                          {"kind": "memory", "hints": r["hints"], "sources": r["sources"]}) else {})}
@@ -878,7 +881,7 @@ def _linked(db, hits, kinds=None, local=False, by=None):
             continue
         have.add(doc)
         counts[why] += 1
-        score = lowest*LINK_SHARE**(1+len(picked))*(_archived_weight() if row.get("status") == ARCHIVED else 1.0)
+        score = lowest*LINK_SHARE**(1+len(picked))*(_archived_weight(row) if row.get("status") == ARCHIVED else 1.0)
         out = _out(row, score, why)
         out["via"] = mask(parent.get("cite") or parent["id"])
         picked.append(out)

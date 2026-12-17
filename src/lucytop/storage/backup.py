@@ -25,14 +25,15 @@ from pathlib import Path
 import lucytop.core.config as lucy_config
 import lucytop.plane.store as lucy_store
 import lucytop.storage.db as lucy_db
+import lucytop.storage.graph as lucy_graph
 import lucytop.storage.log as lucy_log
 
-STORES = ("state.sqlite3", "mind.sqlite3", "knowledge.sqlite3", "baseline.sqlite3", "catalog.sqlite3")   # state before the log: restored, the log is never behind it
+STORES = ("state.sqlite3", "journal.sqlite3", "mind.sqlite3", "knowledge.sqlite3", "baseline.sqlite3", "catalog.sqlite3")   # state before the log: restored, the log is never behind it
 FILES = ("settings.yaml", "prompts", "knowledge", "init", "plans", "drafts", "tools", "claude_sessions.json", "install.json")
 RETRY = 3600   # seconds after a failed night before the next try
 TOOLCHAIN = ("env", "bin", "micromamba")   # tools/: what the installer fetched, not yours
 MANIFEST, STACKS = "manifest.json", "stacks.bundle"
-_PROFILE = {"mind.sqlite3": "mind", "knowledge.sqlite3": "knowledge", "state.sqlite3": "state"}
+_PROFILE = {"journal.sqlite3": "journal", "mind.sqlite3": "mind", "knowledge.sqlite3": "knowledge", "state.sqlite3": "state"}
 
 
 class Refused(RuntimeError):
@@ -351,6 +352,7 @@ def _new_identity(into):
         through = log.cursor(old)
         if through:
             lucy_relay.adopt(log, name, min(through[1], db.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]))
+        lucy_graph.rebuild(log, into)   # the graph of the log it comes back with
         with db:
             db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (lucy_relay.STORE, json.dumps(name)))
     lucy_db.close_all()

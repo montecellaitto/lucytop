@@ -166,7 +166,7 @@ def test_shared_monologue_migrates_to_streams(state, mind):
             ("lucy-claude", "nobody knows who", {})]
     t = time.time()
     for i, (source, text, refs) in enumerate(rows):
-        state.execute("INSERT INTO journal(at, host, source, kind, text, refs) VALUES(?,?,?,?,?,?)",
+        state.execute("INSERT INTO record.journal(at, host, source, kind, text, refs) VALUES(?,?,?,?,?,?)",
                       (t-60+i, "h", source, "finding", text, json.dumps({**refs, "monologue": "shared"})))
     state.commit()
 

@@ -1836,7 +1836,9 @@ def cli_main():
     lucy_mind.add_flags(parser)
     lucy_monologue.add_flags(parser)
     import lucytop.plane.chat as lucy_chat
+    import lucytop.knowledge.mind.cli as lucy_ideas_cli
     lucy_chat.add_flags(parser)
+    lucy_ideas_cli.add_flags(parser)
     parser.add_argument("--selfmod",nargs="+",metavar="CMD",help="Guarded self-modification: status | versions [NAME] | revert NAME V | checkpoint [LABEL] | restore LABEL | freeze | unfreeze")
     parser.add_argument("--stacks",nargs="+",metavar="CMD",help="The Stacks (the owner's door): status | log [PATH] | revert PATH REV | edit PATH")
     parser.add_argument("--initiative",nargs="+",metavar="CMD",help="The voices' initiative (the owner's door): status | set VOICE N")
@@ -1924,6 +1926,8 @@ def cli_main():
         raise SystemExit(initiative_cli(args.initiative))
     if lucy_chat.wanted(args):   # plan 44 T4b: the owner says something to Lucy and Luke (refused inside a voice's pane)
         raise SystemExit(lucy_chat.run_cli(args))
+    if lucy_ideas_cli.wanted(args):
+        raise SystemExit(lucy_ideas_cli.run_cli(args))
     if args.selfmod:   # imported only here: selfmod checks its scope at import
         import lucytop.knowledge.selfmod as lucy_selfmod
         raise SystemExit(lucy_selfmod.run_cli(args))
