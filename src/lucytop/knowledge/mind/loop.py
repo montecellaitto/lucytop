@@ -9,6 +9,7 @@ from collections import deque
 
 import lucytop.core.config as lucy_config
 import lucytop.knowledge.mind as lucy_mind
+import lucytop.knowledge.mind.loops as lucy_loops
 import lucytop.plane.store as lucy_store
 import lucytop.storage.message as lucy_message
 
@@ -206,6 +207,7 @@ class Loop(threading.Thread):
             except Exception as exc:
                 print(f"mind ingest failed: {lucy_mind.mask(str(exc))}", file=sys.stderr, flush=True)
         self._step("hear", self._hear, events)
+        self._step("open loops", lucy_loops.fire, self.mind.state(), events)
         if any(e.get("topic") in self.THOUGHTS or (e.get("topic") in self.STREAM_JOURNALS and isinstance(
                 e.get("payload"), dict) and e["payload"].get("kind") == "finding") for e in events):
             self._step("thoughts view", self._thoughts)

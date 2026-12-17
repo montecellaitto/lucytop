@@ -113,6 +113,8 @@ def commit(db, id, commitment, *, src, cue=None, holder=None):
     if commitment not in lucy_policy.COMMITMENTS:
         raise Refused(f"a commitment is one of {', '.join(lucy_policy.COMMITMENTS)}")
     _need(db, id)
+    if db.execute("SELECT state FROM graph.ideas WHERE id=?", (id,)).fetchone()[0] == lucy_graph.SUPERSEDED:
+        raise Refused(f"{id} was replaced by a later idea: track that one")
     say(db, "idea.commit", {"id": id, "commitment": commitment, "cue": cue, "holder": holder}, src)
 
 
