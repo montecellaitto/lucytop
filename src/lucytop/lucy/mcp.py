@@ -1676,16 +1676,16 @@ def mind(voice: str = "") -> str:
     memories): voice lucy or luke, default your own. Read-only; the file is never created here."""
     import lucytop.knowledge.mind as lucy_mind
     import lucytop.llm.tools as lucy_tools
-    import lucytop.storage.db as lucy_db
     v = (voice.strip() if isinstance(voice, str) else "") or _voice() or "lucy"
     if v not in lucy_mind.VOICES:
         return f"Error: voice is one of {', '.join(lucy_mind.VOICES)}"
-    path = lucy_mind.path()
-    if not path.is_file():
+    if not lucy_mind.path().is_file():
         return f"The state of mind is empty: the librarian has not started it ({DATA})."
 
     def work():
-        db = lucy_db.connect(path, "mind", "ro", READ_WAIT, check_same_thread=False)
+        db = lucy_mind.read_only(wait=READ_WAIT)
+        if db is None:
+            return ""
         try:
             return lucy_mind.Mind(db=db).render(v, lucy_tools._cap())
         finally:

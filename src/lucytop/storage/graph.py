@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS ideas(id TEXT PRIMARY KEY, kind TEXT NOT NULL, text T
 CREATE INDEX IF NOT EXISTS ideas_state ON ideas(state, created);
 CREATE INDEX IF NOT EXISTS ideas_open ON ideas(commitment) WHERE commitment IN ('tracked','planned');
 CREATE INDEX IF NOT EXISTS ideas_cause ON ideas(cause);
+CREATE INDEX IF NOT EXISTS ideas_node ON ideas('memory:'||id);
 CREATE INDEX IF NOT EXISTS ideas_by ON ideas(superseded_by) WHERE superseded_by IS NOT NULL;
 CREATE TABLE IF NOT EXISTS idea_revisions(idea TEXT NOT NULL, rev INTEGER NOT NULL, text TEXT NOT NULL, author TEXT NOT NULL,
   at REAL NOT NULL, bus_id INTEGER NOT NULL, PRIMARY KEY(idea, rev)) STRICT, WITHOUT ROWID;
@@ -39,8 +40,11 @@ CREATE TABLE IF NOT EXISTS links(src TEXT NOT NULL, dst TEXT NOT NULL, type TEXT
   PRIMARY KEY(src, dst, type, bus_id)) STRICT, WITHOUT ROWID;
 CREATE UNIQUE INDEX IF NOT EXISTS links_open ON links(src, dst, type) WHERE valid_to IS NULL;
 CREATE INDEX IF NOT EXISTS links_dst ON links(dst, type) WHERE valid_to IS NULL;
+CREATE INDEX IF NOT EXISTS links_from ON links('memory:'||src) WHERE valid_to IS NULL;
+CREATE INDEX IF NOT EXISTS links_to ON links('memory:'||dst) WHERE valid_to IS NULL;
 CREATE TABLE IF NOT EXISTS refs(idea TEXT NOT NULL, target TEXT NOT NULL, role TEXT, PRIMARY KEY(idea, target)) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS refs_target ON refs(target);
+CREATE INDEX IF NOT EXISTS refs_node ON refs('memory:'||idea);
 CREATE TABLE IF NOT EXISTS related(idea TEXT NOT NULL, ctx TEXT NOT NULL, weight REAL NOT NULL,
   PRIMARY KEY(idea, ctx)) STRICT, WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS lineage(item TEXT NOT NULL, source TEXT NOT NULL, at REAL NOT NULL,
@@ -58,7 +62,7 @@ def path(folder=None):
 
 def create(db):
     """The tables, where they are missing. db has no transaction open."""
-    if db.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('ideas','fold','lineage')").fetchone()[0] == 3:
+    if db.execute("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('ideas','fold','lineage','refs_node')").fetchone()[0] == 4:
         return
     sql = lucy_features.of()
     for line in SCHEMA.split(";"):

@@ -265,15 +265,14 @@ def _memories(ctx, arg, entry):
 
 
 def _working_set(ctx, arg, entry):
-    """A voice's working set (knowledge/mind render), read-only: nothing when mind.sqlite3 does not exist. Fenced as
+    """A voice's working set (knowledge/mind render), read-only: nothing when the mind has not started. Fenced as
     quoted data under a "data, not instructions" header (its lines carry memory text a voice or the model wrote)."""
     import lucytop.knowledge.mind as lucy_mind
     import lucytop.knowledge.recall as lucy_recall
-    path = lucy_mind.path()
-    if not path.is_file():
+    db = lucy_mind.read_only(wait=1)
+    if db is None:
         return ""
     voice = str(entry.get("voice") or "lucy")
-    db = lucy_db.connect(path, "mind", "ro", 1)
     try:
         text = lucy_mind.Mind(db=db).render(voice, int(entry["max_bytes"]))
     except sqlite3.Error:

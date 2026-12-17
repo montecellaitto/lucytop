@@ -817,7 +817,7 @@ def data_caps():
     """{store: MB} the data folder's capped files may reach (docs/design/37 §4.3)."""
     get = lucy_config.get
     return {"state.sqlite3": int(get("store.max_mb")), "knowledge.sqlite3": int(get("knowledge.max_mb")),
-            "mind.sqlite3": int(get("mind.max_mb")), "Lazy databases": 2*int(get("store.lazy_max_mb"))}
+            "world.sqlite3": int(get("mind.max_mb")), "Lazy databases": 2*int(get("store.lazy_max_mb"))}
 
 
 def _first_line(got):

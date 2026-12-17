@@ -1,6 +1,7 @@
 """The state of mind (design 26 §4.7, plan 29 Task 10, design 32 §4 and §15): the working memory of Lucy and Luke.
 
-`<data_dir>/mind.sqlite3` (WAL, 0600, its folder 0700) holds:
+`<data_dir>/world.sqlite3` (WAL, 0600, its folder 0700; knowledge/mind/world.py, with the ideas of mind.sqlite3 read beside it)
+holds what the machine shows and how active each thing and idea is:
 - `nodes(id, kind, label, ref, created, last_seen, meta)`: `entity` nodes are perceptions of the machine keyed by the
   collector's identity keys (`process:<pid>`, `port:tcp:<n>`, `service:<launchd label>`, `container:<name>`,
   `project:<compose project>`, `image:<name>`, `path:<path>`, `setting:<key>`, `entity:<job>:<row key>` for other
@@ -56,11 +57,12 @@ import lucytop.core.config as lucy_config
 import lucytop.storage.db as lucy_db
 import lucytop.core.text as lucy_layout
 import lucytop.knowledge.grammar as lucy_grammar
+import lucytop.knowledge.mind.world as lucy_world
 import lucytop.knowledge.stacks as lucy_stacks
 import lucytop.plane.store as lucy_store
 from lucytop.lazy.baseline import private
 
-FILE = "mind.sqlite3"
+FILE = lucy_world.FILE
 VOICES = ("lucy", "luke")
 LIBRARIAN = "librarian"          # the librarian's own stream (plan 44): a speaker everyone hears, not a voice with activation
 STREAM_IDS = (*VOICES, LIBRARIAN)   # every stream (knowledge/monologue.py note): each written only by its own writer
@@ -76,22 +78,6 @@ KINDS = ("entity", "episode", "memory", "concept", "idea", "page")   # page: a S
 FIXED = "stack:"   # the source of an owner fact from a Stacks page's fixed text (Mind.fixed): pinned, hard, never closed by
 # a reading; a trusted collector fact that contradicts one opens one deduplicated Decision and changes nothing
 FIXED_ROW = f"pinned=1 AND created_by='owner' AND source LIKE '{FIXED}%'"
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS nodes(id TEXT PRIMARY KEY, kind TEXT, label TEXT, ref TEXT, created REAL, last_seen REAL, meta TEXT);
-CREATE TABLE IF NOT EXISTS edges(src TEXT NOT NULL, dst TEXT NOT NULL, kind TEXT NOT NULL, weight REAL, source TEXT,
-  confidence REAL, valid_from REAL, valid_to REAL, created_by TEXT, rel TEXT, text TEXT, seen REAL, status TEXT,
-  pinned INTEGER DEFAULT 0, roles TEXT);
-CREATE UNIQUE INDEX IF NOT EXISTS edges_open ON edges(src, dst, kind) WHERE valid_to IS NULL;
-CREATE INDEX IF NOT EXISTS nodes_label ON nodes(lower(label));
-CREATE INDEX IF NOT EXISTS edges_src ON edges(src, valid_to, weight);
-CREATE INDEX IF NOT EXISTS edges_dst ON edges(dst, valid_to, weight);
-CREATE INDEX IF NOT EXISTS edges_source ON edges(source, valid_to);
-CREATE INDEX IF NOT EXISTS edges_src_kind ON edges(src, kind, valid_from) WHERE valid_to IS NULL;
-CREATE INDEX IF NOT EXISTS edges_dst_kind ON edges(dst, kind, valid_from) WHERE valid_to IS NULL;
-CREATE TABLE IF NOT EXISTS activation(voice TEXT, node TEXT, a REAL, t REAL, tag TEXT, PRIMARY KEY(voice, node));
-CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
-CREATE TABLE IF NOT EXISTS anticipated(voice TEXT, ref TEXT, score REAL, at REAL, used INTEGER DEFAULT 0, PRIMARY KEY(voice, ref));
-"""
 _PID = re.compile(r"\b(?:pid|PID)\s*[:#]?\s*(\d{1,7})\b")
 _PORT = re.compile(r"(?:\bport\s+|(?<=[\w\]*]):)(\d{1,5})\b", re.I)
 _PATH = re.compile(r"(?<![\w/~])(~?/[\w.@+-]+(?:/[\w.@+-]+)+)")
@@ -145,7 +131,7 @@ def breach_words(state, stream, value, expected, at=None):
         detail = lucy_readers.change_detail({"kind": k, "before": before, "after": after})
         old, _, new = detail.partition(" -> ")
         said.append(lucy_ideas.words(f"change_{k}", label=label, before=old[:80], after=new[:80], value=detail[:80]))
-    what = "; ".join(said) or lucy_ideas.words("change_count", job=name, n=f"{value:.3g}")
+    what = " and ".join(said) or lucy_ideas.words("change_count", job=name, n=f"{value:.3g}")
     usual = lucy_ideas.words("rarely" if expected <= RARE else "usually", job=name, n=f"{expected:.2g}")
     return lucy_ideas.words("breach_change", what=what, usual=usual)
 
@@ -222,24 +208,23 @@ def _held(mind):
 
 
 def connect(file=None):
-    """A connection to mind.sqlite3 (created when missing) that the caller closes; the folder must be private."""
+    """A connection to world.sqlite3 (made when missing, with the ideas beside it) that the caller closes; the folder must be private."""
+    import lucytop.storage.graph as lucy_graph
     file = Path(file) if file else path()
     root = file.parent
     lucy_config.private_folder(root)
     if not lucy_store.private_dir(root) or file.is_symlink():
         raise PermissionError("Expected a private LucyTop data directory for the state of mind")
     private(file)
+    with lucy_graph.opened(root):   # the ideas' tables, made when missing
+        pass
     busy = lucy_config.number("mind.busy_timeout_ms", 5000)
     db = lucy_db.connect(file, "mind", timeout=busy/1000, isolation_level=None, check_same_thread=False)
     try:
-        db.executescript(SCHEMA)
-        have = {r[1] for r in db.execute("PRAGMA table_info(edges)")}   # files made before soft decay and the cap
-        for column, kind in (("seen", "REAL"), ("status", "TEXT"), ("pinned", "INTEGER DEFAULT 0"),
-                             ("roles", "TEXT")):
-            if column not in have:
-                db.execute(f"ALTER TABLE edges ADD COLUMN {column} {kind}")
-        db.execute("CREATE INDEX IF NOT EXISTS edges_status ON edges(status, valid_to)")
+        db.executescript(lucy_world.SCHEMA)
         db.create_function("mind_decay", 3, edge_decay, deterministic=True)
+        lucy_world.beside(db, root)
+        lucy_world.seed(db)
     except BaseException:
         db.close()
         raise
@@ -248,20 +233,26 @@ def connect(file=None):
 
 
 def read_only(file=None, wait=0.5):
-    """A read-only connection to mind.sqlite3 the caller closes (the hook's context, the graph views, exports), or
-    None when there is none yet. It never creates or changes anything."""
+    """A read-only connection to world.sqlite3, with the ideas beside it, that the caller closes (the hook's context, the
+    graph views, exports), or None when there is none yet. It never creates or changes anything."""
     file = Path(file) if file else path()
     if file.is_symlink() or not file.is_file() or not lucy_store.private_dir(file.parent):
         return None
     try:
         db = lucy_db.connect(file, "mind", "ro", wait, check_same_thread=False)
-        if db.execute("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('nodes','edges','activation')").fetchone()[0] < 3:   # only ideas so far
-            db.close()
-            return None
     except sqlite3.Error:
         return None
-    db.create_function("mind_decay", 3, edge_decay, deterministic=True)
-    return db
+    try:
+        db.execute("PRAGMA query_only=OFF")   # for the two views, which are this connection's own; the files are open read-only
+        lucy_world.beside(db, file.parent)
+        db.execute("PRAGMA query_only=ON")
+        if db.execute("SELECT COUNT(*) FROM main.sqlite_master WHERE name IN ('nodes','edges','activation')").fetchone()[0] == 3:
+            db.create_function("mind_decay", 3, edge_decay, deterministic=True)
+            return db
+    except sqlite3.Error:
+        pass
+    db.close()
+    return None
 
 
 def edge_decay(weight, seen, now, half_life_days=None):
@@ -286,7 +277,7 @@ def decayed(a, t, now, tau_minutes=None):
 
 
 class Mind:
-    """The state of mind over one mind.sqlite3 connection (one owner thread: the librarian's mind loop), reading the
+    """The state of mind over one world.sqlite3 connection (one owner thread: the librarian's mind loop), reading the
     collector's store and journal through `state` (a state.sqlite3 connection, opened when first needed)."""
 
     def __init__(self, db=None, state=None, clock=time.time, similar=None, publish=None, held=None):
@@ -313,25 +304,27 @@ class Mind:
     def node(self, id, kind, label, ref=None, now=None, **meta):
         now = self.clock() if now is None else now
         id, label = mask(id), mask(label)
-        got = self.db.execute("SELECT meta FROM nodes WHERE id=?", (id,)).fetchone()
+        if id.startswith(lucy_world.IDEA):   # an idea: it is in the graph, or it is nowhere
+            return id
+        got = self.db.execute("SELECT meta FROM main.nodes WHERE id=?", (id,)).fetchone()
         if got is None:
-            self.db.execute("INSERT INTO nodes VALUES(?,?,?,?,?,?,?)",
+            self.db.execute("INSERT INTO main.nodes VALUES(?,?,?,?,?,?,?)",
                             (id, kind, label, mask(ref or ""), now, now, json.dumps(lucy_store.mask(meta))))
         else:
             merged = {**json.loads(got[0] or "{}"), **lucy_store.mask(meta)}
             merged.pop("gone", None)
-            renamed = self.db.execute("SELECT label FROM nodes WHERE id=?", (id,)).fetchone()[0] != label
-            self.db.execute("UPDATE nodes SET label=?, last_seen=?, meta=? WHERE id=?", (label, now, json.dumps(merged), id))
+            renamed = self.db.execute("SELECT label FROM main.nodes WHERE id=?", (id,)).fetchone()[0] != label
+            self.db.execute("UPDATE main.nodes SET label=?, last_seen=?, meta=? WHERE id=?", (label, now, json.dumps(merged), id))
             if renamed:   # the narrative of its open edges follows the better name (the latest reading wins)
                 for rowid, src, dst, kind, rel, roles, by, status, conf in self.db.execute(
-                        "SELECT rowid, src, dst, kind, rel, roles, created_by, status, confidence FROM edges WHERE "
+                        "SELECT rowid, src, dst, kind, rel, roles, created_by, status, confidence FROM main.edges WHERE "
                         "(src=? OR dst=?) AND valid_to IS NULL", (id, id)).fetchall():
                     old = lucy_grammar.parse(roles or "")
                     st = statement(self.label(src), rel or kind, self.label(dst), from_=by, status=status,
                                    conf=None if conf in (None, 1.0) else round(float(conf), 3),
                                    **({k: getattr(old, k) for k in ROLES} if old.formal() else {}),
                                    **({TEST: old.extra.get(TEST)} if old.formal() else {}))
-                    self.db.execute("UPDATE edges SET text=?, roles=? WHERE rowid=?",
+                    self.db.execute("UPDATE main.edges SET text=?, roles=? WHERE rowid=?",
                                     (mask(st.text), mask(lucy_grammar.render(st)), rowid))
         return id
 
@@ -371,13 +364,13 @@ class Mind:
         if guess and float(confidence) < float(lucy_config.get("thought.hypotheses.min_conf")):
             return False
         fact = status in ("fact", "confirmed")
-        row = self.db.execute("SELECT rowid, weight, seen, status, roles, valid_from FROM edges WHERE src=? AND dst=? AND "
+        row = self.db.execute("SELECT rowid, weight, seen, status, roles, valid_from FROM main.edges WHERE src=? AND dst=? AND "
                               "kind=? AND valid_to IS NULL", (src, dst, kind)).fetchone()
         if row is not None and fact and row[3] in ("fact", "confirmed") and \
                 bool(lucy_grammar.parse(row[4] or "").not_) != bool(roles.get("not_")):
             if now < float(row[5] or 0):
                 return False   # an older reading never overturns a newer one
-            if self.db.execute(f"SELECT 1 FROM edges WHERE rowid=? AND {FIXED_ROW}", (row[0],)).fetchone():
+            if self.db.execute(f"SELECT 1 FROM main.edges WHERE rowid=? AND {FIXED_ROW}", (row[0],)).fetchone():
                 return False   # an owner's fixed truth stays (its contradictions are Decisions, fixed_conflicts)
             self._contradict([row[0]], now)   # the newer negation supersedes it (design 32 §15, design 33 §7.4)
             row = None
@@ -393,9 +386,9 @@ class Mind:
         if row is not None:
             if hebbian:   # decayed first, then learned: an old link starts again from what is left of it
                 step, w = _step(hebbian), edge_decay(row[1], row[2], now)
-                self.db.execute("UPDATE edges SET weight=?, seen=? WHERE rowid=?", (min(1.0, max(0.0, w+step*(target-w))), now, row[0]))
+                self.db.execute("UPDATE main.edges SET weight=?, seen=? WHERE rowid=?", (min(1.0, max(0.0, w+step*(target-w))), now, row[0]))
             elif kind in SOFT:
-                self.db.execute("UPDATE edges SET weight=MAX(mind_decay(weight, seen, ?), ?), seen=? WHERE rowid=?",
+                self.db.execute("UPDATE main.edges SET weight=MAX(mind_decay(weight, seen, ?), ?), seen=? WHERE rowid=?",
                                 (now, weight, now, row[0]))
             return False
         if hebbian and target <= 0:
@@ -405,7 +398,7 @@ class Mind:
         rel = rel or (kind if kind in structural()+("mentions", "similar") else None)
         st = statement(self.label(src), rel or kind, self.label(dst), from_=created_by, status=status,
                        conf=None if confidence == 1.0 else round(float(confidence), 3), test=test, **roles)
-        self.db.execute("INSERT INTO edges(src, dst, kind, weight, source, confidence, valid_from, valid_to, created_by, rel, "
+        self.db.execute("INSERT INTO main.edges(src, dst, kind, weight, source, confidence, valid_from, valid_to, created_by, rel, "
                         "text, seen, status, roles) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (src, dst, kind, min(1.0, _step(hebbian)*target) if hebbian else weight, source, confidence, now, None,
                          created_by, rel, mask(st.text), now, status, mask(lucy_grammar.render(st))))
@@ -416,7 +409,7 @@ class Mind:
     def _degree(self, node):
         """The node's open soft links, counted up to mind.degree_cap (bounded: never a hub's whole fan-out)."""
         cap, soft = int(setting("degree_cap")), ",".join(f"'{k}'" for k in SOFT)
-        return sum(self.db.execute(f"SELECT COUNT(*) FROM (SELECT 1 FROM edges WHERE {end}=? AND kind IN ({soft}) AND "
+        return sum(self.db.execute(f"SELECT COUNT(*) FROM (SELECT 1 FROM main.edges WHERE {end}=? AND kind IN ({soft}) AND "
                                    "valid_to IS NULL LIMIT ?)", (node, cap)).fetchone()[0] for end in ("src", "dst"))
 
     def _test(self, src, dst, kind, rel, status, test, now):
@@ -441,7 +434,7 @@ class Mind:
         """A trusted fact on the open hypothesis rowid (same ends and kind): True when it confirmed it (grammar.confirm;
         the row becomes the confirmed statement, its source the fact's); False when it negated it (the hypothesis is
         contradicted and closed, kept)."""
-        src, dst, kind, rel, old, conf = self.db.execute("SELECT src, dst, kind, rel, roles, confidence FROM edges WHERE rowid=?",
+        src, dst, kind, rel, old, conf = self.db.execute("SELECT src, dst, kind, rel, roles, confidence FROM main.edges WHERE rowid=?",
                                                          (rowid,)).fetchone()
         guess = lucy_grammar.parse(old or "")
         h = lucy_grammar.Statement(text="h", subj=src, rel=rel or kind, obj=dst, not_=bool(guess.not_), status="hypothesis")
@@ -454,15 +447,15 @@ class Mind:
         st = statement(self.label(src), rel or kind, self.label(dst), from_=by, status="confirmed",
                        conf=None if conf in (None, 1.0) else round(float(conf), 3),
                        **{k: getattr(guess, k) for k in ROLES}, test=guess.extra.get(TEST))
-        self.db.execute("UPDATE edges SET status='confirmed', created_by=?, seen=?, text=?, roles=? WHERE rowid=?",
+        self.db.execute("UPDATE main.edges SET status='confirmed', created_by=?, seen=?, text=?, roles=? WHERE rowid=?",
                         (by, now, mask(st.text), mask(lucy_grammar.render(st)), rowid))
         return True
 
     def _contradict(self, rowids, now):
         """Older facts a newer one contradicts: status contradicted and closed (valid_to), kept, never deleted. An owner's
         fixed truth (FIXED_ROW) is never closed here."""
-        rowids = [r for r in rowids if not self.db.execute(f"SELECT 1 FROM edges WHERE rowid=? AND {FIXED_ROW}", (r,)).fetchone()]
-        self.db.executemany("UPDATE edges SET status='contradicted', valid_to=MAX(?, valid_from) WHERE rowid=?",
+        rowids = [r for r in rowids if not self.db.execute(f"SELECT 1 FROM main.edges WHERE rowid=? AND {FIXED_ROW}", (r,)).fetchone()]
+        self.db.executemany("UPDATE main.edges SET status='contradicted', valid_to=MAX(?, valid_from) WHERE rowid=?",
                             [(now, r) for r in rowids])
 
     def _functional(self, src, dst, kind, rel, roles, now):
@@ -473,7 +466,7 @@ class Mind:
             return True
         place = mask(roles.get("in_")) if roles.get("in_") else None
         old = [(r[0], float(r[2] or 0)) for r in self.db.execute(
-            "SELECT rowid, roles, valid_from FROM edges WHERE src=? AND kind=? AND dst!=? AND valid_to IS NULL AND "
+            "SELECT rowid, roles, valid_from FROM main.edges WHERE src=? AND kind=? AND dst!=? AND valid_to IS NULL AND "
             "status IN ('fact', 'confirmed')", (src, kind, dst)).fetchall() if lucy_grammar.parse(r[1] or "").in_ == place]
         if any(at > now for _, at in old):
             return False
@@ -496,18 +489,18 @@ class Mind:
                     if not (st.formal() and st.obj):
                         continue
                     src, dst = self._term(st.subj, now), self._term(st.obj, now)
-                    if self.db.execute("SELECT 1 FROM edges WHERE src=? AND dst=? AND kind='statement' AND source=? AND "
+                    if self.db.execute("SELECT 1 FROM main.edges WHERE src=? AND dst=? AND kind='statement' AND source=? AND "
                                        "status IN ('confirmed', 'contradicted') LIMIT 1", (src, dst, source)).fetchone():
                         continue
                     self.edge(src, dst, "statement", source, now, confidence=conf, created_by=by, rel=st.rel,
                               status="hypothesis", of=st.of, for_=st.for_, in_=st.in_, not_=bool(st.not_))
-                    got = self.db.execute("SELECT rowid FROM edges WHERE src=? AND dst=? AND kind='statement' AND source=? "
+                    got = self.db.execute("SELECT rowid FROM main.edges WHERE src=? AND dst=? AND kind='statement' AND source=? "
                                           "AND status='hypothesis' AND valid_to IS NULL", (src, dst, source)).fetchone()
                     if got:
                         keep.add(got[0])
-                gone = [r[0] for r in self.db.execute("SELECT rowid FROM edges WHERE source=? AND status='hypothesis' AND "
+                gone = [r[0] for r in self.db.execute("SELECT rowid FROM main.edges WHERE source=? AND status='hypothesis' AND "
                                                       "valid_to IS NULL", (source,)) if r[0] not in keep]
-                self.db.executemany("UPDATE edges SET valid_to=MAX(?, valid_from) WHERE rowid=?", [(now, r) for r in gone])
+                self.db.executemany("UPDATE main.edges SET valid_to=MAX(?, valid_from) WHERE rowid=?", [(now, r) for r in gone])
                 held += len(keep)
         return held
 
@@ -526,30 +519,30 @@ class Mind:
                     if not (st.formal() and st.obj and lucy_grammar.may_act(st) and lucy_grammar._source(st.from_) == "owner"):
                         continue
                     src, dst = self._term(st.subj, now), self._term(st.obj, now)
-                    for r, roles in self.db.execute("SELECT rowid, roles FROM edges WHERE src=? AND dst=? AND kind='statement' "
+                    for r, roles in self.db.execute("SELECT rowid, roles FROM main.edges WHERE src=? AND dst=? AND kind='statement' "
                                                     "AND source=? AND valid_to IS NULL", (src, dst, source)).fetchall():
                         if bool(lucy_grammar.parse(roles or "").not_) != bool(st.not_):   # the owner turned it around
-                            self.db.execute("UPDATE edges SET valid_to=MAX(?, valid_from) WHERE rowid=?", (now, r))
+                            self.db.execute("UPDATE main.edges SET valid_to=MAX(?, valid_from) WHERE rowid=?", (now, r))
                     self.edge(src, dst, "statement", source, now, created_by="owner", rel=st.rel, status="fact",
                               of=st.of, for_=st.for_, in_=st.in_, not_=bool(st.not_))
-                    got = self.db.execute("SELECT rowid FROM edges WHERE src=? AND dst=? AND kind='statement' AND valid_to IS "
+                    got = self.db.execute("SELECT rowid FROM main.edges WHERE src=? AND dst=? AND kind='statement' AND valid_to IS "
                                           "NULL AND created_by='owner' AND status IN ('fact', 'confirmed') AND source=?",
                                           (src, dst, source)).fetchone()
                     if got is None:
                         continue   # held already as another owner statement (not this page's): never taken over
-                    self.db.execute("UPDATE edges SET pinned=1 WHERE rowid=?", (got[0],))
+                    self.db.execute("UPDATE main.edges SET pinned=1 WHERE rowid=?", (got[0],))
                     keep.add(got[0])
                     held += 1
-                    for orow in self.db.execute("SELECT dst, roles FROM edges WHERE src=? AND COALESCE(rel, kind)=? AND "
+                    for orow in self.db.execute("SELECT dst, roles FROM main.edges WHERE src=? AND COALESCE(rel, kind)=? AND "
                                                 "created_by='collector' AND status='fact' AND valid_to IS NULL",
                                                 (src, st.rel)).fetchall():
                         self.fixed_conflicts(src, st.rel, orow[0], bool(lucy_grammar.parse(orow[1] or "").not_), now)
-                gone = [r[0] for r in self.db.execute("SELECT rowid FROM edges WHERE source=? AND created_by='owner' AND "
+                gone = [r[0] for r in self.db.execute("SELECT rowid FROM main.edges WHERE source=? AND created_by='owner' AND "
                                                       "pinned=1 AND valid_to IS NULL", (source,)) if r[0] not in keep]
-                self.db.executemany("UPDATE edges SET valid_to=MAX(?, valid_from) WHERE rowid=?", [(now, r) for r in gone])
+                self.db.executemany("UPDATE main.edges SET valid_to=MAX(?, valid_from) WHERE rowid=?", [(now, r) for r in gone])
             listed = [mask(p) for p in pages]
-            stale = self.db.execute(f"SELECT rowid, source FROM edges WHERE {FIXED_ROW} AND valid_to IS NULL").fetchall()
-            self.db.executemany("UPDATE edges SET valid_to=MAX(?, valid_from) WHERE rowid=?",
+            stale = self.db.execute(f"SELECT rowid, source FROM main.edges WHERE {FIXED_ROW} AND valid_to IS NULL").fetchall()
+            self.db.executemany("UPDATE main.edges SET valid_to=MAX(?, valid_from) WHERE rowid=?",
                                 [(now, r) for r, src in stale if src not in listed])   # a page gone or no longer fixed
         return held
 
@@ -558,7 +551,7 @@ class Mind:
         object with the other polarity, or (a relation in thought.functional) another object, contradicts one. Nothing
         changes; each contradiction opens ONE `memory` Decision (deduplicated by fixed truth and reading, whatever its
         state) for the owner ("fixed truth X vs observed Y"). Returns the Decision ids."""
-        rows = self.db.execute(f"SELECT dst, roles, source, text FROM edges WHERE src=? AND kind='statement' AND rel=? AND "
+        rows = self.db.execute(f"SELECT dst, roles, source, text FROM main.edges WHERE src=? AND kind='statement' AND rel=? AND "
                                f"{FIXED_ROW} AND valid_to IS NULL", (src, rel)).fetchall()
         functional = rel in set(lucy_config.get("thought.functional") or [])
         out = []
@@ -589,7 +582,7 @@ class Mind:
 
     def pin(self, src, dst, kind, on=True):
         """Pin (or unpin) the open edge src -kind-> dst: a pinned hypothesis is never retired by the cap."""
-        self.db.execute("UPDATE edges SET pinned=? WHERE src=? AND dst=? AND kind=? AND valid_to IS NULL",
+        self.db.execute("UPDATE main.edges SET pinned=? WHERE src=? AND dst=? AND kind=? AND valid_to IS NULL",
                         (1 if on else 0, mask(src), mask(dst), kind))
 
     # -- the uncertain-belief cap (design 32 §16) ----------------------------------------------------------------------
@@ -603,7 +596,7 @@ class Mind:
         least = float(lucy_config.get("thought.hypotheses.min_conf"))
         held = {tuple(h) for h in (self.held() or ())}
         rows = self.db.execute("SELECT rowid, src, kind, dst, created_by, confidence, weight, seen, valid_from, pinned "
-                               "FROM edges WHERE status='hypothesis' AND valid_to IS NULL").fetchall()
+                               "FROM main.edges WHERE status='hypothesis' AND valid_to IS NULL").fetchall()
         count, voices = len(rows), {}
         for r in rows:
             voices[r[4]] = voices.get(r[4], 0)+1
@@ -619,17 +612,17 @@ class Mind:
                 retire.append(r)
                 count, voices[r[4]] = count-1, voices[r[4]]-1
         if retire:
-            self.db.executemany("UPDATE edges SET status='retired', valid_to=? WHERE rowid=?", [(now, r[0]) for r in retire])
+            self.db.executemany("UPDATE main.edges SET status='retired', valid_to=? WHERE rowid=?", [(now, r[0]) for r in retire])
         return len(retire)
 
     def hypotheses(self):
         """For the Knowledge row (Task 13): open hypotheses against the cap and how many were retired."""
-        per = dict(self.db.execute("SELECT created_by, COUNT(*) FROM edges WHERE status='hypothesis' AND valid_to IS NULL "
+        per = dict(self.db.execute("SELECT created_by, COUNT(*) FROM main.edges WHERE status='hypothesis' AND valid_to IS NULL "
                                    "AND created_by IN (?, ?) GROUP BY created_by", VOICES).fetchall())
-        return {"count": self.db.execute("SELECT COUNT(*) FROM edges WHERE status='hypothesis' AND valid_to IS NULL").fetchone()[0],
+        return {"count": self.db.execute("SELECT COUNT(*) FROM main.edges WHERE status='hypothesis' AND valid_to IS NULL").fetchone()[0],
                 "max": int(lucy_config.get("thought.hypotheses.max")), "per_voice": {v: per.get(v, 0) for v in VOICES},
                 "max_per_voice": int(lucy_config.get("thought.hypotheses.max_per_voice")),
-                "retired": self.db.execute("SELECT COUNT(*) FROM edges WHERE status='retired'").fetchone()[0]}
+                "retired": self.db.execute("SELECT COUNT(*) FROM main.edges WHERE status='retired'").fetchone()[0]}
 
     # -- perceptions -------------------------------------------------------------------------------------------------
     def _rows(self, job):
@@ -671,10 +664,10 @@ class Mind:
         appeared = []
         with self.db:
             before = {r[0]: json.loads(r[1] or "{}") for r in self.db.execute(
-                "SELECT id, meta FROM nodes WHERE json_extract(meta,'$.gone') IS NULL AND EXISTS "
-                "(SELECT 1 FROM json_each(nodes.meta, '$.jobs') WHERE value=?)", (job,))}
+                "SELECT id, meta FROM main.nodes WHERE json_extract(meta,'$.gone') IS NULL AND EXISTS "
+                "(SELECT 1 FROM json_each(main.nodes.meta, '$.jobs') WHERE value=?)", (job,))}
             for id, (label, ref, meta) in found.items():
-                got = self.db.execute("SELECT meta FROM nodes WHERE id=?", (mask(id),)).fetchone()
+                got = self.db.execute("SELECT meta FROM main.nodes WHERE id=?", (mask(id),)).fetchone()
                 jobs = sorted(set(json.loads(got[0] or "{}").get("jobs") or []) | {job}) if got else [job]
                 if mask(id) not in before:
                     appeared.append(mask(id))
@@ -687,13 +680,13 @@ class Mind:
                 if not meta["jobs"]:
                     meta["gone"] = at
                     gone.append(id)
-                self.db.execute("UPDATE nodes SET meta=? WHERE id=?", (json.dumps(meta), id))
+                self.db.execute("UPDATE main.nodes SET meta=? WHERE id=?", (json.dumps(meta), id))
             gone.sort()
             now_edges = {(mask(s), mask(d), k) for s, d, k in edges}
-            for rowid, s, d, k in self.db.execute("SELECT rowid, src, dst, kind FROM edges WHERE source=? AND valid_to IS NULL",
+            for rowid, s, d, k in self.db.execute("SELECT rowid, src, dst, kind FROM main.edges WHERE source=? AND valid_to IS NULL",
                                                   (source,)).fetchall():
                 if (s, d, k) not in now_edges:
-                    self.db.execute("UPDATE edges SET valid_to=MAX(?, valid_from) WHERE rowid=?", (at, rowid))   # the thing
+                    self.db.execute("UPDATE main.edges SET valid_to=MAX(?, valid_from) WHERE rowid=?", (at, rowid))   # the thing
                     # disappeared; a reading older than the edge (out of order) never closes it before it opened
             for s, d, k in sorted(now_edges):
                 self.edge(s, d, k, source, at)
@@ -787,7 +780,7 @@ class Mind:
                 continue
             found.append(self.node(f"setting:{key}", "entity", key, key, now, type="setting"))
         words = f" {' '.join(re.findall(r'[\w.+-]+', text))} "
-        for id, label in () if not names else self.db.execute("SELECT id, label FROM nodes WHERE kind='entity' AND json_extract(meta,'$.gone') "
+        for id, label in () if not names else self.db.execute("SELECT id, label FROM main.nodes WHERE kind='entity' AND json_extract(meta,'$.gone') "
                                          "IS NULL ORDER BY last_seen DESC LIMIT ?", (NAMES,)):
             name = " ".join(re.findall(r"[\w.+-]+", str(label or "").split(" · ")[-1]))
             if len(name) >= 3 and not name.replace(" ", "").isdigit() and f" {name} " in words:
@@ -903,7 +896,7 @@ class Mind:
                 nodes.append(self._memory(str(remembered), at))   # coalescing, fragmenting) with refs {"memory": id}
             if source == "lucy-claude" and isinstance(refs.get("statements"), list):   # a voice's note (knowledge/monologue.py)
                 nodes += self._statements(refs["statements"], voice, payload.get("id"), at)
-            new = ep and self.db.execute("SELECT created FROM nodes WHERE id=?", (ep,)).fetchone()[0] == at
+            new = ep and self.db.execute("SELECT created FROM main.nodes WHERE id=?", (ep,)).fetchone()[0] == at
             best = self._similar(ep, text or "", at, own=(f"line:{payload.get('id')}", f"act:{payload.get('id')}")) if new else None
         if new and speaker in ("owner", *VOICES) and refs.get("from") != "owner?":   # mechanism 2: what was active before a new line predicted
             self.associate([ep]+nodes, 1.0-max(0.0, best or 0.0), at, kinds=("entity",))   # it and what it names, by how
@@ -947,7 +940,7 @@ class Mind:
         similar edges."""
         row = self.state().execute("SELECT text, form FROM memories WHERE id=?", (mid,)).fetchone()
         text = (row[0] if row else "") or mid
-        id = self.node(f"memory:{mid}", "memory", text[:200], mid, now, memory=mid, form=row[1] if row else None)
+        id = mask(lucy_world.IDEA+mid)
         self._similar(id, text, now)
         return id
 
@@ -1270,8 +1263,7 @@ class Mind:
         """The voice's focus follows its working set's top thing only when that beats the current focus by
         mind.now.margin (hysteresis: no flicker between near-equal things). True when it changed."""
         now = self.clock() if now is None else now
-        top = next((i for i in self.working_set(voice, now=now) if i["kind"] != "idea"
-                    and not i["id"].startswith("episode:user|")), None)   # the owner's lines set it themselves (_hear: to whom)
+        top = next(iter(self.working_set(voice, 1, now)), None)   # an idea; the owner's lines set it themselves (_hear: to whom)
         if top is None:
             return False
         cur = self.now_of(voice, raw=True)
@@ -1283,13 +1275,18 @@ class Mind:
 
     # -- reading -----------------------------------------------------------------------------------------------------
     def working_set(self, voice, n=None, now=None):
-        """The voice's top n (mind.working_set) nodes by decayed activation: [{id, kind, label, line, pointers, a, tag}]."""
+        """The voice's top n (mind.working_set) ideas by decayed activation: [{id, kind, label, line, pointers, a, tag}]. The
+        things of the machine have activation too (active()), and raise the ideas about them; they are not in mind."""
+        return self.active(voice, n, now, f"node {lucy_world.NEW} AND EXISTS (SELECT 1 FROM graph.ideas i WHERE 'memory:'||i.id=node AND i.state='live')")
+
+    def active(self, voice, n=None, now=None, only="1"):
+        """What is active for a voice, ideas and things alike, in working_set's shape."""
         if voice not in VOICES:
             raise ValueError(f"unknown voice {voice!r}")
         now = self.clock() if now is None else now
         n = int(setting("working_set") if n is None else n)
         rows = [(node, decayed(a, t, now), tag) for node, a, t, tag in
-                self.db.execute("SELECT node, a, t, tag FROM activation WHERE voice=?", (voice,))]
+                self._active_rows(voice, only)]
         rows.sort(key=lambda r: -r[1])
         out = []
         for node, a, tag in rows[:n]:
@@ -1301,9 +1298,23 @@ class Mind:
                         "pointers": self._pointers(node), "a": round(a, 4), "tag": tag})
         return lucy_store.mask(out)
 
+    def _active_rows(self, voice, only):
+        try:
+            return self.db.execute(f"SELECT node, a, t, tag FROM activation WHERE voice=? AND {only}", (voice,)).fetchall()
+        except sqlite3.OperationalError as exc:
+            if "graph.ideas" not in str(exc):
+                raise
+            return []   # no graph of ideas yet: nothing in mind
+
     def _memory_cloud(self, mid):
         """stacks.cloud_ok on memory mid's row (hints.local_only, sources naming a refused page), read-only from the
         state store; a store that can't be read: refused (fail closed)."""
+        try:
+            row = self.db.execute("SELECT local_only, source FROM graph.ideas WHERE id=?", (mid,)).fetchone()
+        except sqlite3.OperationalError:
+            row = None
+        if row is not None:
+            return not row[0] and lucy_stacks.cloud_ok({"kind": "memory", "sources": row[1]})
         import lucytop.knowledge.recall as lucy_recall
         db = lucy_recall._state_db()
         if db is None:
@@ -1334,11 +1345,13 @@ class Mind:
     def _line(self, node, label):
         """The node's newest structural facts (each direction its own indexed branch with its own LIMIT: a hub's soft
         links are never read, design 37 R5), else its label."""
+        if str(node).startswith(lucy_world.IDEA):   # an idea says itself
+            return _elide(label, int(setting("line_chars")))
         cap, kinds = int(setting("line_chars")), ",".join("'"+k.replace("'", "''")+"'" for k in structural() or ("",))
         facts = [r[0] for r in self._indexed(
-            f"SELECT text, source FROM (SELECT text, valid_from, source FROM (SELECT text, valid_from, source FROM edges {{src}} "
+            f"SELECT text, source FROM (SELECT text, valid_from, source FROM (SELECT text, valid_from, source FROM main.edges {{src}} "
             f"WHERE src=? AND kind IN ({kinds}) AND valid_to IS NULL ORDER BY valid_from DESC LIMIT 3) UNION ALL SELECT text, "
-            f"valid_from, source FROM (SELECT text, valid_from, source FROM edges {{dst}} WHERE dst=? AND kind IN ({kinds}) AND "
+            f"valid_from, source FROM (SELECT text, valid_from, source FROM main.edges {{dst}} WHERE dst=? AND kind IN ({kinds}) AND "
             "valid_to IS NULL ORDER BY valid_from DESC LIMIT 3)) ORDER BY valid_from DESC LIMIT 3", (node, node),
             src="INDEXED BY edges_src_kind", dst="INDEXED BY edges_dst_kind")
             if lucy_stacks.STACK_REF not in str(r[1] or "") or lucy_stacks.cloud_ok({"source": r[1]})]
@@ -1426,10 +1439,10 @@ class Mind:
                 src = mask(doc["id"])
                 keep = {(src, mask(t)) for t in doc.get("refs") or () if t in nodes} | \
                     {(mask(m), src) for m in doc.get("members") or () if m in nodes}
-                for rowid, a, b in self.db.execute("SELECT rowid, src, dst FROM edges WHERE source=? AND kind='mentions' AND "
+                for rowid, a, b in self.db.execute("SELECT rowid, src, dst FROM main.edges WHERE source=? AND kind='mentions' AND "
                                                    "created_by IN ('librarian', 'owner') AND valid_to IS NULL", (src,)).fetchall():
                     if (a, b) not in keep:
-                        self.db.execute("UPDATE edges SET valid_to=MAX(?, valid_from) WHERE rowid=?", (now, rowid))
+                        self.db.execute("UPDATE main.edges SET valid_to=MAX(?, valid_from) WHERE rowid=?", (now, rowid))
             for doc in docs:
                 src = end(doc["id"])
                 if src is None:
@@ -1451,12 +1464,12 @@ class Mind:
         text keeps this one, the set's statement): a hypothesis from the librarian, or the owner's fact."""
         status, by = ("fact", "owner") if owner else ("hypothesis", "librarian")
         conf = float(conf) if isinstance(conf, (int, float)) and not isinstance(conf, bool) and 0 < conf <= 1 else 1.0
-        row = self.db.execute("SELECT rowid, rel, status FROM edges WHERE src=? AND dst=? AND kind='mentions' AND "
+        row = self.db.execute("SELECT rowid, rel, status FROM main.edges WHERE src=? AND dst=? AND kind='mentions' AND "
                               "valid_to IS NULL", (member, set_node)).fetchone()
         if row is not None and (row[1] != "part_of" or row[2] != status):
             st = statement(self.label(member), "part_of", self.label(set_node), from_=by, status=status,
                            conf=None if conf == 1.0 else round(conf, 3))
-            self.db.execute("UPDATE edges SET rel='part_of', status=?, created_by=?, source=?, confidence=?, weight=1.0, "
+            self.db.execute("UPDATE main.edges SET rel='part_of', status=?, created_by=?, source=?, confidence=?, weight=1.0, "
                             "seen=?, text=?, roles=? WHERE rowid=?", (status, by, set_node, conf, now, mask(st.text),
                                                                       mask(lucy_grammar.render(st)), row[0]))
             return
@@ -1467,10 +1480,10 @@ class Mind:
         {"referenced_by": [ids], "in_sets": [ids]}, each at most n (mind.branch_limit), cloud-checked (stacks.cloud_ok)."""
         most = int(setting("branch_limit") if n is None else n)
         node = mask(node)
-        refs = [r[0] for r in self.db.execute("SELECT src FROM edges WHERE dst=? AND kind='mentions' AND COALESCE(rel, "
+        refs = [r[0] for r in self.db.execute("SELECT src FROM main.edges WHERE dst=? AND kind='mentions' AND COALESCE(rel, "
                                               "'mentions')='mentions' AND valid_to IS NULL ORDER BY seen DESC LIMIT ?",
                                               (node, most)) if self.cloud_node(r[0])]
-        sets = [r[0] for r in self.db.execute("SELECT dst FROM edges WHERE src=? AND kind='mentions' AND rel='part_of' AND "
+        sets = [r[0] for r in self.db.execute("SELECT dst FROM main.edges WHERE src=? AND kind='mentions' AND rel='part_of' AND "
                                               "valid_to IS NULL ORDER BY seen DESC LIMIT ?", (node, most)) if self.cloud_node(r[0])]
         return {"referenced_by": refs, "in_sets": sets}
 
@@ -1569,11 +1582,11 @@ class Mind:
             part = ids[start:start+500]
             marks = ",".join("?"*len(part))
             for end in ("src", "dst"):
-                self.db.execute(f"UPDATE edges SET status='retired', valid_to=? WHERE {end} IN ({marks}) AND "
+                self.db.execute(f"UPDATE main.edges SET status='retired', valid_to=? WHERE {end} IN ({marks}) AND "
                                 f"status='hypothesis' AND valid_to IS NULL", [now]+part)
-                self.db.execute(f"DELETE FROM edges WHERE {end} IN ({marks}) AND {PRUNABLE}", part)
+                self.db.execute(f"DELETE FROM main.edges WHERE {end} IN ({marks}) AND {PRUNABLE}", part)
             self.db.execute(f"DELETE FROM activation WHERE node IN ({marks})", part)
-            self.db.execute(f"DELETE FROM nodes WHERE id IN ({marks})", part)
+            self.db.execute(f"DELETE FROM main.nodes WHERE id IN ({marks})", part)
 
     def _batches(self, select, args, nodes=False, until_cap=False, now=None):
         """Run select (rowids of edges, or node ids) in mind.prune_batch batches, deleting each; until_cap: only while over
@@ -1585,7 +1598,7 @@ class Mind:
                 if nodes:
                     self._drop_nodes(ids, now)
                 else:
-                    self.db.executemany("DELETE FROM edges WHERE rowid=?", [(i,) for i in ids])
+                    self.db.executemany("DELETE FROM main.edges WHERE rowid=?", [(i,) for i in ids])
             gone += len(ids)
             if len(ids) < batch:
                 break
@@ -1596,11 +1609,11 @@ class Mind:
         open plan, chain or Decision), so pruning never retires those through their node (design 32 §16)."""
         held = {tuple(h) for h in (self.held() or ())}
         ends = set()
-        for src, kind, dst, pinned in self.db.execute("SELECT src, kind, dst, pinned FROM edges WHERE status='hypothesis' "
+        for src, kind, dst, pinned in self.db.execute("SELECT src, kind, dst, pinned FROM main.edges WHERE status='hypothesis' "
                                                       "AND valid_to IS NULL"):
             if pinned or (src, kind, dst) in held:
                 ends |= {src, dst}
-        for src, dst in self.db.execute(f"SELECT src, dst FROM edges WHERE {FIXED_ROW} AND valid_to IS NULL"):
+        for src, dst in self.db.execute(f"SELECT src, dst FROM main.edges WHERE {FIXED_ROW} AND valid_to IS NULL"):
             ends |= {src, dst}   # the owner's fixed truths are hard: never pruned through their ends
         self.db.execute("CREATE TEMP TABLE IF NOT EXISTS exempt_nodes(id TEXT PRIMARY KEY)")
         with self.db:
@@ -1617,18 +1630,18 @@ class Mind:
         now = self.clock() if now is None else now
         soft = ",".join(f"'{k}'" for k in SOFT)
         weak = float(setting("prune_weight"))
-        dropped = self._batches(f"SELECT rowid FROM edges WHERE kind IN ({soft}) AND mind_decay(weight, seen, ?)<? AND {PRUNABLE} "
+        dropped = self._batches(f"SELECT rowid FROM main.edges WHERE kind IN ({soft}) AND mind_decay(weight, seen, ?)<? AND {PRUNABLE} "
                                 f"AND {OWNER_SET}",
                                 (now, weak))
         keep = self._exempt_nodes()
-        dropped += self._batches(f"SELECT id FROM nodes WHERE json_extract(meta,'$.gone')<? AND {keep}",
+        dropped += self._batches(f"SELECT id FROM main.nodes WHERE json_extract(meta,'$.gone')<? AND {keep}",
                                  (now-86400*float(setting("gone_days")),), nodes=True, now=now)
-        steps = ((f"SELECT rowid FROM edges WHERE valid_to IS NOT NULL AND {PRUNABLE} ORDER BY valid_to", (), False),
-                 (f"SELECT rowid FROM edges WHERE kind IN ({soft}) AND {PRUNABLE} AND {OWNER_SET} ORDER BY mind_decay(weight, "
+        steps = ((f"SELECT rowid FROM main.edges WHERE valid_to IS NOT NULL AND {PRUNABLE} ORDER BY valid_to", (), False),
+                 (f"SELECT rowid FROM main.edges WHERE kind IN ({soft}) AND {PRUNABLE} AND {OWNER_SET} ORDER BY mind_decay(weight, "
                   "seen, ?), seen", (now,), False),
-                 (f"SELECT id FROM nodes WHERE kind='episode' AND json_extract(meta,'$.ended')<? AND {keep} ORDER BY last_seen",
+                 (f"SELECT id FROM main.nodes WHERE kind='episode' AND json_extract(meta,'$.ended')<? AND {keep} ORDER BY last_seen",
                   (now-86400*float(setting("episode_days")),), True),
-                 (f"SELECT id FROM nodes WHERE {keep} AND NOT (kind='entity' AND json_extract(meta,'$.gone') IS NULL AND "
+                 (f"SELECT id FROM main.nodes WHERE {keep} AND NOT (kind='entity' AND json_extract(meta,'$.gone') IS NULL AND "
                   "json_array_length(COALESCE(json_extract(meta,'$.jobs'),'[]'))>0) ORDER BY last_seen", (), True))
         for select, args, nodes in steps:
             if self.used_mb() <= float(setting("max_mb")):

@@ -380,7 +380,7 @@ def _calibration(mind_db, since, now):
     confirmed rate| over BINS confidence bins."""
     if mind_db is None:
         return None, 0
-    rows = mind_db.execute("SELECT confidence, status FROM edges WHERE status IN ('confirmed', 'contradicted') "
+    rows = mind_db.execute("SELECT confidence, status FROM main.edges WHERE status IN ('confirmed', 'contradicted') "
                            "ORDER BY rowid DESC LIMIT ?", (int(setting("calibration_rows")),)).fetchall()
     return _ece([(0.5 if conf is None else conf, status == "confirmed") for conf, status in rows])
 

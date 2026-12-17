@@ -815,7 +815,7 @@ def _renamed(mind_db, since, now):
         return []
     try:
         rows = lambda where: [(i, l, at, i[:len(i)-len(l)], l.split(" · ")[0]) for i, l, at in mind_db.execute(
-            f"SELECT id, label, {where[0]} FROM nodes WHERE kind='entity' AND {where[1]} ORDER BY 3 DESC LIMIT 50",
+            f"SELECT id, label, {where[0]} FROM main.nodes WHERE kind='entity' AND {where[1]} ORDER BY 3 DESC LIMIT 50",
             (since, now)) if l and " · " in l and i.endswith(l)]
         gone = rows(("json_extract(meta,'$.gone')", "json_extract(meta,'$.gone')>? AND json_extract(meta,'$.gone')<=?"))
         new = rows(("created", "json_extract(meta,'$.gone') IS NULL AND created>? AND created<=?"))
@@ -1551,7 +1551,7 @@ def _gather_items(state, mind_db, since, voice, cursors, limit):
     if mind_db is not None:
         soft = ",".join(f"'{k}'" for k in lucy_mind.SOFT)
         try:
-            rows = mind_db.execute(f"SELECT rowid, valid_from, created_by, roles, text, source, status, src, dst FROM edges WHERE kind NOT IN ({soft}) "
+            rows = mind_db.execute(f"SELECT rowid, valid_from, created_by, roles, text, source, status, src, dst FROM main.edges WHERE kind NOT IN ({soft}) "
                                    "AND rowid>? AND valid_from>=? ORDER BY rowid DESC LIMIT ?",
                                    (cursors["edges"], since, limit)).fetchall()
             for rowid, at, by, roles, text, source, status, src, dst in rows:   # a statement by someone who speaks in a stream is a thought; the rest is plumbing
@@ -1564,7 +1564,7 @@ def _gather_items(state, mind_db, since, voice, cursors, limit):
                                              nodes=[src, dst])))
             top = cursors["closed"]
             for at, by, roles, text, status, source in mind_db.execute(
-                    "SELECT valid_to, created_by, roles, text, status, source FROM edges WHERE status IN ('contradicted',"
+                    "SELECT valid_to, created_by, roles, text, status, source FROM main.edges WHERE status IN ('contradicted',"
                     "'retired') AND valid_to>? AND valid_to>=? ORDER BY valid_to DESC LIMIT ?", (top, since, limit)).fetchall():
                 cursors["closed"] = max(cursors["closed"], at)
                 if lucy_stacks.STACK_REF in str(source or "") and not lucy_stacks.cloud_ok({"source": source}):
@@ -1662,7 +1662,7 @@ def follow(stop, voice=None, since=None, say=print, poll=None, raw=True):
             if mind_db is None:
                 mind_db = lucy_mind.read_only()
                 if mind_db is not None and since is None and cursors["edges"] == 0:
-                    cursors["edges"] = mind_db.execute("SELECT COALESCE(MAX(rowid), 0) FROM edges").fetchone()[0]
+                    cursors["edges"] = mind_db.execute("SELECT COALESCE(MAX(rowid), 0) FROM main.edges").fetchone()[0]
                     cursors["closed"] = time.time()
             got = [t for _, t in sorted(_gather_items(state, mind_db, start, voice, cursors, limit), key=lambda t: t[0])]
             got = got if raw else [t for t in got if not t.get("raw_only")]

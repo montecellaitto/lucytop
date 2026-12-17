@@ -17,7 +17,7 @@ passages of one):
   bus events, documents, actions, task runs and results, asks, chat): the matching column becomes a content-free
   tombstone, "forgotten #<id> by <door> at <time>" (JSON columns {"forgotten", "by", "at"}); the readings of the
   machine, versions and the collector's tables are exact records and never hold memory text (KEEP);
-- in mind.sqlite3 the nodes (memory:<id>, the derived ideas and concepts, the page's node), their edges, activation
+- in mind.sqlite3 and world.sqlite3 the ideas, and the nodes (the derived ones, the page's node), their edges, activation
   and anticipation, and any row holding an erased text;
 - in the library and the vectors: the memory and page docs, every chunk holding an erased text, their FTS rows and
   vectors, and the engine rows, the snapshots rewritten at once: by the running librarian (a request on recall.sock
@@ -35,6 +35,7 @@ import os
 import re
 import sqlite3
 import time
+from pathlib import Path
 
 import lucytop.core.config as lucy_config
 import lucytop.knowledge.lineage as lucy_lineage
@@ -356,40 +357,42 @@ def _scrub_meta(db, needles, erased):
 
 
 def _mind(p, now, db=None):
-    """Erase from mind.sqlite3 (db: an open connection to it, else the data folder's): the erased items' nodes, their
-    edges, activation and anticipation, and every row holding an erased text. Returns rows deleted."""
+    """Erase from the mind's two files, the ideas (mind.sqlite3) and the machine as sensed (world.sqlite3), or from db, a connection to
+    one of them, and the ideas beside it: the erased items' rows, nodes, edges, activation and anticipation, and every row holding an erased text.
+    Returns rows deleted."""
     import lucytop.knowledge.mind as lucy_mind
-    own = db is None
-    if own and not lucy_mind.path().exists():
-        return 0
+    n = 0 if db is None else _mind_file(p, db)
+    for file in (lucy_graph.path(), lucy_mind.path()) if db is None else [Path(r[2]) for r in db.execute("PRAGMA database_list") if r[1] == "graph"]:
+        if file.is_file() and not file.is_symlink():
+            with contextlib.closing(lucy_db.connect(file, "mind", "rw", timeout=lucy_config.number("mind.busy_timeout_ms", 5000)/1000)) as db:
+                n += _mind_file(p, db)
+    return n
+
+
+def _mind_file(p, db):
     nodes = [MEMORY+m for m in p["memories"]]+list(p["derived"])+[n for rel in p["pages"] if not p["passages"]
                                                                    for n in ("stack:"+rel, "stack:"+rel[:-3])]
-    db = lucy_mind.connect() if own else db
     n = 0
-    try:
-        with db:
-            tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
-            for table, cols in lucy_graph.TABLES.items() if "ideas" in tables else ():   # gone now; made again from the log once it has forgotten (copies)
-                for col in {"ideas": ("id",), "idea_revisions": ("idea",), "links": ("src", "dst"), "lineage": ("item", "source")}.get(table, ("idea",)):
-                    for batch in _batches([*p["memories"], *nodes]):
-                        n += db.execute(f"DELETE FROM {table} WHERE {col} IN ({','.join('?'*len(batch))})", batch).rowcount
-            for batch in _batches(nodes) if "nodes" in tables else ():
-                marks = ",".join("?"*len(batch))
-                n += db.execute(f"DELETE FROM nodes WHERE id IN ({marks})", batch).rowcount
-                n += db.execute(f"DELETE FROM edges WHERE src IN ({marks}) OR dst IN ({marks})", batch+batch).rowcount
-            for table in tables:
-                cols = [r[1] for r in db.execute(f"SELECT * FROM pragma_table_info('{table}')") if (r[2] or "").upper() in ("TEXT", "")]
-                for col in cols:
-                    for batch in _batches(_escaped(p["needles"])):
-                        if table == "nodes":
-                            gone = [r[0] for r in db.execute(f"SELECT id FROM nodes WHERE {_like_any(col, batch)}", batch)]
-                            for g in _batches(gone):
-                                marks = ",".join("?"*len(g))
-                                n += db.execute(f"DELETE FROM edges WHERE src IN ({marks}) OR dst IN ({marks})", g+g).rowcount
-                        n += db.execute(f'DELETE FROM "{table}" WHERE {_like_any(col, batch)}', batch).rowcount
-    finally:
-        if own:
-            db.close()
+    with db:
+        tables = [r[0] for r in db.execute("SELECT name FROM main.sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+        for table, cols in lucy_graph.TABLES.items() if "ideas" in tables else ():   # gone now; made again from the log once it has forgotten (copies)
+            for col in {"ideas": ("id",), "idea_revisions": ("idea",), "links": ("src", "dst"), "lineage": ("item", "source")}.get(table, ("idea",)):
+                for batch in _batches([*p["memories"], *(x.removeprefix(MEMORY) for x in p["derived"]), *nodes]):
+                    n += db.execute(f"DELETE FROM main.{table} WHERE {col} IN ({','.join('?'*len(batch))})", batch).rowcount
+        for batch in _batches(nodes) if "nodes" in tables else ():
+            marks = ",".join("?"*len(batch))
+            n += db.execute(f"DELETE FROM main.nodes WHERE id IN ({marks})", batch).rowcount
+            n += db.execute(f"DELETE FROM main.edges WHERE src IN ({marks}) OR dst IN ({marks})", batch+batch).rowcount
+        for table in tables:
+            cols = [r[1] for r in db.execute(f"SELECT * FROM main.pragma_table_info('{table}')") if (r[2] or "").upper() in ("TEXT", "")]
+            for col in cols:
+                for batch in _batches(_escaped(p["needles"])):
+                    if table == "nodes":
+                        gone = [r[0] for r in db.execute(f"SELECT id FROM main.nodes WHERE {_like_any(col, batch)}", batch)]
+                        for g in _batches(gone):
+                            marks = ",".join("?"*len(g))
+                            n += db.execute(f"DELETE FROM main.edges WHERE src IN ({marks}) OR dst IN ({marks})", g+g).rowcount
+                    n += db.execute(f'DELETE FROM main."{table}" WHERE {_like_any(col, batch)}', batch).rowcount
     return n
 
 
@@ -576,7 +579,7 @@ def _compact(db):
     import lucytop.knowledge.mind as lucy_mind
     try:
         lucy_store.compact(db)
-        for file, profile in ((lucy_config.data_dir()/"journal.sqlite3", "journal"), (lucy_mind.path(), "mind"), (lucy_config.data_dir()/"knowledge.sqlite3", "knowledge")):
+        for file, profile in ((lucy_config.data_dir()/"journal.sqlite3", "journal"), (lucy_graph.path(), "mind"), (lucy_mind.path(), "mind"), (lucy_config.data_dir()/"knowledge.sqlite3", "knowledge")):
             if file.is_file():
                 with contextlib.closing(lucy_db.connect(file, profile, "rw")) as other:
                     if profile == "knowledge":

@@ -334,7 +334,7 @@ def forget_db(file, job, now, what="evals copy"):
             db.execute("COMMIT")
         elif file.name == "journal.sqlite3":
             lucy_erase._scrub_state(db, job["needles"], what, "owner", now)
-        elif file.name == "mind.sqlite3":
+        elif file.name in ("mind.sqlite3", "world.sqlite3"):
             db.isolation_level = ""
             lucy_erase._mind(job, now, db)
         elif file.name == "knowledge.sqlite3":

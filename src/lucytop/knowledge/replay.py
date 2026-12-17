@@ -234,7 +234,7 @@ class Replay:
                 if rec.get("cites") is not None:   # an idea line (ideas.Ideas._write): a strong one is an Initiative event
                     import lucytop.knowledge.ideas as lucy_ideas
                     if int(rec["cites"]) >= int(lucy_ideas.setting("strong_cites")):
-                        lucy_store.publish(db, "idea.strong", lucy_ideas.BY, {"id": lucy_ideas._id(text, at), "text": text,
+                        lucy_store.publish(db, "idea.strong", lucy_ideas.BY, {"id": f"idea:{at:.0f}", "text": text,
                                                                                "cites": int(rec["cites"])})
             else:
                 lucy_monologue.note(who, text, db=db, now=at)
