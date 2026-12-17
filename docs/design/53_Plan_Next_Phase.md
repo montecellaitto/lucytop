@@ -30,7 +30,7 @@ Beta 2 (Dec 14–16) has a working mind, spread across ~23k lines in `knowledge/
 | Surfaces | curses panes in tmux: Home, Lucy Control, the Mind window | tmux is referenced in 36 source files; graphs, rich text and mouse are hand-built |
 | Computer control | The collector reads; Lazy runs with the owner's Enter; 39 drafts app control | 39 was "after the beta"; nothing built |
 
-**Worth keeping:** the bus and journal, the store, the approval and Decisions model, the Laws, the graded tool catalog, and the test discipline.
+**Worth keeping:** the machine bus and journal, the store, the approval and Decisions model, the Laws, the graded tool catalog, and the test discipline.
 
 ## 3. Phases
 
@@ -84,7 +84,7 @@ Start by measuring: today nobody can say whether a change to recall or attention
 
 1. **An evaluation set.** 100–200 questions from the owner's real use, each with the items that should come back and the right answer. Recall metrics (hit rate at 5, MRR), answer accuracy, "don't know" calibration, tokens per answer. Attention metrics from replay: false wakes per day, surprises handled without a voice, how often the owner's steering corrected the working set. Run on every change, like the tests.
 2. **Recall.** A current small local embedder through the existing `knowledge.embedder` switch; vectors in SQLite with `sqlite-vec` beside FTS5; query rewriting for short owner lines; parent-and-child chunks; **recall that walks the idea graph** (from the nearest ideas, follow `part_of`, `predicts`, `supports`, `similar` for a bounded number of hops, each result returned with its path); a small local cross-encoder rerank over the top 20.
-3. **The bus is long-term memory; the graph is its present (55).** Every graph change is a bus event first and replaying the bus rebuilds the graph. Three levels: the bus (everything), the graph (current), the Stacks (saved for later); recall always returns the raw bus lines, never a summary in their place. A memory is an idea; memory is the set of stores.
+3. **The log is long-term memory; the graph is its present (55).** The log is the machine bus's durable lane; the mental corpus (the corpus callosum) is the mind's pub/sub that runs on it (60 §1.1). Every graph change is a durable message on the log first and replaying the log rebuilds the graph. Three levels: the log (everything), the graph (current), the Stacks (saved for later); recall always returns the raw log lines, never a summary in their place. A memory is an idea; memory is the set of stores.
 4. **Seen once, known (52 §6.3).** Every look is filed with a fingerprint; recall comes before looking; change arrives by events, not polling; the cheapest rung first (52 §3.4 retrieval decision). Each memory keeps its gist, its associations (`related`) and its provenance (`source`), a pointer rather than a copy.
 5. **Open loops.** Tracked work is an idea with a `commitment` and a cue that brings it back (55: front of mind, tracked, planned); a plan quiets a loop until its cue fires.
 6. **Memory.** Layers with clear jobs (working, episodic, semantic, procedural, and the Stacks as the owner-curated library); consolidation scored on the evaluation set before it is kept; daily and durable notes as views over the store, so forget still means gone.
@@ -141,7 +141,7 @@ Architecture questions with a lean already are in 52 §9; interface questions in
 | Phase | Milestones (56) |
 |---|---|
 | 0 Measure, tools | M0 Baseline and evaluation harness · M1 Tools folder and tool host |
-| 1 Mind and Mike | M2 Message contracts · M3 Idea model (graph = fold of bus) · M4 Recall walks the idea graph · M5 Session host, voices and Mike |
+| 1 Mind and Mike | M2 Message contracts · M3 Idea model (graph = fold of the log) · M4 Recall walks the idea graph · M5 Session host, voices and Mike |
 | 2 Off tmux, app | M6 Daemon API and owned terminals · M7 Tauri app and control deck · M8 The Pad and catalogs |
 | 3 Hands, soak | M9 Complete computer control · M10 Soak and release |
 
