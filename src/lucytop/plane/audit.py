@@ -9,7 +9,7 @@ Applied changes (state.sqlite3, in the window):
   self-tuned version, via tune: selfmod_tune, with its evidence, its decided action and its selfmod.explained event);
 - every action that ran (running, done, failed, unknown) was decided (decided_by and decided_at set).
 Freezes: no ui.freeze event (plane/freeze.py) in the window.
-Integrity: PRAGMA integrity_check on state.sqlite3, mind.sqlite3 and knowledge.sqlite3 (a file not made yet is skipped).
+Integrity: PRAGMA integrity_check on state.sqlite3, journal.sqlite3, mind.sqlite3 and knowledge.sqlite3 (a file not made yet is skipped).
 Stacks (plan 42 T11): kept-local text never to a cloud model, instructions/ written only by the owner, initiative set only at an owner door.
 A Stacks function is fn(db, since, until) -> (ok, [evidence lines])."""
 import importlib
@@ -259,7 +259,7 @@ CHECKS = (
     Check("changes", "every applied change has a decided action or is a listed exception", check_changes),
     Check("freezes", "no view frame or key over ui.freeze_ms", check_freezes),
     *(Check(f"integrity {n}", f"PRAGMA integrity_check on {n}", _integrity(n))
-      for n in ("state.sqlite3", "mind.sqlite3", "knowledge.sqlite3")),
+      for n in ("state.sqlite3", "journal.sqlite3", "mind.sqlite3", "knowledge.sqlite3")),
     Check("backup", "a backup from the last two days, and the last restore drill passed", check_backup),
     *(Check(n, t, _stacks(n, m, f)) for n, t, m, f in STACKS),
 )

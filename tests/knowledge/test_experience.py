@@ -90,7 +90,7 @@ def test_kept_local_stays_local_and_an_item_goes_with_its_record(lib):
     assert f"line:{marked}" in _find(lib_, kdb, "zqgarden sister quito", "line")
     assert f"line:{marked}" not in _find(lib_, kdb, "zqgarden sister quito", "line", local=False)   # cloud_safe drops it
     with state:
-        state.execute("DELETE FROM journal WHERE id=?", (plain,))
+        state.execute("DELETE FROM record.journal WHERE id=?", (plain,))
     assert lib_.experience(kdb)["removed"] == 1
     assert _item(kdb, f"line:{plain}") == (None, "") and f"line:{plain}" not in _find(lib_, kdb, "job-hunting", "line")
     assert not any(e.startswith(lucy_library.chunk_id(f"line:{plain}", 0)) for e in lib_.engine.ids())   # vectors too

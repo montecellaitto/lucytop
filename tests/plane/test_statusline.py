@@ -52,7 +52,7 @@ def test_marks_refresh_sets_options(db, runner, monkeypatch):
     pause.on(db, "cli")
     actions.propose(db, "command", "rm x", "deletes", "lazy", {"cmd": "rm x"})
     actions.propose(db, "tool", "y", "safe", "lucy", {})
-    db.execute("UPDATE episodes SET ended=started WHERE source='lazy'")   # B54 journals Lazy's proposal in a Lazy episode;
+    db.execute("UPDATE record.episodes SET ended=started WHERE source='lazy'")   # B54 journals Lazy's proposal in a Lazy episode;
     db.commit()                                                           # its model call is over, so no "model call" here
     marks.refresh(db)
     assert options(runner[-1][0]) == {"@lucy_paused": "⏸ PAUSED", "@lucy_decisions": "#[fg=red]⚖ 2#[default]"}

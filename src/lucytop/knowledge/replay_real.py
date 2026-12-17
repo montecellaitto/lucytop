@@ -70,7 +70,7 @@ class RealDay(replay.Replay):
         host = cols.index("host") if "host" in cols else None
         if host is not None:
             rows = [(*r[:host], self.host, *r[host+1:]) for r in rows]
-        self.state.executemany(f'INSERT OR IGNORE INTO "{table}"({", ".join(cols)}) VALUES({",".join("?"*len(cols))})', rows)
+        self.state.executemany(f'INSERT OR IGNORE INTO {"record" if table == "episodes" else "main"}."{table}"({", ".join(cols)}) VALUES({",".join("?"*len(cols))})', rows)
         if table == "history":   # a state job's reading is also its latest
             at = {c: i for i, c in enumerate(cols)}
             self.state.executemany(
@@ -84,7 +84,7 @@ class RealDay(replay.Replay):
                 self.copy(table, when, lo, hi)
             for jid, *row in self.src.execute("SELECT id, at, source, kind, episode, text, refs FROM journal WHERE at>? AND at<=? "
                                               "AND source!='librarian' ORDER BY id", (lo, hi)).fetchall():
-                self.ids[jid] = self.state.execute("INSERT INTO journal(at, host, source, kind, episode, text, refs) "
+                self.ids[jid] = self.state.execute("INSERT INTO record.journal(at, host, source, kind, episode, text, refs) "
                                                    "VALUES(?,?,?,?,?,?,?)", (row[0], self.host, *row[1:])).lastrowid
             for at, topic, source, payload in self.src.execute(
                     "SELECT at, topic, source, payload FROM events WHERE at>? AND at<=? ORDER BY id", (lo, hi)).fetchall():

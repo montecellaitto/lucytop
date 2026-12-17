@@ -615,7 +615,7 @@ def test_header_is_always_present(width, state):
     tmux = None
     if state == "thinking":
         db = store.open_db()
-        db.execute("INSERT INTO episodes(id, source, started) VALUES (?, 'lucy-claude', 1)", ("lucy-claude|C|t1",))
+        db.execute("INSERT INTO record.episodes(id, source, started) VALUES (?, 'lucy-claude', 1)", ("lucy-claude|C|t1",))
         db.commit()
         db.close()
         tmux = lambda *a: "%1" if a[0] == "show-options" else "0"

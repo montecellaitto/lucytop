@@ -17,7 +17,7 @@ from pathlib import Path
 
 import lucytop.core.config as lucy_config
 
-PROFILES = {"log": "FULL", "state": "NORMAL", "mind": "NORMAL", "knowledge": "NORMAL", "lazy": "NORMAL"}   # synchronous
+PROFILES = {"log": "FULL", "state": "NORMAL", "journal": "NORMAL", "mind": "NORMAL", "knowledge": "NORMAL", "lazy": "NORMAL"}   # synchronous
 SIZES = {"cache_mb": 8, "mmap_mb": 64}   # used where config storage.profiles has no value
 _local = threading.local()
 

@@ -429,7 +429,7 @@ def _owner_line(db, text, to, door, unsure=False, thread=None, new=None, ask=Non
     entry = lucy_journal.record_now(db, "user", "finding", text, refs=refs, at=at)
     if new is not None:   # the line starts its conversation: tagged with its own id
         refs["thread"] = tag(entry, new)
-        db.execute("UPDATE journal SET refs=? WHERE id=?", (json.dumps(lucy_store.mask(refs)), entry))
+        db.execute("UPDATE record.journal SET refs=? WHERE id=?", (json.dumps(lucy_store.mask(refs)), entry))
     body = {**refs, "text": text, "journal": entry}
     if unsure:
         return entry, lucy_store.publish(db, UNSURE_TOPIC, OWNER, body, commit=False, src=f"pane:{to[0]}", cause=lucy_store.publish(
@@ -560,7 +560,7 @@ def undo_mark(journal_id, door="mind"):
             if not isinstance(got, dict) or refs.get("voice") not in VOICES or got.get("undone"):
                 return None
             got["undone"] = True
-            db.execute("UPDATE journal SET refs=? WHERE id=?", (json.dumps(refs), int(journal_id)))
+            db.execute("UPDATE record.journal SET refs=? WHERE id=?", (json.dumps(refs), int(journal_id)))
             voice = refs["voice"]
             lucy_journal.record_now(db, "user", "finding", words("unmarked", name=NAME[voice]), key=lucy_monologue.PANE_OF[voice],
                                     refs={"voice": voice, "pane": lucy_monologue.PANE_OF[voice], "monologue": lucy_monologue.STREAM,
@@ -584,7 +584,7 @@ def refile(journal_id, door="mind"):
                 return None
             refs["thread"] = tag(journal_id, name(row[0]))
             refs.pop("ask", None)
-            db.execute("UPDATE journal SET refs=? WHERE id=?", (json.dumps(refs), int(journal_id)))
+            db.execute("UPDATE record.journal SET refs=? WHERE id=?", (json.dumps(refs), int(journal_id)))
             lucy_store.publish(db, "chat.filed", OWNER, {"journal": int(journal_id), "by": door, "thread": refs["thread"]},
                                commit=False, src=lucy_message.door(door))
     return int(journal_id)

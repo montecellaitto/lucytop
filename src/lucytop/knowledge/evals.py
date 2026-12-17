@@ -231,7 +231,7 @@ def record(out):
 
 def _record(out):
     where = lucy_config.private_folder(folder()/time.strftime("real-day-%Y-%m-%d"))
-    for name, copy in (("state", _copy_state), ("knowledge", _copy_whole), ("mind", _copy_whole)):
+    for name, copy in (("state", _copy_state), ("journal", _copy_state), ("knowledge", _copy_whole), ("mind", _copy_whole)):
         src, dst = lucy_config.data_dir()/f"{name}.sqlite3", where/f"{name}.sqlite3"
         if dst.exists() or not src.is_file():
             print(f"{name}: {'kept' if dst.exists() else 'none yet'}", file=out)
@@ -332,6 +332,8 @@ def forget_db(file, job, now, what="evals copy"):
             lucy_erase._scrub_meta(db, job["needles"], ids)
             db.execute("DELETE FROM meta WHERE key LIKE 'erase.%'")   # jobs the live store owed when it was copied
             db.execute("COMMIT")
+        elif file.name == "journal.sqlite3":
+            lucy_erase._scrub_state(db, job["needles"], what, "owner", now)
         elif file.name == "mind.sqlite3":
             db.isolation_level = ""
             lucy_erase._mind(job, now, db)
@@ -468,7 +470,7 @@ def _questions(spec, clock, embedder):
     import lucytop.knowledge.librarian as lucy_librarian
     import lucytop.knowledge.library as lucy_library
     source = Path(spec["source"])
-    for name in ("state", "knowledge", "mind"):
+    for name in ("state", "journal", "knowledge", "mind"):
         if (source/f"{name}.sqlite3").is_file():
             _clone(source/f"{name}.sqlite3", lucy_config.data_dir()/f"{name}.sqlite3")
             os.chmod(lucy_config.data_dir()/f"{name}.sqlite3", 0o600)

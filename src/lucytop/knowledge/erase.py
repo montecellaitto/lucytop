@@ -239,8 +239,9 @@ def plan(items, *, passages=(), texts=(), db=None) -> dict:
         counts = {}
         for table, cols in _columns(db):
             n = _matching(db, table, cols, needles, count=True)
-            if n:
-                counts[table] = n
+            if n:   # a line in the journal's old table and its own file is one line
+                name = _name(table)
+                counts[name] = max(counts.get(name, 0), n)
         return {"targets": [MEMORY+m for m in mids]+["stack:"+r for r in pages]+(["owner-words"] if said else []),
                 "said": said, "memories": sorted(erased),
                 "derived": derived, "revive": revive, "pages": pages, "passages": passages, "needles": needles,
@@ -275,14 +276,21 @@ def describe(p) -> str:
 def _columns(db):
     """[(table, [text columns])] of state.sqlite3 rows an erase tombstones (KEEP left out; primary keys never)."""
     out = []
-    for (table,) in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"):
-        if table in KEEP or table.endswith(("_fts", "_data", "_idx", "_config", "_docsize", "_content")):
+    for where in ("main", "record"):   # record: the journal's own file, beside the live store (storage/beside.py)
+        if where not in {r[1] for r in db.execute("PRAGMA database_list")}:
             continue
-        cols = [r[1] for r in db.execute(f"SELECT * FROM pragma_table_info('{table}')")
-                if not r[5] and (r[2] or "").upper() in ("TEXT", "", "BLOB")]
-        if cols:
-            out.append((table, cols))
+        for (table,) in db.execute(f"SELECT name FROM {where}.sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"):
+            if table in KEEP or table.endswith(("_fts", "_data", "_idx", "_config", "_docsize", "_content")):
+                continue
+            cols = [r[1] for r in db.execute(f"SELECT * FROM pragma_table_info('{table}', '{where}')")
+                    if not r[5] and (r[2] or "").upper() in ("TEXT", "", "BLOB")]
+            if cols:
+                out.append((f'{where}."{table}"', cols))
     return out
+
+
+def _name(table):
+    return table.split('"')[1]
 
 
 def _escaped(needles):
@@ -296,7 +304,7 @@ def _matching(db, table, cols, needles, count=False):
     found = set()
     for col in cols:
         for batch in _batches(needles):
-            found |= {r[0] for r in db.execute(f'SELECT rowid FROM "{table}" WHERE {_like_any(col, batch)}', batch)}
+            found |= {r[0] for r in db.execute(f'SELECT rowid FROM {table} WHERE {_like_any(col, batch)}', batch)}
     return len(found) if count else found
 
 
@@ -307,13 +315,13 @@ def _scrub_state(db, needles, target, by, now):
     for table, cols in _columns(db):
         for col in cols:
             for batch in _batches(needles):
-                rows = db.execute(f'SELECT rowid, "{col}" FROM "{table}" WHERE {_like_any(col, batch)}', batch).fetchall()
+                rows = db.execute(f'SELECT rowid, "{col}" FROM {table} WHERE {_like_any(col, batch)}', batch).fetchall()
                 for rowid, value in rows:
                     text = str(value or "").lstrip()
                     new = stone_json if text.startswith(("{", "[")) else stone
-                    db.execute(f'UPDATE "{table}" SET "{col}"=? WHERE rowid=?', (new, rowid))
-                    counts[table] = counts.get(table, 0)+1
-                if table == "actions" and rows:   # an open Decision that held it can never be carried out now
+                    db.execute(f'UPDATE {table} SET "{col}"=? WHERE rowid=?', (new, rowid))
+                    counts[_name(table)] = counts.get(_name(table), 0)+1
+                if _name(table) == "actions" and rows:   # an open Decision that held it can never be carried out now
                     db.executemany("UPDATE actions SET state='stale', note=? WHERE rowid=? AND state IN "
                                    "('proposed','approved')", [(stone, r[0]) for r in rows])
     return counts

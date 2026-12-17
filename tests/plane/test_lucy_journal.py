@@ -118,11 +118,11 @@ def test_prune_journal_and_usage(settings):
     with lucy_store.connect() as db:
         with db:
             for age in (2*86400, 60):
-                db.execute("INSERT INTO journal(at,host,source,kind,episode,text) VALUES(?,'h','lazy','request','e','t')", (now-age,))
+                db.execute("INSERT INTO record.journal(at,host,source,kind,episode,text) VALUES(?,'h','lazy','request','e','t')", (now-age,))
                 db.execute("INSERT INTO llm_calls(at,role,outcome) VALUES(?,'task','ok')", (now-age,))
-            db.execute("INSERT INTO episodes VALUES('old',?,?,'h','lazy',NULL)", (now-3*86400, now-2*86400))
-            db.execute("INSERT INTO episodes VALUES('open',?,NULL,'h','lazy',NULL)", (now-3*86400,))
-            db.execute("INSERT INTO episodes VALUES('new',?,?,'h','lazy',NULL)", (now-90, now-60))
+            db.execute("INSERT INTO record.episodes VALUES('old',?,?,'h','lazy',NULL)", (now-3*86400, now-2*86400))
+            db.execute("INSERT INTO record.episodes VALUES('open',?,NULL,'h','lazy',NULL)", (now-3*86400,))
+            db.execute("INSERT INTO record.episodes VALUES('new',?,?,'h','lazy',NULL)", (now-90, now-60))
         got = lucy_store.prune(db, now)
     assert (got["journal"], got["episodes"], got["llm_calls"]) == (1, 1, 1)
     assert sorted(col("SELECT id FROM episodes")) == ["new", "open"]
@@ -144,27 +144,16 @@ def test_prune_skips_usage_without_its_key(settings, monkeypatch):
         assert lucy_store.prune(db, time.time())["llm_calls"] == 0
 
 
-def test_evict_journal_tier(settings):
+def test_a_flood_of_readings_never_pushes_a_line_out(settings):
     now = time.time()
     with lucy_store.connect() as db:
         with db:
-            db.executemany("INSERT INTO journal(at,host,source,kind,episode,text) VALUES(?,'h','lazy','output','e',?)",
+            db.executemany("INSERT INTO record.journal(at,host,source,kind,episode,text) VALUES(?,'h','lazy','output','e',?)",
                            [(now-i, "x"*2000) for i in range(200)])
-        settings(store__max_mb=0.01, store__target_pct=50, store__evict_batch=20, store__evict_order=["journal"])
+            db.executemany("INSERT INTO history(at,host,job,rows) VALUES(?,'h','j',?)", [(now-i, "y"*2000) for i in range(200)])
+        settings(store__max_mb=0.01, store__target_pct=50, store__evict_batch=20, store__evict_order=["history", "journal", "episodes"])
         got = lucy_store.prune(db, now)
-    assert list(got["evicted"]) == ["journal"] and got["journal"] == 200
-
-
-def test_evict_episodes_never_open(settings):
-    now = time.time()
-    with lucy_store.connect() as db:
-        with db:
-            db.executemany("INSERT INTO episodes VALUES(?,?,?,'h','lazy',?)",
-                           [(f"e{i}", now-i, None if i % 2 else now-i, "s"*2000) for i in range(200)])
-        settings(store__max_mb=0.01, store__target_pct=50, store__evict_batch=20, store__evict_order=["episodes"])
-        got = lucy_store.prune(db, now)
-    assert list(got["evicted"]) == ["episodes"] and got["episodes"] == 100
-    assert one("SELECT COUNT(*) AS n FROM episodes WHERE ended IS NULL")["n"] == 100
+    assert list(got["evicted"]) == ["history"] and one("SELECT COUNT(*) AS n FROM journal")["n"] == 200
 
 
 def test_timeline_filters_and_format():

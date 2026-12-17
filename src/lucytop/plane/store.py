@@ -168,7 +168,8 @@ def _migrate(db):
 
 
 def _open(file):
-    db = lucy_db.connect(file, "state", timeout=lucy_config.get("collector.busy_timeout_ms")/1000)
+    # IMMEDIATE: a write takes the store's lock and the journal's together, always in that order, so two writers never wait on each other
+    db = lucy_db.connect(file, "state", timeout=lucy_config.get("collector.busy_timeout_ms")/1000, isolation_level="IMMEDIATE")
     try:
         db.row_factory = sqlite3.Row
         if not _current(db):  # readers must not take the write lock just to open
@@ -477,7 +478,7 @@ def joined(parts):
 MB = 1024*1024
 NEWEST = "SELECT MAX(rowid) FROM history GROUP BY host, job"   # each job's diff baseline: never thinned or evicted
 TIERS = {   # evictable tiers: table, the rows that belong to the tier, oldest first. Never latest, heartbeat, demand,
-            # cursors, an active version, an open episode or a job's newest history row.
+            # cursors, an active version or a job's newest history row. The journal has its own file.
     "history": ("history", f"rowid NOT IN ({NEWEST})", "at, rowid"),
     "metrics.minute": ("metrics", "minute>=?", "minute, rowid"),   # by the fold cuts (_cuts): minute, then hourly rows
     "metrics.hourly": ("metrics", "minute<? AND minute>=?", "minute, rowid"),
@@ -485,8 +486,6 @@ TIERS = {   # evictable tiers: table, the rows that belong to the tier, oldest f
     "events": ("events", "id<=? AND id<(SELECT MAX(id) FROM events)", "id"),   # by _passed: what the log has; the newest keeps the ids counting
     "changes": ("changes", "1", "at, rowid"),
     "versions": ("versions", "COALESCE(active,0)=0", "rowid"),
-    "journal": ("journal", "1", "id"),
-    "episodes": ("episodes", "ended IS NOT NULL", "ended, rowid"),
     "llm_calls": ("llm_calls", "1", "id"),
     "actions": ("actions", CLOSED, "created, id"),   # never an open (proposed, approved, running) action
     "tasks": ("tasks", RUNS_CLOSED, "created, rowid"),   # never a queued, running or waiting run
@@ -654,8 +653,10 @@ def _retain(p, now, passed):
     keep = "SELECT rowid FROM versions v WHERE v.kind=versions.kind ORDER BY rowid DESC LIMIT ?"
     gone["versions"] += p.delete("versions", f"COALESCE(active,0)=0 AND rowid NOT IN ({keep})", (int(_num("history.versions_keep")),))[0]
     cut = now-_num("journal.days")*86400
-    gone["journal"] += p.delete("journal", "at<?", (cut,), "id")[0]
-    gone["episodes"] += p.delete("episodes", "ended IS NOT NULL AND ended<?", (cut,), "ended, rowid")[0]
+    for old in ("journal", "episodes"):   # the copies from before the journal's own file keep no longer than it does
+        p.delete("main."+old, "at<?" if old == "journal" else "ended<?", (cut,))
+    gone["journal"] += p.delete("record.journal", "at<?", (cut,), "id")[0]
+    gone["episodes"] += p.delete("record.episodes", "ended IS NOT NULL AND ended<?", (cut,), "ended, rowid")[0]
     try:
         usage = _num("llm.usage_days")
     except KeyError:
@@ -695,6 +696,14 @@ def _evict(p, now, tiers, size, target, evicted, passed):
     return size(done) <= target
 
 
+def _bring_over(db):
+    """What a pane still running code from before Beta 3 M3 wrote to the old tables since the upgrade."""
+    import lucytop.knowledge.mind.carry as lucy_carry
+    lucy_beside.late(db)
+    if lucy_carry.waiting(db):
+        lucy_carry.all(db)
+
+
 def prune(db, now, source="collector"):
     """One retention pass: time-based retention (_retain), then the size budget: per-table soft maxes
     (store.table_max_mb) and the global store.max_mb, evicting store.evict_order down to store.target_pct, in bounded
@@ -704,6 +713,7 @@ def prune(db, now, source="collector"):
     plus "evicted" ({tier: rows}), "full" and "used" (bytes)."""
     p = _Pass(db)
     passed = _passed(db)
+    _bring_over(db)
     gone = _retain(p, now, passed)
     order = [t for t in (lucy_config.get("store.evict_order") or []) if t in TIERS]
     pct, evicted = _num("store.target_pct")/100, {}
