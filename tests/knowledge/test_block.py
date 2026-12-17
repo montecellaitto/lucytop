@@ -51,7 +51,7 @@ def test_new_revise_link_commit(db):
     ('new: {text: "the DISK is nearly full", about: [job:disk]}', "says that already"),
     ('revise: {id: OWNED, text: "The disk is quite empty"}', "the owner's words"),
     ('commit: {id: OWNED, commitment: done}', "the owner holds that loop"),
-    ('erase: {id: OWNED}', "a change is one of"),
+    ('erase: {id: OWNED}', "each change is one of"),
 ])
 def test_refused_with_the_reason_and_the_rest_goes_on(db, change, why):
     own = idea(db, "The disk is nearly full", src="owner:cli")[7:]
