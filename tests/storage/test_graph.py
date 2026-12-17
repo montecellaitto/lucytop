@@ -233,3 +233,14 @@ def test_a_memory_of_several_claims_is_split_only_where_each_reads_by_itself(db)
     parts = [ideas.get(db, l["src"])["text"] for l in ideas.get(db, id)["links"] if l["type"] == "part_of"]
     assert sorted(parts) == ["Luke plans and leads the work.", "The owner decides at an owner door."]
     assert "It never moves" in lucy_memory.get(db, id)["text"]
+
+
+def test_a_memory_at_rest_is_ranked_down_by_how_far_it_has_faded(db):
+    import lucytop.knowledge.recall as lucy_recall
+    with db:
+        fresh, faded = (lucy_memory.remember(t, db=db) for t in ("The log summary ran over its cap", "The old printer sits in the hall"))
+        for id, access in ((fresh, 1.0), (faded, 0.0)):
+            lucy_memory._change(db, id, state="dormant", access=access)
+    rows = lucy_recall._memories(["memory:"+fresh, "memory:"+faded])
+    weight = lambda id: lucy_recall._archived_weight(rows["memory:"+id])
+    assert rows["memory:"+fresh]["status"] == "archived" and weight(fresh) > .99 and weight(faded) == .5

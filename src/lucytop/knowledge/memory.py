@@ -265,7 +265,7 @@ def _parts(db, text, body, src, given):
     stays in the whole's words only."""
     import lucytop.knowledge.mind.api as lucy_ideas
     import lucytop.knowledge.mind.policy as lucy_policy
-    found = [c for c in lucy_policy.claims(text) if not lucy_policy.unreadable(c)] if body["kind"] == "composite" and body["memory"] != "index" else []
+    found = [c for c in lucy_policy.claims(text) if not c[0].islower() and not lucy_policy.unreadable(c)] if body["kind"] == "composite" and body["memory"] != "index" else []
     if not found:
         return
     ids = []
