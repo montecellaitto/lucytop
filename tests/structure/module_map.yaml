@@ -35,6 +35,7 @@ lucy_audit.py: src/lucytop/plane/audit.py       # new for the beta-exit soak (de
 lucy_db.py: src/lucytop/storage/db.py              # every SQLite file opened one tuned way, durable commits, pooled connections
 lucy_backup.py: src/lucytop/storage/backup.py      # nightly snapshots, the restore drill, restore
 lucy_log.py: src/lucytop/storage/log.py            # the durable lane: segments, append, read, query
+lucy_message.py: src/lucytop/storage/message.py    # the kinds of message, their envelope, and what the running work answers
 lucy_machine_bus.py: src/lucytop/storage/bus.py    # the Bus interface: sqlite, or nats (team extra)
 lucy_relay.py: src/lucytop/storage/relay.py        # the outbox relay: events rows to the log, once, in order
 lucy_vec.py: src/lucytop/storage/vec.py            # sqlite-vec, or why numpy goes on searching

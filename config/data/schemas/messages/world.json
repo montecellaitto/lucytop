@@ -1,0 +1,192 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "world.json",
+ "title": "The bodies of the world kinds, one schema each",
+ "$defs": {
+  "observe": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "voice": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "why": {
+     "type": "string"
+    },
+    "stream": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "value": {},
+    "expected": {},
+    "z": {},
+    "felt": {},
+    "wake": {
+     "type": "boolean"
+    },
+    "kind": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "episode": {},
+    "habit": {},
+    "lead": {},
+    "bound": {},
+    "full": {},
+    "closed": {},
+    "opened": {},
+    "by": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "at": {
+     "type": "number"
+    },
+    "made": {
+     "type": "number"
+    },
+    "topic": {
+     "type": "string"
+    },
+    "event": {
+     "type": "integer"
+    }
+   },
+   "description": "The world spoke: a reading that departed from what was expected, a routine event something was made from, or that nothing recorded what led to a message.",
+   "examples": [
+    {
+     "why": "the disk is filling up",
+     "stream": "metric:storage:Disk used",
+     "value": 92.1,
+     "expected": 80.2,
+     "z": 3.1,
+     "wake": true
+    },
+    {
+     "why": "cause not recorded",
+     "topic": "stack.write"
+    },
+    {
+     "stream": "metric:storage:Disk used",
+     "made": 1797480000.0,
+     "lead": 3600
+    }
+   ]
+  },
+  "state.changed": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "count": {
+     "type": "integer"
+    },
+    "baseline": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "count"
+   ],
+   "examples": [
+    {
+     "count": 3
+    }
+   ]
+  },
+  "logs.batch": {
+   "type": "object",
+   "description": "Masked system log lines; only the task runner reads them.",
+   "examples": [
+    {
+     "lines": [
+      "kernel: disk0 error"
+     ]
+    }
+   ]
+  },
+  "exec.out": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "label": {
+     "type": "string"
+    },
+    "domain": {
+     "type": "string"
+    },
+    "action": {
+     "type": "string"
+    },
+    "ok": {
+     "type": "boolean"
+    },
+    "changed": {
+     "type": "boolean"
+    },
+    "state": {},
+    "text": {
+     "type": "string"
+    },
+    "expected": {},
+    "grant": {},
+    "undo": {},
+    "before": {},
+    "after": {},
+    "source": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "action",
+    "ok"
+   ],
+   "examples": [
+    {
+     "label": "com.example.sync",
+     "domain": "gui/501",
+     "action": "restart",
+     "ok": true,
+     "changed": true
+    }
+   ]
+  },
+  "app.in": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "app": {
+     "type": "string"
+    },
+    "fp": {
+     "type": "string"
+    },
+    "ref": {
+     "type": "string"
+    },
+    "bytes": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "app",
+    "fp"
+   ],
+   "examples": [
+    {
+     "app": "com.apple.Safari",
+     "fp": "9f2c",
+     "ref": "app.in/9f2c"
+    }
+   ]
+  }
+ }
+}

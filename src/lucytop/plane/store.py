@@ -8,7 +8,7 @@ import sqlite3
 import stat
 import sys
 import time
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
@@ -16,6 +16,7 @@ from typing import NamedTuple
 import lucytop.core.config as lucy_config
 import lucytop.storage.db as lucy_db
 import lucytop.storage.log as lucy_log
+import lucytop.storage.message as lucy_message
 import lucytop.core.secrets as lucy_secrets
 from lucytop.lazy.baseline import private
 
@@ -50,11 +51,12 @@ CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, name TEXT, state TEXT, cre
 CREATE TABLE IF NOT EXISTS llm_calls(id INTEGER PRIMARY KEY, at REAL, role TEXT, provider TEXT, model TEXT, ms REAL,
   in_bytes INTEGER, out_bytes INTEGER, outcome TEXT, task TEXT, tokens_in INTEGER, tokens_out INTEGER, tokens_cache_read INTEGER);
 CREATE TABLE IF NOT EXISTS documents(id TEXT PRIMARY KEY, kind TEXT, ref TEXT, host TEXT, at REAL, text TEXT, meta TEXT);
-CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at REAL, topic TEXT, source TEXT, payload TEXT);
+CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at REAL, topic TEXT, source TEXT, payload TEXT, envelope TEXT);
 CREATE TABLE IF NOT EXISTS actions(id INTEGER PRIMARY KEY, kind TEXT, title TEXT, risk TEXT, source TEXT, payload TEXT,
   args_hash TEXT, target_base TEXT, created REAL, expires REAL, state TEXT, decided_at REAL, decided_by TEXT,
   result_ref TEXT, note TEXT);
 CREATE TABLE IF NOT EXISTS task_results(task TEXT, run TEXT, at REAL, body TEXT, PRIMARY KEY(task, run));
+CREATE INDEX IF NOT EXISTS events_item ON events(json_extract(envelope, '$.item')) WHERE envelope IS NOT NULL;
 CREATE INDEX IF NOT EXISTS history_host_job_at ON history(host,job,at);
 CREATE INDEX IF NOT EXISTS changes_host_at ON changes(host,at);
 CREATE INDEX IF NOT EXISTS journal_at ON journal(at);
@@ -145,6 +147,8 @@ def _migrate(db):
                         db.execute("ALTER TABLE memories RENAME TO memories_v1")
                     else:
                         db.execute("DROP TABLE memories")
+            if "events" in names and "envelope" not in {r[1] for r in db.execute("SELECT * FROM pragma_table_info('events')")}:
+                db.execute("ALTER TABLE events ADD COLUMN envelope TEXT")   # Beta 3 M2 (storage/message.py); NULL from code before it
             for statement in SCHEMA.split(";"):
                 if statement.strip():
                     db.execute(statement)
@@ -818,10 +822,12 @@ def alive(db, host, max_age, scope="all"):
     return db.execute(sql, args).fetchone() is not None
 
 
-def publish(db, topic, source, payload, commit=True, limit=None):
+def publish(db, topic, source, payload, commit=True, limit=None, **given):
     """Append an event, masked; its id. commit=False joins the caller's open transaction instead. A durable topic
     (storage/log.py lane) is on disk when that transaction's commit returns, goes on to the log, and is refused over
-    bus.message_bytes, never cut; a live one is cut at limit (default collector.event_bytes)."""
+    bus.message_bytes, never cut; a live one is cut at limit (default collector.event_bytes). given: fields of its envelope
+    (storage/message.py FIELDS). cause is an id of this table, or "#<id>" of the log; without one it is what the running
+    work answers (message.work)."""
     keeps = lucy_log.durable(topic)
     limit = int(limit or lucy_config.get("collector.event_bytes"))
     text = lucy_log.encode(mask(payload), topic) if keeps else json.dumps(mask(payload))
@@ -832,11 +838,15 @@ def publish(db, topic, source, payload, commit=True, limit=None):
             if len(text.encode()) <= limit:
                 break
             keep = keep[:max(0, len(keep)-max(1, len(text.encode())-limit))]
-    sql, args = "INSERT INTO events(at,topic,source,payload) VALUES(?,?,?,?)", (time.time(), topic, source, text)
-    if commit:
-        with db:
-            return _insert(db, sql, args, keeps)
-    return _insert(db, sql, args, keeps)
+    if unknown := set(given)-set(lucy_message.FIELDS):
+        raise lucy_log.Refused(f"not a field of a message: {', '.join(sorted(unknown))}")
+    kind, src = lucy_message.kind_of(topic), given.get("src") or lucy_message.sender(topic, source)
+    lucy_message.check(topic, src)
+    with (db if commit else nullcontext()):
+        cause, conversation = lucy_message.lead(db, kind, src, given.get("cause"))
+        given = {k: v for k, v in {**given, "cause": cause, "conversation": given.get("conversation") or conversation}.items() if v is not None}
+        return _insert(db, "INSERT INTO events(at,topic,source,payload,envelope) VALUES(?,?,?,?,?)",
+                       (time.time(), topic, source, text, json.dumps(mask(given), ensure_ascii=False) if given else None), keeps)
 
 
 def _insert(db, sql, args, keeps):

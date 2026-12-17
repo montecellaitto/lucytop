@@ -1,0 +1,594 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "control.json",
+ "title": "The bodies of the control kinds, one schema each",
+ "$defs": {
+  "decide": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "type": "integer"
+    },
+    "kind": {
+     "type": "string"
+    },
+    "risk": {
+     "type": "string"
+    },
+    "state": {
+     "type": "string"
+    },
+    "title": {
+     "type": "string"
+    },
+    "note": {},
+    "result": {},
+    "why": {},
+    "tool": {},
+    "run": {}
+   },
+   "required": [
+    "id",
+    "kind",
+    "state",
+    "title"
+   ],
+   "description": "The owner's yes or no to an action; its cause is the request.",
+   "examples": [
+    {
+     "id": 12,
+     "kind": "command",
+     "risk": "changes",
+     "state": "approved",
+     "title": "restart sync"
+    }
+   ]
+  },
+  "forget": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "forgotten": {
+     "type": "string"
+    },
+    "by": {
+     "type": "string"
+    },
+    "at": {
+     "type": "number"
+    },
+    "memories": {}
+   },
+   "required": [
+    "forgotten",
+    "by",
+    "at"
+   ],
+   "description": "What was forgotten, by name only; never its words.",
+   "examples": [
+    {
+     "forgotten": "memory:m:1",
+     "by": "lazy",
+     "at": 1797480000.0,
+     "memories": 1
+    }
+   ]
+  },
+  "pause": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "by": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "by"
+   ],
+   "examples": [
+    {
+     "by": "cli"
+    }
+   ]
+  },
+  "initiative": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "voice": {
+     "type": "string"
+    },
+    "level": {
+     "type": "integer"
+    },
+    "name": {
+     "type": "string"
+    },
+    "by": {
+     "type": "string"
+    },
+    "was": {},
+    "at": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "voice",
+    "level"
+   ],
+   "examples": [
+    {
+     "voice": "lucy",
+     "level": 2,
+     "name": "Suggest",
+     "by": "control",
+     "was": 1
+    }
+   ]
+  },
+  "laws": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "version": {
+     "type": "string"
+    },
+    "sha256": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "version"
+   ],
+   "examples": [
+    {
+     "version": "7",
+     "sha256": "ab12"
+    }
+   ]
+  },
+  "grant": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "to": {
+     "type": "string"
+    },
+    "what": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "until": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "to",
+    "what",
+    "until"
+   ],
+   "examples": [
+    {
+     "to": "session:lucy",
+     "what": [
+      "app:Safari:type"
+     ],
+     "until": 1797483600.0
+    }
+   ]
+  },
+  "act": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "tile": {
+     "type": "string"
+    },
+    "button": {
+     "type": "string"
+    },
+    "target": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "tile",
+    "button"
+   ],
+   "examples": [
+    {
+     "tile": "models",
+     "button": "load",
+     "target": "qwen"
+    }
+   ]
+  },
+  "steer": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "voice": {
+     "type": "string"
+    },
+    "verb": {
+     "type": "string"
+    },
+    "item": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "ref": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "by": {
+     "type": "string"
+    },
+    "text": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "journal": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "focus": {},
+    "thread": {
+     "$ref": "envelope.json#/$defs/thread"
+    },
+    "kind": {
+     "type": "string"
+    },
+    "line": {},
+    "words": {},
+    "undone": {},
+    "was": {}
+   },
+   "description": "The owner's hand on what a voice attends to, or on where one of their own lines is filed.",
+   "examples": [
+    {
+     "voice": "lucy",
+     "verb": "focus",
+     "item": "disk:data",
+     "ref": "disk:data",
+     "by": "owner",
+     "text": "focus on the disk",
+     "journal": 815
+    }
+   ]
+  },
+  "action.proposed": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "type": "integer"
+    },
+    "kind": {
+     "type": "string"
+    },
+    "risk": {
+     "type": "string"
+    },
+    "state": {
+     "type": "string"
+    },
+    "title": {
+     "type": "string"
+    },
+    "note": {},
+    "why": {},
+    "tool": {},
+    "run": {}
+   },
+   "required": [
+    "id",
+    "kind",
+    "state",
+    "title"
+   ],
+   "examples": [
+    {
+     "id": 12,
+     "kind": "command",
+     "risk": "changes",
+     "state": "proposed",
+     "title": "restart sync"
+    }
+   ]
+  },
+  "action.decided": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "type": "integer"
+    },
+    "kind": {
+     "type": "string"
+    },
+    "risk": {
+     "type": "string"
+    },
+    "state": {
+     "type": "string"
+    },
+    "title": {
+     "type": "string"
+    },
+    "note": {},
+    "result": {},
+    "why": {},
+    "tool": {},
+    "run": {},
+    "ok": {}
+   },
+   "required": [
+    "id",
+    "kind",
+    "state",
+    "title"
+   ],
+   "description": "Every later step of an action: started, finished, recorded, expired, stale, withdrawn.",
+   "examples": [
+    {
+     "id": 12,
+     "kind": "command",
+     "risk": "changes",
+     "state": "done",
+     "title": "restart sync"
+    }
+   ]
+  },
+  "draft": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "id": {},
+    "kind": {
+     "type": "string"
+    },
+    "target": {
+     "type": "string"
+    },
+    "why": {}
+   },
+   "required": [
+    "id",
+    "kind",
+    "target"
+   ],
+   "examples": [
+    {
+     "id": 3,
+     "kind": "prompt",
+     "target": "lucy"
+    }
+   ]
+  },
+  "settings.changed": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "key": {
+     "type": "string"
+    },
+    "value": {},
+    "keys": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "prompts": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "examples": [
+    {
+     "key": "bus.poll_seconds",
+     "value": 0.5
+    }
+   ]
+  },
+  "chain.saved": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "action": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "name",
+    "action"
+   ],
+   "examples": [
+    {
+     "name": "tidy",
+     "action": 12
+    }
+   ]
+  },
+  "habit": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "kind": {
+     "type": "string"
+    },
+    "run": {},
+    "why": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "name"
+   ],
+   "examples": [
+    {
+     "name": "restart-sync",
+     "kind": "gone:launchd",
+     "run": "chain:restart-sync:1:ab"
+    }
+   ]
+  },
+  "selfmod": {
+   "type": "object",
+   "description": "A guarded change LucyTop made to its own memory settings, or its trial; the topic says which.",
+   "examples": [
+    {
+     "name": "mind.tau_minutes",
+     "version": 4
+    }
+   ]
+  },
+  "init.run": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "by": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "name",
+    "by"
+   ],
+   "examples": [
+    {
+     "name": "init.all",
+     "by": "cli"
+    }
+   ]
+  },
+  "initiative.act": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "voice": {
+     "type": "string"
+    },
+    "act": {
+     "type": "string"
+    },
+    "why": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "origin": {},
+    "thread": {
+     "$ref": "envelope.json#/$defs/thread"
+    }
+   },
+   "required": [
+    "voice",
+    "act"
+   ],
+   "examples": [
+    {
+     "voice": "Lucy",
+     "act": "stack_write",
+     "why": "worth keeping",
+     "origin": {}
+    }
+   ]
+  },
+  "stack": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "by": {
+     "type": "string"
+    },
+    "voice": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "ref": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "kind": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "why": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "own": {},
+    "body": {},
+    "part": {},
+    "bytes": {},
+    "page_id": {},
+    "thread": {
+     "$ref": "envelope.json#/$defs/thread"
+    },
+    "rev": {},
+    "before": {},
+    "to": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "commit": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "query": {
+     "type": "string"
+    },
+    "hits": {},
+    "memory": {},
+    "action": {}
+   },
+   "description": "A page of the Stacks read, searched, written, archived or put back; the topic says which.",
+   "examples": [
+    {
+     "by": "Lucy",
+     "voice": "lucy",
+     "ref": "projects/disk",
+     "kind": "projects",
+     "commit": "ab12cd"
+    }
+   ]
+  }
+ }
+}

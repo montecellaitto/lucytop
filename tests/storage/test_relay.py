@@ -30,7 +30,7 @@ def put(db, *numbers, topic="stream.owner"):
 
 
 def kept():
-    return [m["body"]["n"] for m in lucy_log.Log().read(limit=10**5)]
+    return [m["body"]["n"] for m in lucy_log.Log().read(limit=10**5) if "n" in m["body"]]
 
 
 def test_only_durable_rows_and_in_order(db):
@@ -49,7 +49,8 @@ def test_a_message_keeps_its_time_source_and_conversation(db):
     at = db.execute("SELECT at FROM events").fetchone()[0]
     relay.drain(db)
     got = lucy_log.Log().query(conversation="42")[0]
-    assert (got["at"], got["kind"], got["src"], got["body"]["text"]) == (at, "stream.lucy", "lucy", "hi")
+    assert got["topic"] == "stream.lucy"
+    assert (got["at"], got["kind"], got["src"], got["body"]["text"]) == (at, "utterance", "session:lucy", "hi")
 
 
 def test_an_act_and_its_event_are_both_there_or_neither(db):

@@ -167,6 +167,7 @@ def security():
             "LUCY_REFUSED": list(load("lucy_actions.py").LUCY_REFUSED),   # doc 51: kinds a voice never decides (erase among them)
             "OWNER_KINDS": list(load("lucy_actions.py").OWNER),
             # doc 51 step 2 ruling (a): only these owner doors erase; state tables an erase leaves to their own rules
+            "messages": {k: list(getattr(load("lucy_message.py"), k)) for k in ("OWNER_ONLY", "DOORS")},   # who sends the owner's kinds
             "storage.forget": {"ACTS": list(load("lucy_log.py").ACTS)},   # what an owner's forget empties instead of deleting
             "knowledge.erase": {"DOORS": list(load("lucy_erase.py").DOORS), "KEEP": list(load("lucy_erase.py").KEEP)},
             # Beta 3 M1: folder tools: who approves one, what is always heavy, and LucyTop's own by their hash

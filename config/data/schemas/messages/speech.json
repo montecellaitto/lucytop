@@ -1,0 +1,487 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "speech.json",
+ "title": "The bodies of the speech kinds, one schema each",
+ "$defs": {
+  "say": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "voice": {
+     "type": "string"
+    },
+    "monologue": {
+     "type": "string"
+    },
+    "from": {
+     "type": "string"
+    },
+    "to": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "door": {
+     "type": "string"
+    },
+    "thread": {
+     "$ref": "envelope.json#/$defs/thread"
+    },
+    "ask": {},
+    "text": {
+     "type": "string"
+    },
+    "journal": {
+     "type": "integer"
+    },
+    "filed": {},
+    "mark": {},
+    "statements": {}
+   },
+   "required": [
+    "text"
+   ],
+   "description": "The owner's exact words.",
+   "examples": [
+    {
+     "voice": "owner",
+     "monologue": "stream",
+     "from": "owner",
+     "to": [
+      "lucy",
+      "luke"
+     ],
+     "door": "mind",
+     "thread": {
+      "id": 812,
+      "topic": "disk space"
+     },
+     "text": "what is filling the disk?",
+     "journal": 812
+    }
+   ]
+  },
+  "deliver": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "text": {
+     "type": "string"
+    },
+    "of": {
+     "enum": [
+      "say",
+      "response",
+      "handoff",
+      "wake",
+      "note"
+     ]
+    },
+    "note": {
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   },
+   "required": [
+    "text",
+    "of"
+   ],
+   "description": "What was typed into a voice: the words of what it answers, unchanged. note: what LucyTop put around them.",
+   "examples": [
+    {
+     "text": "what is filling the disk?",
+     "of": "say",
+     "note": null
+    }
+   ]
+  },
+  "ask": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "text": {
+     "type": "string"
+    },
+    "choices": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "required": [
+    "text"
+   ],
+   "examples": [
+    {
+     "text": "Which folder may I clear?",
+     "choices": [
+      "Downloads",
+      "Caches"
+     ]
+    }
+   ]
+  },
+  "response": {
+   "description": "The one answer to an ask. A later one to the same ask is its next revision.",
+   "oneOf": [
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "status": {
+       "enum": [
+        "working",
+        "answered",
+        "needs_you",
+        "failed"
+       ]
+      },
+      "answer": {
+       "type": "string"
+      },
+      "bytes": {
+       "type": "integer"
+      },
+      "sha256": {
+       "type": "string"
+      },
+      "origin": {},
+      "hits": {
+       "type": "array",
+       "items": {
+        "$ref": "envelope.json#/$defs/hit"
+       }
+      },
+      "changes": {
+       "type": "array",
+       "items": {}
+      },
+      "next": {},
+      "more": {}
+     },
+     "required": [
+      "status"
+     ]
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "handoff": {
+       "type": "integer"
+      },
+      "plan": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "step": {},
+      "state": {
+       "type": "string"
+      },
+      "text": {
+       "type": "string"
+      },
+      "thread": {
+       "$ref": "envelope.json#/$defs/thread"
+      },
+      "from": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "handoff",
+      "state"
+     ],
+     "description": "What came of a handoff (topic plan.result)."
+    }
+   ],
+   "examples": [
+    {
+     "status": "answered",
+     "answer": "Docker images, 41 GB."
+    },
+    {
+     "status": "answered",
+     "hits": [
+      {
+       "id": "manual:df",
+       "strength": "strong"
+      }
+     ],
+     "origin": "librarian"
+    },
+    {
+     "handoff": 77,
+     "plan": "cleanup",
+     "step": 1,
+     "state": "done",
+     "text": "12 GB freed",
+     "from": "Lucy"
+    }
+   ]
+  },
+  "utterance": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "voice": {
+     "type": "string"
+    },
+    "pane": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "monologue": {
+     "type": "string"
+    },
+    "act": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "text": {
+     "type": "string"
+    },
+    "journal": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "condensed": {
+     "type": "boolean"
+    },
+    "thread": {
+     "$ref": "envelope.json#/$defs/thread"
+    },
+    "from": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "expanded": {},
+    "confidence": {},
+    "confidence_said": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "mark": {},
+    "statements": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "task": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "done": {
+     "type": "boolean"
+    },
+    "to": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "selfmod": {},
+    "outcome": {
+     "type": "string"
+    },
+    "version": {},
+    "serial": {}
+   },
+   "required": [
+    "text"
+   ],
+   "description": "A voice's words in a conversation or its own stream.",
+   "examples": [
+    {
+     "voice": "lucy",
+     "pane": "C",
+     "monologue": "stream",
+     "act": "note",
+     "text": "Docker holds most of it.",
+     "journal": 813
+    }
+   ]
+  },
+  "handoff": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "what": {
+     "type": "string"
+    },
+    "why": {
+     "type": "string"
+    },
+    "plan": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "step": {},
+    "initiative": {},
+    "thread": {
+     "$ref": "envelope.json#/$defs/thread"
+    },
+    "from": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "what"
+   ],
+   "examples": [
+    {
+     "what": "Clear old images",
+     "why": "disk 92% full",
+     "plan": "cleanup",
+     "step": 1,
+     "from": "Luke"
+    }
+   ]
+  },
+  "propose": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "what": {
+     "type": "string"
+    },
+    "why": {
+     "type": "string"
+    },
+    "plan": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "what",
+    "why"
+   ],
+   "examples": [
+    {
+     "what": "Clear images monthly",
+     "why": "it fills in five weeks"
+    }
+   ]
+  },
+  "agree": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "thread": {
+     "$ref": "envelope.json#/$defs/thread"
+    },
+    "plan": {
+     "type": "string"
+    },
+    "by": {
+     "type": "string"
+    },
+    "author": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "plan",
+    "by"
+   ],
+   "examples": [
+    {
+     "thread": {
+      "id": 812,
+      "topic": "disk space"
+     },
+     "plan": "cleanup",
+     "by": "lucy",
+     "author": "luke"
+    }
+   ]
+  },
+  "chat": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "key": {
+     "type": "string"
+    },
+    "kind": {
+     "type": "string"
+    },
+    "id": {
+     "type": "integer"
+    },
+    "thread": {
+     "$ref": "envelope.json#/$defs/thread"
+    },
+    "how": {
+     "type": "string"
+    },
+    "what": {
+     "type": "string"
+    },
+    "voice": {
+     "type": "string"
+    },
+    "line": {},
+    "journal": {
+     "type": "integer"
+    },
+    "by": {
+     "type": "string"
+    },
+    "words": {},
+    "why": {
+     "type": "string"
+    },
+    "plans": {},
+    "into": {
+     "$ref": "envelope.json#/$defs/thread"
+    },
+    "turn": {},
+    "from": {
+     "$ref": "envelope.json#/$defs/thread"
+    }
+   },
+   "description": "What happened to a conversation; the topic says which (chat.queued, marked, merged, closed, ended, loop).",
+   "examples": [
+    {
+     "key": "C",
+     "kind": "say",
+     "id": 4,
+     "thread": {
+      "id": 812,
+      "topic": "disk space"
+     }
+    },
+    {
+     "thread": {
+      "id": 812,
+      "topic": "disk space"
+     },
+     "how": "done",
+     "what": "images cleared"
+    }
+   ]
+  }
+ }
+}

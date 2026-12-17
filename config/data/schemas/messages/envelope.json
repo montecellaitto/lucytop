@@ -1,0 +1,197 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "envelope.json",
+ "title": "A message as it is kept on the log, or delivered live",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "id",
+  "at",
+  "kind",
+  "topic",
+  "src",
+  "dst",
+  "conversation",
+  "body"
+ ],
+ "properties": {
+  "id": {
+   "type": [
+    "integer",
+    "null"
+   ],
+   "description": "The log's own number, in order, never used twice. null on a live message"
+  },
+  "at": {
+   "type": "number",
+   "description": "Seconds since 1970"
+  },
+  "kind": {
+   "type": "string",
+   "description": "Its kind in message_kinds.yaml"
+  },
+  "topic": {
+   "type": "string",
+   "description": "The name code publishes and listens by; the kind's own when there is no other"
+  },
+  "src": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?(:[^\\s]+)?$",
+   "description": "from: component:function, the owner's door included (owner:mind)"
+  },
+  "dst": {
+   "type": "string",
+   "minLength": 1,
+   "description": "to: a component, or all"
+  },
+  "cause": {
+   "type": [
+    "integer",
+    "null"
+   ],
+   "description": "The message that led to this one. null only where the owner or the world begins"
+  },
+  "conversation": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "The conversation it belongs to: the owner's by number, other work's m<id of its first message>"
+  },
+  "loop": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "intent": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "What kind of line the owner typed (52 §5.2)"
+  },
+  "item": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "What it is about: action:12, handoff:77"
+  },
+  "rev": {
+   "type": [
+    "integer",
+    "null"
+   ],
+   "description": "Which revision of a response this is, from 2"
+  },
+  "prev": {
+   "type": [
+    "integer",
+    "null"
+   ],
+   "description": "The revision it replaces"
+  },
+  "confidence": {
+   "type": [
+    "number",
+    "null"
+   ]
+  },
+  "local_only": {
+   "enum": [
+    0,
+    1,
+    false,
+    true
+   ],
+   "description": "Never sent to a cloud engine"
+  },
+  "outbox": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "The store row it came from"
+  },
+  "body": {}
+ },
+ "$defs": {
+  "thread": {
+   "type": [
+    "object",
+    "null"
+   ],
+   "properties": {
+    "id": {
+     "type": [
+      "integer",
+      "string"
+     ]
+    },
+    "topic": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "additionalProperties": false
+  },
+  "hit": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "strength": {
+     "type": "string"
+    },
+    "local_only": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "id"
+   ]
+  },
+  "forgotten": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "forgotten": {
+     "type": "string"
+    },
+    "by": {
+     "type": "string"
+    },
+    "at": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "forgotten",
+    "by",
+    "at"
+   ],
+   "description": "What is left of an act whose words the owner forgot"
+  }
+ },
+ "examples": [
+  {
+   "id": 41,
+   "at": 1797480000.0,
+   "kind": "utterance",
+   "topic": "stream.lucy",
+   "src": "session:lucy",
+   "dst": "all",
+   "cause": 40,
+   "conversation": "812",
+   "local_only": 0,
+   "body": {
+    "text": "Docker holds most of it."
+   }
+  }
+ ]
+}

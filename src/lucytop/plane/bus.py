@@ -25,6 +25,7 @@ from pathlib import Path
 import lucytop.core.config as lucy_config
 import lucytop.plane.store as lucy_store
 import lucytop.storage.log as lucy_log
+import lucytop.storage.message as lucy_message
 import lucytop.storage.relay as lucy_relay
 
 GAP = "bus.gap"
@@ -120,9 +121,10 @@ def _select(db, where, args, patterns, order, limit):
     if "*" not in pats:
         where += " AND ("+" OR ".join("topic GLOB ?" for _ in pats)+")"
         args = [*args, *pats]
-    rows = db.execute(f"SELECT id,at,topic,source,payload FROM events WHERE {where} ORDER BY id {order} LIMIT ?",
+    rows = db.execute(f"SELECT id,at,topic,source,payload,envelope FROM events WHERE {where} ORDER BY id {order} LIMIT ?",
                       [*args, int(limit)]).fetchall()
-    return [{"id": r[0], "at": r[1], "topic": r[2], "source": r[3], "payload": _decode(r[4])} for r in rows]
+    return [{"id": r[0], "at": r[1], "topic": r[2], "source": r[3], "payload": _decode(r[4]),
+             **({"envelope": lucy_message.decode(r[5])} if r[5] else {})} for r in rows]
 
 
 def events_since(db, after, patterns=None, limit=BATCH):
@@ -162,7 +164,7 @@ def resume(db, log, after, patterns=None, limit=BATCH):
 
 
 def _event(id, m):
-    return {"id": id, "at": m["at"], "topic": m["kind"], "source": m["src"], "payload": m["body"], "log": m["id"]}
+    return {"id": id, "at": m["at"], "topic": m["topic"], "source": m["src"], "payload": m["body"], "log": m["id"]}
 
 
 def _line(obj):

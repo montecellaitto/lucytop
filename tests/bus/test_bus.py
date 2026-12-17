@@ -45,11 +45,12 @@ def test_a_resume_from_before_the_outbox_reads_the_log(live, batch, request, mon
 
 
 def test_the_server_gives_the_log_id_too(server):  # noqa: F811
+    lucy_log.Log().tidy()                                                  # the file is there: making it can outlast the server's wait
     sink = Sink(["*"], after=0)
     a, b = pub("stream.lucy", {"n": 1}), pub("state.changed.power")
     assert until(lambda: sink.ids() == [a, b])
     sink.close()
-    assert [e.get("log") for e in sink.got] == [1, None]
+    assert [e.get("log") for e in sink.got] == [2, None]                   # 1 says its cause was not recorded
 
 
 def test_a_client_from_before_the_log_is_served_as_before(server):  # noqa: F811
@@ -72,7 +73,7 @@ def test_publishing_needs_no_server_and_a_later_one_delivers_once():
     assert s.start()
     ids += [pub("stream.lucy") for _ in range(5)]
     assert until(lambda: sink.ids() == ids)
-    assert until(lambda: len(lucy_log.Log().read()) == 10)
+    assert until(lambda: len(lucy_log.Log().read()) == 2*10)                # each with the observe it hangs from
     s.stop()
     sink.close()
     assert sink.ids() == ids
@@ -83,7 +84,7 @@ def test_a_log_nobody_can_write_holds_no_subscriber_up(server, monkeypatch):  # 
     with lucy_log.Log().writing():                                         # another process holds it
         id = pub("stream.lucy")
         assert until(lambda: sink.ids() == [id])
-    assert until(lambda: len(lucy_log.Log().read()) == 1)                  # and it catches up after
+    assert until(lambda: len(lucy_log.Log().read()) == 2)                  # and it catches up after
     sink.close()
 
 
@@ -116,11 +117,11 @@ def test_both_backends_meet_the_interface(bus):
 
     def follow():
         for m in bus.subscribe(["say", "response", "stream.*", "logs.*"], after=a, stop=stop):
-            got.append((m["kind"], m["id"]))
+            got.append((m["topic"], m["id"]))
     t = threading.Thread(target=follow, daemon=True)
     t.start()
     assert until(lambda: got == [("response", b)])
-    pub("stream.owner", {"text": "through the outbox"})
+    pub("stream.owner", {"text": "through the outbox"}, "owner")
     assert until(lambda: got[-1] == ("stream.owner", 3))
     pub("logs.batch")
     assert until(lambda: got[-1] == ("logs.batch", None))
@@ -154,8 +155,8 @@ def test_the_cli_shows_what_is_kept():
     parser, out = argparse.ArgumentParser(), io.StringIO()
     plane.add_flags(parser)
     for n in range(3):
-        pub("stream.owner", {"text": f"line {n}"})
-    pub("pause.on")
+        pub("stream.owner", {"text": f"line {n}"}, "owner")
+    pub("pause.on", source="cli")
     with lucy_store.connect() as db:
         relay.drain(db)
     assert plane.run_cli(parser.parse_args(["--bus", "log", "stream.*"]), out) == 0

@@ -169,7 +169,7 @@ def test_optimize_queues_task(db, example, tmp_path):
     skill.parent.mkdir(parents=True)
     skill.write_text("SAGE TEST")
     beat(db)
-    lucy_pause.on(db, "test")
+    lucy_pause.on(db, "cli")
     out = opt.operate(["sage"], tmp_path)
     assert "Queued" in out and "paused (F12)" in out
     (sage,) = tasks.runs(db, "optimize_sage")
@@ -360,13 +360,13 @@ def test_owner_apply_is_not_paused_but_the_run_is(db, example, runner, tmp_path)
                                sources=[example[:12]])]}
     r = runner(reply(answer))
     opt.operate([], tmp_path)
-    lucy_pause.on(db, "test")
+    lucy_pause.on(db, "cli")
     r.step(db)
     assert r.sent == [] and tasks.runs(db, "optimize")[0]["state"] == "queued"   # the background run waits for F12
-    lucy_pause.off(db, "test")
+    lucy_pause.off(db, "cli")
     for _ in range(2):
         r.step(db)
-    lucy_pause.on(db, "test")
+    lucy_pause.on(db, "cli")
     assert opt.operate(["apply", "1"], tmp_path) == "Version 1  active"   # the owner's own act at an owner door
     (a,) = actions.listing(db, states=None, kinds=("optimizer",))
     assert (a.state, a.decided_by) == ("done", "cli") and lookup()["recipe"][1] == "Consult system metadata"

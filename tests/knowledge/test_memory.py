@@ -509,10 +509,10 @@ def test_auto_unlimited_by_default_and_pause(db, engine, fake_embedder, settings
     assert memory.candidate(item(engine, fake_embedder, "c2", distinct(101)), db=db, engine=engine) == "novel"   # over the cap
     assert memory.auto_blocked(db, "x") == "cap"
     settings(memory__auto__per_day=0)
-    lucy_pause.on(db, "test")
+    lucy_pause.on(db, "cli")
     assert memory.auto_blocked(db, "x") == "paused"
     assert memory.candidate(item(engine, fake_embedder, "p1", distinct(102)), db=db, engine=engine) == "novel"
-    lucy_pause.off(db, "test")
+    lucy_pause.off(db, "cli")
     settings(memory__auto__enabled=False)
     assert memory.candidate(item(engine, fake_embedder, "o1", distinct(103)), db=db, engine=engine) == "novel"
     settings(memory__auto__enabled=True)

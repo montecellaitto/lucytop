@@ -1,0 +1,543 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "plumbing.json",
+ "title": "The bodies of the plumbing kinds, one schema each",
+ "$defs": {
+  "recall.query": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "query": {
+     "type": "string"
+    },
+    "k": {
+     "type": "integer"
+    },
+    "kinds": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "for": {
+     "type": "string"
+    }
+   },
+   "description": "What was asked of memory. for: asked by LucyTop for a voice's turn, about the words of its cause.",
+   "examples": [
+    {
+     "query": "what fills the disk",
+     "k": 5
+    },
+    {
+     "for": "wake packet"
+    }
+   ]
+  },
+  "recall.decided": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "rung": {
+     "type": "string"
+    },
+    "why": {
+     "type": "string"
+    },
+    "ms": {
+     "type": "number"
+    },
+    "hits": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "rung",
+    "ms"
+   ],
+   "description": "Which way of looking answered, why, and what it cost.",
+   "examples": [
+    {
+     "rung": "vectors+words",
+     "why": "librarian answered",
+     "ms": 41.2,
+     "hits": 5
+    }
+   ]
+  },
+  "tool.call": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "tool": {
+     "type": "string"
+    },
+    "args": {
+     "type": "object"
+    },
+    "grade": {
+     "type": "string"
+    },
+    "bytes": {
+     "type": "integer"
+    },
+    "sha256": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "tool"
+   ],
+   "examples": [
+    {
+     "tool": "recall",
+     "args": {
+      "query": "disk"
+     }
+    }
+   ]
+  },
+  "tool.result": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "tool": {
+     "type": "string"
+    },
+    "ok": {
+     "type": "boolean"
+    },
+    "ms": {
+     "type": "number"
+    },
+    "text": {
+     "type": "string"
+    },
+    "bytes": {
+     "type": "integer"
+    },
+    "sha256": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "tool",
+    "ok",
+    "ms"
+   ],
+   "description": "What a tool gave back; over the bound, its size and hash in place of the text.",
+   "examples": [
+    {
+     "tool": "recall",
+     "ok": true,
+     "ms": 52.0,
+     "text": "5 found"
+    },
+    {
+     "tool": "read_pane",
+     "ok": true,
+     "ms": 12.0,
+     "bytes": 90000,
+     "sha256": "9f2c"
+    }
+   ]
+  },
+  "idea.strong": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "text": {
+     "type": "string"
+    },
+    "cites": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "id",
+    "text",
+    "cites"
+   ],
+   "examples": [
+    {
+     "id": "idea:fly:1",
+     "text": "the sync and the latency go together",
+     "cites": 3
+    }
+   ]
+  },
+  "memory.auto": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "why": {
+     "type": "string"
+    },
+    "text": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "examples": [
+    {
+     "id": "m:1",
+     "why": "small",
+     "text": "prefers short answers"
+    }
+   ]
+  },
+  "llm.call": {
+   "type": "object",
+   "description": "A model call, its size and what it cost; never its words. local_only in the envelope says it carried something kept local.",
+   "examples": [
+    {
+     "profile": "lazy_answer",
+     "provider": "claude",
+     "outcome": "ok"
+    }
+   ]
+  },
+  "pad.show": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "pad": {
+     "type": "string"
+    },
+    "path": {
+     "type": "string"
+    },
+    "text": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "pad"
+   ],
+   "examples": [
+    {
+     "pad": "1",
+     "path": "notes/a.md"
+    }
+   ]
+  },
+  "pad.edit": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "pad": {
+     "type": "string"
+    },
+    "edits": {
+     "type": "array",
+     "items": {}
+    }
+   },
+   "required": [
+    "pad",
+    "edits"
+   ],
+   "examples": [
+    {
+     "pad": "1",
+     "edits": [
+      {
+       "at": 0,
+       "text": "x"
+      }
+     ]
+    }
+   ]
+  },
+  "pad.input": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "pad": {
+     "type": "string"
+    },
+    "text": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "pad"
+   ],
+   "examples": [
+    {
+     "pad": "1",
+     "text": "looks right"
+    }
+   ]
+  },
+  "sub": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "participant": {
+     "type": "string"
+    },
+    "topic": {
+     "type": "string"
+    },
+    "level": {
+     "enum": [
+      "hear",
+      "murmur",
+      "speak"
+     ]
+    },
+    "why": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "participant",
+    "topic",
+    "level"
+   ],
+   "examples": [
+    {
+     "participant": "luke",
+     "topic": "c:812",
+     "level": "murmur"
+    }
+   ]
+  },
+  "unsub": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "participant": {
+     "type": "string"
+    },
+    "topic": {
+     "type": "string"
+    },
+    "why": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "participant",
+    "topic"
+   ],
+   "examples": [
+    {
+     "participant": "luke",
+     "topic": "c:812"
+    }
+   ]
+  },
+  "system.topology": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "components": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "state": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "name",
+       "state"
+      ]
+     }
+    }
+   },
+   "required": [
+    "components"
+   ],
+   "examples": [
+    {
+     "components": [
+      {
+       "name": "librarian",
+       "state": "up"
+      }
+     ]
+    }
+   ]
+  },
+  "system.map": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "edges": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "from": {
+        "type": "string"
+       },
+       "to": {
+        "type": "string"
+       },
+       "n": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "from",
+       "to",
+       "n"
+      ]
+     }
+    }
+   },
+   "required": [
+    "edges"
+   ],
+   "examples": [
+    {
+     "edges": [
+      {
+       "from": "session:lucy",
+       "to": "librarian:recall",
+       "n": 4
+      }
+     ]
+    }
+   ]
+  },
+  "journal": {
+   "type": "object",
+   "description": "An entry was written to the journal; the journal has it.",
+   "examples": [
+    {
+     "id": 1,
+     "kind": "reply",
+     "episode": "lucy-claude|C|1"
+    }
+   ]
+  },
+  "knowledge": {
+   "type": "object",
+   "examples": [
+    {
+     "indexer": "manuals",
+     "done": 10,
+     "total": 90
+    }
+   ]
+  },
+  "memory.novel": {
+   "type": "object",
+   "examples": [
+    {
+     "text": "x"
+    }
+   ]
+  },
+  "librarian.summary": {
+   "type": "object",
+   "examples": [
+    {
+     "text": "3 services changed",
+     "parts": [],
+     "events": 3
+    }
+   ]
+  },
+  "mind": {
+   "type": "object",
+   "description": "What is in mind just now; rebuilt, never kept.",
+   "examples": [
+    {
+     "voice": "lucy",
+     "entered": [
+      "disk"
+     ],
+     "left": []
+    }
+   ]
+  },
+  "dream": {
+   "type": "object",
+   "examples": [
+    {
+     "state": "dreaming"
+    }
+   ]
+  },
+  "task": {
+   "type": "object",
+   "examples": [
+    {
+     "run": "r",
+     "name": "log_summary"
+    }
+   ]
+  },
+  "models.pull": {
+   "type": "object",
+   "examples": [
+    {
+     "model": "qwen",
+     "pct": 10
+    }
+   ]
+  },
+  "summary": {
+   "type": "object",
+   "examples": [
+    {
+     "host": "h",
+     "sections": 4
+    }
+   ]
+  },
+  "store": {
+   "type": "object",
+   "examples": [
+    {
+     "rows": 10,
+     "used_mb": 90.0
+    }
+   ]
+  },
+  "backup": {
+   "type": "object",
+   "examples": [
+    {
+     "why": ""
+    }
+   ]
+  },
+  "ui.freeze": {
+   "type": "object",
+   "examples": [
+    {
+     "ms": 5400
+    }
+   ]
+  },
+  "bus": {
+   "type": "object",
+   "examples": [
+    {
+     "after": 1,
+     "oldest": 9
+    }
+   ]
+  }
+ }
+}

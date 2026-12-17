@@ -49,11 +49,12 @@ def test_what_it_refuses(log, settings):
     settings(**{"bus.message_bytes": 300})
     for kind, src, body, more, why in (("response", "lucy", {}, {}, "needs its cause"), ("say", "", {}, {}, "who sent it"),
                                        ("say", "owner", {"text": "é"*200}, {}, "over the 300"), ("logs.batch", "collector", {}, {}, "is live"),
-                                       ("response", "lucy", {}, {"cause": 99}, "no message #99"), ("say", "owner", {}, {"nope": 1}, "not a field")):
+                                       ("say", "session:lucy", {}, {}, "only an owner door"), ("pause.on", "lucy", {}, {}, "only an owner door"),
+                                       ("decide", "owner:lucy", {}, {}, "not an owner door|only an owner door"), ("never.heard.of", "lucy", {}, {}, "not a kind"),
+                                       ("response", "lucy", {}, {"cause": 99}, "no message #99"), ("stream.lucy", "lucy", {}, {}, "needs its cause"), ("say", "owner", {}, {"nope": 1}, "not a field")):
         with pytest.raises(lucy_log.Refused, match=why):
             log.append(kind, src, body, **more)
     assert log.read() == []
-    assert log.append("stream.lucy", "lucy", {"text": "x"})   # today's topics have no cause until M2
 
 
 def test_secrets_never_reach_it(log):
@@ -112,7 +113,7 @@ def test_many_writers_one_order(log, settings):
     def write(n):
         mine = lucy_log.Log()
         for i in range(40):
-            got.append(mine.append("say", f"w{n}", {"n": i, "pad": "x"*900}))
+            got.append(mine.append("observe", f"w{n}", {"n": i, "pad": "x"*900}))
     threads = [threading.Thread(target=write, args=(n,)) for n in range(5)]
     [t.start() for t in threads]
     [t.join() for t in threads]
