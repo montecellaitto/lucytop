@@ -189,6 +189,10 @@ class OllamaEmbedder:
     def __init__(self, adapter, name, timeout=None, keep_alive=None):
         self.adapter, self.name, self.model, self.dim = adapter, str(name), f"ollama:{name}", 0
         self.timeout, self.keep_alive = timeout, keep_alive
+        self.digest = None
+        if self.name.startswith("qwen3-embedding"):
+            self.digest = str(lucy_config.get("knowledge.qwen.digest") or "")
+            self.model += "@"+self.digest
 
     def embed(self, texts):
         import numpy as np
@@ -199,7 +203,8 @@ class OllamaEmbedder:
         timeout = self.timeout if self.timeout is not None else float(lucy_config.get("knowledge.ollama_timeout"))
         parts = []
         for start in range(0, len(texts), size):
-            rows = np.asarray(self.adapter.embed(texts[start:start+size], self.name, timeout, self.keep_alive), dtype=np.float64)
+            pin = {"digest": self.digest} if self.digest is not None else {}
+            rows = np.asarray(self.adapter.embed(texts[start:start+size], self.name, timeout, self.keep_alive, **pin), dtype=np.float64)
             if self.dim and rows.shape[1] != self.dim:
                 raise ValueError(f"{self.model} answered {rows.shape[1]} dimensions, expected {self.dim}")
             self.dim = int(rows.shape[1])
@@ -225,9 +230,10 @@ def _ollama(name=None):
         _why = f"knowledge.embedder ollama: {adapter.base} is not loopback — keyword-only"
         return None
     with _lock:
-        hit = _cache.get(("ollama", adapter.base, name))
+        key = ("ollama", adapter.base, name, lucy_config.get("knowledge.qwen.digest"))
+        hit = _cache.get(key)
         if hit is None:
-            hit = _cache[("ollama", adapter.base, name)] = OllamaEmbedder(adapter, name)
+            hit = _cache[key] = OllamaEmbedder(adapter, name)
     _why = ""
     return hit
 
@@ -331,7 +337,13 @@ def _put(kdb, key, value):
 
 def active(kdb) -> dict:
     """{kind: target} the library serves now (a kind not listed is served by the default target)."""
-    return {str(k): str(v) for k, v in _json(kdb, ACTIVE, {}).items()}
+    routes = {str(k): str(v) for k, v in _json(kdb, ACTIVE, {}).items()}
+    name = str(lucy_config.get("knowledge.ollama_model"))
+    if "long" in routes.values() and name.startswith("qwen3-embedding"):
+        key = name+"@"+str(lucy_config.get("knowledge.qwen.digest"))
+        if not kdb.execute("SELECT 1 FROM spaces WHERE space=? AND state='active' AND coverage=1", (key,)).fetchone():
+            return {k: v for k, v in routes.items() if v != "long"}
+    return routes
 
 
 def _counts(kdb, kind, model):
@@ -427,6 +439,18 @@ def step_switch(kdb, sdb, models, stop=lambda: False, batch=None, on_enable=None
                 lucy_library.put_vecs(kdb, emb.model, todo, embed_texts(emb, [texts[h] for h in todo], [kind]*len(todo)))
         if stop():
             return None
+        if _missing(kdb, kind, emb.model, 1):
+            return None
+    long = models.get("long")
+    kinds = [k for k, t in sw["moves"].items() if t == "long"]
+    if kinds and getattr(long, "digest", None) is not None:
+        from lucytop.knowledge import spaces
+        if not spaces.compare(kdb, models, kinds, stop):
+            if stop():
+                return None
+            _put(kdb, DECLINED, {"moves": sw["moves"], "state": "no measured improvement"})
+            _put(kdb, SWITCH, None)
+            return "declined"
     now = active(kdb)
     now.update(sw.get("moves") or {})
     _put(kdb, ACTIVE, now)

@@ -582,7 +582,7 @@ storage:                      # how every SQLite file is opened (src/lucytop/sto
     log: {cache_mb: 32, mmap_mb: 256}
     mind: {cache_mb: 32, mmap_mb: 256}
     state: {cache_mb: 16, mmap_mb: 128}
-    knowledge: {cache_mb: 64, mmap_mb: 256}
+    knowledge: {cache_mb: 64, mmap_mb: 1024}
     lazy: {cache_mb: 4, mmap_mb: 32}
 backup:                       # snapshots of every store, the Stacks and your own files; lucytop.py --backup now|status|drill|restore FOLDER
   enabled: true               # the nightly snapshot, made by the collector while the machine is idle
@@ -773,6 +773,7 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   embed_batch: 32             # texts the embedder runs at once (peak memory grows with it: about 400 KB per text at 256 tokens)
   embedder: minilm            # the embedding runtime (plan 35 T3): minilm (ONNX on the CPU), ollama (the registry's loopback ollama, knowledge.ollama_model) or none (keyword-only); a kind's vectors change model only after a model Decision (a re-embed, built beside the old vectors, swapped when complete)
   ollama_model: nomic-embed-text   # the ollama embedding model (knowledge.embedder ollama, and the long space); pulled by the owner (a model Decision), never by the librarian
+  qwen: {digest: "", reranker: "", reranker_digest: ""}   # optional, matching installed model digests required
   ollama_timeout: 30          # seconds at most for one ollama /api/embed request (per socket read; loopback only)
   sort_by_length: true        # embed texts sorted by length (a slice is not padded to one long outlier; rows come back in order)
   truncate: {statement: 64, change: 64}   # tokens of a text of this kind the embedder reads (short kinds never pay for a long tail)

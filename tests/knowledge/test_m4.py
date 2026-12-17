@@ -86,6 +86,14 @@ def test_walk_and_origin(data, fake_embedder):
     assert [h["ref"] for h in ask(a)] == [a]
 
 
+def test_local_contradiction_stays_private(data):
+    db, kdb = data
+    a = idea(db, "Shipping takes a day")
+    b = idea(db, "Shipping takes a week", local_only=True)
+    api.link(db, b, "contradicts", a, src="owner:cli")
+    assert "against" not in recall._memories(["memory:"+a])["memory:"+a]
+
+
 def test_fingerprint_before_fetch(data, tmp_path, monkeypatch):
     from lucytop.knowledge import fingerprint, guard
     db, kdb = data
@@ -101,6 +109,24 @@ def test_fingerprint_before_fetch(data, tmp_path, monkeypatch):
     assert fingerprint.look(kdb, db, str(path)) == "a new key"
     assert len(reads) == 2
     assert fingerprint.look(kdb, db, str(tmp_path/".ssh"/"key")) is None
+
+
+def test_local_recall_looks_only_at_mapped_file(data, tmp_path, monkeypatch):
+    from lucytop.knowledge import guard
+    db, kdb = data
+    path = tmp_path/"notes.txt"
+    path.write_text("violet key")
+    reads, read = [], guard.read
+    monkeypatch.setattr(guard, "read", lambda p: reads.append(p) or read(p))
+    lib = librarian.Librarian("test", registry={}, embedder=None)
+    request = {"query": str(path), "local": True}
+    lib.answer(request)
+    kdb.execute("INSERT INTO files(path,kind) VALUES(?, 'file')", (str(path),))
+    lib.answer({**request, "local": False})
+    assert not reads
+    assert lib.answer(request)["hits"][0]["origin"]["rung"] == "look"
+    assert lib.answer(request)["hits"][0]["origin"]["store"] == "fingerprint"
+    assert reads == [str(path)]
 
 
 def test_stage_before_voice_and_capture_context(data):
@@ -128,3 +154,95 @@ def test_dormant_hit_has_cause(data):
     with db:
         recall.said(db, {"query": "harbor", "k": 5}, "owner:cli", hits, "", 1.)
     assert api.get(db, a)["state"] == "live"
+
+
+def test_qwen_space_needs_coverage_and_improvement(data):
+    from lucytop.knowledge import spaces
+    _, kdb = data
+    for coverage, score, expected in [(0.8, .7, False), (1., .5, False), (1., .7, True)]:
+        assert spaces.qualified(kdb, "qwen3-embedding:0.6b", "a"*64, coverage, .5, score) is expected
+    assert not spaces.qualified(kdb, "qwen3-embedding:0.6b", "b"*64, 1., .5, None)
+    assert kdb.execute("SELECT count(*) FROM spaces").fetchone()[0] == 2
+
+
+def test_serving_needs_this_digest(data, settings):
+    from lucytop.knowledge import embed, spaces
+    _, kdb = data
+    name = "qwen3-embedding:0.6b"
+    settings(knowledge__ollama_model=name, knowledge__qwen__digest="a"*64)
+    embed._put(kdb, embed.ACTIVE, {"manual": "long"})
+    assert spaces.serving(kdb, "manual") == "fast"
+    assert spaces.qualified(kdb, name, "a"*64, 1., .3, .4)
+    assert spaces.serving(kdb, "manual") == "long"
+    settings(knowledge__qwen__digest="b"*64)
+    assert spaces.serving(kdb, "manual") == "fast"
+
+
+def test_qwen_refuses_changed_digest(monkeypatch):
+    from lucytop.knowledge.embed import OllamaEmbedder
+    from lucytop.llm.adapters.http import Ollama
+    adapter = Ollama("http://localhost")
+    emb = OllamaEmbedder(adapter, "qwen3-embedding:0.6b")
+    monkeypatch.setattr(adapter, "pinned", lambda *a: False)
+    monkeypatch.setattr("lucytop.llm.adapters.http.fetch", lambda *a: pytest.fail("mixed spaces"))
+    with pytest.raises(ValueError, match="digest"):
+        emb.embed(["tea"])
+
+
+@pytest.mark.slow
+@pytest.mark.serial
+def test_recall_at_100k(data, fake_embedder):
+    """Time the warmed librarian, including SQL KNN, graph and provenance. No model download."""
+    import time
+    from lucytop.knowledge import ladder
+    from lucytop.storage import message
+    db, kdb = data
+    emb = fake_embedder
+    with db, message.work(why="synthetic day"), library.write(kdb):
+        for i in range(100_000):
+            key = f"m:{i}"
+            text = f"The locker for shipment{i} is blue"
+            api.say(db, "idea.form", dict(id=key, kind="claim", author="librarian:memory", claim=text,
+                    confidence=1., memory="episode", source=[{"kind": "who", "locator": "test"}],
+                    about=[{"ref": "project:shipping"}], related=[]), "librarian:memory", commit=False)
+            library.put_item(kdb, "memory:"+key, "fast", emb.model, str(i), emb._row(text), time.time())
+            if i and i % 4:
+                api.say(db, "idea.link", {"from": f"m:{i-1}", "to": key, "type": "supports", "confidence": 1.,
+                        "author": "librarian:memory"}, "librarian:memory", commit=False)
+    assert db.execute("SELECT count(*) FROM graph.ideas").fetchone()[0] == 100_000
+    lib = librarian.Librarian("test", registry={}, embedder=emb)
+    lib._load_engine(kdb)
+    times = []
+    try:
+        lib.answer({"query": "shipment0"})
+        ladder.TIMES.clear()
+        for i in range(0, 100_000, 2500):
+            start = time.monotonic()
+            got = lib.answer({"query": f"shipment{i}", "k": 5})
+            times.append(1000*(time.monotonic()-start))
+            assert got["hits"] and got["hits"][0]["ref"] == f"m:{i}" and not got.get("notice")
+        p50, p95 = np.percentile(times, [50,95])
+        walk = max(ladder.TIMES)
+        print(f"100k ideas, ms: p50 {p50:.2f}, p95 {p95:.2f}, walk {walk:.2f}")
+        assert p50 < 50 and p95 < 150 and walk < 30
+    finally:
+        if lib.engine.worker:
+            lib.engine.worker.close()
+
+
+def test_forget_rewrites_vector_backup(data, tmp_path, fake_embedder):
+    from lucytop.knowledge import evals
+    from lucytop.storage import db as storage
+    import time
+    _, db = data
+    file = tmp_path/"knowledge.sqlite3"
+    with library.write(db):
+        library.put_item(db, "memory:g", "fast", "demo", "g", np.ones(4), 0)
+        library.put_item(db, "memory:k", "fast", "demo", "k", np.ones(4), 0)
+    with closing(storage.plain(file)) as backup:
+        db.backup(backup)
+    evals.forget_db(file, {"memories": ["g"], "needles": ["gone"]}, time.time())
+    with closing(storage.plain(file)) as check:
+        assert check.execute("SELECT item FROM item_vecs").fetchall() == [("memory:k",)]
+        if vec.load(check)[0]:
+            assert check.execute(f"SELECT item FROM {vec.table('demo')}").fetchall() == [("memory:k",)]

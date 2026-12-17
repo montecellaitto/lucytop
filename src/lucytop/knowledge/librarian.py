@@ -696,8 +696,22 @@ class Librarian:
             return lucy_recall.vectors(message["similar"], self.embedder if self.engine is not None else None)
         touched = set()
         kinds = message.get("kinds")
+        rerank = message.get("rerank") is True and self.served and self.long is not None
+        if message.get("rerank") is True:
+            message = {**message, "rerank": False}
         got = lucy_recall.answer(message, lucy_library.path(), self.embedder, self.engine, self.lock, touched, self.on_recall,
                                  mode=self.recall_mode, spaces=self.recall_spaces(kinds if isinstance(kinds, list) else [kinds] if isinstance(kinds, str) else None))
+        query = message.get("query")
+        if (message.get("local") is True and "error" not in got and query.startswith("/") and
+                not message.get("since") and (not kinds or "file" in kinds) and
+                not any(h.get("why") == "exact" for h in got.get("hits", []))):
+            from lucytop.knowledge import fingerprint
+            hit = fingerprint.mapped(query)
+            if hit:
+                got = {"hits": [hit]}
+        if rerank and got.get("hits") and got["hits"][0].get("why") != "exact":
+            got["hits"] = lucy_spaces.rerank(self.long, message["query"], got["hits"],
+                                              time.monotonic()+float(lucy_spaces.query_wait("long")))
         with self.touch_lock:
             self.touched |= touched
         return got
