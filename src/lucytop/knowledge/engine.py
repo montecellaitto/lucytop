@@ -36,7 +36,7 @@ def unit_rows(vecs):
 class NumpyEngine:
     worker = None
 
-    def nearest(self, vec, k, filters):
+    def nearest(self, vec, k, filters, deadline=None):
         """Recall through vec0. Expand shared hashes to chunks, preserving the serving space and its filters."""
         if not self.worker:
             return self.search(vec, k, filters)
@@ -47,7 +47,7 @@ class NumpyEngine:
             raise ValueError("wrong query dimension")
         limit = k
         while limit <= 4096:  # sqlite-vec's maximum k
-            rows = self.worker.query(self.model, query[0], limit)
+            rows = self.worker.query(self.model, query[0], limit, deadline=deadline)
             if rows is None:
                 break
             hits = []

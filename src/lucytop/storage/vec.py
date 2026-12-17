@@ -1,5 +1,6 @@
 """Transactional sqlite-vec indexes and their read-only worker (57 §10)."""
 import sqlite3
+import time
 
 
 def load(db):
@@ -67,6 +68,7 @@ def serve():
     db = connect(sys.argv[1], "knowledge", "ro", .05)
     if not load(db)[0]:
         return
+    print("ready", flush=True)
     while select.select([sys.stdin], [], [], float(sys.argv[2]))[0]:
         line = sys.stdin.readline()
         if not line:
@@ -100,7 +102,7 @@ class Worker:
             p.stdin.close()
             p.stdout.close()
 
-    def query(self, model, vector, k, related=False):
+    def query(self, model, vector, k, related=False, deadline=None):
         import json
         import select
         import subprocess
@@ -114,10 +116,22 @@ class Worker:
                                                   self.path, str(config.get("knowledge.vector_idle_seconds"))],
                                                  cwd=Path(__file__).resolve().parents[2], stdin=subprocess.PIPE,
                                                  stdout=subprocess.PIPE, text=True)
+                self.ready = False
             p = self.process
+            if not self.ready:
+                # Search the in-memory rows during cold startup, without queuing a stale request.
+                if not select.select([p.stdout], [], [], 0)[0]:
+                    return None
+                if p.stdout.readline().strip() != "ready":
+                    self.close()
+                    return None
+                self.ready = True
             p.stdin.write(json.dumps([model, related, vector.tobytes().hex(), k])+"\n")
             p.stdin.flush()
-            if select.select([p.stdout], [], [], float(config.get("knowledge.recall_deadline")))[0]:
+            wait = float(config.get("knowledge.recall_deadline"))
+            if deadline is not None:
+                wait = min(wait, max(0., deadline-time.monotonic()))
+            if select.select([p.stdout], [], [], wait)[0]:
                 return json.loads(p.stdout.readline())
         except (OSError, ValueError):
             pass

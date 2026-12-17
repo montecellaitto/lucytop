@@ -351,3 +351,41 @@ def test_ingest_sourced_hypothesis_once(data):
     hit = next(h for h in librarian.Librarian("test", registry={}, embedder=None).answer({"query":"zephyr"})["hits"] if h["ref"] == b)
     assert hit["path"] == [a, "similar", b]
     assert links[0]["id"] in hit["origin"]["log"] and hit["strength"] == "weak"
+
+
+@pytest.mark.slow
+@pytest.mark.serial
+def test_cold_vector_worker_does_not_consume_a_second_deadline(data, fake_embedder, monkeypatch):
+    import subprocess
+    import time
+
+    _, kdb = data
+    if not kdb.vec:
+        pytest.skip("extension unavailable")
+    hashes = library.upsert_doc(kdb, {"id": "blue", "kind": "manual"}, ["blue key"], fake_embedder.model)
+    library.put_vecs(kdb, fake_embedder.model, hashes, fake_embedder.embed(["blue key"]))
+    lib = librarian.Librarian("test", registry={}, embedder=fake_embedder)
+    lib._load_engine(kdb)
+    popen = subprocess.Popen
+
+    def slow_boot(args, *a, **kw):
+        if isinstance(args, list) and len(args) > 2 and "from lucytop.storage.vec import serve" in args[2]:
+            args = [*args[:2], "import time; time.sleep(.5); "+args[2], *args[3:]]
+        return popen(args, *a, **kw)
+
+    monkeypatch.setattr(subprocess, "Popen", slow_boot)
+    try:
+        start = time.monotonic()
+        answer = lib.answer({"query": "blue key"})
+        assert time.monotonic()-start < recall.setting("recall_deadline")
+        assert answer["hits"][0]["id"] == "blue" and not answer.get("notice")
+        worker = lib.engine.worker
+        assert worker.pid and not worker.ready
+        assert lib.packet_search("blue key", 5)["hits"][0]["id"] == "blue"
+        import select
+        assert select.select([worker.process.stdout], [], [], 5)[0]
+        start = time.monotonic()
+        assert lib.answer({"query": "blue key"})["hits"][0]["id"] == "blue"
+        assert worker.ready and time.monotonic()-start < recall.setting("recall_deadline")
+    finally:
+        lib.engine.worker.close()

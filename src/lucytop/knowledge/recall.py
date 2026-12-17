@@ -557,9 +557,18 @@ def _wait(by):
     return max(0.0, by-_clock())
 
 
+def _worker_deadline(by):
+    """Reserve half the remaining time for in-process fallback and ranking."""
+    return None if by is None else time.monotonic()+_wait(by)/2
+
+
 def _search(eng, lock, by, *args):
     """eng.search(*args) under the lock; None when the lock is not had before by (on _clock; None: no bound)."""
-    nearest = getattr(eng, "nearest", eng.search)
+    def nearest(*args):
+        if not hasattr(eng, "nearest"):
+            return eng.search(*args)
+        return eng.nearest(*args, deadline=_worker_deadline(by))
+
     if lock is None:
         return nearest(*args)
     if by is None:
@@ -796,7 +805,8 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
                     if getattr(fast, "worker", None) and db.execute("SELECT 1 FROM item_vecs WHERE space='related' LIMIT 1").fetchone():
                         import numpy as np
                         with lock or nullcontext():
-                            rows = fast.worker.query(fast.model, np.asarray(vector, dtype=np.float32), k, True)
+                            rows = fast.worker.query(fast.model, np.asarray(vector, dtype=np.float32), k, True,
+                                                     deadline=_worker_deadline(by))
                         related = [(key, (1-d)*setting("walk.related")) for key,d in rows or () if d < 1]
                 hits = ladder.extend(hits, voice, local, since, k, related, mode == "spread")
             except (OSError, sqlite3.Error):

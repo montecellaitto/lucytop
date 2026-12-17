@@ -298,8 +298,7 @@ def test_owner_switch_matches_query_to_index_and_back(monkeypatch, lib, fake_emb
     # Make the baseline rank pine first for this question.
     fast_row = fake_embedder._row
     monkeypatch.setattr(fake_embedder, "_row", lambda t: fast_row("pine" if t == "fast: docking" else t))
-    # The separate serial test measures deadlines. Here include a cold worker startup under xdist.
-    settings(monkeypatch, knowledge__recall_deadline=5, knowledge__spaces__fast={"query_prefix": "fast: "},
+    settings(monkeypatch, knowledge__spaces__fast={"query_prefix": "fast: "},
              knowledge__spaces__long={"query_prefix": "long: ", "query_wait": 1},
              knowledge__ollama_model=candidate.name, knowledge__qwen__digest=candidate.digest)
     gpu(monkeypatch)
