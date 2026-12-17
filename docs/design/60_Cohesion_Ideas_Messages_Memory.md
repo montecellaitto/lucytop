@@ -28,7 +28,7 @@ Each finding names where it is and what fixes it. Severity is the harm if it shi
 | 9 | **Forget fights the record.** Deleting "cause descendants" deletes Lucy's acts and their audit trail, and it leaves dangling causes. Rewriting closed segments under open, memory-mapped readers can keep serving forgotten bytes. And "forget reaches backups" can't reach Time Machine or another disk, which the same doc recommends. | 57 §5, §13 | High | High | §3.7 |
 | 10 | **Replay is over-promised.** "Byte-for-byte" replay and "the scheduler's choice is reproducible" depend on wall-clock decay, usage meters and embedder digests. A coder will either fake the test or stall on it. | 57 §5b, §6 | Medium | High | §3.8 |
 | 11 | **"No hard caps" could be read as "delete the safety budgets".** The kickoff prompt says build no allowances. 52's invariant 8 says every channel has a size and rate cap. Today's code relies on `initiative.CAPS`, `chat.RELAY_BUDGET` and `ideas.per_hour`. With four headless voices and Lucy able to act, removing all of them invites voice-to-voice loops that burn the subscription and act unattended. | 56a, 56 M5, 57 §1 rule 7, 52 §3.3 | High | Medium | §8, question 1 |
-| 12 | **Values disagree.** Front-of-mind capacity is about 4 in 55 and at most three in 54. Arithmetic ideas are "rate-capped" in 55 and "paced by a dial, not capped" in 52 and 56. | 54, 55, 52 §10.7 | Medium | High | §3.9 |
+| 12 | **Values disagree.** Front-of-mind capacity was about 4 in 55 and at most three in 54 (now settled: a dial, §3.9). Arithmetic ideas are "rate-capped" in 55 and "paced by a dial, not capped" in 52 and 56. | 54, 55, 52 §10.7 | Medium | High | §3.9 |
 | 13 | **The wake packet is one block of text.** It's assembled in bytes, section by section, so a voice re-reads paragraphs every turn. It can't point at an idea, ask for more of one, or see why an item is there. | CLAUDE.md "The wake packet"; 52 §2.1 | Medium | High | §3.2 |
 | 14 | **Weight against "light".** Subscriptions with modes and filters, a scoring scheduler, a context-mean vector per idea, personalised PageRank, monthly segments joined by `ATTACH` (SQLite allows 10 by default), and a target of 2,000 events a second against an estimate of 10,000 a day. Each may be right, but none is measured yet. | 57 §5, §5b, §10, §11; 52 §11.9 | Medium | High | §3.10 |
 | 15 | **The SQLite floor.** JSONB needs SQLite 3.45 and STRICT needs 3.37, while many Linux Pythons link an older system SQLite. "Any laptop" breaks at install. | 57 §3, §5 | Medium | High | §3.6 |
@@ -170,7 +170,7 @@ The owner's forget leaves nothing of the words **(Ish, ruling (a))**, and the re
 
 ### 3.9 Values settled (proposals until the owner says otherwise)
 
-- **Front-of-mind capacity: 4 ideas, a composite counting as one** (55). The status strip shows the top 3 and a "+1". 54 is updated to say so.
+- **Front-of-mind capacity is a dial with gauges, not a number** **(Ish, Dec 17, under the no-hard-caps rule)**. A composite counts as one item. Older texts that say "about 4" or "at most three" read as the dial's starting point.
 - **Pacing.** Arithmetic idea formation, consolidation and recall breadth are **dials** (lessen, hold, strengthen) with gauges, as the owner ruled. 55's "rate-capped" becomes "paced by a dial". What stops a runaway loop is the owner's choice (§8 question 1).
 - **Bounds that are not behaviour.** Bytes per message, hops per walk and items per packet are fixed sanity bounds. A message over its bound is refused, never cut (invariant 8, reworded: "every channel has a size bound").
 
@@ -283,5 +283,5 @@ flowchart LR
 1. **What stops a runaway loop**, given no hard caps. Recommended: circuit breakers that pause a loop of voice turns or acts adding nothing new and tell you, with message size bounds kept; no allowances per voice. (Asked on a card in the thread.)
 2. **Law 6 wording.** Still proposed only (52 §8), and M5 needs it.
 3. **Forget and copies off this machine.** Accept that forget can't reach Time Machine or another disk, or encrypt each backup segment with a key kept here so forget can destroy it. Recommended: accept it plainly for Beta 3 and decide encryption with the backup milestone.
-4. **Front-of-mind capacity**: 4, showing the top 3 and a "+1" (§3.9). Recommended as written.
+4. **Front-of-mind capacity**: settled (Ish): a dial with gauges (§3.9).
 5. **The stack per layer.** Waits for the stack study. Recommended: whatever wins must meet §3.3 to §3.8 as written; if it does, nothing in this doc changes.
