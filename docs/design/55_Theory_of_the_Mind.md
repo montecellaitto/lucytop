@@ -1,6 +1,6 @@
 # 55 · A theory of LucyTop's mind
 
-**Status:** THEORY, v0.4, Dec 16. Every open question (Q1–Q12) has the owner's answer, recorded in the table near the end. The Theory of self section (near the end) has its own open questions, S1–S4. Copied from the owner's working draft "A theory of LucyTop's mind" (artifact `6LhKkaog5YjdLyXxdSf5SG`, which also holds the reference diagrams) and kept in its own words. "You" in the text is the owner.
+**Status:** THEORY, v0.5, Dec 17 (v0.4, Dec 16, plus doc 60's cohesion contracts, the stack study and the owner's Dec 17 rulings; where this doc and 60 differ on the idea unit, message kinds, lanes, durability or forget, 60 wins). Every open question (Q1–Q12) has the owner's answer, recorded in the table near the end. The Theory of self section (near the end) has its own open questions, S1–S4. Copied from the owner's working draft "A theory of LucyTop's mind" (artifact `6LhKkaog5YjdLyXxdSf5SG`, which also holds the reference diagrams) and kept in its own words. "You" in the text is the owner.
 **Relation to 51:** 51's fourteen mechanisms stand. This doc replaces 51's purpose sentence (Ish, Dec 16): "A mind of linked ideas that you and your voices share. It notices what matters on the machine cheaply and all the time, thinks in words only when it is worth the usage, and gets better at both." Where the two differ on what the graph holds (ideas only), what a memory is (an idea), and who referees (Mike), this doc wins.
 **Companions:** 52 (architecture and communication: the named blocks and memory-state blocks follow this doc's levels), 53 (the next-phase plan), 54 (the interface), 56 (the Beta 3 implementation plan: M3 builds the idea model, M4 the recall walk, M5 Mike and the usage budget).
 **Laws:** 48 comes first. The proposed Law 6 wording that follows from the role map here is in 52 §8; only the owner adopts it.
@@ -19,6 +19,8 @@ This is a first draft of one theory that holds LucyTop’s mind together, writte
 
 **v0.4 (Dec 16).** Your role map (Mike consciousness, Luke executive function, Lucy action, librarian limbic system, bus corpus callosum), the Stacks as the top level of memory, recall that always reaches the lowest level, and a tab of reference diagrams (kept in the source artifact).
 
+**v0.5 (Dec 17).** In line with doc 60 (the cohesion contracts, proposed), the stack study and your rulings: an idea is one anchored claim; a voice’s turn ends with idea and link deltas; messages travel in a durable lane and a live lane; forget keeps a content-free audit trail of acts; the log is one file rolled by year or size, behind a `Bus` interface (SQLite, or NATS for teams); `lucyd` is the one daemon; sqlite-vec holds vectors; circuit breakers, not caps, stop runaway loops. Where 55 and 60 differ on the idea unit, message kinds, lanes, durability or forget, 60 wins.
+
 ## What changed on Dec 16, and where it pulls against doc 51
 
 Doc 51 (adopted Dec 14) says the mind is local arithmetic over machine events, and language models are voices on top that should be needed less over time. Its centre is surprise, outcomes and habits. Dec 16 moved the centre to ideas and to the voices that think them. Both are right, but today nothing says how they fit, and that gap is the source of most of the friction.
@@ -26,7 +28,7 @@ Doc 51 (adopted Dec 14) says the mind is local arithmetic over machine events, a
 | Doc 51 (Dec 14) | Dec 16 decisions | The tension |
 |---|---|---|
 | The mind graph holds machine entities, episodes, memories and ideas | The graph holds ideas only. Things and events live in the exact world record **(Ish)** | Ideas are made by thinking, and thinking costs model calls. Doc 51 promised the mind would be cheap arithmetic |
-| Voices are called only when surprise, novelty and a listener meet | Each voice has a perspective and listens, reacts and injects on the bus **(Ish)** | If every voice reacts to everything with a model, usage explodes. If none does, the voices are not really listening |
+| Voices are called only when surprise, novelty and a listener meet | Each voice has a perspective and listens, reacts and injects on the bus **(Ish)** | If every voice reacts to everything with a model, usage explodes. If None does, the voices are not really listening |
 | The librarian is metacognition and never directs | Mike and the librarian are one metacognition, automatic and deliberate **(Ish)**. Mike routes, referees, distills and holds the one approval queue | Doc 51 has no deliberate controller. Who decides what is front of mind, and who spends the budget? |
 | Memory has seven layers and four vocabularies: nodes, memories, library chunks, Stacks pages | Ideas are malleable, revisable and composable **(Ish)** | A thought, a memory, a hypothesis and a note are all ideas, but each lives in a different store with its own rules for strength, time and source |
 | Work is either a voice’s focus or one of Luke’s plans | Front of mind, tracked (open loops) and planned are three weights of work, all visible to you **(Ish)** | Open loops have no home in the mind model yet |
@@ -61,7 +63,7 @@ The silent chamber keeps the idea graph from the world record; voices think in i
 Nine claims make up the theory:
 
 1. **The bus remembers, the graph is the present.** The bus keeps everything the mind heard and did until your forget. The graph is the current state of the bus: what can come to mind now **(Ish)**. The world record and know-how sit beside them.
-2. **One idea model.** Thoughts, notes, hypotheses, open loops, plans, composites, and live episodes and conversations are all ideas with the same fields: revisions, links, two numbers, validity, lineage, author, local_only.
+2. **One idea model.** Thoughts, notes, hypotheses, open loops, plans, composites, and live episodes and conversations are all ideas with the same fields: revisions, links, two numbers, validity, lineage, author, local\_only.
 3. **Ideas move along one axis.** Stored on the bus, accessible in the graph, active in a working set, front of mind, spoken. Cues, use and surprise move them up; time and disuse move them down; only your forget removes them.
 4. **Ideas are malleable but never silently rewritten.** A change is a new revision on the bus. A composite is marked stale when a part changes and gets revisited.
 5. **Weight of work is a property of an idea, not a separate system.** Front of mind is activation, tracked is a commitment (an open loop), planned is a commitment with steps.
@@ -76,7 +78,7 @@ Nine claims make up the theory:
 
 | Place | What it holds | How long | Human counterpart |
 |---|---|---|---|
-| **Bus** | An append-only stream of everything the mind heard and did: your lines, voice lines, thoughts, every idea revision, links, loop changes, surprises, acts, outcomes | Permanent, until your forget | Long-term memory: everything stored, whether or not it comes to mind |
+| **Bus** | An append-only stream of everything the mind heard and did: your lines, voice lines, thoughts, every idea revision, links, loop changes, surprises, acts, outcomes One log file, rolled by year or by size (a dial), kept until your forget; a forget rewrites the file under a new generation so no reader keeps the old bytes. Acknowledged means on disk. It sits behind a `Bus` interface: SQLite by default, NATS JetStream when several machines share one mind (each keeps its own SQLite). See doc 57 §5 and doc 60 §3.6. | Permanent, until your forget | Long-term memory: everything stored, whether or not it comes to mind |
 | **Graph** | The current state folded from the bus: live ideas, live episodes and conversations, open loops, links, activation | While an item stays accessible | What can come to mind now |
 | **Front of mind** | The few most active ideas in the graph; each voice also has its own working set | Seconds to hours | The focus of attention |
 | **World record** | The collector’s exact machine state and history | Retention rules | The world as sensed, before it is noticed |
@@ -131,7 +133,7 @@ Each movement is one kind of bus event, so it is logged, replayable and visible 
 | 9 | **Rehydrate** | Bus → graph | A cue finds a dormant item by meaning or keywords over the bus index; it comes back as it was, with its old links, flagged if anything newer contradicts it so a voice re-checks before relying on it (Ish) | Recall | None |
 | 10 | **Consolidate** | Bus and graph → graph | While idle: merge duplicates, turn clusters into composites, pull ideas out of finished episodes, close out superseded facts | Librarian, with a voice to word composites in idle batches | Small, scheduled |
 | 11 | **Supersede** | Revision → history | A newer fact or revision replaces it; `valid_to` is set, the old one stays on the bus | Anyone with evidence, or you | None |
-| 12 | **Forget** | Bus and graph → gone | Your forget: erased with everything derived from it (lineage), leaving a tombstone without content | You only | None |
+| 12 | **Forget** | Bus and graph → gone | Your forget: the words are erased with everything derived from them (lineage). Acts (things sent out, actions, decisions, tool calls) are not deleted: each keeps a content-free tombstone with its id, kind, author, time and cause, so the audit trail and cause chains still hold (doc 60 §3.7) | You only | None |
 
 ### Three clocks
 
@@ -149,7 +151,7 @@ Arithmetic can form ideas **(Ish)**. To keep that cheap and honest (guess):
 
 - **Plain and marked.** Template wording (“disk latency rises after Dropbox sync”), author `librarian`, low confidence. A voice may reword it later as a revision.
 - **Short-lived unless used.** They start with low accessibility, so they go dormant quickly unless someone recalls or uses them. That keeps the graph from filling with machine chatter.
-- **Rate-capped.** As `ideas.py` already does per window and per hour.
+- **Paced by a dial.** How readily arithmetic forms ideas is a lessen or strengthen dial, read against the gauges, not a fixed number per hour (Ish: no hard caps). Today `ideas.py` uses fixed per-window and per-hour limits; those become the dial’s starting point.
 - **Never act.** Like every hypothesis, until evidence or you confirm them.
 
 ### One idea’s life, as an example
@@ -161,6 +163,23 @@ Arithmetic can form ideas **(Ish)**. To keep that cheap and honest (guess):
 5. A sync starts. The cue fires, the loop returns to front of mind, and recall **rehydrates** the old surprise idea and its link to Dropbox. Lucy has the history without anyone re-explaining it.
 6. Overnight the librarian **consolidates** the loop, the surprise and Lucy’s finding into a composite: “Photos re-sync and disk latency”.
 
+## What makes an idea: one anchored claim (doc 60, Dec 17)
+
+An idea is **one claim, readable on its own, tied to what it is about, who said it, why, and where it came from**. This is what keeps the graph from filling with paragraphs and contextless statements.
+
+- **One claim.** Its text names the thing (a disk by its name, not a node number) and reads without opening anything else. A long thought is several ideas linked `part_of` a composite. An optional compact `form` in the grammar of thought (`subject relation object {roles}`) is what rules and arithmetic read.
+- **Anchored.** `about` holds at least one reference into the world record or one typed link to another idea. **An idea with neither is refused.**
+- **Never without its story.** `cause` (the message that formed it) and `source` (where and how it was found) are never empty, and `author` is the full `component:function` that formed it. Links carry their own author, cause and confidence.
+- **Kinds:** claim, question, intent (a loop or plan, with its commitment), preference (your standing rules), composite, episode, conversation, know\_how.
+- **Acting is never earned by confidence.** `may_act` is derived: only a confirmed claim from the collector, an index of machine state, or you may lead to an act.
+- **Signals are not ideas.** Arithmetic notices many small things (a counter moves, two things co-occur). Those are signals: they raise activation and show on the deck. A signal becomes an idea only when a narrative can word it as an anchored, sourced claim. Arithmetic still forms ideas (Ish), but only ones that pass this bar.
+
+**How this reads with “a memory” (Ish).** A memory is still anything the mind keeps: a snippet, a question, a reply, a relation, a collection. They live in different places by kind. A reply is a message on the bus that carries ideas, a relation is a link in the graph, and the claims inside them are ideas. So every memory is kept, and only claims become nodes.
+
+**A voice’s turn ends with deltas.** Beside its words, each turn returns a small structured block: new ideas, revisions, links and commitments. The session host checks each one against the bar above, fills in author, cause and source, and posts one message per delta. The graph is built from these deltas, never by parsing words later. If a voice returns none, the librarian may offer one low-confidence candidate of its own.
+
+**The wake packet is a ranked set of idea lines**, not pages of prose: each line is one idea with its handle, who holds it, how sure, and why it is here (what woke you, your standing preferences, front of mind, the cause chain, the nearest ideas, open loops, what waits on you). A voice can expand any handle, so it never re-reads what it already knows.
+
 ## An idea: anatomy, revisions and composites
 
 An idea is one unit of meaning with a history. Every kind of idea has the same fields, so every rule in the mind is written once.
@@ -168,7 +187,7 @@ An idea is one unit of meaning with a history. Every kind of idea has the same f
 | Field | What it is | Why |
 |---|---|---|
 | `text` | The current wording, plus its revision chain (`rev`, `prev`) | Ideas are malleable; the history stays (doc 51 “revisions, not overwrites”) |
-| `kind` | Its form (a snippet, information, prompt context, a question, a reply, a relation, a collection) and its role (thought, note, hypothesis, loop, plan, composite, episode, conversation, model) | Kinds change rendering and defaults, never the rules |
+| `kind` | Its kind (claim, question, intent, preference, composite, episode, conversation, know\_how), its about anchor, and an optional compact form in the grammar of thought (doc 60) | Kinds change rendering and defaults, never the rules |
 | `author` | Who voiced it: you, Lucy, Luke, Mike, librarian | Source is stored, never inferred, so “Lucy thought X” never comes back as “X” (source monitoring) |
 | `refs` | Pointers into the world record: a disk, a file, an episode, a line | An idea refers to things; current readings are fetched when shown |
 | `links` | Typed edges to other ideas: `part_of`, `supports`, `contradicts`, `predicts`, `refines`, `about`, `similar` | Recall walks these |
@@ -181,8 +200,8 @@ An idea is one unit of meaning with a history. Every kind of idea has the same f
 
 **Two more fields (Ish).** Every idea and every Stacks page also carries:
 
-- **related: embeddings of what it was related to when it was made.** These are the context it was learned in: the conversation, the task, the ideas in mind at the time. During recall, a hit spreads through these as well as through explicit links, so one memory triggers others even when nobody wrote the link. Psychology calls this encoding specificity: a memory comes back best when the cue matches the context it was stored with.
-- **source: where and how it was found.** A web page and its address, a file path, an app, the tool or search that found it, and when. Mike remembers the concept and the way back to it, not the whole source. Having read a Wikipedia article, he keeps the gist and the link; when detail is needed, recall says where to look and he re-reads only that part. This keeps memory small, saves usage, and makes every fact traceable.
+- **`related`: embeddings of what it was related to when it was made.** These are the context it was learned in: the conversation, the task, the ideas in mind at the time. During recall, a hit spreads through these as well as through explicit links, so one memory triggers others even when nobody wrote the link. Psychology calls this encoding specificity: a memory comes back best when the cue matches the context it was stored with.
+- **`source`: where and how it was found.** A web page and its address, a file path, an app, the tool or search that found it, and when. Mike remembers the concept and the way back to it, not the whole source. Having read a Wikipedia article, he keeps the gist and the link; when detail is needed, recall says where to look and he re-reads only that part. This keeps memory small, saves usage, and makes every fact traceable.
 
 **Malleability.** Any voice or you can reword, correct, merge or split an idea. Each change is a new revision with its author. The safest trigger for revising comes from reconsolidation research: revisit an idea when it is recalled and something contradicts it, not on a timer. A small mismatch is edited in place; a big one becomes a new idea that `refines` or `contradicts` the old.
 
@@ -200,7 +219,7 @@ The three weights of work are two independent properties of ideas: how active an
 
 | Weight | What makes it so | Capacity | Who sees it | Costs usage? |
 |---|---|---|---|---|
-| **Front of mind** | Highest activation across the whole mind, held with hysteresis so it doesn’t flicker | Small: about 4 ideas, a composite counting as one (guess) | You (always), Mike, and every voice in its wake packet | Only if it ignites a turn |
+| **Front of mind** | Highest activation across the whole mind, held with hysteresis so it doesn’t flicker | Small, set by a dial rather than a number: lessen or strengthen how much stays front of mind, a composite counting as one. The focus\_flicker and working\_set\_hit gauges show whether it is too much or too little (Ish: no hard caps) | You (always), Mike, and every voice in its wake packet | Only if it ignites a turn |
 | **Tracked** (open loop) | `commitment = tracked`: what, who has it, state, the cue that brings it back, the next check | Many; cheap to open and close | You on the task list and the Pad; Mike in its picture | No. Kept by arithmetic |
 | **Planned** | `commitment = planned`: a composite loop whose parts are steps, owned by Luke | Few | You, with each step’s state | Only to make or change the plan |
 
@@ -237,6 +256,17 @@ This shape has a long history. Selfridge’s Pandemonium (1959) modelled percept
 **Disagreement is content, not a fight.** When Luke’s idea contradicts Lucy’s, the graph holds both with a `contradicts` link. Agreement never raises confidence; evidence or you do. Mike referees the process (who speaks next, when to stop a loop) and brings real disagreements to you with both views (architecture doc, Mike rule 2).
 
 **Murmuring is the new piece (guess).** Today a stream line never wakes anyone and voices talk only through handoffs. Murmurs give each voice a cheap way to react between turns, so when it does wake, its working set already reflects what it cares about.
+
+### The bus is a conversational pub/sub (Ish, Dec 17)
+
+Storage can be light, but the bus is not just a log. It is the mind’s conversational pub/sub: every voice and the librarian listen to it, react to it and post into it. The log on disk is only how that conversation is stored and replayed. Doc 57 §5b specifies it; in the theory’s terms:
+
+- **Topics are what the mind talks about.** A conversation (`conv/`), an idea (`idea/`), a task or loop (`task/`), a direct address (`voice/<name>`, `owner`), a kind of event, a source, an app. A topic is a view over the bus, not a separate store, so one post can belong to a conversation, an idea and a task at once.
+- **Each voice subscribes in one of three ways**, which are the three ways of listening above: **hear** (raises activation, arithmetic), **murmur** (acts cheaply in the voice’s name: tags, proposed links, loop cues; arithmetic), **speak** (makes the voice a candidate for a turn; only this costs usage). Subscribing and leaving are themselves posts, so joining a conversation (“@luke”) or Luke finishing is visible and replayable. Default subscriptions are part of the self and can be changed.
+- **Mike schedules who speaks.** It starts as code rules: your asks first, then whoever was addressed, then the loop’s owner, one voice at a time per conversation. Scoring by lens relevance, activation and loop cues (with a threshold that rises as usage runs low) comes in only if the rules route wrong on replayed days (doc 60 §3.10). Every choice is a `schedule` post saying why. Circuit breakers, not caps (Ish, Dec 17): a breaker trips on a back-and-forth, relay or run of acts that adds no new idea, link or outcome. It pauses that loop only, tells you what tripped and why, and offers a resume; its sensitivity is a dial with gauges. Real disagreements go to you with both views.
+- **Late joiners get a replay**, not the raw log: Mike’s gist of the topic, its latest posts and its open questions. Recall still reaches the raw lines underneath.
+- **Two lanes, one envelope (doc 60 §3.4).** Durable messages (speech, ideas, observations, acts) are written to the log, then delivered, replayed and kept until your forget. Live messages are delivered across processes and dropped. The collectors publish routine machine readings on the **live lane**: the deck and the silent chamber hear them, and the collectors keep their exact history in the world record. Only what perception judges worth remembering becomes an `observe` on the durable lane, which ideas can refer to.
+- **Stored** as one log file rolled by year or size. `lucyd`, the one LucyTop daemon, fans it out, runs the scheduler and owns the rebuildable stores, but any process can still append when it is down (doc 57 §5, doc 60 §3.6, §3.11).
 
 ## One metacognition: Mike and the librarian
 
@@ -299,10 +329,10 @@ A_i = B_i + \sum_{j \in \text{context}} W_j \, S_{ji}, \qquad B_i = \ln \sum_{k}
 **Attention** keeps this running: the mind loop updates A as things are heard and decays it over time. **Recall** computes it on demand from a cue:
 
 1. **Seed.** Hybrid search (meaning plus keywords, fused by rank, as built today) finds entry ideas for the cue. Add front of mind and the voice’s working set as extra seeds.
-2. **Walk.** Spread from the seeds over typed links, damped by hops and fan-out. Personalized PageRank with the seeds as the restart set is the standard way to do this in one pass. HippoRAG used it over a graph built from text and reported up to 20% better multi-hop question answering than prior methods, at 10 to 30 times lower cost than iterative retrieval.
+2. **Walk.** Spread from the seeds over typed links, damped by hops and fan-out. It starts as one or two hops of spread from the fused hits. Personalized PageRank with the seeds as the restart set, the standard one-pass method, takes over only if it beats that on recall@5 in the evals (doc 60 §3.10). HippoRAG used it over a graph built from text and reported up to 20% better multi-hop question answering than prior methods, at 10 to 30 times lower cost than iterative retrieval.
 3. **Rank.** Match score plus A. Diverse results, a small k (more text hurts weaker readers, per LongMemEval in doc 51b).
 4. **Return with the path.** “Found by meaning → part of X → contradicted by Y”. Reach the record only through an idea’s refs. Raw text, not summaries.
-5. **Stop honestly.** Hop limit, result budget, weak matches labelled weak against the owner’s own null distribution, local_only never to cloud.
+5. **Stop honestly.** Hop limit, result budget, weak matches labelled weak against the owner’s own null distribution, local\_only never to cloud.
 
 **Why this matters for your framing.** A composite pulls in its parts, a part pulls in the composites it belongs to, and a correction comes back with what it corrects because a `contradicts` link carries activation. That is recall as association, which is what makes a bicameral mind plus human memory more than a search box.
 
@@ -401,26 +431,26 @@ The self is a model the mind keeps of itself, not a hidden essence. LucyTop writ
 
 | Source | Idea | What LucyTop takes |
 |---|---|---|
-| Metzinger, *Being No One* (2003), self-model theory (book, not read in full) | A self is a model the system builds of itself; usually it is "transparent", used without being seen as a model. | Make the model **opaque on purpose**: the self is a document Ish and Mike can read, argue with and change. |
-| Damasio, *Self Comes to Mind* (2010) (book, not read; summary via secondary sources) | Three layers: a protoself (body state), a core self (the moment, "I am doing this now"), an autobiographical self (a life story built from memory). | Protoself = **gauges** (machine, usage and mind health readings). Core self = front of mind plus what each voice is doing now. Autobiographical self = the Stacks and the self pages. |
-| Conway and Pleydell-Pearce (2000), self-memory system (cited from memory) | A "working self" of current goals shapes what gets encoded and what gets recalled. | The self's current goals and Ish's front of mind bias recall weights. The self is not only described, it steers memory **(guess at mechanism: goals add to the context term of the activation equation)**. |
-| Nelson and Narens (1990), monitoring and control (already above) | Metacognition watches the object level (monitoring) and changes it (control). | **Hyper prompts** are the instructions of the meta level. Gauges are monitoring. Dials are control. |
-| [Kadavath et al. 2022](https://arxiv.org/abs/2207.05221) (not read in full) | Language models can be fairly well calibrated about whether they know an answer. | A "do I know this, and from where?" check is worth a hyper prompt, and calibration is worth a gauge. |
-| [Packer et al. 2023, MemGPT](https://arxiv.org/abs/2310.08560) (cited from memory) and [Letta memory blocks docs](https://docs.letta.com/guides/agents/memory-blocks) | Always-in-context "persona" and "human" blocks, each with a size limit, that the agent can edit with tools; some blocks can be set read-only. | The self core is a set of small, size-capped blocks always in a voice's wake. Read-only blocks = the guarded parts only Ish edits. |
-| [Bai et al. 2022, Constitutional AI](https://arxiv.org/abs/2212.08073) (not read in full) | A short written list of principles guides critique and revision of the model's own outputs. | The Laws play that part. Conventions are the softer, changeable layer under them. |
-| [Shinn et al. 2023, Reflexion](https://arxiv.org/abs/2303.11366) (not read in full) | After an attempt, the agent writes a verbal lesson to an episodic memory and uses it next time, with no weight change. | A "lesson" hyper prompt after notable tasks. Lessons that repeat become **habits** in the self. |
-| [Park et al. 2023, Generative Agents](https://arxiv.org/abs/2304.03442) (already above) | Periodic reflection turns many memories into higher-level beliefs, including beliefs about oneself. | A weekly self review that proposes changes to perceptions and habits. |
+| Metzinger, *Being No One* (2003), self-model theory (book, not read in full) | A self is a model the system builds of itself; usually it is “transparent”, used without being seen as a model. | Make the model **opaque on purpose**: the self is a document Ish and Mike can read, argue with and change. |
+| Damasio, *Self Comes to Mind* (2010) (book, not read; summary via secondary sources) | Three layers: a protoself (body state), a core self (the moment, “I am doing this now”), an autobiographical self (a life story built from memory). | Protoself = **gauges** (machine, usage and mind health readings). Core self = front of mind plus what each voice is doing now. Autobiographical self = the Stacks and the self pages. |
+| Conway and Pleydell-Pearce (2000), self-memory system (cited from memory) | A “working self” of current goals shapes what gets encoded and what gets recalled. | The self’s current goals and Ish’s front of mind bias recall weights. The self is not only described, it steers memory **(guess at mechanism: goals add to the context term of the activation equation)**. |
+| Nelson and Narens (1990), monitoring and control (already in the main tab) | Metacognition watches the object level (monitoring) and changes it (control). | **Hyper prompts** are the instructions of the meta level. Gauges are monitoring. Dials are control. |
+| [Kadavath et al. 2022](https://arxiv.org/abs/2207.05221) (not read in full) | Language models can be fairly well calibrated about whether they know an answer. | A “do I know this, and from where?” check is worth a hyper prompt, and calibration is worth a gauge. |
+| [Packer et al. 2023, MemGPT](https://arxiv.org/abs/2310.08560) (cited from memory) and [Letta memory blocks docs](https://docs.letta.com/guides/agents/memory-blocks) | Always-in-context “persona” and “human” blocks, each with a size limit, that the agent can edit with tools; some blocks can be set read-only. | The self core is a set of small, size-capped blocks always in a voice’s wake. Read-only blocks = the guarded parts only Ish edits. |
+| [Bai et al. 2022, Constitutional AI](https://arxiv.org/abs/2212.08073) (not read in full) | A short written list of principles guides critique and revision of the model’s own outputs. | The Laws play that part. Conventions are the softer, changeable layer under them. |
+| [Shinn et al. 2023, Reflexion](https://arxiv.org/abs/2303.11366) (not read in full) | After an attempt, the agent writes a verbal lesson to an episodic memory and uses it next time, with no weight change. | A “lesson” hyper prompt after notable tasks. Lessons that repeat become **habits** in the self. |
+| [Park et al. 2023, Generative Agents](https://arxiv.org/abs/2304.03442) (already in the main tab) | Periodic reflection turns many memories into higher-level beliefs, including beliefs about oneself. | A weekly self review that proposes changes to perceptions and habits. |
 | [Fernando et al. 2023, Promptbreeder](https://arxiv.org/abs/2309.16797) (not read in full) | An LLM evolves task prompts using mutation prompts, and also evolves the mutation prompts themselves (self-referential). | The three-level ladder: prompts, meta prompts that change prompts, hyper prompts that govern how the mind judges and changes itself. Changes are scored against signals before they stick. |
 | [Chen et al. 2025, Persona vectors](https://arxiv.org/abs/2507.21509) (not read in full) | Traits such as sycophancy show up as directions inside a model; they can be monitored and steered. | We cannot reach model internals through Claude Code, so LucyTop measures character **from behaviour** (text and outcomes) instead. Same goal: personality as something you watch on gauges and turn with dials **(guess: behaviour-based drift is a weaker proxy)**. |
 
 ### What the self holds
 
-Six parts, each a set of ideas with the ordinary idea fields (text and revisions, author, source, confidence, lineage, `related`). Ish's five words plus the settings:
+Six parts, each a set of ideas with the ordinary idea fields (text and revisions, author, source, confidence, lineage, `related`). Ish’s five words plus the settings:
 
 1. **Self description.** Who LucyTop is, and who each voice is: role (Mike consciousness, Luke executive function, Lucy action, the librarian memory), character, tone, strengths, limits. One shared part and one part per voice.
-2. **Perceptions.** How the mind sees: Ish (preferences, rhythms; nothing about Ish is assumed, only what evidence shows), each voice of the others, the machine, and itself. Each perception has a confidence and a source. This absorbs today's Stacks `models/` folder.
+2. **Perceptions.** How the mind sees: Ish (preferences, rhythms, what annoys him is not assumed; only what evidence shows), each voice of the others, the machine, and itself. Each perception has a confidence and a source. This absorbs today’s Stacks `models/` folder.
 3. **Conventions.** Agreed ways of working that are not Laws: naming, formats, when to ask versus act, how to hand work over, how to report. Usually set by Ish or agreed in Talk.
-4. **Habits.** Learned routines and defaults with evidence behind them, for example "run the tests before suggesting a commit". Habits come from repeated lessons and can fade if the evidence stops.
+4. **Habits.** Learned routines and defaults with evidence behind them, for example “run the tests before suggesting a commit”. Habits come from repeated lessons and can fade if the evidence stops.
 5. **Prompts.** The voice prompts, meta prompts and hyper prompts the mind thinks with. They live in the catalog like other know-how, but the self owns them and lists which ones each voice uses.
 6. **Settings.** The current value of every dial (below). Changing a setting is a self change like any other.
 
@@ -429,8 +459,8 @@ Outside the self and above it: **the Laws** and the Stacks `instructions/` pages
 ### Where it lives and how it is versioned
 
 - A `self/` folder in the Stacks git repo: `self/shared.md`, `self/mike.md`, `self/luke.md`, `self/lucy.md`, `self/librarian.md`, `self/dials.toml`, and links to the prompts in the catalog **(guess at layout)**.
-- Every change is a git commit carrying who made it, why (the evidence or Ish's words), and the gauge readings at the time. Each entry is also an idea in the graph, so a change shows up as a revision with lineage, and the bus records a `self.changed` event.
-- Ish can mark a version "known good" (a tag) and roll the whole self back to it in one step.
+- Every change is a git commit carrying who made it, why (the evidence or Ish’s words), and the gauge readings at the time. Each entry is also an idea in the graph, so a change shows up as a revision with lineage, and the bus records a `self.changed` event.
+- Ish can mark a version “known good” (a tag) and roll the whole self back to it in one step.
 - Self-tuned changes enter a watch window, as self-tuning does today: 3 days for fast dials, 7 for thresholds, 28 for slow ones. If the gauges they aim at get worse, the change rolls back by itself and says so.
 
 ### Who may change what
@@ -441,37 +471,39 @@ Outside the self and above it: **the Laws** and the Stacks `instructions/` pages
 | Guarded lines (anything Ish pins in the self) | Edits | Proposes | Propose via Mike |
 | Initiative and usage dials | Edits | Proposes | — |
 | Hyper prompts | Edits | Proposes **(guess: owner approves, because these change how the mind judges itself)** | — |
-| Self description, conventions, voice prompts, meta prompts | Edits | Drafts, shows, applies on Ish's OK, can undo (Law 8) | Propose for their own section |
+| Self description, conventions, voice prompts, meta prompts | Edits | Drafts, shows, applies on Ish’s OK, can undo (Law 8) | Propose for their own section |
 | Habits, perceptions | Edits | Applies small evidence-backed changes, visible in the change log (Law 9) | Propose |
-| Attention, memory and prediction dials (no caps; Ish's rule) | Turns any dial | Nudges slowly, watched, rolled back if the gauges get worse (Law 9) | — |
+| Attention, memory and prediction dials (no caps; Ish’s rule) | Turns any dial | Nudges slowly, watched, rolled back if the gauges get worse (Law 9) | — |
 
-Rules that hold everywhere: one voice never edits another voice's section; every change is visible on the Behaviour panel and in Talk if it touches how a voice speaks; nothing in the self can loosen a Law.
+Rules that hold everywhere: one voice never edits another voice’s section; every change is visible on the Behaviour panel and in Talk if it touches how a voice speaks; nothing in the self can loosen a Law.
 
 ### How the self feeds each voice
 
 When Mike wakes a voice, the wake packet is assembled in a fixed order **(guess at order)**:
 
 1. The Laws.
-2. **Self core**, always in: the shared self description plus that voice's own description, conventions and current dial values that change how it speaks. Kept small (a dial: more or less) and kept stable at the top so it changes rarely.
+2. **Self core**, always in: the shared self description plus that voice’s own description, conventions and current dial values that change how it speaks. Kept small (a dial: more or less) and kept stable at the top so it changes rarely.
 3. **Recalled self**: the habits, perceptions and conventions that recall finds relevant to this task, from the lowest level up, like any other recall.
 4. For Mike and the librarian only: **hyper context** (below) and the hyper prompts in play.
 5. Front of mind, the task, and its context.
 
 So all voices share one self and differ only in their own sections, which is how one mind can have several voices (Q6).
 
+Each part of the packet is a set of idea lines (one claim, its handle, who holds it, how sure, why it is here), not prose, so the self core stays small and a voice can expand only what it needs (doc 60 §3.2).
+
 ### Prompts, meta prompts and hyper prompts
 
-Three levels, after Nelson and Narens' object level and meta level, with one more step:
+Three levels, after Nelson and Narens’ object level and meta level, with one more step:
 
-- **Prompt** (object level): tells a voice what to do about the world. "Summarise this log."
-- **Meta prompt**: a prompt that makes or changes prompts, given context. "Write the prompt Lucy should get for this task", "repair this prompt after it failed".
-- **Hyper prompt** (Ish's term): a prompt about metacognition. It tells the mind how to watch and steer its own thinking: am I sure, where does this come from, is this worth the usage, am I stuck, should I ask, who should do this, what did I learn. Hyper prompts govern the meta level, including when meta prompts run and whether their output is kept.
+- **Prompt** (object level): tells a voice what to do about the world. “Summarise this log.”
+- **Meta prompt**: a prompt that makes or changes prompts, given context. “Write the prompt Lucy should get for this task”, “repair this prompt after it failed”.
+- **Hyper prompt** (Ish’s term): a prompt about metacognition. It tells the mind how to watch and steer its own thinking: am I sure, where does this come from, is this worth the usage, am I stuck, should I ask, who should do this, what did I learn. Hyper prompts govern the meta level, including when meta prompts run and whether their output is kept.
 
-**Hyper context** is what a hyper prompt reasons over: information about the mind itself rather than the world. It holds the self core, the gauges (calibration, corrections, usage left), the track record on similar tasks, what each voice is doing and holding, recent self changes and their watch status, and the provenance of the ideas in play. Plain context answers "what is going on out there"; hyper context answers "how am I doing, and how do I know".
+**Hyper context** is what a hyper prompt reasons over: information about the mind itself rather than the world. It holds the self core, the gauges (calibration, corrections, usage left), the track record on similar tasks, what each voice is doing and holding, recent self changes and their watch status, and the provenance of the ideas in play. Plain context answers “what is going on out there”; hyper context answers “how am I doing, and how do I know”.
 
 ### Gauges (read-only)
 
-The protoself and the monitoring side. Today's `signals.py` names are kept; new ones are marked new.
+The protoself and the monitoring side. Today’s `signals.py` names are kept; new ones are marked new.
 
 - **Usage:** tokens used today per voice (new), share of the subscription window used and time to reset (new), wakes per hour (new), `handled_without_voice`.
 - **Attention:** front-of-mind count (new), `focus_flicker`, `working_set_hit`, `anticipation_hit`, `surprise_wakes`, `false_wakes`, `forecast_hits`, `prediction_error`.
@@ -483,23 +515,25 @@ The protoself and the monitoring side. Today's `signals.py` names are kept; new 
 
 ### Dials (adjustable)
 
-Ish's rule (Dec 17): **no hard caps on behaviour.** No allowances such as "6 out of 10" or "so many actions an hour". Every behaviour has metrics (the gauges above) and a **response dial** that says which way to move it: **lessen, hold or strengthen**, a little or a lot. A turn of a dial is a nudge, not a limit. The voice shifts that way, and the gauges under the dial show whether it moved.
+Ish’s rule (Dec 17): **no hard caps on behaviour.** No allowances such as “6 out of 10” or “so many actions an hour”. Every behaviour has metrics (the gauges above) and a **response dial** that says which way to move it: **lessen, hold or strengthen**, a little or a lot. A turn of a dial is a nudge, not a limit. The voice shifts that way, and the gauges under the dial show whether it moved.
 
-Under each dial sit the numbers the code needs (thresholds, gains, half-lives). A nudge moves them, but they are internal arithmetic, not limits on what a voice may do **(guess: today's selfmod ranges stay only as sanity bounds on that arithmetic)**.
+Under each dial sit the numbers the code needs (thresholds, gains, half-lives). A nudge moves them, but they are internal arithmetic, not limits on what a voice may do **(guess: today’s selfmod ranges stay only as sanity bounds on that arithmetic)**.
 
 Who turns them: Ish turns any dial. **Mike** = Mike may nudge it himself, logged and watched. **Propose** = Mike suggests, Ish applies.
 
 - **Character, per voice** (Propose): talks more or less; warmer or more formal; more or less direct; more or less humour; explains more or less; asks more or assumes more; volunteers ideas more or less; pushes back on Ish more or less. *Gauges:* character drift, `owner_corrections`, `agreement_rate`.
-- **Initiative and usage, per voice** (Ish): acts on its own more or less (today's levels Quiet, Notice, Suggest, Act light become named stops along this dial, not caps **(guess)**); spends usage more or less freely; leans the shared usage toward or away from this voice. *Gauges:* usage, `proposals_accepted`, `false_wakes`, approvals waiting.
-- **Thinking** (Propose): holds more or fewer things in front of mind; wakes voices more or less readily; checks its own work more or less; asks before acting more or less; seeks a second voice's view more or less; reflects more or less often; carries more or less of the self into each wake. *Gauges:* `focus_flicker`, `handled_without_voice`, `false_wakes`, `confidence_calibration`, `owner_corrections`, usage.
+- **Initiative and usage, per voice** (Ish): acts on its own more or less (today’s levels Quiet, Notice, Suggest, Act light become named stops along this dial, not caps **(guess)**); spends usage more or less freely; leans the shared usage toward or away from this voice. *Gauges:* usage, `proposals_accepted`, `false_wakes`, approvals waiting.
+- **Thinking** (Propose): holds more or fewer things in front of mind; wakes voices more or less readily; checks its own work more or less; asks before acting more or less; seeks a second voice’s view more or less; reflects more or less often; carries more or less of the self into each wake. *Gauges:* `focus_flicker`, `handled_without_voice`, `false_wakes`, `confidence_calibration`, `owner_corrections`, usage.
 - **Attention** (Mike): notices change more or less; gets used to repeats faster or slower; spreads attention wider or narrower; lets the moment fade faster or slower. Underneath: the `mind.*` gain, spread, surprise and habituation numbers. *Gauges:* `surprise_wakes`, `false_wakes`, `working_set_hit`, `anticipation_hit`.
-- **Memory** (Mike; dormancy is Ish's): merges similar ideas more or less; keeps ideas accessible longer or shorter; links more or less freely; lets ideas go dormant sooner or later. Underneath: the `memory.*` thresholds and access numbers. *Gauges:* `near_duplicate_share`, `singleton_share`, `recall_usefulness`, `resurrection`.
+- **Memory** (Mike; dormancy is Ish’s): merges similar ideas more or less; keeps ideas accessible longer or shorter; links more or less freely; lets ideas go dormant sooner or later. Underneath: the `memory.*` thresholds and access numbers. *Gauges:* `near_duplicate_share`, `singleton_share`, `recall_usefulness`, `resurrection`.
 - **Prediction** (Mike): forecasts further or nearer; picks up rhythms and trends faster or slower. *Gauges:* `forecast_hits`, `prediction_error`.
 - **Self-change** (Ish): changes itself more or less readily; watches its changes longer or shorter; rolls back more or less eagerly. *Gauges:* self changes, changes under watch, rollbacks.
 
+**Circuit breakers, not caps (Ish, Dec 17).** What stops a runaway loop is a breaker, not an allowance. A breaker watches for voice turns, relays or acts that add no new idea, link or outcome. When it trips it pauses that loop only, tells Ish what tripped and why, and offers a resume. Its sensitivity is a dial (trips sooner or later) with gauges (trips this week, loops paused, resumes). Today’s fixed limits in the code stay until the breakers are built and tested, then become their starting dials. Message size bounds stay: they are sanity bounds, not behaviour.
+
 ### Prompt lists
 
-**Prompts (object level), today in `config/prompts`:** `luke`, `lucytop_claude`, `lazy_agent`, `lazy_intent`, `collector_digest`, `file_summary`, `log_summary`, `mind_label`, `memory_coalesce`, `memory_fragment`, `memory_propose`, `stacks_refresh`. Rules, not prompts: `laws`, `laws_librarian`. New, needed: `mike` (Mike's voice), `librarian` (if it gets a voice), `input_kind` (the 13 kinds), `recall_answer` (answer from recalled lines with sources), `stacks_page` (gist + related + source).
+**Prompts (object level), today in `config/prompts`:** `luke`, `lucytop_claude`, `lazy_agent`, `lazy_intent`, `collector_digest`, `file_summary`, `log_summary`, `mind_label`, `memory_coalesce`, `memory_fragment`, `memory_propose`, `stacks_refresh`. Rules, not prompts: `laws`, `laws_librarian`. New, needed: `mike` (Mike’s voice), `librarian` (if it gets a voice), `input_kind` (the 13 kinds), `recall_answer` (answer from recalled lines with sources), `stacks_page` (gist + related + source).
 
 **Meta prompts, today:** `meta_prompter` (its meta prompting method), `optimize_recipe`, `optimize_sage`. New: `prompt_for_voice` (write the prompt a voice should get for this task), `prompt_repair` (rewrite a prompt after a failure, with the failure as evidence), `prompt_variant` (make a variant to try against the current one), `tool_card` (describe a new tool for the catalog), `compose_idea` (write a composite idea from a group).
 
@@ -518,14 +552,14 @@ Who turns them: Ish turns any dial. **Mike** = Mike may nudge it himself, logged
 
 ### Open questions for Ish
 
-- **S1.** Should hyper prompts be owner-only to change (the guess), or can Mike apply them like voice prompts?
-- **S2.** One self with a section per voice (the guess, following "the voices are one mind"), or a full self per voice?
-- **S3.** Character dials as named presets with fine sliders underneath (the guess), or sliders only?
+- **S1.** Should hyper prompts be owner-only to change (my guess), or can Mike apply them like voice prompts?
+- **S2.** One self with a section per voice (my guess, following “the voices are one mind”), or a full self per voice?
+- **S3.** Character dials as named presets with fine sliders underneath (my guess), or sliders only?
 - **S4.** May Mike update his perceptions of you quietly with evidence (shown in the change log), or should every change to how he sees you be shown and confirmed first?
 
 ### References for the theory of self
 
-Papers on arXiv are linked by their arXiv pages; DOIs were not checked. "Not read in full" means only the abstract or a summary page was read. Metzinger 2003 and Damasio 2010 are books and were not read. Conway and Pleydell-Pearce 2000 (Psychological Review) and Packer et al. 2023 are cited from memory.
+Papers on arXiv are linked by their arXiv pages; DOIs were not checked from this workspace. “Not read in full” means I read the abstract or a summary page only. Metzinger 2003 and Damasio 2010 are books and were not read. Conway and Pleydell-Pearce 2000 (Psychological Review) and Packer et al. 2023 are cited from memory.
 
 ## References
 
