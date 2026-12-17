@@ -1,0 +1,27 @@
+# The evaluation questions' format (src/lucytop/knowledge/evals.py load_questions; Beta 3 M0). The shipped examples
+# (config/data/evals/questions.yaml) are made up and ask about the simulated day; the owner's own questions live in
+# <data folder>/evals/questions.yaml, never in the repo. Beyond this format, in code: ids are unique; single expects at
+# least 1 item, multi_hop at least 2, unanswerable none; an expected item has a ref or text.
+type: map
+fields:
+  questions:
+    type: list
+    required: true
+    min: 1
+    max: 500
+    items:
+      type: map
+      fields:
+        id: {type: text, required: true, min: 1, max: 40}
+        question: {type: text, required: true, min: 3, max: 500}
+        type: {type: text, required: true, choices: [single, multi_hop, unanswerable]}   # multi_hop: every expected item is needed
+        answer: {type: text, max: 1000}      # the right answer, for people; not scored (no model judges)
+        note: {type: text, max: 500}
+        expect:                              # the items recall should bring back
+          type: list
+          max: 10
+          items:
+            type: map
+            fields:
+              ref: {type: text, min: 1, max: 300}     # an item's id, ref or cite (memory:m:…, stack:people/owner.md)
+              text: {type: list, min: 1, max: 10, items: {type: text, min: 2, max: 300}}   # or: its title or text holds one of these

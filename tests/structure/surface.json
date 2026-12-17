@@ -3028,5 +3028,61 @@
   "says",
   "serve",
   "tombstone"
+ ],
+ "lucy_evals.py": [
+  "AT",
+  "DIRECTION",
+  "EXAMPLES",
+  "FORMAT",
+  "KNOWS",
+  "PARTS",
+  "SCHEMA",
+  "TYPES",
+  "USAGE",
+  "add_flags",
+  "child",
+  "folder",
+  "forget",
+  "load_questions",
+  "main",
+  "rebaseline",
+  "record",
+  "recordings",
+  "report",
+  "run",
+  "run_cli",
+  "save",
+  "score",
+  "status",
+  "wanted"
+ ],
+ "lucy_replay.py": [
+  "Clock",
+  "DATA",
+  "DAY",
+  "DIM",
+  "EVALS",
+  "HashEmbedder",
+  "Replay",
+  "VOICES",
+  "deterministic",
+  "load",
+  "stamp",
+  "text"
+ ],
+ "lucy_replay_machine.py": [
+  "DAY",
+  "MachineDay",
+  "VOICES",
+  "launchctl",
+  "load",
+  "text"
+ ],
+ "lucy_replay_real.py": [
+  "MADE",
+  "MADE_TOPICS",
+  "RealDay",
+  "TABLES",
+  "made_by_mind"
  ]
 }

@@ -1,0 +1,46 @@
+# Made-up example questions about the simulated day (day.yaml), asked when that day ends. The format is
+# config/data/schemas/evals.yaml. The owner's own questions live in <data folder>/evals/questions.yaml, never here.
+questions:
+  - id: ex-disk-cause
+    question: "what was really making the disk slow?"
+    type: single
+    expect: [{text: ["it's Dropbox re-syncing after the reinstall"]}]
+    answer: "Dropbox re-syncing after its reinstall, not Spotlight."
+  - id: ex-mds-stores
+    question: "what does mds_stores do?"
+    type: single
+    expect: [{text: ["Spotlight metadata store server"]}]
+    answer: "It is the Spotlight metadata store server."
+  - id: ex-backup-rule
+    question: "what is my rule about backups before updating?"
+    type: single
+    expect: [{text: ["never update without a fresh backup", "back up to Backup before an update"]}]
+    answer: "Never update without a fresh backup."
+  - id: ex-overnight
+    question: "did the Time Machine run take longer than usual?"
+    type: single
+    expect: [{text: ["took twice as long as usual"]}]
+    answer: "Yes, about twice as long."
+  - id: ex-work-with
+    question: "who do I work with on design?"
+    type: single
+    expect: [{text: ["Marta Ruiz"]}]
+    answer: "Marta Ruiz."
+  - id: ex-update-plan
+    question: "what must happen before the macOS update, and which update is it?"
+    type: multi_hop
+    expect: [{text: ["never update without a fresh backup", "back up to Backup before an update", "backup must finish"]}, {text: ["macOS 15.3"]}]
+    answer: "A fresh backup first; the update is macOS 15.3."
+  - id: ex-dropbox-pattern
+    question: "why is the disk slow, and has that cause shown up before this month?"
+    type: multi_hop
+    expect: [{text: ["it's Dropbox re-syncing after the reinstall"]}, {text: ["3 slow-disk episodes this month"]}]
+    answer: "Dropbox re-syncing; it lines up with three slow-disk episodes this month."
+  - id: ex-unknown-birthday
+    question: "when is my sister's birthday?"
+    type: unanswerable
+    answer: "It doesn't know."
+  - id: ex-unknown-flight
+    question: "which seat did I book on the flight to Lisbon?"
+    type: unanswerable
+    answer: "It doesn't know."

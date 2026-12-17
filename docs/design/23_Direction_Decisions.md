@@ -852,4 +852,7 @@ The owner's rulings from the Dec 16 working session. The designs are 52 (archite
 - (owner, Dec 17) **The Pad renders anything, beyond the ready-made views; Markdown and plain text are its default** when it works as a scratch pad or shared workspace (54 §3.1, §12.8).
 - (owner, Dec 17) **Ideas form on their own from the stream, never on command;** there is no "generate an idea" (55 Form, 52 §10.7, 54 §12.7).
 - (owner, Dec 16) **Plan the move to the next beta for Claude Code to implement, with milestones and user test points:** 56 (M0–M10, released as Beta 3; the name is still the owner's to confirm).
+- (owner, Dec 16, M0) **The evaluation set is the owner's and stays private.** Their real questions live in the data folder (`<data>/evals/questions.yaml`); the repo holds only the format and made-up examples.
+- (owner, Dec 16, M0) **The owner's forget also erases from the evaluation copies** (the recorded day, the frozen library and mind, the questions and the reports). A copy that can't be cleaned is deleted (`erase.evals`, `evals.forget`).
+- (owner, Dec 16, M0) **The library and the mind are frozen with the recorded day** (about 1.4 GB), so a score changes only when the code does. The baseline is written once and replaced only by `--evals rebaseline`.
 - **Open, waiting on the owner: Law 6.** Proposed wording: "Mike, the consciousness, listens, discerns and referees; Luke plans; Lucy acts; the librarian remembers and reflects." 48 and `config/prompts/laws.md` are unchanged until the owner adopts it (52 §8). Needed by M5 in 56.
