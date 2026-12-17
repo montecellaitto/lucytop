@@ -74,7 +74,7 @@ PRUNABLE = "COALESCE(status, '') NOT IN ('hypothesis', 'retired')"   # pruning n
 OWNER_SET = "NOT (kind='mentions' AND rel='part_of' AND created_by='owner' AND status='fact' AND valid_to IS NULL)"
 SOFT = ("predicts", "similar", "mentions", "co_occurs")   # soft statements: their weight fades (mind.edge_half_life_days) and
 # they are pruned; co_occurs: the retired co-occurrence links (doc 51 §5 row 3.3), left to fade
-KINDS = ("entity", "episode", "memory", "concept", "idea", "page")   # page: a Stacks page (plan 42 T4a), stack:<path>
+KINDS = ("entity", "episode", "memory", "concept", "idea", "page", "term")   # term: a word a statement uses that names nothing known; page: a Stacks page (plan 42 T4a), stack:<path>
 FIXED = "stack:"   # the source of an owner fact from a Stacks page's fixed text (Mind.fixed): pinned, hard, never closed by
 # a reading; a trusted collector fact that contradicts one opens one deduplicated Decision and changes nothing
 FIXED_ROW = f"pinned=1 AND created_by='owner' AND source LIKE '{FIXED}%'"
@@ -933,7 +933,7 @@ class Mind:
         if self.db.execute("SELECT 1 FROM nodes WHERE id=?", (term,)).fetchone():
             return term
         row = self.db.execute("SELECT id FROM nodes WHERE lower(label)=lower(?) ORDER BY last_seen DESC LIMIT 1", (term,)).fetchone()
-        return row[0] if row else self.node(f"idea:{term}", "idea", term, now=now)
+        return row[0] if row else self.node(f"term:{term}", "term", term, now=now)
 
     def _memory(self, mid, now):
         """The node memory:<id> for a memory of state.sqlite3 (knowledge/memory.py), labelled with its text, and its

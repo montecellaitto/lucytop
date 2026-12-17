@@ -490,7 +490,7 @@ def _out(hit, score, why):
     if hit.get("local_only"):
         out["local_only"] = True
     out.update({k: mask(hit[k]) for k in ("stack_kind", "cloud") if hit.get(k)})   # what cloud_ok reads again later
-    out.update({k: mask(hit[k]) for k in ("status", "cite") if hit.get(k)})   # archived; the reference a voice cites
+    out.update({k: mask(hit[k]) for k in ("status", "cite", "against") if hit.get(k)})   # archived; the reference a voice cites; what is newer and says otherwise
     out.update({k: mask(hit[k]) for k in ("by",) if isinstance(hit.get(k), str)})   # a page's author
     if hit.get(lucy_stacks.AUTONOMOUS) is True:
         out[lucy_stacks.AUTONOMOUS] = True
@@ -807,6 +807,7 @@ def _memories(keys):
                                      **({"owner": True} if r["explicit"] else {}),   # the owner's own memory
                                      **({"status": ARCHIVED, "access": lucy_memory.accessibility(r)} if r["status"] != "active" else {}),
                                      **({"hidden": True} if memory_hidden(r["status"], r["hints"]) else {}),
+                                     **({"against": a} if (a := lucy_memory.against(db, r["id"])) else {}),
                                      **({"local_only": True} if not lucy_stacks.cloud_ok(
                                          {"kind": "memory", "hints": r["hints"], "sources": r["sources"]}) else {})}
         return found

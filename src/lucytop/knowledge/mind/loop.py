@@ -55,7 +55,7 @@ class Loop(threading.Thread):
 
     def recalled(self, agent, hits):
         """Librarian.on_recall: queue what an agent recalled (the mind's connection belongs to this thread)."""
-        self.recalls.append((agent, [{k: h.get(k) for k in ("id", "kind", "title", "ref", "text", "stack_kind", "cite", "status")}
+        self.recalls.append((agent, [{k: h.get(k) for k in ("id", "kind", "title", "ref", "text", "stack_kind", "cite", "status", "strength")}
                                      for h in hits if isinstance(h, dict)]))
 
     def used(self, voice, refs):
@@ -122,7 +122,7 @@ class Loop(threading.Thread):
         """What an agent recalled joins its activation; a voice's recall is also what its turn used (mark_used)."""
         self.mind.on_recall(agent, hits)
         if agent in lucy_mind.VOICES:
-            self.mind.mark_used(agent, [h["id"] for h in hits if isinstance(h.get("id"), str)])
+            self.mind.mark_used(agent, [h["id"] for h in hits if isinstance(h.get("id"), str) and not (h.get("status") == "archived" and h.get("strength") == "weak")])   # a weak match never wakes a faded idea
 
     def _voice_of(self, source, refs):
         """The voice an entry seeds (as ingest does): lucy for the collector, tasks and pane C; luke for the rest."""

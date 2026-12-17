@@ -82,6 +82,8 @@ def _files(db):
 def _take(db, old):
     db.execute("INSERT OR IGNORE INTO main.nodes SELECT id, kind, label, ref, created, last_seen, meta FROM graph.nodes WHERE "
                "kind IN ('entity', 'episode', 'page') AND json_extract(meta, '$.gone') IS NULL")
+    db.execute("INSERT OR IGNORE INTO main.nodes SELECT id, 'term', label, ref, created, last_seen, meta FROM graph.nodes WHERE kind='idea' AND "
+               "id IN (SELECT src FROM graph.edges WHERE kind='statement' AND valid_to IS NULL UNION SELECT dst FROM graph.edges WHERE kind='statement' AND valid_to IS NULL)")
     have = {r[1] for r in db.execute("SELECT * FROM graph.pragma_table_info('edges')")}
     cols = ", ".join(c if c in have else f"NULL AS {c}" for c in COLUMNS.split(", "))
     ends = " AND ".join(f"EXISTS (SELECT 1 FROM nodes n WHERE n.id={end})" for end in ("e.src", "e.dst"))

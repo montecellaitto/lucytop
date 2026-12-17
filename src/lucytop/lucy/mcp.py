@@ -1663,6 +1663,7 @@ def recall(query: str, kinds: str = "", k: int = 8, rerank: bool = False) -> str
         if isinstance(h, dict):
             old = ", archived" if h.get("status") == "archived" else ""   # an archived page or faded memory: ranked down
             old += ", old: re-check before acting" if h.get("old") else ""
+            old += f", something newer says otherwise: {h['against'][:120]}" if h.get("against") else ""
             sure = f", {lucy_monologue.STRENGTH_WORDS[h['strength']]}" if lucy_monologue.STRENGTH_WORDS.get(h.get("strength")) else ""
             lines += ["> "+_clean(f"[{h.get('why')}{sure}{old}] {h.get('title')} — {h.get('ref')}", 400).replace("\n", " "),
                       _quoted(h.get("text"), most)]

@@ -985,6 +985,8 @@ def _why(hit, state, now):
         parts.append("old: re-check before acting")
     if hit.get("status") == "archived":
         parts.append("archived")
+    if hit.get("against"):
+        parts.append(f"something newer says otherwise: {clean(hit['against'], 120, False)}")
     if hit.get("also"):
         parts.append(f"and {int(hit['also'])} more like it")
     if hit.get("episode") is not None and hit.get("kind") != "episode":   # summary attached: the episode it was in

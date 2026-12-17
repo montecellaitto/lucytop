@@ -54,7 +54,7 @@ def test_snapshot_on_focus_close(stores):
     got = lucy_snapshot.snapshot("lucy", "focus_closed", mind_db=mind.db, state=state, task="fix nginx", now=NOW)
     assert got is not None
     (row,) = snapshots(state)
-    assert row["id"] == got and row["form"] == "snapshot" and row["status"] == "active"
+    assert row["id"] == got and row["form"] == "snapshot" and row["status"] == "archived"   # found, never in mind itself
     assert "lucy" in row["sources"]
     text = row["text"]
     assert "focus closed" in text and "fix nginx" in text and "looking at the nginx reload" in text
