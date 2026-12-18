@@ -175,3 +175,6 @@ lucy_model_jobs.py: src/lucytop/models/jobs.py        # new in plan 34 Task 2: m
 lucy_model_actions.py: src/lucytop/models/actions.py  # new in plan 34 Task 4: light and heavy model actions, carried out through Decisions
 lucy_fingerprint.py: src/lucytop/knowledge/fingerprint.py
 lucy_ladder.py: src/lucytop/knowledge/ladder.py
+lucy_session.py: src/lucytop/plane/session.py
+lucy_usage.py: src/lucytop/plane/usage.py
+lucy_self.py: src/lucytop/knowledge/self.py

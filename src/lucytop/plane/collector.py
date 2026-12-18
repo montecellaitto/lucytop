@@ -28,10 +28,10 @@ import lucytop.plane.statusline as lucy_statusline
 import lucytop.core.secrets as lucy_secrets
 import lucytop.plane.store as store
 
-SCOPES = ("all", "service", "interactive", "tasks", "librarian")
+SCOPES = ("all", "service", "interactive", "tasks", "librarian", "session")
 # The children a collector of scope all/service supervises: (scope, the switch that turns it on); argv is
 # lucy_service.argv(scope), restart timing <scope>.restart_seconds|restart_max_seconds.
-CHILDREN = (("tasks", "tasks.enabled"), ("librarian", "knowledge.enabled"))
+CHILDREN = (("tasks", "tasks.enabled"), ("librarian", "knowledge.enabled"), ("session", "session.enabled"))
 
 
 def default_jobs(scope="all"):
@@ -61,7 +61,7 @@ def lock(scope):
 
 
 def _supervise(stop):
-    """The children of a collector of scope all/service (CHILDREN: the task runner, the librarian), each kept running by
+    """The children of a collector of scope all/service (CHILDREN: tasks, librarian and session host), each kept running by
     a plane/tasks.py Supervisor and stopped with stop; None when every switch is off."""
     import lucytop.plane.service as lucy_service
     import lucytop.plane.tasks as lucy_tasks
@@ -488,6 +488,11 @@ def main(argv, sleep=None, tries=None):
         waited += 1
         held = lock(args.scope)
     if held is None:
+        return 0
+    if args.scope == "session":
+        from lucytop.plane import session
+        with held:
+            session.run(stop)
         return 0
     if args.scope == "tasks":
         import lucytop.plane.tasks as lucy_tasks

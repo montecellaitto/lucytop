@@ -455,6 +455,9 @@ class Nudger:
                     return "paused"
             except Exception:
                 return "paused"   # unreadable flag: paused
+            from lucytop.plane import session
+            if lucy_config.get("session.enabled") and session.online(db):
+                return "busy"
             if lucy_handoff.busy(db, self.key) or not lucy_handoff.turn_ended(db, self.key) or in_turn(self.voice, db):
                 return "busy"   # an open turn, or an earlier nudge's mark not yet ended
             if now-lucy_handoff._last_end(db, self.key) < quiet_seconds():   # quiet since the last turn ended

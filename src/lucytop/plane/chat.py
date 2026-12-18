@@ -1,4 +1,6 @@
-"""The group chat (plan 44 T4b): the owner talks into the stream as a person, and Lucy and Luke both hear it.
+"""Owner input and group chat. The session host uses route() and session.accept() for --say and for a connected
+Mind window. A leading list of @names addresses those voices in order. The pane delivery rules below still apply to
+pane prompts, an offline Mind window and the session.enabled=false fallback.
 
 - **The owner's stream** (`stream.owner`, speaker "You") is written only by the owner's doors (DOORS): the Mind
   window's "Say to everyone ›" line (door mind), `lucytop.py --say` (door cli: refused from inside a voice's pane, by
@@ -419,7 +421,7 @@ def _circles(conv, vectors):
     return lines[0]["at"], run[-1][1][0]["id"], lines
 
 
-def _owner_line(db, text, to, door, unsure=False, thread=None, new=None, ask=None, at=None):
+def _owner_line(db, text, to, door, unsure=False, thread=None, new=None, ask=None, at=None, intent=None, local_only=None):
     """One line in the owner's stream (journal source user, refs voice owner, monologue stream) and its bus event: (the
     journal id, the event id). A You? line is not the owner's word for it: an utterance on UNSURE_TOPIC, from the pane.
     thread: the tag() of the conversation it joins; new: the name of the one it starts (its id is this line's journal
@@ -434,7 +436,8 @@ def _owner_line(db, text, to, door, unsure=False, thread=None, new=None, ask=Non
     if unsure:
         return entry, lucy_store.publish(db, UNSURE_TOPIC, OWNER, body, commit=False, src=f"pane:{to[0]}", cause=lucy_store.publish(
             db, "observe", "lucytop", {"why": "a line in a voice's pane that looks typed by LucyTop but isn't proven to be"}, commit=False, src="lucytop:hook"))
-    return entry, lucy_store.publish(db, TOPIC, OWNER, body, commit=False, src=lucy_message.door(door))
+    return entry, lucy_store.publish(db, TOPIC, OWNER, body, commit=False, src=lucy_message.door(door), intent=intent,
+                                     local_only=local_only, conversation=str(refs["thread"]["id"]) if intent else None)
 
 
 def _asked(line):
@@ -448,7 +451,7 @@ def address(text):
     return ((m.group(1).lower(),), text[m.end():]) if m else (VOICES, text)
 
 
-def say(text, door, *, tmux=None):
+def say(text, door, *, tmux=None, intent=None):
     # door "mind" is trusted as the owner's because no voice can reach the Mind window's line: MCP dashboard_key and
     # dashboard_click refuse the window (and `>` is in VOICE_REFUSED); keep it that way
     """The owner says text into the stream from an owner door (DOORS but the pane's, which is the hook's: prompted()):
@@ -462,6 +465,11 @@ def say(text, door, *, tmux=None):
         raise Refused(f"not an owner door: {door!r}")
     if door == "cli" and in_voice_pane(tmux):
         raise Refused("--say is the owner's: it is refused inside a voice's pane")
+    if lucy_config.get("session.enabled"):
+        from lucytop.plane import session
+        with lucy_store.connect() as db:
+            if door == "cli" or session.online(db):
+                return session.accept(db, text, door, intent)
     to, body = address(str(text or ""))
     body = _clean(body)
     if not body:
@@ -985,25 +993,98 @@ def heard(db, key, reply):
 # -- the command line ----------------------------------------------------------------------------------------------
 
 def add_flags(parser):
-    parser.add_argument("--say", metavar="TEXT", help="Say TEXT to Lucy and Luke (\"@lucy …\" or \"@luke …\" for one); "
-                                                      "refused inside a voice's pane; never decides anything")
+    parser.add_argument("--say", metavar="TEXT", help="Say TEXT through Mike. Only an owner door decides.")
+    parser.add_argument("--kind", choices=tuple(ROUTES), help="Correct the input kind for --say")
+    parser.add_argument("--self", nargs="*", metavar="ARG", help="Self pages, log, gauges, add SECTION TEXT, dial NAME STEP, tag NAME, restore NAME")
+    parser.add_argument("--resume-loop", type=int, metavar="ID", help="Resume a conversation held for lack of progress")
+    parser.add_argument("--undo", type=int, metavar="ASK", help="Undo a linked self change if it is still current")
+    parser.add_argument("--reply", type=int, metavar="ASK", help="Read Mike's latest response for ASK")
 
 
 def wanted(args):
-    return getattr(args, "say", None) is not None
+    return any(getattr(args, k, None) is not None for k in ("say", "reply", "self", "resume_loop", "undo", "kind"))
 
 
 def run_cli(args, out=None, tmux=None):
     import sys
     out = out or sys.stdout
     try:
-        got = say(args.say, "cli", tmux=tmux)
+        if getattr(args, "kind", None) and getattr(args,"say",None) is None:
+            raise ValueError("--kind needs --say")
+        if getattr(args, "self", None) is not None:
+            from lucytop.knowledge import self as identity
+            if in_voice_pane(tmux):
+                raise Refused("the self is an owner door")
+            with lucy_store.connect() as db:
+                print(identity.command(db, args.self), file=out)
+            return 0
+        for name in ("undo", "resume_loop"):
+            if getattr(args, name, None) is not None:
+                from lucytop.plane import session
+                if in_voice_pane(tmux):
+                    raise Refused("only the owner can undo or resume")
+                with lucy_store.connect() as db:
+                    fn = session.undo if name == "undo" else session.resume
+                    print(fn(db, getattr(args, name), by="cli"), file=out)
+                return 0
+        if getattr(args, "reply", None) is not None:
+            from lucytop.plane import session
+            if in_voice_pane(tmux):
+                raise Refused("only the owner reads the Reply")
+            with lucy_store.connect() as db:
+                print(json.dumps(session.response(db, args.reply), ensure_ascii=False, indent=2), file=out)
+            return 0
+        got = say(args.say, "cli", tmux=tmux, intent=getattr(args, "kind", None))
     except (Refused, ValueError) as exc:
         print(f"Error: {exc}", file=out)
         return 2
+    if "status" in got:
+        print(f"#{got['ask']} {got['intent']} → {', '.join(got['to'])} · {got['status']}", file=out)
+        return 0
     keys = [KEY[v] for v in got["to"]]
     done = try_now(keys, tmux)
     names = " and ".join(NAME[v] for v in got["to"])
     held = [VOICE[k] for k, r in done.items() if r not in ("typed",)]
     print(words("said", names=names) if not held else words("held", names=names), file=out)
     return 0
+
+
+ROUTES = {"shell": "terminal", "lazy": "lazy", "plan": "luke", "act": "lucy", "task": "luke",
+          "prompt": "mike", "context": "mind", "meta": "mike", "internal": "lucy", "question": "log",
+          "answer": "loop", "discussion": "mike", "other": "mike"}
+RULES = (
+    ("internal", r"^(?:/(?!\w+/)|(?:lucytop\b|pause|resume|initiative|approve|reject|forget|open the system map|set initiative)\b)"),
+    ("shell", r"^\$ "),
+    ("lazy", r"^(?:\?\?|(?:write|draft|show me|give me) (?:a |the )?(?:shell )?command|what(?:'s| is) eating)"),
+    ("meta", r"^(?:.*\b(?:meta ?prompt|(?:make|write|create|repair|generate|draft|improve) (?:a |the )?prompt)\b|how (?:are|do) you (?:decid|think)|explain_self)"),
+    ("task", r"^(?:task\b|remind me|every\b|schedule\b)|\b(?:by|every|each) (?:tomorrow|next|\w+day|week|month|\d)"),
+    ("plan", r"^(?:plan|design|outline|work out|figure out|come up with|help me plan|think through|how (?:can|should) (?:we|i))\b"),
+    ("act", r"^(?:(?:please|can you|could you) )?(?:empty|delete|remove|move|copy|rename|open|close|tidy|clean|fix|check|install|restart|run|start|stop|save|create|find|update|change)\b"),
+    ("context", r"^(?:context\b|remember\b|for context|fyi\b|note that|i prefer|my .+ is |the .+ (?:is|was|will be) )"),
+    ("answer", r"^(?:yes|no|yep|nope|the (?:first|second|third|last) one|answer:)\b"),
+    ("discussion", r"^(?:i(?:'m| am| think| wonder| feel)|let's|maybe|we should|what if|discuss|tell me about|hello|hi)\b"),
+    ("question", r"^(?:what|when|where|who|which|how|why|is|are|status|tasks|decisions|approvals|show (?:me )?(?:the )?(?:tasks|queue|approvals))\b"),
+    ("prompt", r"^(?:prompt|summari[sz]e|translate|compare|describe|explain|write|list|review)\b")
+)
+
+
+def route(db, text, override=None):
+    """One intent and its first destination. Corrections never change anyone's permissions."""
+    import shutil
+    from lucytop.lazy import route as lazy
+    line = text.strip().casefold().replace("’", "'")
+    address = re.match(r"@(lucy|luke|mike)\b", line)
+    kind = override or lucy_store._get_meta(db, "route."+digest(line))
+    if not kind:
+        if address:
+            kind = "prompt"
+        else:
+            first = line.split()[0]
+            kind = next((k for k, pattern in RULES if re.search(pattern, line)), "other")
+            if kind == "other" and not first.startswith(("/", "$", "?")):
+                executable = first in ("cd", "pwd", "echo", "export", "du", "df", "ps", "ls", "git", "grep", "cat", "top") or shutil.which(first)
+                if executable and lazy.decide(line, "command", check_syntax=False)[0] == "run":
+                    kind = "shell"
+    if kind not in ROUTES:
+        raise ValueError("unknown input kind")
+    return kind, address[1] if address and kind == "prompt" else ROUTES[kind]

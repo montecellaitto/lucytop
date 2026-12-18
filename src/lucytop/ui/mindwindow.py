@@ -2535,6 +2535,11 @@ class MindWindow(Feed):
         def job():
             try:
                 got = lucy_chat.say(text, "mind")
+                if "status" in got:
+                    feed.message = (f"#{got['ask']} {got['intent']} → {got['to'][0]} · {got['status']}", False)
+                    feed.bump()
+                    self.bump()
+                    return
                 done = lucy_chat.try_now([lucy_chat.KEY[v] for v in got["to"]], self.tmux_voice())
                 names = " and ".join(lucy_chat.NAME[v] for v in got["to"])
                 held = any(r != "typed" for r in done.values())
