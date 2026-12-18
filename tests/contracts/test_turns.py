@@ -210,3 +210,104 @@ def test_a_forget_reaches_every_message_of_a_turn(talk):
     assert "Quokka" not in json.dumps(rows) and of(rows, "tool.call")[0]["body"]["forgotten"]
     with lucy_store.connect() as db:
         assert not db.execute("SELECT COUNT(*) FROM events WHERE instr(payload, 'Quokka')").fetchone()[0]
+
+
+def test_hosted_turn_contract(monkeypatch):
+    import threading
+    from lucytop.plane import session
+    monkeypatch.setattr(chat, "in_voice_pane", lambda *a: False)
+    class Mike:
+        def turn(self, db, text, system, stop, receive):
+            receive({"type":"result", "usage":{"input_tokens":3, "output_tokens":2}})
+            return "Which archive?"
+    with lucy_store.connect() as db:
+        got = chat.say("Discuss the archive", "cli")
+        assert session.step(db, {"mike":Mike()}, threading.Event())
+        assert session.response(db, got["ask"])["answer"] == "Which archive?"
+    rows = kept()
+    assert of(rows, "say")[0]["intent"] == "discussion"
+    assert of(rows, "deliver")[0]["body"]["text"] == "Discuss the archive"
+
+
+def test_hosted_discussion_serial_turns_and_one_reply(monkeypatch):
+    import threading
+    from lucytop.plane import session
+    monkeypatch.setattr(chat, "in_voice_pane", lambda *_: False)
+    turns = []
+    class Voice:
+        def __init__(self, name):
+            self.name = name
+
+        def turn(self, db, text, system, stop, receive):
+            assert text.endswith("@luke @lucy compare two options")
+            if self.name == "lucy":
+                assert "Look at cost" in text
+            turns.append(self.name)
+            return "Look at cost." if self.name == "luke" else "And reliability."
+    with lucy_store.connect() as db:
+        got = chat.say("@luke @lucy compare two options", "cli")
+        voices = {n:Voice(n) for n in ("lucy","luke")}
+        for name in ("luke","lucy"):
+            assert session.step(db, voices, threading.Event())
+            assert turns[-1] == name
+        assert not session.step(db, voices, threading.Event())
+        reply = session.response(db,got["ask"])
+        assert "Look at cost" in reply["answer"] and "reliability" in reply["answer"]
+    rows = kept()
+    assert len(of(rows, "say")) == 1
+    assert len(of(rows, "deliver")) == 2
+    assert len({r["conversation"] for r in of(rows,"schedule")}) == 1
+
+
+def test_hosted_initiative_on_corpus(monkeypatch):
+    import threading
+    from lucytop.plane import session, usage
+    from lucytop.knowledge import dream
+    monkeypatch.setattr(dream, "idle", lambda **kw:(True, "idle"))
+    class Voice:
+        def turn(self, *args, **kwargs):
+            return "Noted."
+    with lucy_store.connect() as db:
+        chat._table(db)
+        usage.start(db)
+        lucy_store.publish(db, "mind.surprise", "librarian", {"wake":True, "felt":.9, "why":"Synthetic hot disk"})
+        usage.listen(db)
+        assert session.step(db, {"lucy":Voice(),"luke":Voice()}, threading.Event())
+    assert of(kept(),"wake")
+
+
+@pytest.mark.slow
+@pytest.mark.real_tools("git")
+def test_hosted_self_trace_and_rollback(monkeypatch):
+    import threading
+    from lucytop.plane import session
+    monkeypatch.setattr(chat, "in_voice_pane", lambda *_: False)
+    class Mike:
+        def turn(self, *args, **kwargs):
+            return 'Yes.\n```self\n{"perception":"The owner prefers lists.","quote":"I prefer lists."}\n```'
+    with lucy_store.connect() as db:
+        sent = chat.say("@mike I prefer lists.", "cli")
+        assert session.step(db, {"mike":Mike()}, threading.Event())
+        session.undo(db, sent["ask"], by="cli")
+    rows = kept()
+    assert of(rows,"self.changed","session:mike")[0]["cause"] == of(rows,"say")[0]["id"]
+    assert of(rows,"exec.out")[-1]["src"] == "owner:cli"
+
+
+def test_hosted_mcp_replies_on_the_log(monkeypatch):
+    import threading
+    from lucytop.plane import session
+    monkeypatch.setattr(chat, "in_voice_pane", lambda *_: False)
+    class Lucy:
+        def turn(self, *args, **kwargs):
+            monkeypatch.setenv("LUCY_PANE", "C")
+            monkeypatch.setenv("LUCY_HOSTED", "1")
+            def recall():
+                return "a recorded answer"
+            return lucy_mcp._on_bus(recall, {})
+    with lucy_store.connect() as db:
+        got = chat.say("@lucy read the record", "cli")
+        assert session.step(db, {"lucy":Lucy()}, threading.Event())
+        assert session.response(db, got["ask"])["answer"] == "a recorded answer"
+    rows = kept()
+    assert of(rows,"tool.result")[0]["cause"] == of(rows,"tool.call")[0]["id"]
