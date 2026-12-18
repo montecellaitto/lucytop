@@ -431,7 +431,7 @@ def test_default_recall_keeps_supported_plan_and_restart(data, monkeypatch, sett
     _, kdb = data
     plan = "design:terminals"
     library.upsert_doc(kdb, {"id": plan, "kind": "lucytop", "hard": True}, [
-        "### Leaving tmux", "M6 replaces tmux with a PTY session host", "Acceptance without tmux on PATH"])
+        "### Leaving tmux", "M6 replaces tmux with a PTY session host"])
     for i in range(8):
         library.upsert_doc(kdb, {"id": f"code:{i}", "kind": "file_summary", "importance": .6,
                                  "at": time.time()}, [f"tmux tmux tmux method {i}"])
@@ -447,6 +447,9 @@ def test_default_recall_keeps_supported_plan_and_restart(data, monkeypatch, sett
     book = librarian.Librarian("test", registry={}, embedder=None)
     hits = book.answer({"query": "what happened to tmux?", "k": 5})["hits"]
     assert any(h["id"] == plan and "PTY" in h["text"] and h["origin"]["store"] == "knowledge" for h in hits)
+    # Repeated incidental mentions must not displace evidence for a more specific question.
+    hits = book.answer({"query": "tmux clipboard copy buffer", "k": 5})["hits"]
+    assert all(h["id"] != plan for h in hits)
     kdb.execute("UPDATE chunks SET text='Leaving tmux' WHERE doc=?", (plan,))
     assert all(h["id"] != plan for h in book.answer({"query": "what happened to tmux?", "k": 5})["hits"])
     hits = book.answer({"query": "tmux pane restart", "k": 5})["hits"]

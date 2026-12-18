@@ -787,16 +787,21 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
                     since is not None and float(hit["at"] or 0) < since) or (not local and hit.get("local_only")):
                 continue
             total = (base+_boost(hit, now, cfg))*(_archived_weight(hit) if hit.get("status") == ARCHIVED else 1.0)
-            if "meaning" in legs[key] and hit.get("status") != ARCHIVED:
-                support.setdefault(hit["id"], {}).setdefault(hit["text"], base)
+            if legs[key] == {"meaning"} and hit.get("status") != ARCHIVED:
+                support.setdefault(hit["id"], set()).add(hit["text"])
             why = ("both" if len(legs[key]) == 2 else next(iter(legs[key])))+"".join(f" +{sp} skipped" for sp in skipped)
             if _better_passage(total, hit, why, best.get(hit["id"])):
                 best[hit["id"]] = (total, hit, why)
-        # Distinct matching passages can corroborate a document up to the weight of two first-place votes.
+        # Recover evidence crowded out of FTS. Two distinct passages covering at least half the terms
+        # earn the two-leg RRF ceiling once, in retrieval order. Extra pages give no more weight.
+        cues = set(terms(keywords or query))
         for doc, passages in support.items():
-            if len(passages) > 1:
-                total, hit, why = best[doc]
-                best[doc] = (max(total, min(sum(passages.values()), 2/(rrf+1))), hit, why)
+            total, hit, why = best[doc]
+            if len(passages) > 1 and cues and why.startswith("meaning"):
+                matches = sum(2*len(cues.intersection(_TERM.findall(text.casefold()))) >= len(cues)
+                              for text in passages)
+                if matches >= 2:
+                    best[doc] = (max(total, 2/(rrf+1)), hit, why)
         ranked = sorted(best.values(), key=lambda b: -b[0])
         if rerank:
             owner = {}   # each key's own space: the one that ranked it best (a keyword-only hit: the space storing it)
