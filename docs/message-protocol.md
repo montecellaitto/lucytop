@@ -496,6 +496,20 @@ Body: `by` string; `voice` string or nothing; `ref` string or nothing; `kind` st
 {"by": "Lucy", "voice": "lucy", "ref": "projects/disk", "kind": "projects", "commit": "ab12cd"}
 ```
 
+**`self.changed`** (first used in M5): durable; from `owner`, `session`, `librarian`; to everyone.
+Body: `section` **needed** string; `revision` **needed** string; `why` **needed** string; `evidence` **needed** integer or nothing; `gauges` **needed** object.
+
+```json
+{"section": "perceptions", "revision": "a7b0089", "why": "owner feedback", "evidence": 4, "gauges": {"remaining": 0.8}}
+```
+
+**`breaker.tripped`** (first used in M5): durable; from `session`, `librarian`; to `owner`.
+Body: `chain` **needed** list of integer; `why` **needed** string.
+
+```json
+{"chain": [4, 9], "why": "no new idea, link or outcome"}
+```
+
 ### Plumbing: how the parts ask each other for things
 
 **`recall.query`**: durable; from any part; to `librarian:recall`; wants one `response`.

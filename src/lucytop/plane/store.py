@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, name TEXT, state TEXT, cre
 CREATE TABLE IF NOT EXISTS llm_calls(id INTEGER PRIMARY KEY, at REAL, role TEXT, provider TEXT, model TEXT, ms REAL,
   in_bytes INTEGER, out_bytes INTEGER, outcome TEXT, task TEXT, tokens_in INTEGER, tokens_out INTEGER, tokens_cache_read INTEGER);
 CREATE TABLE IF NOT EXISTS documents(id TEXT PRIMARY KEY, kind TEXT, ref TEXT, host TEXT, at REAL, text TEXT, meta TEXT);
+CREATE TABLE IF NOT EXISTS responses(ask INTEGER PRIMARY KEY, event INTEGER NOT NULL, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at REAL, topic TEXT, source TEXT, payload TEXT, envelope TEXT);
 CREATE TABLE IF NOT EXISTS actions(id INTEGER PRIMARY KEY, kind TEXT, title TEXT, risk TEXT, source TEXT, payload TEXT,
   args_hash TEXT, target_base TEXT, created REAL, expires REAL, state TEXT, decided_at REAL, decided_by TEXT,
@@ -840,8 +841,11 @@ def publish(db, topic, source, payload, commit=True, limit=None, **given):
     with (db if commit else nullcontext()):
         cause, conversation = lucy_message.lead(db, kind, src, given.get("cause"))
         given = {k: v for k, v in {**given, "cause": cause, "conversation": given.get("conversation") or conversation}.items() if v is not None}
-        return _insert(db, "INSERT INTO events(at,topic,source,payload,envelope) VALUES(?,?,?,?,?)",
-                       (time.time(), topic, source, text, json.dumps(mask(given), ensure_ascii=False) if given else None), keeps)
+        event = _insert(db, "INSERT INTO events(at,topic,source,payload,envelope) VALUES(?,?,?,?,?)",
+                        (time.time(), topic, source, text, json.dumps(mask(given), ensure_ascii=False) if given else None), keeps)
+        if kind and kind.name == "response" and type(cause) is int:
+            db.execute("INSERT OR REPLACE INTO responses VALUES(?,?,?)", (cause, event, text))
+        return event
 
 
 def _insert(db, sql, args, keeps):

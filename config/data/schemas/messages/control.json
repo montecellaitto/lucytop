@@ -605,6 +605,88 @@
      "commit": "ab12cd"
     }
    ]
+  },
+  "self.changed": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "section": {
+     "type": "string",
+     "minLength": 1
+    },
+    "revision": {
+     "type": "string",
+     "minLength": 1
+    },
+    "why": {
+     "type": "string",
+     "minLength": 1
+    },
+    "evidence": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "gauges": {
+     "type": "object",
+     "additionalProperties": {
+      "type": [
+       "number",
+       "null"
+      ]
+     }
+    }
+   },
+   "required": [
+    "section",
+    "revision",
+    "why",
+    "evidence",
+    "gauges"
+   ],
+   "examples": [
+    {
+     "section": "perceptions",
+     "revision": "a7b0089",
+     "why": "owner feedback",
+     "evidence": 4,
+     "gauges": {
+      "remaining": 0.8
+     }
+    }
+   ]
+  },
+  "breaker.tripped": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "chain": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "integer",
+      "minimum": 1
+     }
+    },
+    "why": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "required": [
+    "chain",
+    "why"
+   ],
+   "examples": [
+    {
+     "chain": [
+      4,
+      9
+     ],
+     "why": "no new idea, link or outcome"
+    }
+   ]
   }
  }
 }
