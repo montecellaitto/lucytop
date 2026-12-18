@@ -377,3 +377,13 @@ level (the owner's doors); no voice tool, task or selfmod can (`initiative.*` an
   the voice names. Read once per process.
 - `ui.text.*`: wording of the text helpers: `more` ends a list item capped by `flow(limit=)`; `repeat` and
   `repeat_bare` fold repeats (`repeat_note`: `$n` times, first at `$since`).
+
+## Session host (`session.*`, Beta 3 M5)
+
+The collector supervises one host for Mike, Luke and Lucy. Set `enabled` to false to use the previous pane delivery path. `restart_seconds` and `restart_max_seconds` set the supervisor's initial and maximum backoff. `heartbeat` and `poll_seconds` are seconds between health checks and queue checks. `timeout` bounds a single engine exchange in seconds.
+
+`subscriptions` seeds the durable topic subscriptions on first use. Hear updates attention, murmur also stages relevant text locally, and speak allows a scheduled turn. `ignition` is the minimum score for background speech. `reserve` raises that score as the reported subscription window fills. Direct owner work goes first. `murmur` sets the threshold for staging context. `breaker` sets the starting sensitivity to consecutive steps without new information. `--resume-loop ID` restarts a stalled conversation at the owner's request. Check the last tool results before resuming.
+
+`dials` seeds attention (heat and wake scores), memory (recall depth), murmur (staging), self_core (page space) and breaker (sensitivity). `presets` defines the signed steps for lessen, hold and strengthen. `--self dial memory strengthen` and `--self dial memory 0.01` are examples. `watch_days` sets the observation window. `--self gauges` includes the most recent outcome. Initiative uses its existing owner settings and named levels. Session settings and hyper prompts are owner controlled.
+
+The Stacks folder's reserved `self/` directory contains shared and voice pages, `dials.toml` and links to the prompt catalog. Use `--self add shared "I cite my sources."` to append an idea, `--self tag good` to mark a snapshot and `--self restore good` to restore it as a new commit. A tag records the revision in the private state database. It cannot bring erased Git history back.

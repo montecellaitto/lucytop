@@ -882,3 +882,7 @@ The owner's rulings from the Dec 16 working session. The designs are 52 (archite
 - (owner, Dec 17, same) **Every memory is carried over; automatic links that don't read as a claim are not ideas.** They stay in the old file, only read, for this beta.
 - (owner, Dec 17, same) **Until M5, a voice hands in ideas through a tool, and a cue brings a loop back to mind without starting a voice.**
 - (owner, Dec 17, 58 R14b) **The librarian moves memories where they will be useful.** It follows Mike’s topics and what the participants are saying. A voice can find the relevant ideas already in mind before it asks.
+
+### M5 self decisions (owner, Dec 18)
+
+One shared self has a section for each voice. Hyper prompts are owner-only. Dials have named presets and fine adjustments. Mike may update a perception of the owner independently when there is evidence. Keep the evidence and cause in the change log and provide owner rollback. This discretion grants no other permission.
