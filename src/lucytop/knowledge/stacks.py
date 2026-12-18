@@ -139,7 +139,7 @@ def kinds():
     """The stack kinds (stacks.kinds; never archive), each a short lowercase name, in config order."""
     out = []
     for kind in lucy_config.get("stacks.kinds", []) or []:
-        if isinstance(kind, str) and _KIND.fullmatch(kind) and kind != ARCHIVE and kind not in out:
+        if isinstance(kind, str) and _KIND.fullmatch(kind) and kind not in (ARCHIVE, "self") and kind not in out:
             out.append(kind)
     return tuple(out)
 

@@ -109,6 +109,9 @@ def _check(kind, target, text):
         return
     if kind == "prompt":
         import lucytop.knowledge.selfmod as lucy_selfmod
+        from lucytop.knowledge import self as identity
+        if target in identity.HYPER:
+            raise ValueError("only the owner changes a hyper prompt")
         if target in lucy_selfmod.OWNER_PROMPTS:
             raise ValueError(f"{target} holds the Laws of LucyTop: only the owner changes them (Law 8), in Control")
         lucy_settings.check_prompt(target, text)

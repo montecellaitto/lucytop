@@ -848,3 +848,29 @@ def _accepted(state, since, now):
 
 _GROWTH = {"prediction_error": _prediction_error, "handled_without_voice": _handled, "false_wakes": _false_wakes,
            "proposals_accepted": _accepted}
+
+
+def session(db, now=None):
+    """Live behaviour gauges over retained events. The subscription is shared across all voices."""
+    from lucytop.plane import usage
+    from lucytop.knowledge import ladder
+    now = time.time() if now is None else now
+    today = time.mktime((*time.localtime(now)[:3], 0, 0, 0, -1, -1, -1))
+    tokens = dict(db.execute("SELECT role,sum(coalesce(tokens_in,0)+coalesce(tokens_out,0)) FROM llm_calls "
+                             "WHERE at>=? AND provider='claude-code' GROUP BY role", (today,)))
+    counts = dict(db.execute("SELECT topic,count(*) FROM events WHERE at>=? AND topic IN "
+                             "('self.changed','breaker.tripped','schedule') GROUP BY topic", (now-7*86400,)))
+    voices = ("mike","lucy","luke")
+    lengths = dict(db.execute("SELECT source,round(avg(length(json_extract(payload,'$.answer')))) FROM events "
+                              "WHERE at>=? AND topic='response' AND json_extract(payload,'$.origin') IS NULL "
+                              "GROUP BY source", (now-86400,)))
+    return {"tokens_today":tokens, "remaining":usage.remaining(db),
+            "reset":(lucy_store._get_meta(db, "session.allowance") or {}).get("reset"),
+            "front_of_mind":{v:len(ladder.context(v)) for v in voices},
+            "wakes_last_hour":db.execute("SELECT count(*) FROM events WHERE at>=? AND topic='initiative.nudge'", (now-3600,)).fetchone()[0],
+            "open_loops":db.execute("SELECT count(*) FROM graph.ideas WHERE commitment IN ('tracked','planned') AND state!='superseded'").fetchone()[0],
+            "decisions":db.execute("SELECT count(*) FROM actions WHERE state='proposed'").fetchone()[0],
+            "mean_reply_chars":lengths, "self_changes":counts.get("self.changed",0),
+            "breaker_trips":counts.get("breaker.tripped",0),
+            "paused_loops":db.execute("SELECT count(*) FROM meta WHERE key LIKE 'session.trip.%'").fetchone()[0],
+            "watch":lucy_store._get_meta(db, "self.watch"), "last_watch":lucy_store._get_meta(db, "self.watch_result")}
