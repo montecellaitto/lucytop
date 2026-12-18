@@ -37,7 +37,7 @@ def end(db, key):
 def _turn(db, key):
     """(what pane key's turn answers, whether that wants a response). No turn at all: the voice went on by itself (a
     background job of its own ended, a Stop came twice), which is said once."""
-    got = lucy_store._get_meta(db, META+key) if key in VOICE else None
+    got = lucy_store._get_meta(db, META+key) if key in VOICE or key in ("host.lucy", "host.luke") else None
     if not isinstance(got, dict):
         return (unsure(db, key, "a voice went on by itself, with no new prompt seen") if key in VOICE else None), False
     event = got.get("event")
@@ -173,3 +173,49 @@ def _kept_local(out):
 def flush(wait=5.0):
     """Wait for the writes queued so far."""
     _writer.submit(lambda: None).result(wait)
+
+
+def _private(value):
+    if isinstance(value, dict):
+        return bool(value.get("local_only")) or any(_private(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_private(item) for item in value)
+    return _kept_local(value)
+
+
+def hosted(voice, tool, args, run):
+    """A headless tool must have a scheduled turn and a durable call before it can act."""
+    from lucytop.plane import pause, usage
+    from lucytop.llm import gateway
+    if tool not in gateway.voice_tools(voice) or _private(args):
+        return "Error: tool unavailable"
+    with lucy_store.connect() as db:
+        key = "host."+voice
+        delivery = cause(db, key)
+        row = db.execute("SELECT json_extract(envelope,'$.conversation') FROM events WHERE id=? AND topic IN ('deliver','initiative.nudge') "
+                         "AND json_extract(envelope,'$.dst')=?", (delivery, "session:"+voice)).fetchone()
+        if not row or not row[0] or pause.state(db):
+            return "Error: paused or outside a scheduled turn"
+        cid = row[0]
+        if usage.trip(db, cid, delivery):
+            return "Error: no progress. Waiting for the owner."
+        src = "session:"+voice
+        call = lucy_store.publish(db, "tool.call", voice, asked(tool, args), src=src, cause=delivery, conversation=cid)
+        began, out, ok = time.monotonic(), "Error: interrupted", False
+        try:
+            with lucy_message.work(call, conversation=cid):
+                if pause.state(db) or cause(db, key) != delivery:
+                    return "Error: turn held"
+                out = run()
+                if _private(out):
+                    out = "Error: kept local"
+                out = lucy_store.mask(out)
+                ok = not (isinstance(out, str) and out.startswith("Error:"))
+                return out
+        finally:
+            result = gave(tool, ok, round((time.monotonic()-began)*1000, 1), out)
+            with db:
+                for topic, body in (("tool.result", result), ("response", {"status":"answered" if ok else "failed",
+                                                                          "answer":result.get("text", tool)})):
+                    lucy_store.publish(db, topic, "tools", body, src="tools:"+tool, dst=src, cause=call,
+                                       conversation=cid, commit=False)
