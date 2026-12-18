@@ -698,6 +698,20 @@ def _rerank(ranked, found, own, lock, by):
     return shown+[(min(floor, (1-w)*max(0.0, t/high)), hit, why) for t, hit, why in tail]
 
 
+def _better_passage(total, hit, why, prior):
+    if not prior:
+        return True
+    score, previous, leg = prior
+    if why == leg:
+        # Prefer a matching passage over a standalone Markdown heading.
+        heading = r"#{1,6} [^\n]+"
+        old = bool(re.fullmatch(heading, previous["text"].strip()))
+        new = bool(re.fullmatch(heading, hit["text"].strip()))
+        if old != new:
+            return old
+    return total > score
+
+
 def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, now=None, lock=None, touched=None,
            deadline=None, rerank=False, spaces=None, late=None, local=False, collapse=False, voice=None, mode="walk", keywords=None):
     """Hybrid search over the library connection db (see the module doc). embedder/engine None: keywords only.
@@ -766,16 +780,23 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
         stand_in = _chunks(db, [c for c, m in folded.items() if m not in rows])   # no state store: the chunk stands in
         rows.update({folded[c]: {**hit, "id": folded[c], "chunk": None} for c, hit in stand_in.items()})
         cfg = lucy_config.get("knowledge")
-        best = {}
+        best, support = {}, {}
         for key, base in score.items():
             hit = rows.get(key)
             if hit is None or hit.get("archived") or hit.get("hidden") or (kinds and hit["kind"] not in kinds) or (
                     since is not None and float(hit["at"] or 0) < since) or (not local and hit.get("local_only")):
                 continue
             total = (base+_boost(hit, now, cfg))*(_archived_weight(hit) if hit.get("status") == ARCHIVED else 1.0)
+            if "meaning" in legs[key] and hit.get("status") != ARCHIVED:
+                support.setdefault(hit["id"], {}).setdefault(hit["text"], base)
             why = ("both" if len(legs[key]) == 2 else next(iter(legs[key])))+"".join(f" +{sp} skipped" for sp in skipped)
-            if hit["id"] not in best or total > best[hit["id"]][0]:
+            if _better_passage(total, hit, why, best.get(hit["id"])):
                 best[hit["id"]] = (total, hit, why)
+        # Distinct matching passages can corroborate a document up to the weight of two first-place votes.
+        for doc, passages in support.items():
+            if len(passages) > 1:
+                total, hit, why = best[doc]
+                best[doc] = (max(total, min(sum(passages.values()), 2/(rrf+1))), hit, why)
         ranked = sorted(best.values(), key=lambda b: -b[0])
         if rerank:
             owner = {}   # each key's own space: the one that ranked it best (a keyword-only hit: the space storing it)

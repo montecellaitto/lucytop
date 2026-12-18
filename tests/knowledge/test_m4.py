@@ -423,3 +423,60 @@ def test_cold_vector_worker_does_not_consume_a_second_deadline(data, fake_embedd
         assert worker.ready and time.monotonic()-start < recall.setting("recall_deadline")
     finally:
         lib.engine.worker.close()
+
+
+def test_default_recall_keeps_supported_plan_and_restart(data, monkeypatch, settings):
+    import time
+    settings(**{"knowledge.recall_candidates": 5})
+    _, kdb = data
+    plan = "design:terminals"
+    library.upsert_doc(kdb, {"id": plan, "kind": "lucytop", "hard": True}, [
+        "### Leaving tmux", "M6 replaces tmux with a PTY session host", "Acceptance without tmux on PATH"])
+    for i in range(8):
+        library.upsert_doc(kdb, {"id": f"code:{i}", "kind": "file_summary", "importance": .6,
+                                 "at": time.time()}, [f"tmux tmux tmux method {i}"])
+    library.upsert_doc(kdb, {"id": "line:7", "kind": "line", "meta": {"journal": 7, "voice": "owner"},
+                             "at": time.time()}, ["tmux respawn-pane restart succeeded"])
+    keys = [r[0] for r in kdb.execute("SELECT id FROM chunks WHERE doc=? ORDER BY seq", (plan,))]
+    restart = kdb.execute("SELECT id FROM chunks WHERE doc='line:7'").fetchone()[0]
+
+    def meaning(spaces, query, *args):
+        return ([[restart] if "restart" in query else keys], [])
+
+    monkeypatch.setattr(recall, "meaning", meaning)
+    book = librarian.Librarian("test", registry={}, embedder=None)
+    hits = book.answer({"query": "what happened to tmux?", "k": 5})["hits"]
+    assert any(h["id"] == plan and "PTY" in h["text"] and h["origin"]["store"] == "knowledge" for h in hits)
+    kdb.execute("UPDATE chunks SET text='Leaving tmux' WHERE doc=?", (plan,))
+    assert all(h["id"] != plan for h in book.answer({"query": "what happened to tmux?", "k": 5})["hits"])
+    hits = book.answer({"query": "tmux pane restart", "k": 5})["hits"]
+    assert any(h["id"] == "line:7" and h["origin"]["store"] == "journal" for h in hits)
+
+
+def test_keep_design_decision_then_ingest(data):
+    from lucytop.knowledge import mind
+    from lucytop.plane import bus
+    from lucytop.storage import message
+    from lucytop.storage.log import Log
+
+    db, kdb = data
+    source = "lucytop:docs/design/56_Plan_Beta_3.md"
+    claim = "The terminal session host replaces tmux with a PTY"
+    library.upsert_doc(kdb, {"id": source, "kind": "lucytop"}, [claim])
+    book = librarian.Librarian("test", registry={}, embedder=None)
+    assert book.answer({"query": "tmux"})["hits"][0]["id"] == source
+    assert not db.execute("SELECT 1 FROM graph.ideas").fetchone()
+    cause = idea(db, "The owner requested a terminal design review")
+    with message.work(cause=f"#{api.get(db, cause)['bus_first']}"):
+        kept = api.form(db, claim, src="owner:cli", about=["project:terminal"], source=[source])
+    assert api.get(db, kept)["source"][0]["locator"] == source
+    assert Log().query(item="idea:"+kept)[0]["cause"] == api.get(db, cause)["bus_first"]
+    assert any(h["ref"] == kept for h in book.answer({"query": "tmux"})["hits"])
+    new = api.form(db, "The terminal session host keeps a shell alive", src="session:luke",
+                   about=["project:terminal"], source=["event:2"])
+    event = next(e for e in bus.events_since(db, 0, ["idea.form"]) if e["payload"]["id"] == new)
+    with closing(mind.Mind(state=db)) as live:
+        live.ingest(event)
+    link = Log().query(kind="idea.link")[0]
+    assert link["cause"] == api.get(db, new)["bus_first"]
+    assert link["body"]["type"] == "similar" and {link["body"]["from"], link["body"]["to"]} == {kept, new}
