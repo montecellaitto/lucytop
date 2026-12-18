@@ -338,6 +338,8 @@ def forget_db(file, job, now, what="evals copy"):
             db.isolation_level = ""
             lucy_erase._mind(job, now, db)
         elif file.name == "knowledge.sqlite3":
+            from lucytop.storage import vec
+            db.vec = vec.load(db)[0] if db.execute("SELECT 1 FROM sqlite_master WHERE name='item_vecs'").fetchone() else None
             with contextlib.suppress(sqlite3.Error):   # FTS5 from SQLite 3.42: deleted words leave its index at once
                 db.execute("INSERT INTO fts(fts, rank) VALUES('secure-delete', 1)")
             lucy_erase.library(db, [], job)
@@ -476,6 +478,8 @@ def _questions(spec, clock, embedder):
             os.chmod(lucy_config.data_dir()/f"{name}.sqlite3", 0o600)
     with contextlib.closing(lucy_store.open_db()) as db:
         clock.set(db.execute("SELECT MAX(at) FROM events").fetchone()[0] or clock.t)
+        from lucytop.knowledge.mind import carry
+        carry.up_to_date(db)   # older recordings hold ideas and links in the state store
     kdb = lucy_library.connect()
     lib = lucy_librarian.Librarian(lucy_store.local_host(), registry={}, embedder=embedder, clock=clock)
     lib._load_engine(kdb)
@@ -483,7 +487,13 @@ def _questions(spec, clock, embedder):
         pass
     lib.sync(kdb)
     lib.calibrate(kdb)
-    return _ask(lib, load_questions(spec["questions"]))
+    questions = load_questions(spec["questions"])
+    scores = _ask(lib, questions)
+    multi = [q for q in questions if q["type"] == "multi_hop"]
+    for mode in ("spread", "plain"):
+        lib.recall_mode = mode
+        scores[mode] = _ask(lib, multi)["multi_hop_all_at_5"]
+    return scores
 
 
 def _metrics(part, got):
@@ -501,7 +511,8 @@ def _metrics(part, got):
         return {**{"real."+k: got[k] for k in ("wakes", "false_wakes_per_day", "handled_without_voice", "model_runs_asked")},
                 "real.recorded_turns_per_outcome": got["recorded"]["turns_per_outcome"]}
     return {**{"questions."+k: got[k] for k in ("hit_at_5", "all_at_5", "mrr", "multi_hop_all_at_5")},
-            "questions.dont_know": got["dont_know"]["calibration"]}
+            "questions.dont_know": got["dont_know"]["calibration"],
+            "questions.one_hop": got.get("spread"), "questions.without_related": got.get("plain")}
 
 
 def run(parts, out):

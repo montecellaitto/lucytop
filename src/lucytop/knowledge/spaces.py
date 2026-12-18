@@ -15,6 +15,8 @@ In config: `knowledge.route` (kind -> space; a value naming no space means fast)
 first moves a kind to it carries the enabling (library meta space.long.enabled), so only an approved `model` Decision
 turns it on. It builds only while idle (the dreaming gate) and only when the GPU is free: no LLM loaded, or free memory
 at least models.free_mb_min (plan 34)."""
+import json
+
 import lucytop.core.config as lucy_config
 
 SPACES = {"fast": "minilm", "long": "ollama"}   # space -> runtime (fixed here: config can only pick among them)
@@ -154,3 +156,81 @@ def cut(space, text):
     if not most or lucy_embed.tokens(text) <= int(most):
         return str(text)
     return " ".join(str(text).split()[:int(most)])[:4*int(most)]
+
+
+def qualified(kdb, model, digest, coverage, baseline, score):
+    """A changed digest has its own rows and has to win its own comparison."""
+    from lucytop.knowledge import library
+    won = coverage == 1 and baseline is not None and score is not None and score > baseline
+    state = "active" if won else "filling" if coverage < 1 else "held"
+    with library.write(kdb):
+        kdb.execute("INSERT OR REPLACE INTO spaces VALUES(?,?,?,?,?)",
+                    (model+"@"+digest, model, digest, state, coverage))
+    return won
+
+
+def comparison_index(kdb, emb, kinds):
+    """Only rows from this model, including its digest, even on a cold restart."""
+    from lucytop.knowledge import engine, recall
+    if not emb.dim:
+        row = kdb.execute("SELECT dim FROM vecs WHERE model=? LIMIT 1", (emb.model,)).fetchone()
+        if not row:
+            return None
+        emb.dim = row[0]
+    index = engine.NumpyEngine(emb.model, emb.dim)
+    import numpy as np
+    for cid, h, kind, at, hard, blob in kdb.execute("SELECT c.id,c.hash,c.kind,c.at,c.hard,v.vec FROM chunks c JOIN vecs v "
+            "ON c.hash=v.hash WHERE v.model=? AND c.archived=0 AND c.kind IN (SELECT value FROM json_each(?))",
+            (emb.model, json.dumps(kinds))):
+        index.add([recall.engine_id(cid,h)], [np.frombuffer(blob, np.float32)], [{"at": at, "kind": kind, "hard": hard}])
+    return index
+
+
+def compare(kdb, models, kinds, stop):
+    """Run the owner's questions over the same library twice. A missing recording or no gain keeps MiniLM."""
+    from lucytop.knowledge import evals, recall
+    path = lucy_config.data_dir()/"evals"/"questions.yaml"
+    if not path.is_file():
+        return False
+    questions = evals.load_questions(path)
+    scores = []
+    for name in ("fast", "long"):
+        emb = models[name]
+        index = comparison_index(kdb, emb, kinds)
+        if not index:
+            return False
+        answers = []
+        for q in questions:
+            if stop():
+                return False
+            answers.append((q, recall.search(kdb, q["question"], None, None, kinds=kinds, k=evals.AT,
+                                             spaces=[(name, emb, index, None)])))
+        scores.append(evals.score(answers))
+    before, after = scores
+    safe = all(after[m] >= before[m] for m in ("hit_at_5", "all_at_5", "multi_hop_all_at_5") if before[m] is not None)
+    return qualified(kdb, emb.name, emb.digest, 1., before["mrr"], after["mrr"] if safe else None)
+
+
+def rerank(emb, query, hits, deadline):
+    """An opted-in local Qwen reranker answers yes/no. Any timeout or malformed answer preserves the ordering."""
+    import time
+    from lucytop.llm import gateway
+    cfg = lucy_config.get("knowledge.qwen")
+    model, digest = cfg.get("reranker"), cfg.get("reranker_digest")
+    if not model or not digest or not getattr(emb, "digest", None) or not hits:
+        return hits
+    if not emb.adapter.pinned(model, digest):
+        return hits
+    labels = []
+    for h in hits:
+        left = deadline-time.monotonic()
+        if left <= 0:
+            return hits
+        result = gateway.call("memory_judge", "Does the document answer the query? Answer yes or no.",
+                              f"<Query>: {query}\n<Document>: {h['text']}", provider="ollama", model=model,
+                              timeout=left, source="task")
+        answer = (result.text or "").strip().lower()
+        if not result.ok or answer not in ("yes", "no"):
+            return hits
+        labels.append(answer == "yes")
+    return [h for _,h in sorted(zip(labels,hits), key=lambda pair: not pair[0])]

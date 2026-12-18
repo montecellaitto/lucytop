@@ -27,12 +27,13 @@ import numpy as np
 
 import lucytop.core.config as lucy_config
 import lucytop.storage.db as lucy_db
+import lucytop.storage.vec as lucy_vec
 from lucytop.lazy.baseline import private
 from lucytop.knowledge.engine import unit_rows
 from lucytop.plane.store import mask_text, private_dir
 
 FILE = "knowledge.sqlite3"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS docs(id TEXT PRIMARY KEY, kind TEXT, source TEXT, ref TEXT, title TEXT, hard INTEGER DEFAULT 0,
   version TEXT, at REAL, meta TEXT);
@@ -48,6 +49,12 @@ CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(title, path, body, ref UNINDEX
   tokenize='porter unicode61');
 CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, kind TEXT, size INTEGER, mtime REAL, owner TEXT, score REAL,
   summarised REAL, meta TEXT);
+CREATE TABLE IF NOT EXISTS item_vecs(item TEXT, space TEXT, model TEXT, digest TEXT, dim INTEGER, vec BLOB, at REAL,
+  PRIMARY KEY(item,space)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS item_space ON item_vecs(space);
+CREATE TABLE IF NOT EXISTS fingerprints(key TEXT PRIMARY KEY, fp TEXT, summary TEXT, item TEXT, bus_id INTEGER,
+  seen_at REAL, local_only INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS spaces(space TEXT PRIMARY KEY, model TEXT, digest TEXT, state TEXT, coverage REAL);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 """
 
@@ -64,12 +71,17 @@ def _open(file):
     wait = int(_setting("busy_timeout_ms"))
     db = lucy_db.connect(file, "knowledge", timeout=wait/1000, isolation_level=None)   # autocommit: transactions are explicit
     try:
+        db.vec = lucy_vec.load(db)[0]
         if not _has_meta(db) or meta(db, "schema_version") != str(SCHEMA_VERSION):
             with _write(db):
                 for statement in SCHEMA.split(";"):
                     if statement.strip():
                         db.execute(statement)
+                _set_meta(db, "vec.dirty", "1")
                 db.execute("INSERT OR REPLACE INTO meta VALUES('schema_version', ?)", (str(SCHEMA_VERSION),))
+        if db.vec and meta(db, "vec.dirty"):
+            with _write(db):
+                lucy_vec.rebuild(db)
         return db
     except BaseException:
         db.close()
@@ -177,22 +189,43 @@ def _mask(value):
     return value
 
 
+def _unused(db, hashes):
+    for h in hashes:
+        if not db.execute("SELECT 1 FROM chunks WHERE hash=?", (h,)).fetchone():
+            lucy_vec.remove(db, db.execute("SELECT model,hash,0 FROM vecs WHERE hash=?", (h,)).fetchall())
+            db.execute("DELETE FROM vecs WHERE hash=?", (h,))
+
+
+def drop_items(db, items):
+    for key in items:
+        lucy_vec.remove(db, db.execute("SELECT model,item,space='related' FROM item_vecs WHERE item=?", (key,)).fetchall())
+        db.execute("DELETE FROM item_vecs WHERE item=?", (key,))
+
+
+def put_item(db, key, space, model, digest, vector, at):
+    data, ok = unit_rows([vector])
+    if not ok[0]:
+        return
+    blob = data[0].tobytes()
+    db.execute("INSERT OR REPLACE INTO item_vecs VALUES(?,?,?,?,?,?,?)", (key, space, model, digest, len(vector), blob, at))
+    lucy_vec.put(db, model, len(vector), [(key, blob)], space == "related")
+
+
 def _drop_chunks(db, rows):
     """Delete chunks (rowid, id, hash) with their FTS rows and every vector no chunk references any more."""
     if not rows:
         return
     db.executemany("DELETE FROM fts WHERE rowid=?", [(r[0],) for r in rows])
     db.executemany("DELETE FROM chunks WHERE rowid=?", [(r[0],) for r in rows])
-    db.executemany("DELETE FROM vecs WHERE hash=? AND NOT EXISTS (SELECT 1 FROM chunks WHERE hash=?)",
-                   [(h, h) for h in {r[2] for r in rows}])
+    _unused(db, {r[2] for r in rows})
 
 
-def upsert_doc(db, doc, chunks, model=None):
+def upsert_doc(db, doc, chunks, model=None, current=None):
     """Write one doc and its chunk texts (masked) in one short transaction, committed before returning. A chunk whose
     hash is unchanged keeps its row, FTS row and vector; changed ones are rewritten and chunks past the new end removed.
     Returns the distinct hashes of this doc that lack a vector for `model`, in chunk order (to embed outside any
     transaction, then put_vecs); `model=None` (keyword-only) returns []. Raises ValueError for a doc whose id or ref
-    masking would change."""
+    masking would change. None when the source changed before the write lock was acquired."""
     id, ref = str(doc["id"]), str(doc.get("ref") or "")
     if mask_text(id)[0] != id or mask_text(ref)[0] != ref:
         raise ValueError("doc id or ref holds a secret: not stored")
@@ -204,12 +237,22 @@ def upsert_doc(db, doc, chunks, model=None):
     hashes = [hashlib.sha256(normalise(t).encode("utf-8")).hexdigest() for t in texts]
     importance = float(doc.get("importance") or 0)
     with _write(db):
-        before = db.execute("SELECT kind, ref, title, hard FROM docs WHERE id=?", (id,)).fetchone()
-        relabel = before != (kind, ref, title, hard)
+        if current is not None and not current():
+            return None
+        before = db.execute("SELECT kind, ref, title, hard, meta FROM docs WHERE id=?", (id,)).fetchone()
+        relabel = not before or before[:4] != (kind, ref, title, hard)
+        meta = doc.get("meta") or {}
+        if before and source == "experience" and kind == "line" and "intake" not in meta:
+            # The coalesced pass must retain the original event and its cause.
+            previous = json.loads(before[4] or "{}")
+            if intake := previous.get("intake"):
+                meta = {**meta, "intake": intake}
+                if previous.get("local_only"):
+                    meta["local_only"] = True
         db.execute("INSERT INTO docs(id, kind, source, ref, title, hard, version, at, meta) VALUES(?,?,?,?,?,?,?,?,?) "
                    "ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, source=excluded.source, ref=excluded.ref, "
                    "title=excluded.title, hard=excluded.hard, version=excluded.version, at=excluded.at, meta=excluded.meta",
-                   (id, kind, source, ref, title, hard, version, at, json.dumps(_mask(doc.get("meta") or {}), sort_keys=True)))
+                   (id, kind, source, ref, title, hard, version, at, json.dumps(_mask(meta), sort_keys=True)))
         old = {seq: (rowid, cid, h) for rowid, cid, seq, h in
                db.execute("SELECT rowid, id, seq, hash FROM chunks WHERE doc=?", (id,))}
         _drop_chunks(db, [old.pop(seq) for seq in sorted(old) if seq >= len(texts)])
@@ -233,8 +276,7 @@ def upsert_doc(db, doc, chunks, model=None):
                                    (chunk_id(id, seq), id, seq, h, text, kind, hard, at, at, importance)).lastrowid
             db.execute("INSERT INTO fts(rowid, title, path, body, ref, kind) VALUES(?,?,?,?,?,?)",
                        (rowid, title, ref, text, chunk_id(id, seq), kind))
-        db.executemany("DELETE FROM vecs WHERE hash=? AND NOT EXISTS (SELECT 1 FROM chunks WHERE hash=?)",
-                       [(h, h) for h in set(stale)])
+        _unused(db, set(stale))
         if model is None:
             return []
         have = {h for h in set(hashes)
@@ -310,6 +352,7 @@ def put_vecs(db, model, hashes, vecs):
             if good and db.execute("SELECT 1 FROM chunks WHERE hash=? LIMIT 1", (h,)).fetchone():
                 db.execute("INSERT OR REPLACE INTO vecs(hash, model, dim, vec) VALUES(?,?,?,?)",
                            (h, model, int(vecs.shape[1]), vec.tobytes()))
+                lucy_vec.put(db, model, len(vec), [(h, vec.tobytes())])
     return rejected
 
 

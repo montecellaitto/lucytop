@@ -86,7 +86,7 @@ def test_turn_packet_carries_pages_fenced_within_wait(case, stacks, settings, mo
     woke = []
     lib.on_recall = lambda agent, hits: woke.append((agent, [h["id"] for h in hits]))
     if case == "search_fails":
-        monkeypatch.setattr(lib, "packet_search", lambda q, k: (_ for _ in ()).throw(TimeoutError("late")))
+        monkeypatch.setattr(lib, "packet_search", lambda q, k, voice: (_ for _ in ()).throw(TimeoutError("late")))
     if case == "bounds":
         settings(**{"context.packet.k": 2, "context.packet.item_bytes": 120})
     server = lucy_recall.Server(lib.answer)

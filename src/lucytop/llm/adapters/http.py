@@ -105,6 +105,16 @@ class Ollama(HTTPAdapter):
         super().__init__(base, name)
         self._shown = {}   # model -> (monotonic time, has tools)
 
+    def pinned(self, name, digest):
+        if not loopback(self.base) or len(digest) != 64:
+            return False
+        try:
+            status, data = fetch(self.base+self.MODELS, self._probe_seconds())
+            return status == 200 and isinstance(data, dict) and any(
+                isinstance(m, dict) and m.get("name") == name and m.get("digest") == digest for m in data.get("models") or [])
+        except (OSError, ValueError, http.client.HTTPException):
+            return False
+
     def _listed(self, data):
         items = data.get("models") if isinstance(data, dict) else None
         return [m["name"] for m in items or [] if isinstance(m, dict) and isinstance(m.get("name"), str)]
@@ -146,7 +156,7 @@ class Ollama(HTTPAdapter):
         except (ValueError, AttributeError):
             return None
 
-    def embed(self, texts, model, timeout=None, keep_alive=None):
+    def embed(self, texts, model, timeout=None, keep_alive=None, *, digest=None):
         """Vectors for texts from one POST {base}/api/embed (plan 35 T3: the knowledge library's embedder switch).
         Loopback only: another base is refused before any connection (the texts never leave this machine). Bounded:
         `timeout` seconds per socket operation (default llm.probe_seconds). ValueError for a refusal or a malformed
@@ -156,6 +166,8 @@ class Ollama(HTTPAdapter):
         texts = [str(t) for t in texts]
         if not texts:
             return []
+        if digest is not None and not self.pinned(model, digest):
+            raise ValueError("Qwen embedding model missing or digest changed")
         body = {"model": str(model), "input": texts}
         if keep_alive is not None:
             body["keep_alive"] = keep_alive

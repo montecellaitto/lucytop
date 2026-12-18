@@ -1629,11 +1629,11 @@ def _voice_statements(text, voice):
     return out
 
 
-def recall(query: str, kinds: str = "", k: int = 8, rerank: bool = False) -> str:
+def recall(query: str, kinds: str = "", k: int = 8, rerank: bool = False, via: list[str] | None = None) -> str:
     """Find what LucyTop knows, by meaning and by keywords: manuals, apps, settings, files, LucyTop's docs, tools and
     recipes, memories. kinds: comma-separated kinds to keep (e.g. "manual,memory"; empty: all); k: 1-100 hits. One
     block per hit: "[why] title — ref" and its text, quoted. Says so when only keywords were used (the librarian is not
-    running). rerank: re-score the best hits by meaning (their stored vectors; Lucy and Luke only, ignored for a task).
+    running). via: ordered idea ids up to the selected hop. Use ideas new with via to keep a claim. rerank: optional local reranker.
     Read-only."""
     import lucytop.knowledge.recall as lucy_recall
     q = query.strip() if isinstance(query, str) else ""
@@ -1645,10 +1645,12 @@ def recall(query: str, kinds: str = "", k: int = 8, rerank: bool = False) -> str
     if isinstance(k, bool) or not isinstance(k, int) or not 1 <= k <= lucy_recall.k_max():
         return f"Error: k must be 1-{lucy_recall.k_max()}"
     voice = _voice()
+    if via is not None and voice is None:
+        return "Error: only a voice can follow a path here"
     rerank = rerank is True and voice is not None   # tasks and routing never rerank (plan 35 T2)
 
     def work():
-        hits = lucy_recall.recall(q, names or None, k, agent=voice, rerank=rerank)
+        hits = lucy_recall.recall(q, names or None, k, agent=voice, rerank=rerank, **({"via": via} if via is not None else {}))
         return hits, lucy_recall.notice()   # the notice is per thread: read it where recall ran
     try:
         done, got = _bounded(work, READ_WAIT)
@@ -1665,6 +1667,8 @@ def recall(query: str, kinds: str = "", k: int = 8, rerank: bool = False) -> str
             old += ", old: re-check before acting" if h.get("old") else ""
             old += f", something newer says otherwise: {h['against'][:120]}" if h.get("against") else ""
             sure = f", {lucy_wake.STRENGTH_WORDS[h['strength']]}" if lucy_wake.STRENGTH_WORDS.get(h.get("strength")) else ""
+            if origin := h.get("origin"):
+                lines.append("> "+_clean(f"found by {origin['rung']} in {origin['store']} · "+" → ".join(h["path"]), 400))
             lines += ["> "+_clean(f"[{h.get('why')}{sure}{old}] {h.get('title')} — {h.get('ref')}", 400).replace("\n", " "),
                       _quoted(h.get("text"), most)]
     down = bool(note)
@@ -1816,6 +1820,7 @@ def ideas(block: str) -> str:
       - commit: {id: m:…, commitment: tracked, cue: {stream: storage}}
     kind: claim, question, intent, preference, know_how. link: part_of, supports, contradicts, predicts, refines, about,
     similar, answers. commitment: tracked, planned, done, dropped; cue: {stream: NAME}, {words: "…"} or {at: "tomorrow 9:00"}.
+    To cite a document, add evidence: "ref from recall" to new. To keep a path, add via: [m:…, m:…] in hop order.
     An idea never acts. The answer says what was taken and why the rest was not."""
     import lucytop.knowledge.mind.api as lucy_ideas
     import lucytop.knowledge.mind.block as lucy_block

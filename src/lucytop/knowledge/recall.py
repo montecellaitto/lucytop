@@ -214,7 +214,18 @@ def _keywords(db, query, kinds, since, limit):
         args.append(float(since))
     sql += " ORDER BY bm25(fts) LIMIT ?"
     out = []
-    for rowid, ref, kind, title, path, mtime in db.execute(sql, args+[int(limit)]):
+    rows = None
+    if not kinds and since is None:
+        # Rank before joining the file map. Refill with the filtered query if an archived chunk took a slot.
+        rows = db.execute("WITH best AS MATERIALIZED (SELECT rowid AS n,bm25(fts) AS cost "
+                          "FROM fts WHERE fts MATCH ? ORDER BY cost LIMIT ?) "
+                          "SELECT b.n,f.ref,f.kind,f.title,f.path,fl.mtime FROM best b JOIN fts f ON f.rowid=b.n "
+                          "LEFT JOIN chunks c ON c.n=b.n "
+                          "LEFT JOIN files fl ON b.n<0 AND fl.path=substr(f.ref,6) WHERE b.n<0 OR c.archived=0 ORDER BY b.cost",
+                          args+[int(limit)]).fetchall()
+    if rows is None or len(rows) < limit:
+        rows = db.execute(sql, args+[int(limit)])
+    for rowid, ref, kind, title, path, mtime in rows:
         if rowid < 0:
             out.append((ref, {"id": ref, "kind": kind, "ref": path, "title": title, "text": path, "at": mtime or 0,
                               "hard": True, "importance": 0.0, "chunk": None}))
@@ -251,6 +262,8 @@ def _chunks(db, ids):
                 sources = [sources]
             if isinstance(sources, list) and sources and all(isinstance(x, str) for x in sources):
                 found[cid]["sources"] = sources[:20]
+            if kind == "line" and meta.get("journal") and isinstance(meta.get("intake"), dict):
+                found[cid]["intake"] = {k: meta["intake"].get(k) for k in ("event", "cause")}
             if meta.get("who"):   # an experience item (doc 51 mechanism 3): who, how sure, its journal row and episode
                 who = meta["who"]
                 found[cid]["who"] = who if isinstance(who, str) else ", ".join(str(w) for w in who)
@@ -273,17 +286,18 @@ def _meta(text):
     return meta if isinstance(meta, dict) else {"local_only": True}
 
 
-def _half_life(kind):
-    table = setting("half_life_days") or {}
+def _half_life(kind, table=None):
+    if table is None:
+        table = setting("half_life_days") or {}
     return float(table.get(kind, table.get("default", 30)))*86400
 
 
-def _boost(hit, now):
-    extra = float(setting("w_importance"))*max(0.0, min(1.0, hit["importance"]))
+def _boost(hit, now, cfg):
+    extra = float(cfg["w_importance"])*max(0.0, min(1.0, hit["importance"]))
     if hit.get("owner"):   # doc 51 principle 4: the owner's words never lose to a voice's line on recency alone
-        extra += float(setting("w_recency"))
+        extra += float(cfg["w_recency"])
     elif not hit["hard"]:
-        extra += float(setting("w_recency"))*math.exp(-max(0.0, now-float(hit["at"] or 0))*math.log(2)/max(1.0, _half_life(hit["kind"])))
+        extra += float(cfg["w_recency"])*math.exp(-max(0.0, now-float(hit["at"] or 0))*math.log(2)/max(1.0, _half_life(hit["kind"], cfg["half_life_days"])))
     return extra
 
 
@@ -445,13 +459,14 @@ def _one_voice(ranked):
     return out
 
 
-def _collapse(ranked, found, lock):
+def _collapse(ranked, found, lock, query):
     """ranked [(total, hit, why)] best first, with near-duplicates folded into the best-ranked of them, which counts
     them (hit "also"): hits of one episode, the same text, or stored vectors in one space at least as close as the
     closest unrelated pair of this library (the space's null maximum: measured, never a fixed cosine; no null yet:
     episode and text only). Reads vectors already stored; no model."""
     import numpy as np
     own, kept, out = _own_spaces(found), [], []
+    cue = set(terms(query))
     for total, hit, why in ranked:
         key = hit["id"] if str(hit["id"]).startswith(MEMORY) else hit.get("chunk")
         eid = hit.get("eid") or (hit["id"] if str(hit["id"]).startswith(MEMORY) else None)
@@ -460,14 +475,17 @@ def _collapse(ranked, found, lock):
             with lock or nullcontext():
                 vec = found[space][1].vector(eid)
         text, ep = " ".join(str(hit.get("text") or "").split()).casefold(), hit.get("episode")
-        twin = next((k for k in kept if (ep is not None and ep == k["ep"]) or (text and text == k["text"]) or (
-            vec is not None and k["vec"] is not None and space == k["space"] and float(np.dot(vec, k["vec"])) >= k["top"])), None)
+        # A fresh literal match must survive an older vector match from the same episode.
+        literal = bool(cue) and cue.issubset(_TERM.findall(text))
+        twin = next((k for k in kept if literal == k["literal"] and (
+            (ep is not None and ep == k["ep"]) or (text and text == k["text"]) or (
+                vec is not None and k["vec"] is not None and space == k["space"] and float(np.dot(vec, k["vec"])) >= k["top"]))), None)
         if twin is not None:
             twin["hit"]["also"] = twin["hit"].get("also", 0)+1
             twin["hit"]["folded"] = [*twin["hit"].get("folded", ()), hit["id"]][:FOLDED]   # what the fold stands for
             continue
         null = null_of(space) if space is not None else None
-        kept.append({"ep": ep, "text": text, "vec": vec, "space": space, "hit": hit,
+        kept.append({"literal": literal, "ep": ep, "text": text, "vec": vec, "space": space, "hit": hit,
                      "top": float(null["cos"][-1]) if null else math.inf})
         out.append((total, hit, why))
     return out
@@ -516,6 +534,10 @@ def _out(hit, score, why):
         out["sources"] = [mask(x) for x in hit["sources"]]   # a summary points to its sources, never replaces them
     out.update({k: mask(hit[k]) for k in ("who", "conf") if isinstance(hit.get(k), str)})   # an experience item's
     out.update({k: hit[k] for k in ("journal", "episode", "lines", "also") if isinstance(hit.get(k), (int, str))})
+    if hit.get("intake"):
+        out["intake"] = hit["intake"]
+    if hit.get("trail"):
+        out["path"] = [mask(x) for x in hit["trail"]]
     if hit.get("folded"):
         out["folded"] = [mask(x) for x in hit["folded"]]
     if hit.get("owner"):   # the owner said or wrote it; "stays" when it is a rule, a correction or their own memory
@@ -543,17 +565,27 @@ def _wait(by):
     return max(0.0, by-_clock())
 
 
+def _worker_deadline(by):
+    """Reserve half the remaining time for in-process fallback and ranking."""
+    return None if by is None else time.monotonic()+_wait(by)/2
+
+
 def _search(eng, lock, by, *args):
     """eng.search(*args) under the lock; None when the lock is not had before by (on _clock; None: no bound)."""
+    def nearest(*args):
+        if not hasattr(eng, "nearest"):
+            return eng.search(*args)
+        return eng.nearest(*args, deadline=_worker_deadline(by))
+
     if lock is None:
-        return eng.search(*args)
+        return nearest(*args)
     if by is None:
         with lock:
-            return eng.search(*args)
+            return nearest(*args)
     if not lock.acquire(timeout=_wait(by)):
         return None
     try:
-        return eng.search(*args)
+        return nearest(*args)
     finally:
         lock.release()
 
@@ -572,7 +604,14 @@ def meaning(spaces, query, kinds, since, n, lock=None, found=None, by=None, late
     started, lists, skipped = {}, [], []
     if kinds and "memory" in kinds:
         kinds = [*kinds, ARCHIVED_MEMORY]
-    live = [(name, emb, eng, wait) for name, emb, eng, wait in spaces if emb is not None and eng is not None and eng.size]
+    live = []
+    for name, emb, eng, wait in spaces:
+        if emb is None or eng is None or not eng.size:
+            continue
+        if emb.model != eng.model or (emb.dim and emb.dim != eng.dim):
+            skipped.append(name)
+            continue
+        live.append((name, emb, eng, wait))
 
     def text(name):   # knowledge.spaces.<s>.query_prefix: the query only, never a stored chunk (design 38 §3.7)
         return str(lucy_spaces.cfg(name).get("query_prefix") or "")+query
@@ -659,8 +698,22 @@ def _rerank(ranked, found, own, lock, by):
     return shown+[(min(floor, (1-w)*max(0.0, t/high)), hit, why) for t, hit, why in tail]
 
 
+def _better_passage(total, hit, why, prior):
+    if not prior:
+        return True
+    score, previous, leg = prior
+    if why == leg:
+        # Prefer a matching passage over a standalone Markdown heading.
+        heading = r"#{1,6} [^\n]+"
+        old = bool(re.fullmatch(heading, previous["text"].strip()))
+        new = bool(re.fullmatch(heading, hit["text"].strip()))
+        if old != new:
+            return old
+    return total > score
+
+
 def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, now=None, lock=None, touched=None,
-           deadline=None, rerank=False, spaces=None, late=None, local=False, collapse=False):
+           deadline=None, rerank=False, spaces=None, late=None, local=False, collapse=False, voice=None, mode="walk", keywords=None):
     """Hybrid search over the library connection db (see the module doc). embedder/engine None: keywords only.
     spaces: [(name, embedder, engine, wait)] for recall across embedding spaces (meaning()); None means the one pair
     embedder/engine. A skipped space adds "+<space> skipped" to every hit's why. touched (a set) receives the chunk ids
@@ -680,11 +733,32 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
     n, rrf = int(setting("recall_candidates")), float(setting("rrf_k"))
     _bounded(db, deadline)
     try:
+        from lucytop.knowledge import ladder
         found = {}
+        ideas = not kinds or "memory" in kinds
         try:
-            words = _keywords(db, query, kinds, since, n)
+            exact = ladder.exact(db, query, kinds, since, local, k)
+            if exact:
+                return exact
+        except (OSError, sqlite3.Error):
+            pass
+        try:
+            keywords = keywords if isinstance(keywords, str) else None
+            words = _keywords(db, keywords or query, kinds, since, n)
         except sqlite3.OperationalError:   # interrupted at the deadline, or an unreadable index: no keyword leg
             words = []
+        if ideas and query.strip():
+            try:
+                seen = {key for key, _ in words}
+                for cue in terms(keywords) if keywords else [query]:
+                    if len(words) >= n and keywords:
+                        break
+                    for key in ladder.words(cue, n, local):
+                        if key not in seen:
+                            words.append((key, None))
+                            seen.add(key)
+            except (OSError, sqlite3.Error):
+                pass
         lists, skipped = meaning(spaces if spaces is not None else [("fast", embedder, engine, None)], query, kinds, since,
                                  n, lock, found, hard, late)
         if hard is not None and (late.get("missed") or _clock() > hard):
@@ -705,16 +779,29 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
         rows.update(_memories([key for key in score if key.startswith(MEMORY)]))
         stand_in = _chunks(db, [c for c, m in folded.items() if m not in rows])   # no state store: the chunk stands in
         rows.update({folded[c]: {**hit, "id": folded[c], "chunk": None} for c, hit in stand_in.items()})
-        best = {}
+        cfg = lucy_config.get("knowledge")
+        best, support = {}, {}
         for key, base in score.items():
             hit = rows.get(key)
             if hit is None or hit.get("archived") or hit.get("hidden") or (kinds and hit["kind"] not in kinds) or (
                     since is not None and float(hit["at"] or 0) < since) or (not local and hit.get("local_only")):
                 continue
-            total = (base+_boost(hit, now))*(_archived_weight(hit) if hit.get("status") == ARCHIVED else 1.0)
+            total = (base+_boost(hit, now, cfg))*(_archived_weight(hit) if hit.get("status") == ARCHIVED else 1.0)
+            if legs[key] == {"meaning"} and hit.get("status") != ARCHIVED:
+                support.setdefault(hit["id"], set()).add(hit["text"])
             why = ("both" if len(legs[key]) == 2 else next(iter(legs[key])))+"".join(f" +{sp} skipped" for sp in skipped)
-            if hit["id"] not in best or total > best[hit["id"]][0]:
+            if _better_passage(total, hit, why, best.get(hit["id"])):
                 best[hit["id"]] = (total, hit, why)
+        # Recover evidence crowded out of FTS. Two distinct passages covering at least half the terms
+        # earn the two-leg RRF ceiling once, in retrieval order. Extra pages give no more weight.
+        cues = set(terms(keywords or query))
+        for doc, passages in support.items():
+            total, hit, why = best[doc]
+            if len(passages) > 1 and cues and why.startswith("meaning"):
+                matches = sum(2*len(cues.intersection(_TERM.findall(text.casefold()))) >= len(cues)
+                              for text in passages)
+                if matches >= 2:
+                    best[doc] = (max(total, 2/(rrf+1)), hit, why)
         ranked = sorted(best.values(), key=lambda b: -b[0])
         if rerank:
             owner = {}   # each key's own space: the one that ranked it best (a keyword-only hit: the space storing it)
@@ -735,13 +822,29 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
                 return None
             again = _rerank(ranked, {name: (vec, eng) for name, (vec, eng, _) in found.items()}, own, lock, by)
             ranked = again if again is not None else [(t, hit, why+SKIPPED) for t, hit, why in ranked]
+        if mode != "spread" and not (late and late.get("missed")):
+            ranked = ladder.episodes(ranked)
         ranked = _corrections(db, ranked, local)   # principle 4: the owner's correction comes ahead of what it corrects
         ranked = _one_voice(ranked)
         if collapse:   # doc 51 mechanism 3 (diverse): near-duplicates fold into one hit before the top k
-            ranked = _collapse(ranked, found, lock)
+            ranked = _collapse(ranked, found, lock, keywords or query)
         ranked = ranked[:k]
         hits = [_out(hit, total, why) for total, hit, why in ranked]
         _judge(hits, ranked, found, lock, now)   # doc 51 mechanism 6: each hit's calibrated strength
+        if ideas and not (late and late.get("missed")):
+            try:
+                related = []
+                if "fast" in found and mode != "plain":
+                    vector, fast, _ = found["fast"]
+                    if getattr(fast, "worker", None) and db.execute("SELECT 1 FROM item_vecs WHERE space='related' LIMIT 1").fetchone():
+                        import numpy as np
+                        with lock or nullcontext():
+                            rows = fast.worker.query(fast.model, np.asarray(vector, dtype=np.float32), k, True,
+                                                     deadline=_worker_deadline(by))
+                        related = [(key, (1-d)*setting("walk.related")) for key,d in rows or () if d < 1]
+                hits = ladder.extend(hits, voice, local, since, k, related, mode == "spread")
+            except (OSError, sqlite3.Error):
+                pass
         if expand:   # memory_links first: their "link" hits are never parents of _linked (one hop, never two)
             hits = _expand(hits)
         try:
@@ -754,7 +857,7 @@ def search(db, query, embedder, engine, kinds=None, k=10, since=None, expand=0, 
         db.set_progress_handler(None, 0)
     if touched is not None:
         touched.update(hit["chunk"] for _, hit, _ in ranked if hit.get("chunk"))
-    return hits
+    return ladder.stamp(hits)
 
 
 def _state_db():
@@ -806,19 +909,22 @@ def memory_hidden(status, hints):
     return status == "superseded" or (status != "active" and bool(_loads(hints, {}).get("forgotten")))
 
 
-def _memories(keys):
+def _memories(keys, db=None):
     """{"memory:<id>": row} for the memories among the hits (active ones from the engine's vectors of knowledge/memory.py,
     any from their library chunks); a faded memory has status "archived"; a superseded or forgotten one is hidden; a
     local-only one (stacks.cloud_ok refuses its hints or sources) is local_only."""
     import lucytop.knowledge.memory as lucy_memory
-    db = _state_db() if keys else None
+    own = db is None
+    if own and keys:
+        db = _state_db()
     if db is None:
         return {}
     try:
         found = {}
         ids = [k[len(MEMORY):] for k in keys]
         for r in db.execute(f"SELECT id, form, text, created, last_used, hard, pinned, strength, half_life, status, hints, sources, explicit, "
-                            "(SELECT json_extract(i.meta, '$.by') FROM graph.ideas i WHERE i.id=memories.id) AS made FROM memories WHERE "
+                            "(SELECT json_extract(i.meta, '$.by') FROM graph.ideas i WHERE i.id=memories.id) AS made, "
+                            "(SELECT i.local_only FROM graph.ideas i WHERE i.id=memories.id) AS private FROM memories WHERE "
                             f"id IN ({','.join('?'*len(ids))})", ids):
             found[MEMORY+r["id"]] = {"id": MEMORY+r["id"], "kind": "memory", "ref": r["id"], "title": r["form"] or "",
                                      "text": r["text"] or "", "at": r["created"] or 0,   # when said or made, never its last use (doc 51 mechanism 5)
@@ -829,13 +935,14 @@ def _memories(keys):
                                      **({"taken": True} if r["made"] == "reply" else {}),   # an idea in the words of the line it was taken from
                                      **({"hidden": True} if memory_hidden(r["status"], r["hints"]) else {}),
                                      **({"against": a} if (a := lucy_memory.against(db, r["id"])) else {}),
-                                     **({"local_only": True} if not lucy_stacks.cloud_ok(
+                                     **({"local_only": True} if r["private"] or not lucy_stacks.cloud_ok(
                                          {"kind": "memory", "hints": r["hints"], "sources": r["sources"]}) else {})}
         return found
     except sqlite3.Error:
         return {}
     finally:
-        db.close()
+        if own:
+            db.close()
 
 
 LINK_MAX, SET_MAX = 3, 5   # defaults of stacks.recall.link_max / set_max
@@ -931,15 +1038,21 @@ def _expand(hits):
 
 
 def fallback(req, wait=None):
-    """Keyword-only search in this process, bounded by knowledge.fallback_wait; [] when there is no library."""
+    """Keyword-only search in this process, bounded by knowledge.fallback_wait. Exact ideas need no library."""
     wait = float(setting("fallback_wait")) if wait is None else wait
     try:
         db = open_library(wait=wait)
+    except FileNotFoundError:
+        from lucytop.knowledge import ladder
+        try:
+            return ladder.exact(None, req["query"], req["kinds"], req["since"], req.get("local", False), req["k"])
+        except (OSError, sqlite3.Error):
+            return []
     except (OSError, sqlite3.Error):
         return []
     try:
         return search(db, req["query"], None, None, req["kinds"], req["k"], req["since"], req["expand"],
-                      deadline=time.monotonic()+wait, rerank=req.get("rerank", False), local=req.get("local", False))
+                      deadline=time.monotonic()+wait, keywords=req.get("keywords"), rerank=req.get("rerank", False), local=req.get("local", False))
     except sqlite3.Error:
         return []
     finally:
@@ -983,13 +1096,28 @@ def ask(message, wait, path=None):
         s.close()
 
 
-def recall(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=False, local=False, quiet=False, src=None):
+def recall(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=False, local=False, quiet=False, src=None, via=None):
     """Hits for query (see the module doc), from the librarian within knowledge.recall_wait, else keywords only.
     rerank: Lucy's and Luke's own recall only (tasks and routing never set it). local: True only for a caller whose
     every route is local (gateway.local_profile); else every hit cloud_ok refuses is dropped (the cloud boundary).
     The question, how it was answered and what was found go on the machine bus once the answer is back (said()), from
     src (default: the voice agent, else LucyTop); quiet: never (what the owner looks up to forget, LucyTop measuring itself)."""
     req, began = request(query, kinds, k, since, agent, expand, rerank, local), time.monotonic()
+    original = req["query"]
+    if via is not None:
+        from lucytop.knowledge import ladder
+        db = _state_db()
+        if db is None:
+            raise ValueError("no idea graph")
+        try:
+            rows, heard, words = ladder.follow(db, via)
+        finally:
+            db.close()
+        # Give each cue a turn before the keyword limit cuts off later evidence.
+        from itertools import zip_longest
+        cues = zip_longest(*(terms(w) for w in [original, *words]))
+        req["keywords"] = " ".join(terms(" ".join(t for group in cues for t in group if t)))
+        req["query"] = mask(" ".join([original, *words]))[:lucy_config.number("knowledge.query_chars", QUERY_MAX)]
     reply = ask(req, float(setting("recall_wait")))
     hits = reply.get("hits") if reply else None
     if isinstance(hits, list) and all(isinstance(h, dict) for h in hits):
@@ -999,9 +1127,14 @@ def recall(query, kinds=None, k=10, since=None, agent=None, expand=0, rerank=Fal
         _state.notice = NOTICE
         hits = fallback(req)
     hits = hits if local else cloud_safe(hits)
+    if via is not None:
+        ids = [r["id"] for r in rows]
+        for h in ladder.stamp(hits):
+            h["origin"].update(via=ids, heard=heard)
+            h["path"] = [*ids, *[f"{e['voice']} {e['ref']}" for e in heard], *h["path"]]
     if not quiet and lucy_store.path().is_file():   # a look never makes the store
         src = src or (f"session:{agent}" if agent in lucy_message.VOICES else "lucytop:recall")
-        body, notice, ms = {"query": req["query"], "k": req["k"], **({"kinds": list(req["kinds"])} if req["kinds"] else {})}, _state.notice, ms_since(began)
+        body, notice, ms = {"query": original, "k": req["k"], **({"kinds": list(req["kinds"])} if req["kinds"] else {})}, _state.notice, ms_since(began)
         answers = lucy_message.current() or lucy_message.Work(why="LucyTop looked something up")
 
         def write(db):
@@ -1024,12 +1157,23 @@ def said(db, body, src, hits, notice, ms):
     recall.decided (which way of looking answered, and its cost) and the response: what was found, by id, never its text."""
     by = "tools:recall" if notice == NOTICE else "librarian:recall"   # looked up in the asker's own process when it is down
     rung, why = RUNGS.get(notice or "", RUNGS[""])
+    if hits and hits[0].get("origin"):
+        rung = hits[0]["origin"]["rung"]
+        why = "found by "+rung
     found = [{"id": str(h["id"]), **({"strength": h["strength"]} if isinstance(h.get("strength"), str) else {}),
               **({"local_only": True} if h.get("local_only") else {})} for h in hits]
     kept = {"local_only": True} if any(h.get("local_only") for h in found) else {}
     query = lucy_store.publish(db, "recall.query", src, body, commit=False, src=src)
     lucy_store.publish(db, "recall.decided", by, {"rung": rung, "why": why, "ms": ms, "hits": len(found)}, commit=False, src=by, cause=query)
     lucy_store.publish(db, "response", by, {"status": "answered", "hits": found, "origin": rung}, commit=False, src=by, cause=query, **kept)
+    for h in hits:
+        if h.get("kind") == "memory" and h.get("status") == ARCHIVED and h.get("strength") in ("strong", "fair", "keywords"):
+            from lucytop.knowledge import memory
+            with lucy_message.work(cause=query):
+                row = memory.get(db, h["ref"])
+                if row:
+                    memory._wake(db, row, time.time())
+    return query
 
 
 def similar(texts, wait):
@@ -1056,7 +1200,7 @@ def vectors(texts, embedder):
     return {"model": getattr(embedder, "model", None), "vectors": [[round(float(x), 5) for x in row] for row in rows]}
 
 
-def answer(message, path, embedder, engine, lock, touched=None, on_recall=None, spaces=None):
+def answer(message, path, embedder, engine, lock, touched=None, on_recall=None, spaces=None, mode="walk"):
     """The librarian's reply to one request dict (see Server); spaces: as search()."""
     try:
         req = request(message.get("query"), message.get("kinds"), message.get("k", 10), message.get("since"),
@@ -1071,7 +1215,7 @@ def answer(message, path, embedder, engine, lock, touched=None, on_recall=None, 
     try:
         hits = search(db, req["query"], embedder, engine, req["kinds"], req["k"], req["since"], req["expand"], lock=lock,
                       touched=touched, rerank=req["rerank"], spaces=spaces, deadline=time.monotonic()+wait, late=late,
-                      local=req["local"], collapse=req["collapse"])
+                      local=req["local"], collapse=req["collapse"], voice=req["agent"], mode=mode, keywords=message.get("keywords"))
     finally:
         db.close()
     LATENCIES.append((time.time(), round((time.monotonic()-began)*1000, 1)))
@@ -1087,6 +1231,8 @@ def answer(message, path, embedder, engine, lock, touched=None, on_recall=None, 
         except Exception:
             pass
     meant = engine is not None and engine.size or any(e is not None and e.size for _, emb, e, _ in spaces or () if emb is not None)
+    if hits and hits[0].get("why") == "exact":
+        return {"hits": hits}
     return {"hits": hits, "notice": LATE} if late.get("missed") else {"hits": hits} if meant else {"hits": hits, "notice": UNEMBEDDED}
 
 
@@ -1251,6 +1397,7 @@ class Server:
 # ---- command line ---------------------------------------------------------------------------------------------------
 
 def add_flags(parser):
+    parser.add_argument("--via", nargs="+", metavar="ID", help="With --recall or --ideas new: ordered idea ids ending at the selected hop")
     parser.add_argument("--recall", metavar="QUERY", help="Search the knowledge library by meaning and keywords")
     parser.add_argument("--kinds", nargs="+", metavar="KIND", help="With --recall: only these kinds (manual, app, ...)")
     parser.add_argument("-k", type=int, default=10, metavar="N", help="With --recall: at most N hits (default 10)")
@@ -1278,7 +1425,7 @@ def run_cli(args, out=None):
         import lucytop.knowledge.librarian as lucy_librarian
         return lucy_librarian.run_cli(args.knowledge, out)
     try:
-        hits = recall(args.recall, args.kinds, max(1, min(k_max(), int(args.k))), src="owner:cli")
+        hits = recall(args.recall, args.kinds, max(1, min(k_max(), int(args.k))), src="owner:cli", local=True, via=getattr(args, "via", None))
     except ValueError as exc:
         print(f"recall: {exc}", file=sys.stderr)
         return 2
@@ -1286,6 +1433,9 @@ def run_cli(args, out=None):
         print(f"({notice()})", file=out)
     for h in hits:
         line = " ".join(h["text"].split())
+        if origin := h.get("origin"):
+            trail = " → ".join(h["path"])
+            print(clean(f"found by {origin['rung']} in {origin['store']} · {trail} · {h.get('strength','weak')}", 500), file=out)
         print(f"{h['score']:.4f} {h['why']:<8} {h['kind']:<9} {h['title'] or h['ref']}\n    {line[:160]}", file=out)
     if not hits:
         print("no hits", file=out)

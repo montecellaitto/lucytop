@@ -582,7 +582,7 @@ storage:                      # how every SQLite file is opened (src/lucytop/sto
     log: {cache_mb: 32, mmap_mb: 256}
     mind: {cache_mb: 32, mmap_mb: 256}
     state: {cache_mb: 16, mmap_mb: 128}
-    knowledge: {cache_mb: 64, mmap_mb: 256}
+    knowledge: {cache_mb: 64, mmap_mb: 1024}
     lazy: {cache_mb: 4, mmap_mb: 32}
 backup:                       # snapshots of every store, the Stacks and your own files; lucytop.py --backup now|status|drill|restore FOLDER
   enabled: true               # the nightly snapshot, made by the collector while the machine is idle
@@ -773,13 +773,14 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   embed_batch: 32             # texts the embedder runs at once (peak memory grows with it: about 400 KB per text at 256 tokens)
   embedder: minilm            # the embedding runtime (plan 35 T3): minilm (ONNX on the CPU), ollama (the registry's loopback ollama, knowledge.ollama_model) or none (keyword-only); a kind's vectors change model only after a model Decision (a re-embed, built beside the old vectors, swapped when complete)
   ollama_model: nomic-embed-text   # the ollama embedding model (knowledge.embedder ollama, and the long space); pulled by the owner (a model Decision), never by the librarian
+  qwen: {digest: "", reranker: "", reranker_digest: ""}   # optional, matching installed model digests required
   ollama_timeout: 30          # seconds at most for one ollama /api/embed request (per socket read; loopback only)
   sort_by_length: true        # embed texts sorted by length (a slice is not padded to one long outlier; rows come back in order)
   truncate: {statement: 64, change: 64}   # tokens of a text of this kind the embedder reads (short kinds never pay for a long tail)
   spaces:                     # embedding spaces (design 38): the set of spaces and their runtimes are fixed in code (knowledge/spaces.py)
-    fast: {batch_awake: 8, batch_idle: 32, query_prefix: ""}   # MiniLM on the CPU (knowledge.threads, max_tokens, chunk_tokens), always on; texts embedded per locked step while the owner works (<= 8: the engine lock ~70 ms) / under the dreaming gate; query_prefix: put before a recall query only (never a stored chunk), for an instruction-style embedder
+    fast: {batch_awake: 8, batch_idle: 32, query_prefix: ""}   # MiniLM on the CPU (knowledge.threads, max_tokens, chunk_tokens), always on; texts embedded outside the engine lock while the owner works (<= 8) / under the dreaming gate; query_prefix: put before a recall query only (never a stored chunk), for an instruction-style embedder
     long: {enabled: false, idle_only: true, keep_alive: -1, query_wait: 0.05, max_tokens: 1024, batch_idle: 32, query_prefix: ""}   # nomic-embed-text (knowledge.ollama_model) over loopback ollama, on the GPU: off until a model Decision turns it on (enabled is repo-only); builds only while idle and when the GPU is free (no LLM loaded, or free memory >= models.free_mb_min); recall waits query_wait seconds for its query, then skips it (+long skipped)
-  route: {memory: fast, episode: fast, journal: fast, change: fast, statement: fast, file_summary: fast, project: fast, settings: fast, lucytop_doc: fast, manual: fast, man: fast}   # the space each kind lives in (fast or long; memories stay in fast for good); a change re-embeds that kind only after a model Decision and swaps when complete
+  route: {memory: fast, episode: fast, journal: fast, change: fast, statement: fast, file_summary: fast, project: fast, settings: fast, lucytop: fast, act: fast, line: fast, manual: fast, man: fast}   # the space each kind lives in (fast or long; memories stay in fast for good); a change re-embeds that kind only after a model Decision and swaps when complete
   space_threads: 2            # threads that embed recall queries for the spaces outside this process (a slow one is skipped past its query_wait)
   idle_unload_s: 600          # seconds without an embedding before the model is unloaded (it loads again on the next use)
   max_mb: 2048                # knowledge.sqlite3 size cap (used pages plus the vector snapshots knowledge-vectors*.npz); over it the librarian evicts archived soft chunks, oldest first (hard chunks of present docs never)
@@ -827,6 +828,15 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   sweep_hours: 24             # hours between the librarian's full re-check of every indexer (unchanged sources are skipped cheaply)
   progress_seconds: 5         # at most one knowledge.progress event per this many seconds (each indexer's final count is always sent)
   access_flush_seconds: 30    # seconds between the librarian's batched last_access updates for recalled chunks
+  walk:
+    reach: 3
+    damping: 0.8
+    weight: 0.75
+    related: 0.35
+    attention: 0.2
+    diversity: 0.12
+    types: {supports: 1, answers: 1, refines: 1, predicts: 0.8, part_of: 0.8, contradicts: 0.9, about: 0.6, similar: 0.5}
+  vector_idle_seconds: 60    # idle read-only nearest-neighbour worker exits
   recall_candidates: 50       # hits each leg of recall (vectors, keywords) brings to the fusion
   query_terms: 8              # most keyword terms of one recall query (stop words dropped)
   rrf_k: 60                   # reciprocal rank fusion constant: score = sum of 1/(rrf_k + rank)
@@ -864,6 +874,7 @@ knowledge:                    # the knowledge library (design 26): limits on wha
   focus_importance: 0.5       # importance (0..1) of a closed focus monologue stored as a library doc
   focus_chunk_chars: 1500     # characters per chunk of a closed focus
   focus_chunks: 8             # chunks of a closed focus kept
+  voice_poll_ms: 25          # check committed voice events independently of the collector and background embedding
   experience_coalesce_ms: 2000   # doc 51 step 1: an experience pass (lines, acts, episodes, collector changes into the library as kinds line, act, episode, change; knowledge.embed_batch records per pass, chunked and weighted like a closed focus) runs this long after the first journal.*, episode.ended or librarian.summary event, never on a timer
   summary_archive_below: 0.25 # a file summary whose decayed weight falls under this share is archived
   summary_line_chars: 300     # characters kept of a file summary's what and purpose

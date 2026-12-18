@@ -276,3 +276,140 @@ def test_rerank_after_fusion_stays_inside_each_space(monkeypatch, kdb):
     monkeypatch.setattr(lucy_recall, "_clock", lambda: float(next(ticks)))
     late = lucy_recall.search(kdb, "zulu disk", None, None, k=8, spaces=spaces, rerank=True)
     assert [h["id"] for h in late] == [h["id"] for h in plain] and all(h["why"].endswith("+rerank skipped") for h in late)
+
+
+def test_owner_switch_matches_query_to_index_and_back(monkeypatch, lib, fake_embedder):
+    from lucytop.knowledge import evals
+    from lucytop.ui import sources
+
+    class Candidate:
+        name, digest, dim = "qwen3-embedding:0.6b", "a"*64, 2
+        model = "ollama:"+name+"@"+digest
+
+        def __init__(self):
+            self.calls = []
+
+        def embed(self, texts):
+            self.calls.extend(texts)
+            return np.array([[1., 0.] if t in ("harbor", "long: docking") else [0., 1.] for t in texts], dtype=np.float32)
+
+    lib, kdb = lib
+    candidate = Candidate()
+    # Make the baseline rank pine first for this question.
+    fast_row = fake_embedder._row
+    monkeypatch.setattr(fake_embedder, "_row", lambda t: fast_row("pine" if t == "fast: docking" else t))
+    settings(monkeypatch, knowledge__spaces__fast={"query_prefix": "fast: "},
+             knowledge__spaces__long={"query_prefix": "long: ", "query_wait": 1},
+             knowledge__ollama_model=candidate.name, knowledge__qwen__digest=candidate.digest)
+    gpu(monkeypatch)
+    lib.idle = lambda: True
+    lib.long = candidate
+    # A fully built cache, reopened before this adapter has ever answered.
+    for text in ("harbor", "pine"):
+        put(kdb, fake_embedder, "manual", "man:"+text, text)
+        put(kdb, candidate, "manual", "man:"+text, text)
+    candidate.dim = 0
+    (evals.folder()/"questions.yaml").write_text(
+        "questions: [{id: berth, type: single, question: docking, expect: [{ref: 'man:harbor'}]}]")
+    lib._load_engine(kdb)
+
+    def check(space, emb):
+        candidate.calls.clear()
+        fake_embedder.calls.clear()
+        engine = lib.engines[space]
+        assert (engine.model, engine.dim) == (emb.model, emb.dim)
+        for key in engine.ids():
+            blob = kdb.execute("SELECT vec FROM vecs JOIN chunks USING(hash) WHERE model=? AND chunks.id=?", (emb.model, key.rsplit(':', 1)[0])).fetchone()[0]
+            assert np.allclose(engine.vector(key), np.frombuffer(blob, np.float32))
+        for result in (lib.answer({"query": "docking", "kinds": ["manual"]}), lib.packet_search("docking", 5)):
+            assert result["hits"], (space, result)
+            assert result["hits"][0]["ref"] == ("man:harbor" if space == "long" else "man:pine")
+        assert candidate.calls == (["long: docking"]*2 if space == "long" else [])
+        assert fake_embedder.calls == ([["fast: docking"]]*2 if space == "fast" else [])
+
+    check("fast", fake_embedder)
+    for space, emb in (("long", candidate), ("fast", fake_embedder)):
+        sources.set_route("manual", space)
+        lucy_config.reset()
+        assert not lib.spaces_step(kdb, lambda: False)
+        decision = lucy_embed.switching(kdb)["switch"]
+        assert decision["moves"] == {"manual": space}
+        assert lucy_spaces.serving(kdb, "manual") != space
+        lucy_actions.decide(lib._state(), decision["action"], "approve", "control")
+        assert lib.spaces_step(kdb, lambda: False) == "swapped"
+        assert lucy_spaces.serving(kdb, "manual") == space
+        check(space, emb)
+
+
+def test_same_dimension_wrong_model_is_skipped(kdb):
+    indexer, query = LongEmbedder(), LongEmbedder()
+    indexer.model, query.model = ["ollama:qwen3-embedding:0.6b@"+letter*64 for letter in "ab"]
+    put(kdb, indexer, "manual", "man:harbor", "harbor")
+    engine = engine_for(kdb, indexer, ["manual"])
+    legs, skipped = lucy_recall.meaning([("long", query, engine, None)], "docking", None, None, 5)
+    assert not legs and skipped == ["long"] and not query.calls
+    query.model, query.dim = indexer.model, 1024
+    legs, skipped = lucy_recall.meaning([("long", query, engine, None)], "docking", None, None, 5)
+    assert not legs and skipped == ["long"] and not query.calls
+
+
+@pytest.mark.slow
+@pytest.mark.serial
+def test_slow_long_space_keeps_thoughts_and_wake_packets_moving(monkeypatch, lib, fake_embedder):
+    from concurrent.futures import ThreadPoolExecutor
+    from lucytop.knowledge import mind, monologue
+
+    lib, kdb = lib
+    gpu(monkeypatch)
+    lib.idle = lambda: True
+    to_long(monkeypatch, lib, kdb, fake_embedder)
+    started, release, stop = threading.Event(), threading.Event(), threading.Event()
+
+    class Slow(LongEmbedder):
+        def embed(self, texts):
+            started.set()
+            assert release.wait(10)
+            return super().embed(texts)
+
+    lib.long = Slow()
+    loop = mind.Loop(stop)
+    loop.start()
+
+    def demand(stage):
+        assert started.wait(5)
+        try:
+            for ask in (lambda: lib.answer({"query": "nginx", "k": 5}), lambda: lib.packet_search("nginx", 5)):
+                start = time.monotonic()
+                result = ask()
+                assert time.monotonic()-start < lucy_config.get("knowledge.recall_deadline")
+                assert any(h["ref"] == "app:x" for h in result["hits"])
+                assert any(h["ref"].startswith("man:") for h in result["hits"])
+                if stage == "query":
+                    assert all("+long skipped" in h["why"] for h in result["hits"])
+            line = "Thoughts still move during the slow "+stage
+            monologue.note("luke", line)
+            view = lucy_config.data_dir()/"views"/"thoughts.md"
+            until = time.monotonic()+5
+            while time.monotonic() < until:
+                if view.exists() and line in view.read_text():
+                    return
+                time.sleep(.05)
+            pytest.fail("the thought stream stalled")
+        finally:
+            release.set()
+
+    try:
+        assert loop.ready.wait(10)
+        with ThreadPoolExecutor(1) as pool:
+            waiting = pool.submit(demand, "build")
+            assert lib.spaces_step(kdb, lambda: False) == "swapped"
+            waiting.result()
+            started.clear()
+            release.clear()
+            waiting = pool.submit(demand, "query")
+            assert lib.packet_search("nginx", 5)["hits"]
+            waiting.result()
+    finally:
+        release.set()
+        stop.set()
+        loop.join(10)

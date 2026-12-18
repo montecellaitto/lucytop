@@ -1,0 +1,21 @@
+{
+  "revision": "7366c2d63feab6169dad694839bdc780cfca1db8",
+  "include": "All committed Markdown files under docs/",
+  "chunker": "lucytop.knowledge.indexers.base.chunk_markdown",
+  "limit": 5,
+  "score": "Rank of the expected source document among returned chunks",
+  "questions": {
+    "docs/install-dependencies.md": "Which operating-system tools and Python libraries are installed or required during setup?",
+    "docs/llm-providers.md": "When can a fallback to another model provider incur charges?",
+    "docs/message-protocol.md": "Which envelope fields identify a conversation and what caused a message?",
+    "docs/security-beta-2.md": "How do the Beta 2 security controls keep an assistant from approving a dashboard confirmation?",
+    "docs/whats-new-beta-3.md": "What changed for users so Beta 3 recall can show how an answer was found?",
+    "docs/design/54_Design_Interface_Pad_and_Deck.md": "How does the Pad let me work on ideas while the Deck shows running work and controls?",
+    "docs/design/55_Theory_of_the_Mind.md": "In the theory of the mind, how are self-description, shared pages, and behavior dials related?",
+    "docs/design/56_Plan_Beta_3.md": "Which milestone builds the headless voice sessions and introduces Mike?",
+    "docs/design/57_Memory_and_Storage.md": "How do we restore idea storage from the durable log after a crash?",
+    "docs/design/58_PRD_Beta_3.md": "What product acceptance criteria say whether the owner should approve each milestone?",
+    "docs/design/59_TRD_Beta_3.md": "What technical constraints keep the base install from needing a database server or broker?",
+    "docs/design/60_Cohesion_Ideas_Messages_Memory.md": "How do the durable and live lanes divide messages, and what does the term mental corpus mean?"
+  }
+}

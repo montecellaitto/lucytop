@@ -21,6 +21,8 @@ wanted ones (knowledge/summaries.py), and a finished `file_summary` run's answer
 it embeds new memories (memory.index), hands each newly embedded soft item to memory.candidate() and, every
 DREAM_SECONDS, lets the Dreamer (knowledge/dream.py) dream, with its seams plugged in: chunk archiving (summaries.decay),
 re-summaries (summaries.ask) and the uncertain-belief cap over the state of mind (mind.Mind.cap_hypotheses)."""
+from collections import deque
+from contextlib import closing
 import fnmatch
 import json
 import os
@@ -175,6 +177,12 @@ def _xp_kind(source, kind, text, refs):
     return ("act" if refs.get("act") else "line") if any(fnmatch.fnmatchcase(f"{source}:{kind}", p) for p in LINES) else None
 
 
+def _current_line(state, row):
+    return not lucy_pause.blocks(state, "task") and state.execute(
+        "SELECT 1 FROM journal WHERE id=? AND at=? AND source=? AND kind=? AND episode IS ? AND text=? AND refs IS ?",
+        tuple(row)).fetchone() is not None
+
+
 def _xp_journal(row, state=None):
     id, at, source, kind, episode, text, refs = row
     refs = lucy_recall._loads(refs, {})
@@ -307,6 +315,8 @@ def _voices():
 
 
 class Librarian:
+    recall_mode = "walk"
+
     def __init__(self, host, registry=None, embedder=LOAD, clock=time.time):
         self.host, self.registry, self.embedder, self.clock = host, registry, embedder, clock
         self.engine, self.lock = None, threading.Lock()   # engine: the fast space's (memories live there for good)
@@ -329,6 +339,7 @@ class Librarian:
         self._saved = self.monotonic()                        # when the snapshots were last saved (design 37 R3)
         self.stacks_due = None            # when the coalesced Stacks pass is due after a stack.* event (plan 42 T4a)
         self.stacks_checked = None        # when the idle stat-only check of the Stacks tree last ran (plan 42 T4b)
+        self.lines = deque(maxlen=int(lucy_config.get("bus.follower_max")))
         self.experience_due = None        # when the coalesced experience pass is due after a bus event (doc 51 step 1)
 
     # -- state store (main thread) -----------------------------------------------------------------------------------
@@ -387,9 +398,13 @@ class Librarian:
             import lucytop.knowledge.erase as lucy_erase
             lucy_erase.pending(self)
             return
-        self.engine = self.engines["fast"] = self._snapshot("fast", self.embedder.model, self.embedder.dim)
+        self.lines.extend(lucy_embed._missing(kdb, "line", self.embedder.model, self.lines.maxlen))
+        self.engine = self.engines["fast"] = lucy_engine.NumpyEngine(self.embedder.model, self.embedder.dim)
         if lucy_spaces.served(kdb, "long") and self.long is None:   # recall searches it (bounded by its query_wait)
             self.long = lucy_spaces.load("long")                     # from the start; it embeds only on long_ready
+        for item, vec, at in kdb.execute("SELECT item,vec,at FROM item_vecs WHERE space='fast' AND model=?",
+                                                 (self.engine.model,)):
+            self.engine.add([item], [np.frombuffer(vec, np.float32)], [{"kind": "memory", "at": at}])
         self.sync(kdb)
         try:   # recall's calibrated strength from the start (doc 51 mechanism 6), then refreshed with the access flush
             self.calibrate(kdb)
@@ -397,17 +412,6 @@ class Librarian:
             self.report("calibration", exc)
         import lucytop.knowledge.erase as lucy_erase   # doc 51: an erase owed from before (no librarian then) is done now
         lucy_erase.pending(self)
-
-    def _snapshot(self, space, model, dim):
-        """A space's engine from its snapshot (another model or a damaged file: an empty one, rebuilt by sync)."""
-        engine, path = lucy_engine.NumpyEngine(model, dim), lucy_spaces.snapshot(space)
-        if path.is_file():
-            try:
-                engine.load(path)
-            except (ValueError, OSError) as exc:
-                self.report(f"snapshot load ({space})", exc)
-                engine = lucy_engine.NumpyEngine(model, dim)
-        return engine
 
     def _long_engine(self, kdb):
         """The long space's engine once its model's dimension is known (its first answer or a stored vector)."""
@@ -417,7 +421,7 @@ class Librarian:
         if not dim:
             return None
         self.long.dim = int(dim)
-        self.engines["long"] = self._snapshot("long", self.long.model, int(dim))
+        self.engines["long"] = lucy_engine.NumpyEngine(self.long.model, int(dim))
         return self.engines["long"]
 
     def sync(self, kdb, save=True):
@@ -443,9 +447,16 @@ class Librarian:
             sql, args = ("" if not longs else f" AND c.kind NOT IN ({','.join('?'*len(longs))})"), longs
         else:
             sql, args = f" AND c.kind IN ({','.join('?'*len(longs)) or 'NULL'})", longs
-        want = {lucy_recall.engine_id(c, h): c for c, h in
-                kdb.execute("SELECT c.id, c.hash FROM chunks c JOIN vecs v ON v.hash=c.hash AND v.model=? LEFT JOIN docs d ON "
-                            f"d.id=c.doc WHERE {_NOT_ACTIVE_MEMORY}"+sql, (model, *args))}
+        if kdb.vec and not engine.worker:
+            from lucytop.storage.vec import Worker
+            engine.worker = Worker(kdb.execute("PRAGMA database_list").fetchone()[2])
+        chunks, want = {}, {}
+        for c, h in kdb.execute("SELECT c.id, c.hash FROM chunks c JOIN vecs v ON v.hash=c.hash AND v.model=? LEFT JOIN docs d ON "
+                            f"d.id=c.doc WHERE {_NOT_ACTIVE_MEMORY}"+sql, (model, *args)):
+            eid = lucy_recall.engine_id(c, h)
+            want[eid] = c
+            chunks.setdefault(h, []).append(eid)
+        engine.chunks = chunks
         with self.lock:   # memories' vectors (memory:<id>) are kept by knowledge/memory.py index(), not here
             have = {i for i in engine.ids() if not i.startswith(lucy_recall.MEMORY)}
         gone, new = have-set(want), sorted(set(want)-have)
@@ -468,7 +479,8 @@ class Librarian:
 
     def _save(self, space):
         """A space's engine changed: its snapshot is saved by save_snapshots() (design 37 R3), never after each batch."""
-        self.dirty.add(space)
+        if not getattr(self.engines.get(space), "worker", None):
+            self.dirty.add(space)
 
     def save_snapshots(self, force=False):
         """Save the changed spaces' snapshots (a private 0600 temp file, fsynced, then renamed) at most every
@@ -478,7 +490,7 @@ class Librarian:
         saved = []
         for space in sorted(self.dirty):
             engine = self.engines.get(space) or (self.engine if space == "fast" else None)
-            if engine is None:
+            if engine is None or engine.worker:
                 continue
             try:
                 with self.lock:
@@ -614,14 +626,32 @@ class Librarian:
         return sorted(docs.items(), key=lambda d: -d[1])[:k]
 
     # -- recall ------------------------------------------------------------------------------------------------------
-    def packet_search(self, query, k):
+    def stage(self, mind, voice, topic):
+        """A focus change can bring live ideas to the voice before a turn, without marking them used."""
+        if not topic or lucy_pause.blocks(mind.state(), "task"):
+            return
+        began = time.monotonic()
+        body = {"query": topic, "k": int(lucy_config.get("context.packet.k")), "kinds": ["memory"]}
+        hits = self.answer(body).get("hits", [])
+        nodes = [h["id"] for h in hits if h.get("strength") in ("strong", "fair", "keywords")
+                 or h.get("why") == "walk" and len(h["path"]) > 1]
+        db = mind.state()
+        with db:
+            query = lucy_recall.said(db, body, "librarian:recall", hits, "", lucy_recall.ms_since(began))
+            if nodes:
+                lucy_store.publish(db, "attend", "librarian", {"participant": voice, "in": [{"id": n} for n in nodes]},
+                                   commit=False, cause=query, src="librarian:recall")
+        if nodes:
+            mind.inject(voice, nodes, tag="recall")
+
+    def packet_search(self, query, k, voice=None):
         """The nearest items for a turn's wake packet (knowledge/mind/wake.py build, doc 51 mechanism 9): one fused
-        recall over every kind (meaning and keywords, reranked on the stored vectors), local view (build splits it with
+        recall over every kind (meaning, keywords and the voice’s idea walk), local view (build splits it with
         stacks.cloud_ok: a refused item is its title only), within knowledge.recall_deadline. {"hits", "down"}: down
         when finding by meaning is not running (no embedder) or missed the deadline (keywords alone)."""
         if not lucy_library.path().is_file():
             return {"hits": [], "down": self.engine is None}   # no library yet: nothing, not a failure
-        got = lucy_recall.answer({"query": query, "k": k, "local": True, "rerank": True, "collapse": True},
+        got = lucy_recall.answer({"query": query, "k": k, "agent": voice, "local": True, "collapse": True},
                                  lucy_library.path(), self.embedder, self.engine, self.lock, spaces=self.recall_spaces(None))
         if "error" in got:
             raise ValueError(got["error"])
@@ -647,7 +677,7 @@ class Librarian:
             last = self.since_cursor(voice, got_at)
             placed = []   # doc 51: the wake packet's nearest items by this process's own search, no second round trip
             got = lucy_wake.build(voice, prompt if isinstance(prompt, str) else None, refs=refs,
-                                       now=now, since=last, search=self.packet_search, placed=placed,
+                                       now=now, since=last, search=lambda q,k: self.packet_search(q, k, voice), placed=placed,
                                        fresh=message.get("full") is True, down=down,
                                        vectors=(lambda texts: lucy_recall.vectors(texts, self.embedder).get("vectors"))
                                        if self.engine is not None else None)
@@ -676,8 +706,22 @@ class Librarian:
             return lucy_recall.vectors(message["similar"], self.embedder if self.engine is not None else None)
         touched = set()
         kinds = message.get("kinds")
+        rerank = message.get("rerank") is True and self.served and self.long is not None
+        if message.get("rerank") is True:
+            message = {**message, "rerank": False}
         got = lucy_recall.answer(message, lucy_library.path(), self.embedder, self.engine, self.lock, touched, self.on_recall,
-                                 spaces=self.recall_spaces(kinds if isinstance(kinds, list) else [kinds] if isinstance(kinds, str) else None))
+                                 mode=self.recall_mode, spaces=self.recall_spaces(kinds if isinstance(kinds, list) else [kinds] if isinstance(kinds, str) else None))
+        query = message.get("query")
+        if (message.get("local") is True and "error" not in got and query.startswith("/") and
+                not message.get("since") and (not kinds or "file" in kinds) and
+                not any(h.get("why") == "exact" for h in got.get("hits", []))):
+            from lucytop.knowledge import fingerprint
+            hit = fingerprint.mapped(query)
+            if hit:
+                got = {"hits": [hit]}
+        if rerank and got.get("hits") and got["hits"][0].get("why") != "exact":
+            got["hits"] = lucy_spaces.rerank(self.long, message["query"], got["hits"],
+                                              time.monotonic()+float(lucy_spaces.query_wait("long")))
         with self.touch_lock:
             self.touched |= touched
         return got
@@ -755,7 +799,8 @@ class Librarian:
         self._totals[name] = kdb.execute("SELECT COUNT(*) FROM docs WHERE source=?", (name,)).fetchone()[0]
         embedder = self.embedder if self.engine is not None else None
         if self.registry is None:
-            counts = lucy_indexers.run(name, kdb, embedder, halt, self.progress, batch=self.batches.pop(name, None))
+            counts = lucy_indexers.run(name, kdb, embedder, halt, self.progress, batch=self.batches.pop(name, None),
+                                       priority=self._embed_lines)
         else:
             counts = ix.run(kdb, halt)
         if halt():
@@ -998,6 +1043,70 @@ class Librarian:
         if topic in STACK_TOPICS and self.stacks_due is None:
             self.stacks_due = self.monotonic()+max(0.0, float(lucy_config.number("stacks.index_coalesce_ms", 2000)))/1000
 
+    def intake(self, stop):
+        """Tail committed journal events even while the main thread is inside an embedding call."""
+        import lucytop.plane.bus as bus
+        wait = float(setting("voice_poll_ms"))/1000
+        most = int(setting("embed_batch"))
+        with closing(lucy_store.open_db()) as state, closing(lucy_library.connect()) as kdb:
+            saved = lucy_library.meta(kdb, "experience.voice")
+            # On first upgrade the old journal cursor owns history. Resume an established cursor exactly.
+            tip = state.execute("SELECT coalesce(max(id),0) FROM events").fetchone()[0]
+            cursor = int(saved) if saved is not None else max(0, tip-self.lines.maxlen)
+            while not stop.is_set():
+                try:
+                    tip = state.execute("SELECT coalesce(max(id),0) FROM events").fetchone()[0]
+                    if cursor < tip and not lucy_pause.blocks(state, "task"):
+                        # Never checkpoint across an unread batch. Retained journal rows also have their own cursor.
+                        events = bus.events_since(state, cursor, ["journal.*"], most)
+                        for event in events:
+                            if stop.is_set() or lucy_pause.blocks(state, "task"):
+                                break
+                            if self._voice_line(state, kdb, event) is False:
+                                break
+                        else:
+                            processed = events[-1]["id"] if events else tip
+                            through = processed if len(events) == most else max(processed, tip)
+                            if events:
+                                with lucy_library.write(kdb):
+                                    lucy_library.set_meta(kdb, "experience.voice", through)
+                            cursor = through
+                            if cursor < tip:
+                                continue
+                except (OSError, sqlite3.Error, ValueError) as exc:
+                    self.report("voice intake", exc)
+                stop.wait(wait)
+
+    def _voice_line(self, state, kdb, event):
+        payload = event["payload"]
+        if not isinstance(payload, dict) or not isinstance(payload.get("id"), int):
+            return
+        row = state.execute("SELECT id, at, source, kind, episode, text, refs FROM journal WHERE id=?", (payload["id"],)).fetchone()
+        item = _xp_journal(row, state) if row else None
+        if not item or item[0]["kind"] != "line":
+            return
+        doc, chunks = item
+        envelope = event.get("envelope") or {}
+        if envelope.get("local_only"):
+            doc["meta"]["local_only"] = True
+        doc["meta"]["intake"] = {"event": event["id"], "cause": envelope.get("cause")}
+        hashes = lucy_library.upsert_doc(kdb, doc, chunks, model=getattr(self.embedder, "model", None),
+                                         current=lambda: _current_line(state, row))
+        if hashes is None:
+            return False
+        if doc["meta"].get("wrong"):
+            _corrected(kdb, doc)
+        self.lines.extend(hashes)
+
+    def _embed_lines(self, kdb):
+        """Give new lines a batch before the next slice of older work."""
+        if not self.lines or self.engine is None or self.paused():
+            return
+        import lucytop.knowledge.indexers as indexers
+        pending = [self.lines.popleft() for _ in range(min(len(self.lines), self.batch()))]
+        if indexers._embed(kdb, self.embedder, pending, {"errors": 0}):
+            self.sync(kdb)
+
     def experience_event(self, topic):
         """A bus event naming new experience starts the coalescing window (knowledge.experience_coalesce_ms) unless one
         is open: a burst of lines is one pass. Never a timer."""
@@ -1026,6 +1135,7 @@ class Librarian:
         pending, cursors = [], {}
         rows = state.execute("SELECT id, at, source, kind, episode, text, refs FROM journal WHERE id>? ORDER BY id LIMIT ?",
                              (cur("journal"), most)).fetchall()
+        journal = {r[0]: r for r in rows}
         items = [_xp_journal(r, state) for r in rows]
         cursors["journal"] = rows[-1][0] if rows else None
         events = state.execute(f"SELECT id, at, topic, source, payload FROM events WHERE id>? AND topic IN "
@@ -1051,7 +1161,12 @@ class Librarian:
         got["more"] = any(len(x) >= most for x in (rows, events, eps, changes, seen))
         for item in filter(None, items):
             try:
-                pending += lucy_library.upsert_doc(kdb, item[0], item[1], model=model)
+                row = journal.get(item[0]["meta"].get("journal"))
+                hashes = lucy_library.upsert_doc(kdb, item[0], item[1], model=model,
+                                                 current=(lambda: _current_line(state, row)) if row else None)
+                if hashes is None:
+                    return got
+                pending += hashes
                 got["stored"] += 1
             except ValueError:
                 continue   # an id or ref masking would change: never stored
@@ -1079,6 +1194,7 @@ class Librarian:
                     lucy_library.set_meta(kdb, "experience."+k, v)
         pending = list(dict.fromkeys(pending))
         while model and pending and not (halt and halt()):
+            self._embed_lines(kdb)
             if not lucy_indexers._embed(kdb, self.embedder, pending[:most], {"errors": 0}):
                 break
             pending = pending[most:]
@@ -1150,21 +1266,20 @@ class Librarian:
             return False
 
     def batch(self, space="fast"):
-        """Texts embedded per locked step (design 38 §3.4): knowledge.spaces.<space>.batch_idle under the dreaming
-        gate, else batch_awake (<= 8, so the engine lock is held about 70 ms at most while the owner works); a space
+        """Texts embedded per batch (design 38 §3.4): knowledge.spaces.<space>.batch_idle under the dreaming
+        gate, else batch_awake (<= 8 while the owner works). A space
         without its own value uses fast's."""
         key = "batch_idle" if self.idle() else "batch_awake"
         return max(1, int(lucy_spaces.cfg(space).get(key) or lucy_spaces.cfg("fast").get(key) or 1))
 
     def memories(self, kdb):
-        """Memory upkeep: embed up to one batch() of new memories into the engine (memory.index under the lock; saved
+        """Memory upkeep: embed up to one batch() of new memories into the engine (only vector changes under the lock; saved
         with the snapshot), then the candidates. Not while paused or keyword-only."""
         if self.engine is None or self.paused():
             return 0
         import lucytop.knowledge.memory as lucy_memory
         size = self.batch()
-        with self.lock:
-            added = lucy_memory.index(self._state(), self.engine, self.embedder, self.clock(), limit=size)
+        added = lucy_memory.index(self._state(), self.engine, self.embedder, self.clock(), limit=size, kdb=kdb, lock=self.lock)
         if added:
             self._save("fast")
         return added+self.candidates(kdb)
@@ -1314,7 +1429,7 @@ class Librarian:
         keeper = threading.Thread(target=self._keeper, args=(stop, gone), name="lucytop-librarian-beat", daemon=True)
         keeper.start()
         kdb = lucy_library.connect()
-        server = follower = mind = None
+        server = follower = mind = intake = None
         mind_stop = threading.Event()
         try:
             if self.embedder is LOAD:
@@ -1333,6 +1448,9 @@ class Librarian:
                 self.report("recall socket", server.error)
                 server = None
             follower = lucy_bus.Follower(TOPICS)
+            intake = threading.Thread(target=self.intake, args=(mind_stop,), name="lucytop-voice-intake", daemon=True)
+            intake.start()
+            self.experience_event("journal.*")   # catch up journal rows that outlived their outbox events
             try:   # the old shared monologue into the voices' own streams (idempotent; readers take old rows alike)
                 import lucytop.knowledge.monologue as lucy_monologue
                 got = lucy_monologue.migrate(self._state())
@@ -1348,6 +1466,7 @@ class Librarian:
             import lucytop.knowledge.mind as lucy_mind
             mind = self.mind = lucy_mind.Loop(mind_stop, self.similar)
             self.on_recall = mind.recalled
+            mind.stage = self.stage
             import lucytop.knowledge.selfmod as lucy_selfmod   # plan 46: self-tuning on new samples, not only dreaming
             mind.on_samples = lambda: lucy_selfmod.kick(
                 stop=lambda: stop.is_set() or gone.is_set() or mind_stop.is_set())
@@ -1396,6 +1515,11 @@ class Librarian:
                         queue += [n for n in ([name] if name in ORDER else ORDER) if n not in queue]
                 if self.stacks_ready() and "stacks" not in queue:
                     queue.append("stacks")
+                if self.lines:
+                    try:
+                        self._embed_lines(kdb)
+                    except Exception as exc:
+                        self.report("voice vectors", exc)
                 if self.experience_ready():   # bounded (knowledge.experience.batch), between indexer steps
                     try:
                         with lucy_message.work(why="what happened was indexed"):
@@ -1522,6 +1646,8 @@ class Librarian:
                 stop.wait(.5)
         finally:
             mind_stop.set()
+            if intake is not None:
+                intake.join(lucy_config.number("knowledge.stop_wait", 5))
             if self.init is not None:
                 self.init.stopping.set()
             if mind is not None:
@@ -1538,6 +1664,9 @@ class Librarian:
                 self.save_snapshots(force=True)   # at shutdown: what changed since the last save
             except Exception as exc:
                 self.report("snapshot save", exc)
+            for engine in self.engines.values():
+                if engine.worker:
+                    engine.worker.close()
             kdb.close()
             gone.set()
             keeper.join(lucy_config.number("knowledge.stop_wait", 5))

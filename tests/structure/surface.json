@@ -1,4 +1,6 @@
 {
+ "lucy_fingerprint.py": ["cached", "look", "stamp"],
+ "lucy_ladder.py": ["context", "exact", "extend", "stamp", "walk", "words"],
  "lucytop.py": [
   "BORDER_FORMAT",
   "CONNECTIONS_TITLE",

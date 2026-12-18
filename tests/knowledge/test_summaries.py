@@ -117,6 +117,13 @@ def test_ask_publishes_masked_event_per_file_and_coalesces(lib, store, config):
     assert len(events(store)) == 2
 
 
+def test_changed_while_summary_was_pending(lib, store):
+    path = row(lib, make(home()/"notes.txt", "old notes"), 8)
+    assert lucy_summaries.ask(lib, store) == [path]
+    make(home()/"notes.txt", "changed")
+    assert not lucy_summaries.apply(lib, answer(path))
+
+
 def test_long_file_is_cut_to_fit_the_event(lib, store):
     path = row(lib, make(home()/"long.txt", "word "*50000), 8)
     (event,) = [lucy_summaries.request(path)]

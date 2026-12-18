@@ -26,6 +26,8 @@ class Loop(threading.Thread):
     STREAM_JOURNALS = ("journal.lucy-claude", "journal.librarian", "journal.user")   # their findings may be stream lines
     THOUGHTS = ("mind.share", "mind.working_set", "dream.step", "dream.state", "memory.novel", "memory.auto")   # rewrite views/thoughts.md
 
+    stage = None
+
     def __init__(self, stop, similar=None):
         super().__init__(name="lucytop-mind", daemon=True)
         self.stop, self.similar, self.mind, self.ready = stop, similar, None, threading.Event()
@@ -249,6 +251,8 @@ class Loop(threading.Thread):
         import lucytop.knowledge.ideas as lucy_ideas
         for e in events:
             topic, p = str(e.get("topic") or ""), e.get("payload") if isinstance(e.get("payload"), dict) else {}
+            if topic == "mind.now" and self.stage and p.get("by") in ("owner", "mike") and p.get("voice") in lucy_mind.VOICES:
+                self.stage(self.mind, p["voice"], p.get("what"))
             if topic in ("journal.lucy-claude", "journal.user") and p.get("kind") == "finding" and p.get("id") is not None:
                 entry = self._entry(p["id"])
                 refs = entry[3] if entry else {}

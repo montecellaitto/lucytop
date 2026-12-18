@@ -20,7 +20,7 @@ import lucytop.storage.graph as lucy_graph
 import lucytop.storage.message as lucy_message
 
 MOST, BYTES = 8, 16384   # changes in one block; its size
-FIELDS = {"new": {"text", "kind", "about", "confidence"}, "revise": {"id", "text", "confidence"}, "link": {"from", "type", "to", "confidence"},
+FIELDS = {"new": {"via", "evidence", "text", "kind", "about", "confidence"}, "revise": {"id", "text", "confidence"}, "link": {"from", "type", "to", "confidence"},
           "commit": {"id", "commitment", "cue"}}
 
 
@@ -91,7 +91,8 @@ def _one(db, verb, f, src, source, now):
         same = db.execute("SELECT id FROM graph.ideas WHERE lower(text)=lower(?) AND state!='superseded' LIMIT 1", (text,)).fetchone()
         if same:
             raise api.Refused(f"{same[0]} says that already")
-        id = api.form(db, text, src=src, about=_about(db, f.get("about")), source=source, kind=str(f.get("kind") or ("question" if text.endswith("?") else "claim")),
+        id = api.form(db, text, src=src, via=f.get("via"), evidence=f.get("evidence"), about=_about(db, f.get("about")),
+                      source=source, kind=str(f.get("kind") or ("question" if text.endswith("?") else "claim")),
                       confidence=_sure(f, lucy_config.get("memory.confidence_prior")["voice"]), half_life=float(lucy_config.get("memory.access_half_life_days")))
         return f"new {id}"
     if verb == "link":

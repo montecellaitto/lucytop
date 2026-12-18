@@ -281,14 +281,17 @@ def test_librarian_serves_recall_and_keeps_the_snapshot(fake_embedder):
     finally:
         stop.set()
         t.join(10)
-    assert lucy_librarian.snapshot_path().is_file() and oct(lucy_librarian.snapshot_path().stat().st_mode & 0o777) == "0o600"
+    if lib.engine.worker:
+        assert not lucy_librarian.snapshot_path().exists()
+    else:
+        assert oct(lucy_librarian.snapshot_path().stat().st_mode & 0o777) == "0o600"
     with lucy_library.connect() as kdb:   # the recalled chunk's last_access was bumped (flushed at stop)
         assert kdb.execute("SELECT last_access > at FROM chunks WHERE doc='m:ls'").fetchone()[0] == 1
     again = lucy_librarian.Librarian("h", registry=reg, embedder=fake_embedder)
     kdb = lucy_library.connect()
     try:
         again._load_engine(kdb)
-        assert again.engine.size == 2 and again.sync(kdb) == (0, 0)   # loaded from the snapshot: nothing to add
+        assert again.engine.size == 2 and again.sync(kdb) == (0, 0)   # loaded from rows: nothing to add
     finally:
         kdb.close()
 
@@ -327,6 +330,7 @@ def test_snapshot_debounced_and_counted(fake_embedder, settings, monkeypatch):
     """design 37 R3: the vector snapshot is saved at most every knowledge.snapshot_seconds (and at shutdown), never
     after each batch, and the .npz counts towards knowledge.max_mb."""
     import lucytop.knowledge.engine as lucy_engine
+    monkeypatch.setattr("lucytop.storage.vec.load", lambda db: (None, "blocked"))
     settings(knowledge__snapshot_seconds=600)
     saves, real = [], lucy_engine.NumpyEngine.save
     monkeypatch.setattr(lucy_engine.NumpyEngine, "save", lambda self, path: saves.append(path) or real(self, path))

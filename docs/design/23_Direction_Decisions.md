@@ -881,3 +881,4 @@ The owner's rulings from the Dec 16 working session. The designs are 52 (archite
 - (owner, Dec 17, same) **The journal has its own file,** `journal.sqlite3`, rather than going on the log; a power cut at the wrong instant can lose a journal line, never the act. **Machine things get `world.sqlite3`,** rebuildable (part B).
 - (owner, Dec 17, same) **Every memory is carried over; automatic links that don't read as a claim are not ideas.** They stay in the old file, only read, for this beta.
 - (owner, Dec 17, same) **Until M5, a voice hands in ideas through a tool, and a cue brings a loop back to mind without starting a voice.**
+- (owner, Dec 17, 58 R14b) **The librarian moves memories where they will be useful.** It follows Mike’s topics and what the participants are saying. A voice can find the relevant ideas already in mind before it asks.

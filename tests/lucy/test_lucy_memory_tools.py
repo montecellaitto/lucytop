@@ -29,7 +29,7 @@ def test_mcp_memory_tools_registered_and_allowed():
         assert lucy_tools.CATALOG[name].fn is getattr(lucy_mcp, name)
         assert ("mcp__lucytop__"+name in lucy_panes.ALLOWED) == (name != "dismiss_ask"), name
     assert served["recall"].inputSchema["required"] == ["query"]
-    assert set(served["recall"].inputSchema["properties"]) == {"query", "kinds", "k", "rerank"}   # rerank: plan 35 T2
+    assert set(served["recall"].inputSchema["properties"]) == {"query", "kinds", "k", "rerank", "via"}
     # a task may be granted recall (read), never note or remember; the native profile is unchanged
     assert [fn.__name__ for fn in lucy_mcp.task_tools(("recall",), "r1")] == ["recall", "request_tool"]
     for name in ("note", "remember", "mind"):

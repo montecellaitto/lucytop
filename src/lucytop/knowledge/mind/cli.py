@@ -14,6 +14,7 @@ LOOPS = ('track ID [--when "in 2 min" | stream:NAME | words:"…"]', "done ID", 
 
 
 def add_flags(parser):
+    parser.add_argument("--evidence", metavar="REF", help="With --ideas new: a visible document reference from recall")
     parser.add_argument("--ideas", nargs="*", metavar="WHAT", help="The ideas in mind, newest first; or "+" | ".join(IDEAS))
     parser.add_argument("--about", action="append", metavar="THING", help="With --ideas new: what it is about (disk:Data, app:Photos, path:~/x, "
                                                                           "person:owner, or idea:ID); may be given more than once")
@@ -32,7 +33,7 @@ def run_cli(args, out=None):
         db = lucy_store.open_db()
         try:
             if args.ideas is not None:
-                return _ideas(db, args.ideas, args.about, src, out)
+                return _ideas(db, args.ideas, args.about, src, out, getattr(args, "via", None), getattr(args, "evidence", None))
             return _loops(db, args.loops, args.when, src, out)
         finally:
             db.close()
@@ -63,7 +64,7 @@ def _line(r):
     return f"{r['id']}  {r['text']}  ({r['kind']}, {r['author']}, {round(100*r['confidence'])}% sure{flags})"
 
 
-def _ideas(db, words, about, src, out):
+def _ideas(db, words, about, src, out, via=None, evidence=None):
     verb, rest = (words[0], words[1:]) if words else ("", [])
     if not verb or verb == "sample":
         n = int(rest[0]) if rest else 10 if verb else 20
@@ -76,7 +77,8 @@ def _ideas(db, words, about, src, out):
         _mine()
         refs = [{"link": {"type": "about", "to": _find(db, a.removeprefix("idea:"))}} if a.startswith("idea:") else {"ref": a} for a in about or ()]
         text = " ".join(rest)
-        id = ideas.form(db, text, src=src, about=refs, source=[src], kind=lucy_policy.kind_of(text), confidence=1.0)
+        id = ideas.form(db, text, src=src, about=refs, source=[src], via=via, evidence=evidence,
+                        kind=lucy_policy.kind_of(text), confidence=1.0)
         print(f"new idea {id}", file=out)
         return 0
     if verb == "revise" and len(rest) > 1:

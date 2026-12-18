@@ -45,7 +45,7 @@ REGISTRY = {ix.name: ix for ix in (manuals.Manuals(), apps.Apps(), settings.Sett
 SKIPPED = (Exception,)
 
 
-def run(name, db, embedder, stop, progress: "Callable[[str, dict], None] | None" = None, batch=None):
+def run(name, db, embedder, stop, progress: "Callable[[str, dict], None] | None" = None, batch=None, priority=None):
     """One pass of indexer `name` over db: {seen, changed, removed, errors}. stop (None, an Event or a callable) is
     checked between sources and between embedding slices; progress(name, counts) is called after each changed source
     and at the end. batch: texts embedded at once (default knowledge.embed_batch; an initialization recipe's step may set it)."""
@@ -57,6 +57,11 @@ def run(name, db, embedder, stop, progress: "Callable[[str, dict], None] | None"
     model = getattr(embedder, "model", None) if embedder is not None else None
     batch = max(1, int(batch or setting("embed_batch")))
     known = dict(db.execute("SELECT id, version FROM docs WHERE source=?", (name,)).fetchall())
+
+    def part(hashes):
+        if priority:
+            priority(db)
+        return _embed(db, embedder, hashes, counts)
 
     def failed(_why=None):
         nonlocal complete
@@ -104,12 +109,12 @@ def run(name, db, embedder, stop, progress: "Callable[[str, dict], None] | None"
         counts["seen"] += 1
         counts["changed"] += 1
         while len(pending) >= batch and not stopped():
-            pending = pending[batch:] if _embed(db, embedder, pending[:batch], counts) else []
+            pending = pending[batch:] if part(pending[:batch]) else []
         tell()
     if model and not stopped():   # this pass's leftovers, then any hash a stopped pass left without a vector
         todo = list(dict.fromkeys(pending+lucy_library.missing(db, model)))
         while todo and not stopped():
-            if not _embed(db, embedder, todo[:batch], counts):
+            if not part(todo[:batch]):
                 break
             todo = todo[batch:]
     if complete and not stopped():

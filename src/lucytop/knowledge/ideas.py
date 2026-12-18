@@ -74,6 +74,30 @@ def of_idea(mind, node=None, label=None, who=None):
 LINES = ("line", "act", "episode")   # conversation: an analogy or a bridge never goes through one (doc 51)
 
 
+def connect_new(db, event):
+    """One weak hypothesis per intake, supported by a shared subject and matching words."""
+    from lucytop.knowledge import ladder, recall
+    if lucy_pause.blocks(db, "task"):
+        return
+    new = ladder._idea(db, event["payload"]["id"], False, None)
+    if not new or new["state"] != "live" or new["kind"] == "composite":
+        return
+    words = set(recall.terms(new["text"]))
+    candidates = db.execute(
+        "SELECT i.* FROM graph.refs a JOIN graph.refs b ON b.target=a.target JOIN graph.ideas i ON i.id=b.idea "
+        "WHERE a.idea=? AND a.target NOT LIKE 'person:%' AND i.state='live' AND i.bus_first<? "
+        "ORDER BY i.bus_first DESC LIMIT ?", (new["id"], new["bus_first"], int(lucy_config.get("knowledge.recall_candidates"))))
+    for old in candidates:
+        if not ladder.visible(old, False) or not words.intersection(recall.terms(old["text"])):
+            continue
+        if db.execute("SELECT 1 FROM graph.links WHERE src=? AND dst=?", (old["id"], new["id"])).fetchone():
+            return   # including a link the owner closed
+        with lucy_message.work(cause=event["id"], conversation=(event.get("envelope") or {}).get("conversation")):
+            lucy_api.link(db, old["id"], "similar", new["id"], src="librarian:ideas",
+                          confidence=lucy_config.get("memory.confidence_prior")["auto"])
+        return
+
+
 def offer(mind, text, /, *, by, about, because="", src="librarian:ideas", confidence=None, voice=None, key=None, now=None, cites=(), kind=None, origin=None, **meta):
     """Form an idea arithmetic or a task made: its node id, or None when it is nothing a person could read by itself, was said
     today, or was called wrong. about: node ids it is tied to, or (link type, id). key: what it stands for (a kind of surprise): an idea with

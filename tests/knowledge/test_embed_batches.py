@@ -1,6 +1,5 @@
 """K-a (plan 35 correction 2, design 38 §3.4): length-sorted embedding slices, the per-kind cut, and the librarian's
-awake/idle batch sizes that bound how long the engine lock is held. Fakes only."""
-import threading
+awake/idle batch sizes. Only publication holds the engine lock. Fakes only."""
 
 import numpy as np
 import pytest
@@ -115,34 +114,27 @@ def test_awake_batch_bounds_lock(lib, monkeypatch):
         lucy_memory.remember(f"memory number {i} about the archive disk", db=db)
     lib.idle = lambda: False
     assert lib.batch() == int(lucy_config.get("knowledge.spaces.fast.batch_awake")) == 8
-    held = []
-    real = lib.lock
+    published = []
+    add = lib.engine.add
 
-    class Watch:
-        """The engine lock, timing each hold: no hold spans more than one awake batch of embedding."""
-        def __enter__(self):
-            real.acquire()
-            held.append(len(emb.locked))
+    def publish(ids, vectors, meta):
+        assert lib.lock.locked()
+        published.append(len(ids))
+        return add(ids, vectors, meta)
 
-        def __exit__(self, *exc):
-            held[-1] = len(emb.locked)-held[-1]
-            real.release()
-
-        def locked(self):
-            return real.locked()
-    lib.lock = Watch()
+    monkeypatch.setattr(lib.engine, "add", publish)
     assert lib.memories(kdb) >= 8 and [n for n, _ in emb.locked] == [8]   # awake: one batch per upkeep
     lib.memories(kdb)
     lib.memories(kdb)
-    assert [n for n, _ in emb.locked] == [8, 8, 4] and all(locked for _, locked in emb.locked)
-    assert all(calls <= 1 for calls in held)   # one embed call (<= batch_awake texts) per hold of the lock
+    assert emb.locked == [(8, False), (8, False), (4, False)]
+    assert published == [8, 8, 4]
     lib.idle = lambda: True
     assert lib.batch() == 32
     for i in range(40):
         lucy_memory.remember(f"idle memory {i}", db=db)
     emb.locked.clear()
     lib.memories(kdb)
-    assert [n for n, _ in emb.locked] == [32]
+    assert emb.locked == [(32, False)] and published[-1] == 32
 
 
 def test_idle_follows_the_dreaming_gate(lib, monkeypatch):

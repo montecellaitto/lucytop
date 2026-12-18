@@ -105,6 +105,10 @@ Paths are under `src/lucytop/` unless they start with `config/`, `tests/`, `docs
 - **Acceptance tests:** multi-hop questions in the evaluation set beat the M0 baseline; every hit names its store, rung and provenance; a second look at an unchanged file costs no fetch; weak matches are labelled weak; when Mike raises a topic, the librarian brings its related memories into front of mind before a voice asks, and every move between stores is an idea.\* message with its cause; an embed survives a crash without a snapshot; the new space never replaces the old one before the evals pass; with no Ollama present, recall works at tier 0 and nothing asks to install it; recall p50 under 50 ms and p95 under 150 ms at 100k ideas; a 2 to 3 hop walk under 30 ms.
 - **User test point:** Ish asks 10 real questions at tier 0, optionally compares answers from an opt-in Qwen space, and asks them with `lucytop --recall`. Go when the answers and their “found by” paths are useful.
 
+**As built (M4).** `knowledge/ladder.py` follows live links from matching ideas and the voice’s focus, working set and related context. The librarian stages ideas on an owner or Mike focus message. Mike himself is M5. On older recordings, matching actions and lines can lead through their shared episode to a supporting line. These remain journal records. `knowledge/fingerprint.py` checks mapped files for local requests and summary work. Other machine controls follow in their own milestones. Older sources can have a reference without a log id.
+
+`storage/vec.py` indexes the library’s rows in the same transaction and queries them in a read-only child. MiniLM is the default. Qwen uses the existing long-space Decision and needs a matching local digest, full coverage and a better score on the owner’s questions. The evaluation also measures one hop and the walk without related context.
+
 #### M5. Session host, headless voices and Mike
 
 **Goal:** Lucy, Luke and Mike run as headless Claude Code sessions that LucyTop owns, and Ish talks to Mike and approves everything in one place.
