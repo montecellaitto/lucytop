@@ -36,6 +36,12 @@
      "type": "integer"
     },
     "filed": {},
+    "correction": {
+     "$ref": "envelope.json#/properties/intent"
+    },
+    "local_only": {
+     "type": "boolean"
+    },
     "mark": {},
     "statements": {}
    },

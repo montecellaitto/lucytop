@@ -191,11 +191,18 @@ def accept(db, text, door, override):
     chat._table(db)
     queued = not local and kind not in ("question", "context", "answer", "task")
     with db:
-        entry, ask = chat._owner_line(db, text, to, door, thread=thread, new=None if thread else chat.name(text), intent=kind, local_only=local or None)
+        entry, ask = chat._owner_line(db, text, to, door, thread=thread, new=None if thread else chat.name(text), intent=kind,
+                                     local_only=local or None, correction=override)
         cid = thread["id"] if thread else entry
         if override:
             key = "route."+chat.digest(text.strip().casefold().replace("’", "'"))
-            db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (key, json.dumps(kind)))
+            db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (key, json.dumps({"kind":kind, "journal":entry})))
+            if entry:
+                ids = store._get_meta(db, "route.corrections")
+                ids = ids if isinstance(ids, list) else []
+                limit = max(0, int(config.get("session.route_examples")))
+                ids = (ids+[entry])[-limit:] if limit else []
+                db.execute("INSERT OR REPLACE INTO meta VALUES('route.corrections',?)", (json.dumps(ids),))
         with message.work(ask, conversation=str(cid)):
             usage.join(db, ask, cid, dst)
             if queued:

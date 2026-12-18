@@ -479,3 +479,140 @@ def test_murmur_never_copies_an_idea_marked_local_in_its_body():
         api.form(db, "The sample is private.", src="owner:cli", about=["job:demo"], source=["owner:cli"], local_only=True)
         usage.listen(db)
         assert not db.execute("SELECT 1 FROM events WHERE topic='mind.now' AND payload LIKE '%sample is private%'").fetchone()
+
+
+def test_explicit_corrections_keep_owner_lineage_and_generalize_locally(monkeypatch, settings):
+    from lucytop.plane import chat
+    from lucytop.storage import relay
+    monkeypatch.setattr(chat, 'in_voice_pane', lambda *_: False)
+    settings(session__route_examples=8, session__route_similarity=.6)
+    original = '  Consider archive migration alternatives  '
+    unseen = 'Consider archive migration options'
+    with store.connect() as db:
+        pause.on(db, 'cli')
+        assert chat.route(db, unseen) == ('other', 'mike')
+        sent = chat.say(original, 'cli', intent='plan')
+        row = db.execute('SELECT payload FROM events WHERE id=?', (sent['ask'],)).fetchone()
+        body = json.loads(row[0])
+        assert body['text'] == original and body['correction'] == 'plan'
+        refs = json.loads(db.execute('SELECT refs FROM record.journal WHERE id=?', (body['journal'],)).fetchone()[0])
+        assert refs['correction'] == 'plan' and refs['door'] == 'cli'
+        relay.drain(db)
+        kept = relay.log_of(db).query(kind='say', limit=1)[0]
+        assert kept['body']['correction'] == 'plan' and kept['intent'] == 'plan'
+    with store.connect() as db:
+        assert chat.route(db, unseen) == ('plan', 'luke')
+        auto = chat.say(unseen, 'cli')
+        assert 'correction' not in json.loads(db.execute('SELECT payload FROM events WHERE id=?', (auto['ask'],)).fetchone()[0])
+        assert chat.route(db, 'Consider archive migration choices') == ('plan', 'luke')
+        chat.say(original, 'cli', intent='discussion')
+        assert chat.route(db, unseen) == ('discussion', 'mike')
+        assert chat.route(db, '$ consider archive migration') == ('shell', 'terminal')
+        assert chat.route(db, '@lucy consider archive migration') == ('prompt', 'lucy')
+        assert chat.route(db, 'approve #1') == ('internal', 'lucy')
+        assert chat.route(db, original) == ('discussion', 'mike')
+        # The automatic prediction must not become another training example.
+        with db:
+            db.execute("UPDATE record.journal SET refs='{}' WHERE json_extract(refs,'$.correction') IS NOT NULL")
+        assert chat.route(db, unseen) == ('other', 'mike')
+
+
+def test_correction_window_excludes_local_forgotten_and_automatic_lines(monkeypatch, settings):
+    from lucytop.plane import chat
+    monkeypatch.setattr(chat, 'in_voice_pane', lambda *_: False)
+    settings(session__route_examples=2)
+    with store.connect() as db:
+        pause.on(db, 'cli')
+        chat.say('consider archive migration alternatives', 'cli', intent='plan')
+        assert chat.route(db, 'consider archive migration options') == ('plan', 'luke')
+        chat.say('hmm', 'cli')
+        chat.say('well then', 'cli')
+        assert chat.route(db, 'consider archive migration options') == ('plan', 'luke')
+        chat.say('weigh the sample choices', 'cli', intent='plan')
+        chat.say('retain the sample details', 'cli', intent='context')
+        assert chat.route(db, 'consider archive migration options') == ('other', 'mike')
+        chat.say('consider archive migration alternatives', 'cli', intent='plan')
+        with db:
+            db.execute("UPDATE record.journal SET refs=json_set(refs,'$.local_only',json('true')) WHERE json_extract(refs,'$.correction') IS NOT NULL")
+        assert chat.route(db, 'consider archive migration options') == ('other', 'mike')
+        with db:
+            db.execute("UPDATE record.journal SET text='forgotten',refs='{}'")
+        assert chat.route(db, 'consider archive migration options') == ('other', 'mike')
+
+
+@pytest.mark.slow
+def test_forget_removes_routing_example_without_an_extra_cache(monkeypatch):
+    from lucytop.plane import chat
+    from lucytop.knowledge import erase
+    monkeypatch.setattr(chat, 'in_voice_pane', lambda *_: False)
+    words = 'consider archive migration alternatives'
+    with store.connect() as db:
+        pause.on(db, 'cli')
+        chat.say(words, 'cli', intent='plan')
+        assert chat.route(db, 'consider archive migration options') == ('plan', 'luke')
+    erase.erase([], texts=[words], by='cli')
+    with store.connect() as db:
+        assert chat.route(db, 'consider archive migration options') == ('other', 'mike')
+        assert chat.route(db, words) == ('other', 'mike')
+        # Hash-only overrides from before source tracking remain compatible.
+        with db:
+            db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", ('route.'+chat.digest(words), json.dumps('plan')))
+        assert chat.route(db, words) == ('plan', 'luke')
+
+
+def test_corrections_do_not_train_from_voice_or_ambiguous_examples(monkeypatch):
+    from lucytop.plane import chat
+    monkeypatch.setattr(chat, 'in_voice_pane', lambda *_: False)
+    with store.connect() as db:
+        pause.on(db, 'cli')
+        chat.say('consider archive migration alternatives', 'cli', intent='plan')
+        chat.say('consider archive migration costs', 'cli', intent='discussion')
+        assert chat.route(db, 'consider archive migration options') == ('other', 'mike')
+        with db:
+            db.execute("UPDATE record.journal SET source='lucy-claude'")
+        assert chat.route(db, 'consider archive migration choices') == ('other', 'mike')
+
+
+def test_small_owner_correction_set_helps_separate_synthetic_phrasings(monkeypatch):
+    from lucytop.plane import chat
+    monkeypatch.setattr(chat, 'in_voice_pane', lambda *_: False)
+    examples = [
+        ('consider archive migration alternatives', 'consider archive migration options', 'plan', 'luke'),
+        ('retain sample archive inventory', 'retain sample archive contents', 'context', 'mind'),
+        ('reflect upon sample prompt choices', 'reflect upon sample prompt variants', 'meta', 'mike')]
+    with store.connect() as db:
+        pause.on(db, 'cli')
+        assert all(chat.route(db, unseen) == ('other', 'mike') for _, unseen, _, _ in examples)
+        for text, _, kind, _ in examples:
+            chat.say(text, 'cli', intent=kind)
+    with store.connect() as db:
+        assert all(chat.route(db, unseen) == (kind, to) for _, unseen, kind, to in examples)
+
+
+@pytest.mark.parametrize('kind,to', [('shell','terminal'), ('act','lucy'), ('internal','lucy')])
+def test_fuzzy_correction_never_promotes_ambiguous_input_to_control(monkeypatch, kind, to):
+    from lucytop.plane import chat
+    monkeypatch.setattr(chat, 'in_voice_pane', lambda *_: False)
+    with store.connect() as db:
+        pause.on(db, 'cli')
+        chat.say('delete the draft', 'cli', intent=kind)
+        assert chat.route(db, 'maybe delete the draft') == ('discussion', 'mike')
+        assert chat.route(db, 'delete the draft') == (kind, to)
+        assert chat.route(db, 'maybe delete the draft', override=kind) == (kind, to)
+
+
+def test_correction_ids_survive_background_entries_and_malformed_refs(monkeypatch):
+    from lucytop.plane import chat, journal
+    monkeypatch.setattr(chat, 'in_voice_pane', lambda *_: False)
+    with store.connect() as db:
+        pause.on(db, 'cli')
+        chat.say('consider archive migration alternatives', 'cli', intent='plan')
+        ids = store._get_meta(db, 'route.corrections')
+        with db:
+            for i in range(1000):
+                journal.record_now(db, 'collector', 'finding', 'synthetic background '+str(i))
+        assert store._get_meta(db, 'route.corrections') == ids
+        assert chat.route(db, 'consider archive migration options') == ('plan', 'luke')
+        with db:
+            db.execute('UPDATE record.journal SET refs=? WHERE id=?', ('{broken', ids[0]))
+        assert chat.route(db, 'consider archive migration options') == ('other', 'mike')

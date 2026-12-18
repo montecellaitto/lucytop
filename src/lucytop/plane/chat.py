@@ -421,13 +421,14 @@ def _circles(conv, vectors):
     return lines[0]["at"], run[-1][1][0]["id"], lines
 
 
-def _owner_line(db, text, to, door, unsure=False, thread=None, new=None, ask=None, at=None, intent=None, local_only=None):
+def _owner_line(db, text, to, door, unsure=False, thread=None, new=None, ask=None, at=None, intent=None, local_only=None, correction=None):
     """One line in the owner's stream (journal source user, refs voice owner, monologue stream) and its bus event: (the
     journal id, the event id). A You? line is not the owner's word for it: an utterance on UNSURE_TOPIC, from the pane.
     thread: the tag() of the conversation it joins; new: the name of the one it starts (its id is this line's journal
     id); ask: the conversations it could belong to ({topic, last}), so the voice asks once; at: when it was said."""
     refs = {"voice": OWNER, "monologue": "stream", "from": UNSURE if unsure else OWNER, "to": list(to), "door": door,
-            **({"thread": thread} if thread else {}), **({"ask": ask} if ask else {})}
+            **({"thread": thread} if thread else {}), **({"ask": ask} if ask else {}),
+            **({"correction": correction} if correction else {}), **({"local_only": True} if local_only else {})}
     entry = lucy_journal.record_now(db, "user", "finding", text, refs=refs, at=at)
     if new is not None:   # the line starts its conversation: tagged with its own id
         refs["thread"] = tag(entry, new)
@@ -1075,6 +1076,14 @@ def route(db, text, override=None):
     line = text.strip().casefold().replace("’", "'")
     address = re.match(r"@(lucy|luke|mike)\b", line)
     kind = override or lucy_store._get_meta(db, "route."+digest(line))
+    if isinstance(kind, dict):
+        row = db.execute("SELECT text,refs FROM record.journal WHERE id=?", (kind.get("journal"),)).fetchone()
+        try:
+            refs = json.loads(row[1] or "{}") if row else {}
+        except (ValueError, TypeError):
+            refs = {}
+        kind = (kind.get("kind") if row and row[0].strip().casefold().replace("’", "'") == line
+                and isinstance(refs, dict) and refs.get("correction") == kind.get("kind") else None)
     if not kind:
         if address:
             kind = "prompt"
@@ -1085,6 +1094,52 @@ def route(db, text, override=None):
                 executable = first in ("cd", "pwd", "echo", "export", "du", "df", "ps", "ls", "git", "grep", "cat", "top") or shutil.which(first)
                 if executable and lazy.decide(line, "command", check_syntax=False)[0] == "run":
                     kind = "shell"
+            if kind in ("other", "discussion", "prompt") and not line.startswith(("/", "$", "?")):
+                kind = corrected_kind(db, line) or kind
     if kind not in ROUTES:
         raise ValueError("unknown input kind")
     return kind, address[1] if address and kind == "prompt" else ROUTES[kind]
+
+
+def corrected_kind(db, line):
+    """Recent explicit corrections only. Read the original records so forget needs no new cache."""
+    from lucytop.llm import gateway
+    if gateway._fenced("", line):
+        return None
+    words = set(re.findall(r"\w+", line))
+    best, labels, seen = 0, set(), set()
+    limit = max(0, int(lucy_config.get("session.route_examples")))
+    ids = lucy_store._get_meta(db, "route.corrections")
+    if not limit or not isinstance(ids, list):
+        return None
+    ids = [i for i in ids[-limit:] if type(i) is int]
+    if not ids:
+        return None
+    # shortcut: lexical overlap misses synonyms, measure owner examples before adding a semantic classifier.
+    rows = db.execute("SELECT text,refs,source FROM record.journal WHERE id IN ("+
+                      ",".join("?" for _ in ids)+") ORDER BY id DESC", ids).fetchall()
+    for text, raw, source in rows:
+        try:
+            refs = json.loads(raw or "{}")
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(refs, dict):
+            continue
+        kind = refs.get("correction")
+        normalized = text.strip().casefold().replace("’", "'")
+        if normalized in seen:
+            continue
+        if source != "user" or kind not in ROUTES or refs.get("voice") != OWNER or refs.get("door") not in ("cli", "mind"):
+            continue
+        seen.add(normalized)
+        if kind in ("shell", "act", "internal") or refs.get("local_only") or gateway._fenced("", text):
+            continue
+        other = set(re.findall(r"\w+", normalized))
+        shared = len(words & other)
+        score = shared / max(1, len(words | other)) if shared >= 2 else 0
+        if score > best:
+            best, labels = score, {kind}
+        elif score == best:
+            labels.add(kind)
+    if best and best >= lucy_config.get("session.route_similarity") and len(labels) == 1:
+        return labels.pop()

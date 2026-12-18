@@ -1317,6 +1317,8 @@ panes:
 
 session:
   enabled: true
+  route_examples: 64
+  route_similarity: 0.6
   restart_seconds: 5
   restart_max_seconds: 300
   timeout: 300
