@@ -339,10 +339,10 @@ def test_answer_correlates_and_retention_keeps_pending_owner_line(monkeypatch):
 
 
 @pytest.mark.slow
-def test_supervised_host_has_its_own_lock_and_heartbeat():
+def test_supervised_host_has_its_own_lock_and_heartbeat(monkeypatch):
     import os
     import subprocess
-    from lucytop.plane import service
+    from lucytop.plane import chat, service
     from tests.helpers import until
     assert not any(os.path.isfile(os.path.join(d, "claude")) and "sandbox" not in d for d in os.environ["PATH"].split(os.pathsep))
     argv = service.argv("session")
@@ -355,9 +355,16 @@ def test_supervised_host_has_its_own_lock_and_heartbeat():
             assert child.poll() is None, child.stderr.read(1500)
             assert collector.lock("session") is None
             assert subprocess.run(argv, timeout=15).returncode == 0
-        finally:
-            child.terminate()
+            child.kill()
             child.wait(10)
+            assert not session.online(db)
+            monkeypatch.setattr(chat, "in_voice_pane", lambda *_: False)
+            got = chat.say("@luke plan a backup", "cli")
+            assert got["to"] == ["luke"] and "routed by code" in got["status"]
+        finally:
+            if child.poll() is None:
+                child.terminate()
+                child.wait(10)
             child.stderr.close()
 
 

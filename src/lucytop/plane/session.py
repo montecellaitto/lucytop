@@ -125,7 +125,17 @@ class Voice:
 
 
 def online(db):
-    return store.alive(db, store.local_host(), config.get("session.heartbeat")*2, "session")
+    # A killed host leaves its last heartbeat behind until the supervisor restarts it.
+    cutoff = time.time()-2*config.get("session.heartbeat")
+    row = db.execute("SELECT pid FROM heartbeat WHERE host=? AND scope='session' AND at>=?",
+                     (store.local_host(), cutoff)).fetchone()
+    if not row or type(row[0]) is not int or row[0] <= 0:
+        return False
+    try:
+        os.kill(row[0], 0)
+    except (OSError, OverflowError):
+        return False
+    return True
 
 
 def respond(db, ask, answer, origin, status="answered", **more):
