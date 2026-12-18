@@ -1820,7 +1820,8 @@ def ideas(block: str) -> str:
       - commit: {id: m:…, commitment: tracked, cue: {stream: storage}}
     kind: claim, question, intent, preference, know_how. link: part_of, supports, contradicts, predicts, refines, about,
     similar, answers. commitment: tracked, planned, done, dropped; cue: {stream: NAME}, {words: "…"} or {at: "tomorrow 9:00"}.
-    To keep a path, add via: [m:…, m:…] to new in hop order. An idea never acts. The answer says what was taken and why the rest was not."""
+    To cite a document, add evidence: "ref from recall" to new. To keep a path, add via: [m:…, m:…] in hop order.
+    An idea never acts. The answer says what was taken and why the rest was not."""
     import lucytop.knowledge.mind.api as lucy_ideas
     import lucytop.knowledge.mind.block as lucy_block
     import lucytop.plane.store as lucy_store

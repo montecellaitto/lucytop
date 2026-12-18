@@ -453,8 +453,12 @@ def test_default_recall_keeps_supported_plan_and_restart(data, monkeypatch, sett
     assert any(h["id"] == "line:7" and h["origin"]["store"] == "journal" for h in hits)
 
 
-def test_keep_design_decision_then_ingest(data):
+def test_keep_design_decision_then_ingest(data, monkeypatch):
+    import argparse
+    import io
     from lucytop.knowledge import mind
+    from lucytop.knowledge.mind import cli
+    from lucytop.lucy import mcp
     from lucytop.plane import bus
     from lucytop.storage import message
     from lucytop.storage.log import Log
@@ -462,18 +466,36 @@ def test_keep_design_decision_then_ingest(data):
     db, kdb = data
     source = "lucytop:docs/design/56_Plan_Beta_3.md"
     claim = "The terminal session host replaces tmux with a PTY"
-    library.upsert_doc(kdb, {"id": source, "kind": "lucytop"}, [claim])
+    ref = "docs/design/56_Plan_Beta_3.md"
+    library.upsert_doc(kdb, {"id": source, "kind": "lucytop", "ref": ref}, [claim])
     book = librarian.Librarian("test", registry={}, embedder=None)
-    assert book.answer({"query": "tmux"})["hits"][0]["id"] == source
+    hit = book.answer({"query": "tmux"})["hits"][0]
+    assert hit["id"] == source
     assert not db.execute("SELECT 1 FROM graph.ideas").fetchone()
     cause = idea(db, "The owner requested a terminal design review")
+    parser = argparse.ArgumentParser()
+    cli.add_flags(parser)
+    args = parser.parse_args(["--ideas", "new", claim, "--about", "project:terminal", "--evidence", hit["ref"]])
+    out = io.StringIO()
     with message.work(cause=f"#{api.get(db, cause)['bus_first']}"):
-        kept = api.form(db, claim, src="owner:cli", about=["project:terminal"], source=[source])
-    assert api.get(db, kept)["source"][0]["locator"] == source
+        assert cli.run_cli(args, out) == 0
+    kept = out.getvalue().split()[-1]
+    assert [s["locator"] for s in api.get(db, kept)["source"]] == ["owner:cli", ref]
     assert Log().query(item="idea:"+kept)[0]["cause"] == api.get(db, cause)["bus_first"]
     assert any(h["ref"] == kept for h in book.answer({"query": "tmux"})["hits"])
-    new = api.form(db, "The terminal session host keeps a shell alive", src="session:luke",
-                   about=["project:terminal"], source=["event:2"])
+    monkeypatch.setenv("LUCY_PANE", "C")
+    block = "ideas: [{new: {text: The terminal session host keeps a shell alive, about: [project:terminal], evidence: %s}}]"
+    library.upsert_doc(kdb, {"id": "secret", "kind": "lucytop", "meta": {"local_only": True}}, ["private"])
+    for bad in ("secret", "missing"):
+        assert "Refused" in mcp.ideas(block % bad)
+    with message.work(cause=f"#{api.get(db, kept)['bus_first']}"):
+        result = mcp.ideas(block % ref)
+    assert "OK: new" in result
+    new = result.split()[-1]
+    turn, document = api.get(db, new)["source"]
+    assert turn["kind"] == "turn" and turn["locator"].startswith("event:")
+    assert document["locator"] == ref
+    assert Log().query(item="idea:"+new)[0]["cause"] == api.get(db, kept)["bus_first"]
     event = next(e for e in bus.events_since(db, 0, ["idea.form"]) if e["payload"]["id"] == new)
     with closing(mind.Mind(state=db)) as live:
         live.ingest(event)

@@ -47,7 +47,7 @@ def test_new_revise_link_commit(db):
     ('new: {text: "It is loud at night", about: [job:fan]}', "leans on something said before"),
     ('new: {text: "The fan is loud. The disk is slow.", about: [job:fan]}', "2 claims"),
     ('new: {text: "The fan is loud at night", about: [link: {supports: m:0000000000aa}]}', "there is no idea m:0000000000aa"),
-    ('new: {text: "The fan is loud at night", about: [job:fan], author: owner}', "new takes about, confidence, kind, text"),
+    ('new: {text: "The fan is loud at night", about: [job:fan], author: owner}', "new takes about, confidence, evidence, kind, text, via"),
     ('new: {text: "the DISK is nearly full", about: [job:disk]}', "says that already"),
     ('revise: {id: OWNED, text: "The disk is quite empty"}', "the owner's words"),
     ('commit: {id: OWNED, commitment: done}', "the owner holds that loop"),
