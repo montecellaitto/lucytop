@@ -27,7 +27,7 @@ def samples_class(viewers):
     """The store-backed reader unless collector.viewers is local (the rollback switch)."""
     if viewers == "store":
         import lucytop.plane.readers as lucy_plane
-        return lucy_plane.StoreSamples
+        return lucy_plane.ApiSamples
     return m.Samples
 
 
@@ -1150,7 +1150,10 @@ def overview(screen,args,read_key,open_view=None):
                 offsets[focus]+= -step if key in (c.KEY_UP,"k",c.KEY_PPAGE) else step
     finally:
         os.write(1,b"\x1b[?1006l\x1b[?1000l")
-        samples.pool.shutdown(wait=False,cancel_futures=True)
+        if hasattr(samples, "close"):
+            samples.close()
+        else:
+            samples.pool.shutdown(wait=False,cancel_futures=True)
         if svc:
             svc.close()
     return "quit" if quit_asked else None

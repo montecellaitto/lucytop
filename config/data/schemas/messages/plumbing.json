@@ -355,6 +355,23 @@
        },
        "state": {
         "type": "string"
+       },
+       "kind": {
+        "type": "string"
+       },
+       "function": {
+        "type": "string"
+       },
+       "pid": {
+        "type": "integer",
+        "minimum": 1
+       },
+       "phase": {
+        "type": "string"
+       },
+       "leases": {
+        "type": "integer",
+        "minimum": 0
        }
       },
       "required": [
@@ -602,6 +619,66 @@
     {
      "after": 1,
      "oldest": 9
+    }
+   ]
+  },
+  "server.health": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "server": {
+     "type": "string"
+    },
+    "state": {
+     "enum": [
+      "absent",
+      "installed",
+      "stopped",
+      "starting",
+      "ready",
+      "busy",
+      "idle",
+      "stopping",
+      "unhealthy"
+     ]
+    },
+    "leases": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "server",
+    "state",
+    "leases"
+   ],
+   "examples": [
+    {
+     "server": "ollama",
+     "state": "ready",
+     "leases": 0
+    }
+   ]
+  },
+  "model.ready": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "server": {
+     "type": "string"
+    },
+    "model": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "server",
+    "model"
+   ],
+   "examples": [
+    {
+     "server": "ollama",
+     "model": "local"
     }
    ]
   }

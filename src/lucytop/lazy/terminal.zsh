@@ -271,6 +271,28 @@ _lazy_highlight() {
 }
 autoload -Uz add-zle-hook-widget
 add-zle-hook-widget line-pre-redraw _lazy_highlight
+if [[ -p "$LUCY_SESSION/draft.pipe" ]]; then
+    zmodload zsh/system
+    sysopen -r -w -o cloexec,nonblock -u _lazy_draft_fd -- "$LUCY_SESSION/draft.pipe"
+    _lazy_insert_draft() {
+        local notification
+        read -r -k 1 -u $_lazy_draft_fd notification
+        [[ -f "$LUCY_SESSION/draft.txt" ]] || return
+        if [[ -n $BUFFER || -n $_lazy_pending ]] || (( _lazy_replying )); then
+            print -rn -- busy >| "$LUCY_SESSION/draft.answer"
+            return
+        fi
+        print -rn -- '{}' >| "$LUCY_SESSION/selection.json"
+        BUFFER=$(<"$LUCY_SESSION/draft.txt")
+        CURSOR=${#BUFFER}
+        _lazy_pending=$EPOCHREALTIME
+        PROMPT=$_lazy_review
+        zle reset-prompt
+        print -rn -- OK >| "$LUCY_SESSION/draft.answer"
+    }
+    zle -N _lazy_insert_draft
+    zle -F -w $_lazy_draft_fd _lazy_insert_draft
+fi
 if [[ -z $LUCY_HEADER ]]; then
     "$LUCY_PYTHON" "${LUCY_HELPER:h}/header.py" --once
 fi

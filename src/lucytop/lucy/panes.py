@@ -153,14 +153,16 @@ def sandbox_settings():
     if mode == "off":
         return None
     folder = tmux_socket_dir()
+    from lucytop.plane.auth import path as auth_path
+    private_auth = str(auth_path().parent.resolve())
     deny = [folder, *(p for p, _ in protected_paths(mode))]
     if mode == "guard":
         # https://code.claude.com/docs/en/settings-reference#sandbox-network-allowallunixsockets
-        return {**SANDBOX_STRICT, "filesystem": {"allowWrite": list(GUARD_WRITE), "denyRead": [folder], "denyWrite": deny},
+        return {**SANDBOX_STRICT, "filesystem": {"allowWrite": list(GUARD_WRITE), "denyRead": [folder, private_auth], "denyWrite": deny},
                 # localhost services too: https://code.claude.com/docs/en/settings-reference#sandbox-network-allowlocalbinding
                 "network": {"allowAllUnixSockets": True, "allowLocalBinding": True}}
     domains = [d for d in (lucy_config.get("claude.lucy.sandbox_domains") or ()) if isinstance(d, str) and d]
-    return {**SANDBOX_STRICT, "filesystem": {"denyRead": [folder], "denyWrite": deny},
+    return {**SANDBOX_STRICT, "filesystem": {"denyRead": [folder, private_auth], "denyWrite": deny},
             # strictAllowlist: hosts off the list are refused, not left to the permission mode (bypass would connect)
             # https://code.claude.com/docs/en/settings-reference#sandbox-network-strictallowlist
             "network": {"allowedDomains": domains, "strictAllowlist": True}}
@@ -695,10 +697,11 @@ def branding(key=LUCY):
     lucy = lucy_config.get("claude.lucy")
     name = CONTROL_NAME if key == CONTROL else lucy["name"]
     mark = lambda text: text.replace(lucy["name"], name, 1)
+    from lucytop.plane.auth import path as auth_path
     settings = {"companyAnnouncements": [lucy["control_announcement"] if key == CONTROL else lucy["announcement"]],
                 "statusLine": {"type": "command", "command": "printf %s " + shlex.quote(mark(lucy["status_line"]))},
                 # Luke has no Bash or Edit (LUKE_FLAGS); his copy is belt and braces, harmless without the tools.
-                "permissions": {"ask": [*VOICE_SHELL_ASK, *edit_ask()]}}
+                "permissions": {"ask": [*VOICE_SHELL_ASK, *edit_ask()], "deny":[f"Read(/{auth_path().parent.resolve()}/**)"]}}
     settings.setdefault("hooks", {}).update(journal_hooks(key))
     sandbox = sandbox_settings() if key != CONTROL else None   # Luke has no shell to sandbox
     if sandbox:

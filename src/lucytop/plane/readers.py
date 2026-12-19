@@ -4,15 +4,17 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import socket
 import time
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
 import lucytop.core.config as lucy_config
 import lucytop.jobs.metrics as m
 import lucytop.core.secrets as lucy_secrets
 import lucytop.plane.store as store
+import lucytop.plane.api as api
 
 READ_EVERY = .5       # seconds between store reads
 RESPAWN_EVERY = 30    # seconds between collector start attempts
@@ -199,6 +201,70 @@ class StoreSamples:
         return age is not None and age > float(lucy_config.get("collector.stale_factor"))*self.jobs[job]
 
 
+class ApiSamples(StoreSamples):
+    """A curses cache. Only its worker touches the gateway; tick swaps in state plus deltas."""
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.stop, self.changed, self.delivery_lock = threading.Event(), threading.Event(), threading.Lock()
+        self.delivery, self.client = None, None
+        self.thread = threading.Thread(target=self._listen, name="lucytop-api-reader", daemon=True)
+        self.thread.start()
+
+    def refresh(self):
+        self.changed.set()
+
+    def _listen(self):
+        cache = {}
+        while not self.stop.is_set():
+            try:
+                api.ensure()
+                with api.Client() as client:
+                    self.client = client
+                    client.request("subscribe", {"patterns":["state.changed.*"]})
+                    renewal = 0
+                    while not self.stop.is_set():
+                        now = time.monotonic()
+                        event = client.queued.popleft() if client.queued else client._receive(.1)
+                        refresh = self.changed.is_set()
+                        if renewal == 0 or event or refresh or now >= renewal:
+                            self.changed.clear()
+                            renew = renewal == 0 or now >= renewal
+                            packet = (event or {}).get("event", event or {})
+                            changed = packet.get("body", {}).get("job")
+                            if not renew and not refresh and changed not in self._byname:
+                                continue
+                            names = [changed] if changed in self._byname and not renew and not refresh else list(self._byname)
+                            got = client.request("state", {"jobs":names, "reader":self.reader,
+                                                           "demand":renew, "refresh":refresh})
+                            for name, r in got["readings"].items():
+                                cache[name] = store.Reading(name, store.decode(r["rows"], r["extra"]), r["collected_at"], r["expires_at"], r["error"], "api")
+                            with self.delivery_lock:
+                                self.delivery = dict(cache), got["alive"], None
+                            if renew:
+                                renewal = now+max(.1, min(float(lucy_config.get("collector.demand_ttl"))/2, float(lucy_config.get("collector.beat_seconds"))))
+            except (OSError, ValueError) as exc:
+                with self.delivery_lock:
+                    self.delivery = dict(cache), False, lucy_secrets.clean(str(exc))
+                self.stop.wait(float(lucy_config.get("bus.reconnect_seconds")))
+            finally:
+                self.client = None
+
+    def tick(self):
+        with self.delivery_lock:
+            delivery, self.delivery = self.delivery, None
+        if delivery is not None:
+            got, alive, self.error = delivery
+            self._apply(got, alive)
+
+    def close(self):
+        self.stop.set()
+        if self.client is not None:
+            with suppress(OSError):
+                self.client.sock.shutdown(socket.SHUT_RDWR)
+        self.thread.join(3)
+        self.pool.shutdown(wait=False, cancel_futures=True)
+
+
 def _ask_collector(names, host, before):
     """A collector is alive, so readers never run jobs beside it: ask it to rerun now, then wait (bounded by
     collector.fresh_wait) for the readings to advance. Returns what the store holds then."""
@@ -215,8 +281,21 @@ def _ask_collector(names, host, before):
 
 
 def fetch(jobs, fresh=False, host=None, collect=True):
-    """Readings for jobs from the store. The missing (or all, if fresh) are asked of a live collector, with a bounded
-    wait; with no collector they, and stale ones, are collected here once. collect=False never runs or asks for jobs."""
+    """Local clients ask the daemon, or show cached state when it is absent. Explicit hosts retain the legacy reader."""
+    if host is None and collect:
+        try:
+            with api.Client() as client:
+                names = {j.__name__:j for j in jobs}
+                initial = client.request("state", {"jobs":list(names)})["readings"]
+                deadline = time.monotonic()+float(lucy_config.get("collector.fresh_wait"))
+                got = client.request("state", {"jobs":list(names), "reader":"snapshot", "demand":True, "refresh":fresh})["readings"]
+                while time.monotonic() < deadline and any(n not in got or fresh and got[n]["collected_at"] <= initial.get(n, {}).get("collected_at", float("-inf")) for n in names):
+                    time.sleep(READ_EVERY/5)
+                    got = client.request("state", {"jobs":list(names)})["readings"]
+                return {names[n]:store.Reading(n, store.decode(r["rows"], r["extra"]), r["collected_at"], r["expires_at"], r["error"], "api")
+                        for n, r in got.items() if n in names}
+        except (OSError, ValueError):
+            return fetch(jobs, host=store.local_host(), collect=False)
     import lucytop.plane.collector as lucy_collector
     host = host or store.local_host()
     by_name = {j.__name__: j for j in jobs}

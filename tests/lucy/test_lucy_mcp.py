@@ -304,11 +304,15 @@ class McpPlaneTests(unittest.TestCase):
         release = threading.Event()
         self.addCleanup(release.set)
         calls = []
-        def slow(names, host=None, source="reader"):
-            calls.append(1)
-            release.wait(30)
-            return {}
-        with mock.patch.object(lucy_collector, "collect_once", side_effect=slow), \
+        snapshot = lucy_overview.snapshot_text
+        def slow(section, fresh=False, collect=True):
+            text = snapshot(section, fresh=False, collect=False)
+            if collect:
+                calls.append(1)
+                release.wait(30)
+            return text
+        with mock.patch.object(lucy_collector, "collect_once", side_effect=AssertionError("client collected")), \
+                mock.patch.object(lucy_overview, "snapshot_text", side_effect=slow), \
                 mock.patch.object(lucy_mcp, "FRESH_WAIT", 0.3):
             t = time.time()
             first = lucy_mcp.snapshot("resources", fresh=True)
@@ -326,11 +330,15 @@ class McpPlaneTests(unittest.TestCase):
         release = threading.Event()
         self.addCleanup(release.set)
         calls = []
-        def slow(names, host=None, source="reader"):
-            calls.append(1)
-            release.wait(30)
-            return {}
-        with mock.patch.object(lucy_collector, "collect_once", side_effect=slow), \
+        snapshot = lucy_overview.snapshot_text
+        def slow(section, fresh=False, collect=True):
+            text = snapshot(section, fresh=False, collect=False)
+            if collect:
+                calls.append(1)
+                release.wait(30)
+            return text
+        with mock.patch.object(lucy_collector, "collect_once", side_effect=AssertionError("client collected")), \
+                mock.patch.object(lucy_overview, "snapshot_text", side_effect=slow), \
                 mock.patch.object(lucy_mcp, "FRESH_WAIT", 0.3):
             out = lucy_mcp.snapshot("resources", fresh=True)
             lucy_mcp.snapshot("resources")

@@ -16,9 +16,11 @@ import os
 import secrets
 import shlex
 import signal
+import shutil
 import subprocess
 import threading
 import time
+from contextlib import contextmanager
 
 import lucytop.core.config as lucy_config
 import lucytop.models.jobs as lucy_model_jobs
@@ -30,7 +32,7 @@ import lucytop.plane.store as lucy_store
 
 LIGHT = ("load", "unload")
 HEAVY = ("pull", "remove", "start", "stop")
-CARRIED = ("load", "unload", "pull", "remove", "stop")   # what an approved model action may do (the runner's carry)
+CARRIED = ("load", "unload", "pull", "remove", "stop", "switch")   # what an approved model action may do (the runner's carry)
 DELETES = ("remove", "stop")
 SOURCES = {"lucy": "lucy-claude", "control": "control", "task": "task"}
 NOT_RUNNING = "server not running"
@@ -99,7 +101,24 @@ def _propose(kind, title, risk, by, payload):
         return lucy_actions.propose(db, kind, title, risk, by, payload)
 
 
-def light(verb, server, model, opts=None, by="lucy") -> str:
+@contextmanager
+def _lease(server):
+    from lucytop.plane import api
+    client = None
+    try:
+        try:
+            client = api.Client()
+        except (FileNotFoundError, ConnectionRefusedError):
+            pass   # legacy/adopted server without lucyd
+        if client is not None:
+            client.request("lease.acquire", {"server":server})
+        yield
+    finally:
+        if client is not None:
+            client.close()
+
+
+def light(verb, server, model, opts=None, by="lucy", *, _held=False) -> str:
     """Load or unload a model now (one line: "OK: …", "Decision #n: …" or "Error: …")."""
     if verb not in LIGHT:
         return f"Error: {verb!r} is not a light model action ({', '.join(LIGHT)})"
@@ -109,6 +128,9 @@ def light(verb, server, model, opts=None, by="lucy") -> str:
     try:
         if _paused() and (by == "lucy" or verb == "load"):
             return f"Error: {PAUSED}"
+        if not _held and not _paused():
+            with _lease(server):
+                return light(verb, server, model, opts, by, _held=True)
         s, a = live(server)
         if not s["up"]:
             return f"Error: {NOT_RUNNING}"
@@ -251,6 +273,18 @@ def proof(db, server, kind):
     row = db.execute("SELECT id FROM actions WHERE kind='command' AND state='done' AND json_extract(payload,'$.verb')='start' "
                      "AND json_extract(payload,'$.model_server')=? AND json_extract(payload,'$.ref')=?",
                      (server, rec["ref"])).fetchone()
+    if rec["ref"].startswith("managed:"):
+        from lucytop.storage.log import Log
+        try:
+            id = int(rec["ref"].split(":", 1)[1])
+            events = Log().query(since_id=id-1, until_id=id, kind="exec.out", src="tools:models", limit=1)
+            body = events[0]["body"] if events else {}
+            after = body.get("after", {})
+            if body.get("action") == "server.start" and body.get("ok") is True and after.get("server") == server and all(
+                    str(after.get(k)) == str(rec[k]) for k in ("pid", "lstart", "argv0", "port")):
+                row = (f"log:{id}",)
+        except (ValueError, TypeError):
+            row = None
     if row is None:
         return None, "the start record matches no approved start"
     argv0 = (servers.START.get(kind) or ("",))[0]
@@ -281,8 +315,12 @@ def heavy(verb, server, model=None, by="lucy") -> int:
         model = str(model or "").strip()
         if not model:
             raise ValueError("a model name is required")
-        return _propose("model", f"{verb} {model} on {server}", "deletes" if verb in DELETES else "spends", by,
-                        {"verb": verb, "server": server, "model": model})
+        payload = {"verb": verb, "server": server, "model": model}
+        if verb == "pull":
+            payload.update(download_bytes=_estimate(servers.adapter(entry), model),
+                           disk_free_bytes=shutil.disk_usage(lucy_config.private_folder(lucy_config.data_dir())).free,
+                           why="Size is from the server's model list; null means unknown. Review the model's published size before approving an unknown download.")
+        return _propose("model", f"{verb} {model} on {server}", "deletes" if verb in DELETES else "spends", by, payload)
     s, _ = lucy_model_jobs._identify(entry)
     if verb == "start":
         if s["up"]:
@@ -299,7 +337,7 @@ def heavy(verb, server, model=None, by="lucy") -> int:
     return _stop_command(server, s, by)
 
 
-def carry(db, a, stop=None) -> tuple:
+def carry(db, a, stop=None, *, _held=False) -> tuple:
     """The task runner's executor for an approved model action: (ok, note). Re-checks live first (a server that is not
     running fails, never retried); a pull streams with models.pull progress events and ends early when stop is set."""
     p = a.payload
@@ -308,6 +346,18 @@ def carry(db, a, stop=None) -> tuple:
         return False, f"unknown model verb {verb!r}"
     if lucy_pause.blocks(db, "action"):
         return False, PAUSED
+    if verb == "switch":
+        from lucytop.plane.models import switch
+        try:
+            return True, switch(p["profile"], server, model, stop or threading.Event())
+        except (OSError, ValueError) as exc:
+            return False, str(exc)
+    if verb != "stop" and not _held:
+        try:
+            with _lease(server):
+                return carry(db, a, stop, _held=True)
+        except (OSError, ValueError) as exc:
+            return False, _text(exc)
     try:
         s, adapter = live(server)
     except ValueError as exc:
@@ -338,6 +388,17 @@ def carry(db, a, stop=None) -> tuple:
             out = adapter.pull(model, progress, stop)
             if out == "stopped":
                 return False, "stopped: paused (F12) or LucyTop stopping"
+            try:
+                info = next((m for m in adapter.models() if m["name"] == model), {})
+            except Exception:
+                info = {}
+            from lucytop.storage import message
+            digest = info.get("digest")
+            lucy_store.publish(db, "exec.out", "tools:models", {"action":str(a.id), "ok":True,
+                               "before":{"server":server, "model":model},
+                               "after":{"digest":digest, "size":info.get("size")}},
+                               cause=message.about(db, f"action:{a.id}", ("action.*",)))
+            out += f"; digest {digest or 'unavailable'}"
         elif verb == "remove":
             out = adapter.remove(model)
         elif verb == "load":

@@ -232,7 +232,7 @@ _spawn=subprocess.Popen
 
 
 def start_collector():
-    """Run ensure_collector in a detached child so LucyTop's start never waits on launchctl or tmux."""
+    """Ensure lucyd in a detached child so opening the dashboard never waits for startup."""
     import lucytop.plane.service as lucy_service
     try:
         log=lucy_service.log_path()
@@ -240,7 +240,7 @@ def start_collector():
         with open(log,"a") as out:
             from lucytop.lazy.baseline import private
             private(log)
-            _spawn([sys.executable,"-c","import sys;sys.path.insert(0,sys.argv[1]);import lucytop.cli as m;print('ensure_collector:',m.ensure_collector())",
+            _spawn([sys.executable,"-c","import sys;sys.path.insert(0,sys.argv[1]);from lucytop.plane.api import ensure;ensure()",
                     os.path.join(REPO,"src")],
                    start_new_session=True,stdin=subprocess.DEVNULL,stdout=out,stderr=out)
     except OSError as exc:
@@ -1876,8 +1876,14 @@ def cli_main():
     parser.add_argument("--snapshot",choices=("all",*sections,"connections"),help="Print read-only status and exit")
     parser.add_argument("--lazy",action="store_true",help="Open Lazy Terminal and its live feed")
     parser.add_argument("--collector",choices=("run","once","on","off","status"),help="Run the background collector, or turn its login service on or off")
+    parser.add_argument("--daemon",choices=("run","status","stop"),help="Run, inspect or stop lucyd, which owns shells and supervised workers")
+    parser.add_argument("--doctor",action="store_true",help="Explain missing components and their fixes without installing anything")
+    parser.add_argument("--decisions",action="store_true",help="List the owner's Decisions through lucyd")
+    parser.add_argument("--decide",nargs=3,metavar=("ID","VERB","EXPECT"),help="Owner: approve or reject a Decision whose exact title or hash matches EXPECT")
+    parser.add_argument("--fix",metavar="PIECE",help="With --doctor: request a repair Decision (minilm, extensions, claude, or a registered server)")
+    parser.add_argument("--daemon-child",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--claude-access",choices=("on","off","status"),help="Give plain Claude Code read-only access to LucyTop's state (MCP server plus a SessionStart hook)")
-    parser.add_argument("--scope",choices=("all","service","interactive","tasks","librarian","session"),default="all",help="Job scope for --collector run|once (tasks: the task runner; librarian: the knowledge library)")
+    parser.add_argument("--scope",choices=("all","service","interactive","tasks","librarian","session","tools"),default="all",help="Job scope for --collector run|once (tasks: the task runner; librarian: the knowledge library)")
     parser.add_argument("--journal-hook",metavar="KEY",help=argparse.SUPPRESS)
     lucy_install.add_flags(parser)
     args = parser.parse_args()
@@ -1934,9 +1940,39 @@ def cli_main():
     if args.collector:
         if args.collector in ("run","once"):
             from lucytop.plane.collector import main as collector_main
-            raise SystemExit(collector_main([args.collector,"--scope",args.scope]))
+            raise SystemExit(collector_main([args.collector,"--scope",args.scope]+(["--daemon-child"] if args.daemon_child else [])))
         import lucytop.plane.service as lucy_service
         raise SystemExit(lucy_service.command(args.collector))
+    if args.daemon:
+        if args.daemon == "run":
+            from lucytop.plane.daemon import main as daemon_main
+            raise SystemExit(daemon_main())
+        from lucytop.plane import api
+        with api.Client(owner=args.daemon == "stop") as client:
+            print(client.request("shutdown" if args.daemon == "stop" else "status"))
+        raise SystemExit
+    if args.decisions or args.decide:
+        from lucytop.plane import api
+        api.ensure()
+        with api.Client(owner=bool(args.decide)) as client:
+            if args.decide:
+                id, verb, expect = args.decide
+                print(client.request("decide", {"id":int(id), "verb":verb, "expect":expect}))
+            else:
+                for a in client.request("decisions"):
+                    print(f"#{a['id']} {a['kind']} {a['risk']} {a['state']}  {a['title']}  h:{a['args_hash'][:8]}")
+                    if a["payload"].get("why"):
+                        print("  "+a["payload"]["why"])
+        raise SystemExit
+    if args.doctor:
+        if args.fix:
+            from lucytop.plane import api
+            api.ensure()
+            with api.Client(owner=True) as client:
+                print(client.request("doctor.fix", {"piece":args.fix}))
+            raise SystemExit
+        from lucytop.plane.doctor import run_cli as doctor_main
+        raise SystemExit(doctor_main())
     if args.system_log or args.system_log_pane:
         from lucytop.ui.system_log import view
         pane=os.getenv("TMUX_PANE")
@@ -2009,7 +2045,6 @@ def cli_main():
         from lucytop.lazy.machine import schedule
         schedule()
     if args.lazy:
-        ensure_tmux_path()
         from lucytop.lazy.terminal import main as lazy_main
         raise SystemExit(lazy_main())
     if args.report:
@@ -2019,12 +2054,14 @@ def cli_main():
         parser.error("interval must be 1–60 seconds")
     try:
         if not (args.snapshot or args.overview or args.panel or args.view or args.verbose):
+            if not shutil.which("tmux"):
+                c.wrapper(home_pane)
+                raise SystemExit
             try:
                 main_page()
             except (RuntimeError,OSError,subprocess.SubprocessError) as exc:
                 raise SystemExit(f"{exc}\nUse lucytop --overview for standalone monitoring.")
         if args.snapshot or args.overview or args.panel or args.verbose:
-            ensure_tmux_path()
             import lucytop.ui.overview as lucy_overview
             if args.snapshot:
                 lucy_overview.snapshot(args.snapshot,args.fresh)

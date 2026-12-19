@@ -7,6 +7,12 @@ import time
 import lucytop.lazy.terminal as lazy
 
 
+@pytest.fixture(autouse=True)
+def daemon_child_relay(monkeypatch):
+    # These tests exercise the existing inner relay; daemon client lifetime is covered in tests/plane/.
+    monkeypatch.setenv("LUCY_DAEMON_TERMINAL", "1")
+
+
 class LazyTests(unittest.TestCase):
     def setUp(self):
         temp=tempfile.TemporaryDirectory()

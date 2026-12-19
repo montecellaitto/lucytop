@@ -11,6 +11,7 @@ local = []                        # managed Ollama: a program, not a package (M6
 ann = ["usearch"]                 # an approximate vector index, past a few hundred thousand vectors
 ingest = ["haystack-ai", "pypdf", "python-docx"]   # reading PDF, DOCX and HTML
 team = ["nats-py"]                # sharing durable messages between your machines (bus.backend: nats)
+desktop = ["mcp[ws]>=1,<2"]        # optional loopback WebSocket transport; the base install stays unchanged
 test = ["pytest", "pytest-xdist", "hypothesis==6.173.3"]   # xdist optional: without it the suite runs serially; hypothesis: property tests
 
 [tool.pytest.ini_options]

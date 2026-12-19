@@ -62,6 +62,7 @@ def test_claude_argv_with_task_server():
 
 
 def test_task_server_only_for_task_calls_and_mcp_providers(fake_cli, monkeypatch):
+    monkeypatch.setattr(lucy_llm, "_paused", lambda source:False)   # MCP wiring; pause and its timeout have separate checks
     server = ["/bin/echo", "x"]
     for source, grant, srv in (("lazy", (), server), ("task", ("Bad name",), server), ("task", (), []),
                                ("task", (), ["/bin/echo", 3])):

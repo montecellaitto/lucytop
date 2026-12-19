@@ -27,6 +27,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.parse
 from typing import NamedTuple
 
 import lucytop.core.config as lucy_config
@@ -82,6 +83,14 @@ def registry(entries=None):
         if e.get("billing") not in BILLING:
             raise ValueError(f"provider {pid}: billing must be one of {', '.join(BILLING)}")
         if e["kind"] == "http":
+            if e["id"] in lucy_config.get("models.server_bases"):
+                new = lucy_config.get("models.server_bases")[e["id"]]
+                parts = urllib.parse.urlsplit(new)
+                if parts.scheme != "http" or not lucy_http.loopback(new) or parts.username is not None or parts.password is not None or parts.fragment:
+                    raise ValueError("managed model endpoints must be credential-free loopback HTTP")
+                if e.get("probe", "").startswith(e["base"]):
+                    e["probe"] = new+e["probe"][len(e["base"]):]
+                e["base"] = new
             if e.get("api") not in APIS:
                 raise ValueError(f"provider {pid}: api must be one of {', '.join(APIS)}")
             if not isinstance(e.get("base"), str) or not e["base"].startswith(("http://", "https://")):
@@ -252,6 +261,19 @@ def _state(provider):
     adapter = ADAPTERS.get(provider)
     if adapter is None:
         return False, f"unknown provider {provider}", None
+    if adapter.http and provider in lucy_config.get("models.server_bases"):
+        if not hasattr(adapter, "_override_base"):
+            adapter._override_base = adapter.base
+        entry = next(e for e in registry() if e["id"] == provider)
+        if adapter.base != entry["base"]:
+            adapter.base = entry["base"]
+            with _lock:
+                _avail.pop(provider, None)
+    elif adapter.http and hasattr(adapter, "_override_base"):
+        adapter.base = adapter._override_base
+        del adapter._override_base
+        with _lock:
+            _avail.pop(provider, None)
     now, ttl = time.monotonic(), float(lucy_config.get("llm.availability_seconds"))
     with _lock:
         hit = _avail.get(provider)
@@ -349,11 +371,15 @@ class Call:
         self._result, self._proc, self._cancelled = None, None, False
         self._http, self._sock, self._scratch = False, None, None
         self._adapter = None   # the chosen route's adapter (its unwrap() reads a CLI's JSON answer and token counts)
+        self._lease = None
         self._began = time.monotonic()   # the timeout counts from start(), route choice included
         self.work = lucy_message.current()   # what the caller was answering, for the llm.call
         self.local_only, self.route_local = False, None   # the call carried the local-only mark; its route was local
 
     def _finish(self, outcome, error="", text="", out_bytes=0, truncated=False, ms=0, tokens=None):
+        if self._lease is not None:
+            self._lease.close()
+            self._lease = None
         result = Result(text, {"in_bytes": self.in_bytes, "out_bytes": out_bytes, "truncated": truncated, **(tokens or {})},
                         self.provider, self.model, ms, outcome, error)
         if self._scratch is not None:
@@ -376,9 +402,25 @@ class Call:
             kept = fenced and not local_route(chosen)
             metered = f"{chosen}: {KEPT_LOCAL}" if kept else _metered(routes, i)
             refused = refused or bool(metered)
-            why = [metered] if metered else _problems(self.name, p, chosen, chosen_model)
+            lease_error = None
+            if not metered and local_route(chosen) and chosen in ADAPTERS and ADAPTERS[chosen].http:
+                from lucytop.plane import api
+                try:
+                    self._lease = api.Client()
+                    self._lease.request("lease.acquire", {"server":chosen, "model":chosen_model})
+                except (FileNotFoundError, ConnectionRefusedError):
+                    self._lease = None   # an already-running adopted server still works while lucyd is down
+                except (OSError, ValueError) as exc:
+                    lease_error = str(exc)
+                    if self._lease is not None:
+                        self._lease.close()
+                        self._lease = None
+            why = [metered or lease_error] if metered or lease_error else _problems(self.name, p, chosen, chosen_model)
             if not why:
                 break
+            if self._lease is not None:
+                self._lease.close()
+                self._lease = None
             reasons += [x for x in why if x not in reasons]
         else:
             chosen = None
@@ -392,6 +434,8 @@ class Call:
             return self._finish("cancelled", "cancelled")
         if chosen is None:
             return self._finish("refused" if refused else "unavailable", "; ".join(reasons))
+        if _paused(self.source):
+            return self._finish("paused", "paused while choosing the route")
         adapter = self._adapter = ADAPTERS[chosen]
         if adapter.http:
             try:
@@ -688,6 +732,49 @@ def test(provider, model=None):
     return call("test", TEST_PROMPT, "", provider=provider, model=model, source="control")
 
 
+def tool_probe(provider, model):
+    """One explicit owner probe; only the existing read-only models tool can be called."""
+    import json
+    from lucytop.llm import tools
+    from lucytop.plane import turns
+    if not local_route(provider) or provider not in ADAPTERS or not ADAPTERS[provider].http:
+        return False
+    adapter = ADAPTERS[provider]
+    began, lease = time.monotonic(), None
+    try:
+        from lucytop.plane import api
+        try:
+            lease = api.Client()
+            lease.request("lease.acquire", {"server":provider, "model":model})
+        except (FileNotFoundError, ConnectionRefusedError):
+            lease = None
+        url, raw, headers = adapter.request("Call the models tool exactly once with no arguments.", "Probe the local model tools.", model)
+        body = json.loads(raw)
+        body["tools"] = [{"type":"function", "function":{"name":"models", "description":"Read local model status",
+                         "parameters":{"type":"object", "properties":{}, "additionalProperties":False}}}]
+        status, answer = lucy_http.fetch(url, float(profile("test")["timeout"]), body)
+        Call("test", profile("test"), "control", None, provider, model, len(raw))._finish(
+            "ok" if status == 200 else "failed", ms=int((time.monotonic()-began)*1000),
+            tokens=adapter.usage(json.dumps(answer).encode()))
+        if status != 200 or not isinstance(answer, dict):
+            return False
+        response = answer.get("message") if adapter.CHAT == "/api/chat" else answer.get("choices", [{}])[0].get("message")
+        calls = (response or {}).get("tool_calls") or []
+        if len(calls) != 1 or calls[0].get("function", {}).get("name") != "models":
+            return False
+        args = calls[0]["function"].get("arguments", {})
+        args = json.loads(args) if isinstance(args, str) else args
+        if args != {}:
+            return False
+        result = turns.called("models", {}, lambda:tools.CATALOG["models"].fn(), src="tasks:model-probe")
+        return not str(result).startswith("Error:")
+    except (OSError, ValueError, KeyError, IndexError, TypeError, http.client.HTTPException):
+        return False
+    finally:
+        if lease is not None:
+            lease.close()
+
+
 def usage(since, host=None):
     """LLM calls since a time (epoch seconds, or text such as 24h, 2d or an ISO date), grouped by provider and model,
     busiest first. The store is per host: another host's name returns nothing."""
@@ -723,13 +810,16 @@ def voice_argv(voice, system, sid, resume):
             "--output-format", "stream-json", "--tools", "", "--restricted", "--strict-mcp-config",
             "--setting-sources", "", "--disable-slash-commands", "--permission-prompts", "none",
             "--system-prompt", system, "--resume" if resume else "--session-id", sid]
+    from lucytop.plane.auth import path as auth_path
+    settings = {"permissions":{"deny":[f"Read(/{auth_path().parent.resolve()}/**)"]}}
     if names:
         key = panes.LUCY if voice == "lucy" else panes.CONTROL
         config = json.loads(panes.mcp_json(key))
         config["mcpServers"]["lucytop"]["env"]["LUCY_HOSTED"] = "1"
-        hooks = {"PreToolUse": panes.journal_hooks(key)["PreToolUse"]}
+        settings["hooks"] = {"PreToolUse": panes.journal_hooks(key)["PreToolUse"]}
         argv += ["--mcp-config", json.dumps(config), "--allowedTools", ",".join("mcp__lucytop__"+n for n in names),
-                 "--settings", json.dumps({"hooks": hooks})]
+                 ]
+    argv += ["--settings", json.dumps(settings)]
     return argv
 
 
@@ -742,5 +832,6 @@ def start_voice(voice, system, sid, resume):
         "HOME", "USER", "PATH", "LANG", "TMPDIR", "XDG_DATA_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR",
         "LUCYTOP_SOCKET", "LUCYTOP_COLLECTOR_LABEL")}
     env.update(CLAUDE_CODE_DISABLE_AUTO_MEMORY="1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1")
+    env["LUCY_PANE"] = voice
     return subprocess.Popen(voice_argv(voice, _masked(system), sid, resume), cwd=cwd, env=env,
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)

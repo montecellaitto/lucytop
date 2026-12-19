@@ -70,7 +70,7 @@ stack:           {family: control, lane: durable, from: [owner, session, librari
 # Plumbing: how the parts ask each other for things, and how they are doing ----------------------------------------------
 recall.query:    {family: plumbing, lane: durable, from: [any], to: "librarian:recall", ask: true}
 recall.decided:  {family: plumbing, lane: durable, from: [librarian, tools]}   # tools: looked up in the asker's own process, when the librarian is down
-tool.call:       {family: plumbing, lane: durable, from: [session, tasks], to: tools, ask: true}
+tool.call:       {family: plumbing, lane: durable, from: [owner, session, tasks], to: tools, ask: true}
 tool.result:     {family: plumbing, lane: durable, from: [tools]}
 idea.strong:     {family: plumbing, lane: durable, from: [librarian], to: all}   # until M3 says it as idea.form
 memory.auto:     {family: plumbing, lane: durable, from: [librarian], to: all}   # the same
@@ -80,8 +80,8 @@ pad.edit:        {family: plumbing, lane: live, from: [any], to: pad, since: M8}
 pad.input:       {family: plumbing, lane: durable, from: [owner], to: all, root: true, since: M8}
 sub:             {family: plumbing, lane: durable, from: [owner, session, librarian], to: all, since: M5}
 unsub:           {family: plumbing, lane: durable, from: [owner, session, librarian], to: all, since: M5}
-system.topology: {family: plumbing, lane: live, from: [lucytop], to: all, root: true, since: M7}
-system.map:      {family: plumbing, lane: live, from: [lucytop], to: all, root: true, since: M7}
+system.topology: {family: plumbing, lane: live, from: [lucytop], to: all, root: true, since: M6}
+system.map:      {family: plumbing, lane: live, from: [lucytop], to: all, root: true, since: M6}
 journal:         {family: plumbing, lane: live, from: [any], to: all, topics: [journal.*, episode.ended], as: {journal.*: journal, episode.ended: journal}}
 knowledge:       {family: plumbing, lane: live, from: [any], to: all, topics: [knowledge.*], as: {knowledge.*: index}}
 memory.novel:    {family: plumbing, lane: live, from: [librarian], to: tasks}
@@ -91,6 +91,8 @@ pipeline:        {family: plumbing, lane: durable, from: [librarian], to: all, t
 dream:           {family: plumbing, lane: live, from: [librarian], to: all, topics: [dream.*]}
 task:            {family: plumbing, lane: live, from: [tasks], to: all, topics: [task.*]}
 models.pull:     {family: plumbing, lane: live, from: [tasks], to: all}
+server.health:   {family: plumbing, lane: live, from: [tools], to: all, root: true, since: M6}
+model.ready:     {family: plumbing, lane: live, from: [tools], to: all, root: true, since: M6}
 summary:         {family: plumbing, lane: live, from: [any], to: all, root: true, topics: [summary.*]}
 store:           {family: plumbing, lane: live, from: [any], to: all, root: true, topics: [store.*]}
 backup:          {family: plumbing, lane: live, from: [collector], to: all, root: true, topics: [backup.*]}

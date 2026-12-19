@@ -106,6 +106,10 @@ actions:                     # the action lifecycle (actions table): everything 
   soon_seconds: 600          # a proposed action expiring within this many seconds counts as expiring soon
   retention_days: 30         # closed actions (decided, expired, stale, finished) created before this are pruned; open ones never
 models:                      # local model servers and the GPU (src/lucytop/models/): discovered by probing, acted on through Decisions
+  server_bases: {}            # owner-only per-machine loopback URLs, including isolated test ports
+  idle_seconds: 300           # idle dial after the last lease; adopted servers are never stopped
+  start_seconds: 15           # bounded readiness wait for an installed, owner-enabled server
+  tier_memory_gb: [0, 16, 32, 64, 96]  # minimum RAM for suggested T0..T4; selection remains T0 until the owner opts in
   probe_timeout: 2           # seconds for one HTTP read of a model server (probe, model list, loaded models)
   action_timeout: 120        # seconds for one model act (load, unload, remove); a pull is bounded per read by it
   pull_seconds: 7200         # most seconds one pull (download) may stream in total
@@ -633,6 +637,15 @@ journal:                      # the activity journal (journal and episodes table
   hook_timeout: 5             # seconds Claude Code gives Lucy Claude's journal hooks (prompt and reply, per launch); the hook itself finishes a second sooner and drops its entry when the store is busy that long
   hook_stdin_kb: 256          # most KiB of hook input read (a larger prompt is not recorded)
   transcript_tail_kb: 512     # most KiB read from the end of the Claude Code transcript to find the last reply
+daemon:
+  start_seconds: 10           # owner-client wait for a detached daemon to accept its first connect
+  websocket: {enabled: false, port: 8765}  # optional desktop extra; loopback only, Origin checked in code
+  restart_seconds: 5          # collector-child restart backoff, reset after a healthy run
+  restart_max_seconds: 300
+  connect_seconds: 2.0        # deadline for the versioned API connect frame
+  request_seconds: 120        # bounded response wait for explicit model operations; UI workers never block drawing
+  map_seconds: 0.25           # minimum interval between coalesced live system.map messages
+  pty_output_bytes: 1048576    # bounded reconnect output per shell; older output reports a gap
 bus:                          # the event bus (<data folder>/bus.sock, run by the collector for scopes all/service): live events; lucytop.py --bus status|tail, Lucy's events()
   backend: sqlite             # sqlite, or nats (the team extra, off unless you choose it): durable messages are then shared between your machines
   nats_url: nats://127.0.0.1:4222   # the NATS server for backend nats
@@ -1264,6 +1277,9 @@ soak:                         # the beta-exit soak (design 43 Phase 2): lucytop.
   match_seconds: 120          # seconds between an applied change and the decided action (or the owner's own journaled act) that explains it
   tokens_days: 7              # days --tokens shows when --days is not given
 tools:                        # folder tools (design 56 M1; plane/toolhost.py): lucytop.py --tools, --tool
+  enabled: true              # daemon-supervised executor for approved owner catalog acts
+  restart_seconds: 5
+  restart_max_seconds: 300
   max_seconds: 600            # the longest timeout a tool.yaml may ask for
   output_kb: 256              # what a tool prints past this is dropped
   keep_runs: 20               # runs kept per tool in <data folder>/artifacts/<tool>/

@@ -103,7 +103,9 @@ def test_heavy_always_decision_with_risk(fake, db):
     remove = model_actions.heavy("remove", "ollama", "llama3", "lucy")
     a, b = actions.get(db, pull), actions.get(db, remove)
     assert (a.kind, a.risk, b.kind, b.risk) == ("model", "spends", "model", "deletes")
-    assert a.args_hash == actions.digest({"verb": "pull", "server": "ollama", "model": "phi4"})
+    assert a.args_hash == actions.digest(a.payload)
+    assert a.payload["disk_free_bytes"] > 0
+    assert "download_bytes" in a.payload and "unknown" in a.payload["why"]
     assert not [s for s in fake.seen if s["path"] in ("/api/pull", "/api/delete")]
     with pytest.raises(ValueError):
         model_actions.heavy("load", "ollama", "llama3", "lucy")
@@ -131,6 +133,9 @@ def test_approved_pull_streams_progress(fake, db):
     assert a.state == "done" and "pulled phi4" in a.note
     events = [json.loads(r[0]) for r in db.execute("SELECT payload FROM events WHERE topic='models.pull'")]
     assert events and events[0]["fraction"] == 0.5 and events[0]["action"] == i
+    record = json.loads(db.execute("SELECT payload FROM events WHERE topic='exec.out' ORDER BY id DESC LIMIT 1").fetchone()[0])
+    assert record["before"] == {"server":"ollama", "model":"phi4"}
+    assert "digest" in record["after"] and "digest" in a.note
 
 
 def test_paused_blocks_loads_and_carry(fake, db):

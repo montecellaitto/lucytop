@@ -1,0 +1,19 @@
+# Discovery adopts servers. Only a live process proof can make one LucyTop-owned.
+# Install metadata describes a future owner Decision; reading this file never installs anything.
+servers:
+  - id: ollama
+    kind: ollama
+    base: http://127.0.0.1:11434
+    health: http://127.0.0.1:11434/api/version
+    install: {brew: ollama}
+    start: [ollama, serve]
+  - id: llamacpp
+    kind: llamacpp
+    base: http://127.0.0.1:8080/v1
+    health: http://127.0.0.1:8080/health
+    install: found
+  - id: lmstudio
+    kind: lmstudio
+    base: http://127.0.0.1:1234/v1
+    health: http://127.0.0.1:1234/api/v0/models
+    install: found

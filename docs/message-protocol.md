@@ -528,7 +528,7 @@ Body: `rung` **needed** string; `why` string; `ms` **needed** number; `hits` int
 {"rung": "vectors+words", "why": "librarian answered", "ms": 41.2, "hits": 5}
 ```
 
-**`tool.call`**: durable; from `session`, `tasks`; to `tools`; wants one `response`.
+**`tool.call`**: durable; from `owner`, `session`, `tasks`; to `tools`; wants one `response`.
 Body: `tool` **needed** string; `args` object; `grade` string; `bytes` integer; `sha256` string.
 
 ```json
@@ -601,14 +601,14 @@ Body: `participant` **needed** string; `topic` **needed** string; `why` string.
 {"participant": "luke", "topic": "c:812"}
 ```
 
-**`system.topology`** (first used in M7): live; from `lucytop`; to everyone; may start a chain.
+**`system.topology`** (first used in M6): live; from `lucytop`; to everyone; may start a chain.
 Body: `components` **needed** list of object.
 
 ```json
 {"components": [{"name": "librarian", "state": "up"}]}
 ```
 
-**`system.map`** (first used in M7): live; from `lucytop`; to everyone; may start a chain.
+**`system.map`** (first used in M6): live; from `lucytop`; to everyone; may start a chain.
 Body: `edges` **needed** list of object.
 
 ```json
@@ -686,6 +686,20 @@ Body: an object whose fields aren't fixed; nothing of it is kept.
 
 ```json
 {"model": "qwen", "pct": 10}
+```
+
+**`server.health`** (first used in M6): live; from `tools`; to everyone; may start a chain.
+Body: `server` **needed** string; `state` **needed** `absent` / `installed` / `stopped` / `starting` / `ready` / `busy` / `idle` / `stopping` / `unhealthy`; `leases` **needed** integer.
+
+```json
+{"server": "ollama", "state": "ready", "leases": 0}
+```
+
+**`model.ready`** (first used in M6): live; from `tools`; to everyone; may start a chain.
+Body: `server` **needed** string; `model` **needed** string.
+
+```json
+{"server": "ollama", "model": "local"}
 ```
 
 **`summary`**: live; from any part; to everyone; may start a chain.
