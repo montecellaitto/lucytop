@@ -10,8 +10,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE = {"pyyaml", "mcp", "numpy", "onnxruntime", "tokenizers", "sqlite-vec"}
-EXTRAS = {"local": set(), "ann": {"usearch"}, "ingest": {"haystack-ai", "pypdf", "python-docx"}, "team": {"nats-py"}}
-IMPORTS = {"usearch", "haystack", "pypdf", "docx", "nats"}   # what the extras are imported as
+EXTRAS = {"local": set(), "ann": {"usearch"}, "ingest": {"haystack-ai", "pypdf", "python-docx"}, "team": {"nats-py"}, "desktop":{"mcp"}}
+IMPORTS = {"usearch", "haystack", "pypdf", "docx", "nats", "websockets"}   # what the extras are imported as
 SERVERS = {"redis", "kafka", "confluent_kafka", "pika", "celery", "psycopg", "psycopg2", "pymongo", "elasticsearch", "opensearchpy",
            "qdrant_client", "chromadb", "pymilvus", "docker", "langchain", "langgraph", "llama_index", "flask", "fastapi", "django"}
 

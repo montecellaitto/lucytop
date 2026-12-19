@@ -432,6 +432,76 @@ def run(name, args=None, *, by="owner") -> str:
     return result
 
 
+def owner_act(name, args):
+    """An API owner's catalog act. Heavy tools wait in the existing Decisions queue."""
+    from lucytop.llm import tools
+    from lucytop.plane import actions, turns
+    from lucytop.storage import message
+    import inspect
+    if name in ("approve", "reject", "pause", "forget", "pin", "setting", "dashboard_confirm"):
+        raise ValueError("use the dedicated owner operation")
+    tool = tools.CATALOG.get(name)
+    if tool is None or tool.grade == "command":
+        raise ValueError("an act must name a catalog tool, not an arbitrary command")
+    inspect.signature(tool.fn).bind(**args)
+    where = folder(name)
+    fingerprint = digest(where) if where else None
+    with lucy_store.connect() as db:
+        ask = lucy_store.publish(db, "act", "owner", {"tile":name, "button":"run", "target":json.dumps(args)}, src="owner:cli")
+        if tool.grade == "heavy":
+            with message.work(ask):
+                id = actions.propose(db, "tool", f"run {name}", "spends", "owner",
+                                     {"tool":name, "args":args, "api_act":True, "tool_hash":fingerprint})
+            return {"decision":id}
+    result = turns.called(name, args, lambda:tools.cap(tool.fn(**args)), src="owner:cli", lead=lambda db:ask)
+    with lucy_store.connect() as db:
+        lucy_store.publish(db, "exec.out", "tools:act", {"action":name, "ok":not result.startswith("Error:"),
+                           "before":{"args":args}, "after":{"result":result}}, cause=ask)
+        lucy_store.want_now(db, lucy_store.local_host())
+        _journal(db, "owner", "action", f"owner act {name}: {result[:200]}", name)
+    return {"result":result}
+
+
+def carry_act(db, action):
+    from lucytop.llm import tools
+    from lucytop.plane import actions, turns
+    from lucytop.storage import message
+    p = action.payload
+    if action.source != "owner" or p.get("api_act") is not True:
+        return
+    def check(current):
+        if current.args_hash != actions.digest(current.payload):
+            return "arguments changed since approval"
+        tool, where = tools.CATALOG.get(p["tool"]), folder(p["tool"])
+        if tool is None or tool.grade == "command" or (digest(where) if where else None) != p.get("tool_hash"):
+            return "tool changed since the Decision"
+    if not actions.start(db, action.id, check=check):
+        return
+    try:
+        tool = tools.CATALOG.get(p["tool"])
+        result = turns.called(p["tool"], p["args"], lambda:tools.cap(tool.fn(**p["args"])), src="tasks:tools",
+                              lead=lambda db:message.about(db, f"action:{action.id}", ("action.*",)))
+        ok = not result.startswith("Error:")
+    except Exception as exc:
+        result, ok = str(exc), False
+    lucy_store.publish(db, "exec.out", "tools:act", {"action":str(action.id), "ok":ok,
+                       "before":{"tool":p["tool"], "args":p["args"]}, "after":{"result":result}},
+                       cause=message.about(db, f"action:{action.id}", ("action.*",)))
+    actions.finish(db, action.id, ok, note=lucy_store.mask_text(result)[0][:500])
+    _journal(db, "owner", "action", f"owner act {p['tool']}: {result[:200]}", p["tool"])
+    lucy_store.want_now(db, lucy_store.local_host())
+
+
+def serve(stop):
+    from lucytop.plane import actions, pause
+    while not stop.is_set():
+        with lucy_store.connect() as db:
+            if not pause.state(db):
+                for action in actions.listing(db, states=("approved",), kinds=("tool",)):
+                    carry_act(db, action)
+        stop.wait(.2)
+
+
 def recorded(name):
     """Problems found by a tool's recorded runs (test/*.yaml: inputs, expect [texts in the output], fails): [] when all pass."""
     where, why = folder(name), []

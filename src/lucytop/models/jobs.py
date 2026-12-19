@@ -282,8 +282,8 @@ def report(got, which="all") -> list:
 
 
 def add_flags(parser):
-    parser.add_argument("--models", choices=("status", "list"),
-                        help="Local model servers from the store (read-only): status (servers, GPU, memory) | list (models)")
+    parser.add_argument("--models", nargs="+", metavar="CMD",
+                        help="Models: status | list | tier | start SERVER | load|unload|pull|remove SERVER MODEL | switch PROFILE SERVER MODEL | install SERVER")
 
 
 def wanted(args):
@@ -293,7 +293,28 @@ def wanted(args):
 def run_cli(args, out=None):
     """Print the stored model-server state; exit 0. Reads the store only (the collector's jobs probe)."""
     import sys
+    words = [args.models] if isinstance(args.models, str) else args.models
+    verb, *rest = words
+    if verb == "tier" and not rest:
+        from lucytop.plane.models import hardware
+        with lucy_store.connect() as db:
+            got = hardware(db)
+        print(f"tier {got['tier']} (no local LLM by default); suggested tier {got['suggested_tier']}; memory and disk must fit the requested model", file=out or sys.stdout)
+        return 0
+    counts = {"start":1, "install":1, "load":2, "unload":2, "pull":2, "remove":2, "switch":3}
+    if verb in counts and len(rest) == counts[verb]:
+        from lucytop.plane import api
+        api.ensure()
+        params = ({"piece":rest[0]} if verb == "install" else {"profile":rest[0], "server":rest[1], "model":rest[2]} if verb == "switch"
+                  else {"server":rest[0], **({"model":rest[1]} if len(rest)>1 else {})})
+        with api.Client(owner=True) as client:
+            result = client.request("doctor.fix" if verb == "install" else "models."+verb, params)
+        print(f"Decision #{result['decision']}: review with --decisions, then --decide" if "decision" in result else result,
+              file=out or sys.stdout)
+        return 0
+    if verb not in ("status", "list") or rest:
+        raise ValueError("invalid --models command; see --help")
     with lucy_store.connect() as db:
         got = state(db)
-    print("\n".join(report(got, args.models)), file=out or sys.stdout, flush=True)
+    print("\n".join(report(got, verb)), file=out or sys.stdout, flush=True)
     return 0

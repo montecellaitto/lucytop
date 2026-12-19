@@ -135,6 +135,11 @@ GATEWAY_EXEMPT = {"lucy/panes.py": "Lucy Claude's interactive panes are not stat
                   "knowledge/spaces.py": "names the long space's runtime (fixed in code); embeds only through knowledge/embed.py"}
 # (module, exact snippet on the line): why it is not a provider call. Each entry is one known line.
 GATEWAY_ALLOWED = {
+    ("plane/doctor.py", 'claude = config.claude_cli()'): "read-only executable lookup; no provider call",
+    ("plane/doctor.py", 'elif piece == "claude":'): "selects an owner login repair proposal",
+    ("plane/doctor.py", 'command = ["claude", "auth", "login"]'): "a Decision drafts an owner login command; the probe never runs it",
+    ("plane/models.py", 'if kind not in ("ollama", "llamacpp", "lmstudio", "openai", "nats"):'): "server registry kinds, not inference",
+    ("plane/models.py", 'if entry["kind"] == "ollama":'): "sets the managed server loopback bind; inference stays in the gateway",
     ("core/config.py", "def claude_cli("): "the CLI lookup's own definition",
     ("core/config.py", 'return (shutil.which("claude", path=os.pathsep.join(dirs)) if dirs else None) or shutil.which("claude")'):
         "the CLI lookup's own body (finds the path, runs nothing)",

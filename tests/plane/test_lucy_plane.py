@@ -400,7 +400,7 @@ class PlaneTests(PlaneBase):
         self.assertEqual(lucy_overview.stale_note(m.Samples([m.cpu]), [m.cpu]), "")
 
     def test_overview_uses_store_samples_by_config(self):
-        self.assertIs(lucy_overview.samples_class("store"), lucy_plane.StoreSamples)
+        self.assertIs(lucy_overview.samples_class("store"), lucy_plane.ApiSamples)
         self.assertIs(lucy_overview.samples_class("local"), m.Samples)
 
 

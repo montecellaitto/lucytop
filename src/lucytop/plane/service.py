@@ -28,7 +28,8 @@ def label():
 
 def argv(scope="service", python=None):
     """python: the interpreter the service runs (the installer passes its private environment's)."""
-    return [python or sys.executable, str(REPO/"lucytop.py"), "--collector", "run", "--scope", scope]
+    launch = [python or sys.executable, str(REPO/"lucytop.py")]
+    return launch + (["--daemon", "run"] if scope == "service" else ["--collector", "run", "--scope", scope])
 
 
 def _home():

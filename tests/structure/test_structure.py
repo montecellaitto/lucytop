@@ -223,7 +223,7 @@ def test_every_configured_job_resolves():
 def test_service_and_claude_access_commands_point_at_existing_files():
     service, access = h.load("lucy_service.py"), h.load("lucy_access.py")
     argv = service.argv("service")
-    assert Path(argv[1]) == h.REPO/"lucytop.py" and argv[2:] == ["--collector", "run", "--scope", "service"]
+    assert Path(argv[1]) == h.REPO/"lucytop.py" and argv[2:] == ["--daemon", "run"]
     hook = shlex.split(access.hook_command())
     assert Path(hook[1]) == h.REPO/"lucytop.py" and hook[2:] == ["--summary", "core", "--quiet"]
     server = access.server_argv()

@@ -2,6 +2,58 @@
 
 One short entry per milestone (`docs/design/56_Plan_Beta_3.md`).
 
+## M6. Daemon, terminals and local servers (owner confirmed Dec 19)
+
+Lazy and the curses overview work without tmux. The daemon keeps your shell running when its client closes. Reopen Lazy to reach the same shell, or use Ctrl-] to detach deliberately. Reconnect output is bounded; an older cursor reports a gap. A daemon restart still ends its shells.
+
+`--doctor` explains missing pieces and the suggested hardware tier. Tier 0, with no local LLM, remains the default. `--models start SERVER` opts in to managed startup; only a server LucyTop can prove it started is stopped after its last lease has been idle. `--models install SERVER` and `--models pull SERVER MODEL` ask for Decisions. `--models load|unload SERVER MODEL` reuse the existing memory and pause checks. `--models switch PROFILE SERVER MODEL` waits for a Decision, comparable M0 evals and a real tool call before changing the profile.
+
+`--decisions` shows items and their exact confirmation; `--decide ID approve EXPECT` uses that confirmation. Approved shell commands appear in Lazy for review and Enter. `--daemon stop` closes this HOME's daemon and shells. The loopback WebSocket is optional and disabled by default; the desktop itself is M7.
+
+For the M6 owner test, start at the checkout root in a disposable terminal:
+
+```sh
+M6_ROOT="$PWD"
+M6_HOME=$(mktemp -d /tmp/lucytop-m6-owner.XXXXXX)
+mkdir "$M6_HOME/bin"
+for M6_TOOL in python3 zsh sh bash env cat sleep touch git stty less; do
+    M6_PROGRAM=$(command -v "$M6_TOOL") && ln -s "$M6_PROGRAM" "$M6_HOME/bin/$M6_TOOL"
+done
+export HOME="$M6_HOME" PATH="$M6_HOME/bin" TERM=xterm-256color
+export LUCYTOP_SOCKET="lt-m6-owner-$$" LUCYTOP_COLLECTOR_LABEL=io.lucytop.collector.test
+unset TMUX TMUX_PANE LUCY_PANE XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
+python3 - <<'PY'
+import json, os, socket
+from contextlib import ExitStack
+from lucytop.core import config
+from lucytop.llm import gateway
+with ExitStack() as sockets:
+    bases = {}
+    for entry in gateway.registry():
+        if entry["kind"] == "http":
+            sock = sockets.enter_context(socket.socket())
+            sock.bind(("127.0.0.1", 0))
+            bases[entry["id"]] = "http://127.0.0.1:"+str(sock.getsockname()[1])+("/v1" if entry["api"] == "openai" else "")
+    config.private_folder(config.data_dir())
+    with os.fdopen(os.open(config.overrides_path(), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
+        json.dump({"lucytop.yaml":{"models":{"server_bases":bases}, "session":{"enabled":False},
+                                  "knowledge":{"enabled":False}, "backup":{"enabled":False}}}, file)
+print("Scratch model endpoints:", bases)
+PY
+printf 'export HOME=%q PATH=%q TERM=%q LUCYTOP_SOCKET=%q LUCYTOP_COLLECTOR_LABEL=%q\n' "$HOME" "$PATH" "$TERM" "$LUCYTOP_SOCKET" "$LUCYTOP_COLLECTOR_LABEL" > "$HOME/reconnect.zsh"
+printf 'cd %q\n' "$M6_ROOT" >> "$HOME/reconnect.zsh"
+printf 'In a new terminal, source %q\n' "$HOME/reconnect.zsh"
+python3 lucytop.py --doctor
+python3 lucytop.py --models tier
+python3 lazy
+```
+
+In Lazy, run `M6_VALUE=kept; sleep 10; printf 'finished: %s\n' "$M6_VALUE"`. Close the terminal while it sleeps. In a new terminal source the printed reconnect file, run `python3 lazy`, and confirm the completion output and `echo "$M6_VALUE"`. Detach with Ctrl-], open `python3 lucytop.py --overview`, and press q. Lazy should still reconnect to the same shell. This PATH contains neither tmux nor a provider CLI.
+
+The optional model portion uses the same scratch HOME. Choose an unused loopback port and set the owner-only `models.server_bases` override before linking an installed `ollama` into this scratch PATH. Check `--doctor` and `--models tier`, then `--models start ollama`. If installation is needed, request `--models install ollama`, review its Decision and the drafted command, and run it only after checking its installer and disk use. A Homebrew install changes that Homebrew installation; it is a separate explicit owner step. Request a chosen Qwen model with `--models pull ollama MODEL`, review the Decision and download estimate, then approve with its displayed title/hash. Check progress and digest, load and unload the same model, and confirm an adopted server is left running. No model is selected or downloaded by this test's setup.
+
+After the optional model test, leave the daemon running until its idle dial expires and confirm its managed server stops. An adopted server must stay running. Finish with `python3 lucytop.py --daemon stop` from the scratch environment. Keep the scratch folder until its evidence is reviewed. Do not install/restart the live login service during this test.
+
 ## M0. Baseline and evaluation harness
 
 LucyTop can now measure its own mind, so every later change is judged by numbers. Nothing in how the mind behaves has changed.

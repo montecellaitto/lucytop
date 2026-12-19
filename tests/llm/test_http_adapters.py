@@ -33,6 +33,38 @@ def outcomes():
         return [r[0] for r in db.execute("SELECT outcome FROM llm_calls ORDER BY rowid")]
 
 
+def test_owner_endpoint_override_and_removal_update_existing_adapter(settings, monkeypatch, use):
+    adapter = Ollama("http://127.0.0.1:1")
+    use("ollama", adapter)
+    monkeypatch.setattr(adapter, "available", lambda:(True, ""))
+    settings(**{"models.server_bases":{"ollama":"http://127.0.0.1:24881"}})
+    assert lucy_llm.available("ollama")[0]
+    assert adapter.base == "http://127.0.0.1:24881"
+    settings(**{"models.server_bases":{}})
+    assert lucy_llm.available("ollama")[0]
+    assert adapter.base == "http://127.0.0.1:1"
+
+
+@pytest.mark.parametrize("function,accepted", [
+    ({"name":"models", "arguments":{}}, True),
+    ({"name":"models", "arguments":{"command":"touch forbidden"}}, False),
+    ({"name":"run", "arguments":{}}, False),
+])
+def test_profile_probe_dispatches_only_exact_read_only_tool(function, accepted, monkeypatch, use):
+    from lucytop.plane import api
+    from lucytop.llm import tools
+    def absent(*args, **kwargs):
+        raise FileNotFoundError("no test daemon")
+    monkeypatch.setattr(api, "Client", absent)
+    use("ollama", Ollama("http://127.0.0.1:1"))
+    monkeypatch.setattr(lucy_llm.lucy_http, "fetch", lambda *args: (200, {"message":{"tool_calls":[{"function":function}]}}))
+    ran = []
+    monkeypatch.setitem(tools.CATALOG, "models", tools.Tool("models", "test", "read", frozenset({"task"}), lambda:ran.append(True) or "OK"))
+    assert lucy_llm.tool_probe("ollama", "test") is accepted
+    assert ran == ([True] if accepted else [])
+    assert outcomes() == ["ok"]
+
+
 def test_registry_ids_unique_and_valid():
     reg = lucy_llm.registry()
     ids = [e["id"] for e in reg]

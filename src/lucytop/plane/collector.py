@@ -28,7 +28,7 @@ import lucytop.plane.statusline as lucy_statusline
 import lucytop.core.secrets as lucy_secrets
 import lucytop.plane.store as store
 
-SCOPES = ("all", "service", "interactive", "tasks", "librarian", "session")
+SCOPES = ("all", "service", "interactive", "tasks", "librarian", "session", "tools")
 # The children a collector of scope all/service supervises: (scope, the switch that turns it on); argv is
 # lucy_service.argv(scope), restart timing <scope>.restart_seconds|restart_max_seconds.
 CHILDREN = (("tasks", "tasks.enabled"), ("librarian", "knowledge.enabled"), ("session", "session.enabled"))
@@ -404,13 +404,13 @@ class Collector:
             self.report(exc, "logs publisher")
             return None
 
-    def run(self, stop=None):
+    def run(self, stop=None, *, managed=False):
         stop = stop or threading.Event()
-        server = self._bus()
+        server = None if managed else self._bus()
         done = threading.Event()   # set when this collector stops or leaves: its children go with it
-        children = supervise(done) if self.scope in ("all", "service") else None
-        logs = self._logs(done)
-        backups = start_backups(done) if self.scope in ("all", "service") else None
+        children = supervise(done) if not managed and self.scope in ("all", "service") else None
+        logs = None if managed else self._logs(done)
+        backups = start_backups(done) if not managed and self.scope in ("all", "service") else None
         try:
             while not stop.is_set():
                 try:
@@ -471,6 +471,7 @@ def main(argv, sleep=None, tries=None):
     parser = argparse.ArgumentParser(prog="collector")
     parser.add_argument("command", choices=("run", "once"))
     parser.add_argument("--scope", choices=SCOPES, default="all")
+    parser.add_argument("--daemon-child", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     host = store.local_host()
     if args.command == "once":
@@ -488,6 +489,11 @@ def main(argv, sleep=None, tries=None):
         waited += 1
         held = lock(args.scope)
     if held is None:
+        return 0
+    if args.scope == "tools":
+        from lucytop.plane.toolhost import serve
+        with held:
+            serve(stop)
         return 0
     if args.scope == "session":
         from lucytop.plane import session
@@ -510,7 +516,11 @@ def main(argv, sleep=None, tries=None):
         return 0
     migrate_settings()
     try:
-        Collector(host, default_jobs(args.scope), args.scope).run(stop)
+        worker = Collector(host, default_jobs("all" if args.daemon_child else args.scope), args.scope)
+        if args.daemon_child:
+            worker.run(stop, managed=True)
+        else:
+            worker.run(stop)
     finally:
         held.close()
     return 0

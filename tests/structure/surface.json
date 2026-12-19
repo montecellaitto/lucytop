@@ -1,9 +1,69 @@
 {
- "lucy_usage.py": ["choose", "hear", "join", "listen", "matching", "meter", "remaining", "replay", "start", "stuck", "threshold", "trip"],
- "lucy_self.py": ["FILES", "GAUGES", "HYPER", "PROMPTS", "SECTIONS", "WATCH", "change", "command", "dials", "nudge", "restore", "tag", "wake", "watch"],
- "lucy_session.py": ["Held", "Missing", "Offline", "Voice", "accept", "deliver", "finish", "listing", "online", "recover", "reflect", "respond", "response", "result", "resume", "run", "schedule", "step", "stream", "undo"],
- "lucy_fingerprint.py": ["cached", "look", "stamp"],
- "lucy_ladder.py": ["context", "exact", "extend", "stamp", "walk", "words"],
+ "lucy_usage.py": [
+  "choose",
+  "hear",
+  "join",
+  "listen",
+  "matching",
+  "meter",
+  "remaining",
+  "replay",
+  "start",
+  "stuck",
+  "threshold",
+  "trip"
+ ],
+ "lucy_self.py": [
+  "FILES",
+  "GAUGES",
+  "HYPER",
+  "PROMPTS",
+  "SECTIONS",
+  "WATCH",
+  "change",
+  "command",
+  "dials",
+  "nudge",
+  "restore",
+  "tag",
+  "wake",
+  "watch"
+ ],
+ "lucy_session.py": [
+  "Held",
+  "Missing",
+  "Offline",
+  "Voice",
+  "accept",
+  "deliver",
+  "finish",
+  "listing",
+  "online",
+  "recover",
+  "reflect",
+  "respond",
+  "response",
+  "result",
+  "resume",
+  "run",
+  "schedule",
+  "step",
+  "stream",
+  "undo"
+ ],
+ "lucy_fingerprint.py": [
+  "cached",
+  "look",
+  "stamp"
+ ],
+ "lucy_ladder.py": [
+  "context",
+  "exact",
+  "extend",
+  "stamp",
+  "walk",
+  "words"
+ ],
  "lucytop.py": [
   "BORDER_FORMAT",
   "CONNECTIONS_TITLE",
@@ -3459,5 +3519,52 @@
   "used",
   "woken_by",
   "write_token"
+ ],
+ "lucy_api.py": [
+  "Client",
+  "FRAME_MAX",
+  "OWNER_METHODS",
+  "Refused",
+  "Server",
+  "VERSION",
+  "ensure",
+  "socket_path"
+ ],
+ "lucy_pty.py": [
+  "Output",
+  "Session"
+ ],
+ "lucy_daemon.py": [
+  "Runtime",
+  "main"
+ ],
+ "lucy_model_manager.py": [
+  "Manager",
+  "check_switch",
+  "hardware",
+  "registry",
+  "switch"
+ ],
+ "lucy_sysmap.py": [
+  "FUNCTIONS",
+  "Publisher",
+  "STORES",
+  "topology"
+ ],
+ "lucy_doctor.py": [
+  "fix",
+  "report",
+  "run_cli"
+ ],
+ "lucy_auth.py": [
+  "issue",
+  "matches",
+  "path",
+  "read",
+  "revoke"
+ ],
+ "lucy_websocket.py": [
+  "ORIGINS",
+  "Server"
  ]
 }

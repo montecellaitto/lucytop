@@ -886,3 +886,7 @@ The owner's rulings from the Dec 16 working session. The designs are 52 (archite
 ### M5 self decisions (owner, Dec 18)
 
 One shared self has a section for each voice. Hyper prompts are owner-only. Dials have named presets and fine adjustments. Mike may update a perception of the owner independently when there is evidence. Keep the evidence and cause in the change log and provide owner rollback. This discretion grants no other permission.
+
+### M6 connection authority and optional transport (owner, Dec 18)
+
+Ish approved a rotating private-file capability for owner connections. Voices cannot read its directory through their sandbox or native Read tool; tools inherit no credential. Authority is established once in the versioned handshake, and the existing authorization, Decision, confirmation and pause checks still apply to dispatch. Unsandboxed programs running as the owner remain trusted. Ish also approved `mcp[ws]>=1,<2` as the optional `desktop` extra; the base install stays unchanged.

@@ -178,3 +178,11 @@ lucy_ladder.py: src/lucytop/knowledge/ladder.py
 lucy_session.py: src/lucytop/plane/session.py
 lucy_usage.py: src/lucytop/plane/usage.py
 lucy_self.py: src/lucytop/knowledge/self.py
+lucy_api.py: src/lucytop/plane/api.py
+lucy_pty.py: src/lucytop/plane/pty.py
+lucy_daemon.py: src/lucytop/plane/daemon.py
+lucy_model_manager.py: src/lucytop/plane/models.py
+lucy_sysmap.py: src/lucytop/plane/sysmap.py
+lucy_doctor.py: src/lucytop/plane/doctor.py
+lucy_auth.py: src/lucytop/plane/auth.py
+lucy_websocket.py: src/lucytop/plane/websocket.py

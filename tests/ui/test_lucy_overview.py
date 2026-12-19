@@ -174,14 +174,24 @@ class SnapshotPlaneTests(unittest.TestCase):
         self.assertIn("web", text)
 
     def test_snapshot_fresh_collects(self):
-        def fake(names, host=None, source="reader"):
-            with store.connect() as db:
-                for n in names:
-                    store.write(db, "snaphost", n, [("X", "fresh-value")], 2, source=source)
-                return store.read(db, "snaphost", list(names))
-        with patch.object(lucy_collector, "collect_once", side_effect=fake) as c:
-            text = ui.snapshot_text("resources", fresh=True)
-        c.assert_called_once()
+        from lucytop.plane import api
+        original, requests = api._state, []
+        def daemon_state(params):
+            if params.get("refresh"):
+                requests.append(params["jobs"])
+                with store.connect() as db:
+                    for name in params["jobs"]:
+                        store.write(db, "snaphost", name, [("X", "fresh-value")], 2)
+            return original(params)
+        server = api.Server()
+        try:
+            self.assertTrue(server.start(), server.error)
+            with patch.object(api, "_state", side_effect=daemon_state), \
+                    patch.object(lucy_collector, "collect_once", side_effect=AssertionError("client collected")):
+                text = ui.snapshot_text("resources", fresh=True)
+        finally:
+            server.stop()
+        self.assertEqual(requests, [[job.__name__ for job in ui.GROUPS["resources"]]])
         self.assertIn("fresh-value", text)
         self.assertNotIn("stored-cpu", text)
 

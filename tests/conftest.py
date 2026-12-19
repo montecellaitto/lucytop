@@ -384,7 +384,7 @@ def collector_leftovers(run_id, real_home, run=subprocess.run) -> list:
         return []
     out = []
     for line in str(getattr(got, "stdout", "") or "").splitlines():
-        if "--collector" not in line or f"LUCYTOP_TESTS_RUN={run_id} " not in line+" ":
+        if not any(flag in line for flag in ("--collector", "--daemon run", "lucytop.py --overview", "/plane/pty.py")) or f"LUCYTOP_TESTS_RUN={run_id} " not in line+" ":
             continue
         home = re.search(r"(?:^|\s)HOME=(\S+)", line)
         if home and home.group(1) != real_home:
@@ -498,6 +498,8 @@ def scratch_home(tmp_path, monkeypatch):
 def no_real_collector(request, monkeypatch):
     """main_page()/restore_main() start ensure_collector in a detached child; never let a test spawn one."""
     import lucytop.cli as lucytop
+    from lucytop.plane import api
+    monkeypatch.setattr(api, "ensure", lambda: None)
     monkeypatch.setattr(lucytop, "_spawn", lambda *a, **k: None)
     if not request.node.get_closest_marker("real_start_collector"):
         monkeypatch.setattr(lucytop, "start_collector", lambda: None)

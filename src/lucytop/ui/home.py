@@ -350,7 +350,7 @@ class Home:
         if samples is None:
             import lucytop.plane.readers as lucy_plane
             jobs = {j for t in self.specs for j in tile_jobs(t)}
-            samples = lucy_plane.StoreSamples(jobs, reader="home", clock=clock)
+            samples = lucy_plane.ApiSamples(jobs, reader="home", clock=clock)
         self.samples = samples
         self.pending = {}           # slot -> (future, done): background reads, swapped in by tick()
         self.focus = self.names[0] if self.names else None
@@ -406,6 +406,8 @@ class Home:
     def close(self):
         self.confirm = None
         self.marks.shutdown(wait=False)
+        if hasattr(self.samples, "close"):
+            self.samples.close()
         for pool in {self.pool, getattr(self.samples, "pool", None)} - {None}:
             pool.shutdown(wait=False, cancel_futures=True)
 

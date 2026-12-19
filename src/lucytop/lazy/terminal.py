@@ -1148,8 +1148,60 @@ def native(folder):
             sp.run(["tmux","kill-pane","-t",feed],capture_output=True)
 
 
+def attach():
+    """The client owns only its local tty; Ctrl-] detaches from the daemon's shell."""
+    import base64, termios, tty, select
+    from lucytop.plane import api
+    if not os.isatty(0):
+        raise ValueError("Lazy needs an interactive terminal")
+    api.ensure()
+    with api.Client(owner=True) as client:
+        size = shutil.get_terminal_size()
+        opened = client.request("pty.open", {"slot":"lucytop" if os.getenv("LUCY_DASHBOARD") else "standalone", "kind":"lazy",
+                                             "cwd":os.getcwd(), "rows":size.lines, "cols":size.columns})
+        after, resized = 0, True
+        original = termios.tcgetattr(0)
+        def resize(*_):
+            nonlocal resized
+            resized = True
+        def stop(*_):
+            raise SystemExit
+        old = {sig:signal.signal(sig, resize if sig == signal.SIGWINCH else stop)
+               for sig in (signal.SIGWINCH, signal.SIGHUP, signal.SIGTERM)}
+        def write(data):
+            while data:
+                data = data[os.write(1, data):]
+        try:
+            tty.setraw(0, termios.TCSANOW)
+            while True:
+                if resized:
+                    size = shutil.get_terminal_size()
+                    client.request("pty.resize", {"id":opened["id"], "rows":size.lines, "cols":size.columns})
+                    resized = False
+                if select.select([0], [], [], .04)[0]:
+                    keys = os.read(0, 4096)
+                    if not keys or b"\x1d" in keys:
+                        return 0
+                    client.request("pty.write", {"id":opened["id"], "data":base64.b64encode(keys).decode()})
+                got = client.request("pty.read", {"id":opened["id"], "after":after})
+                if got["gap"]:
+                    write(b"\r\n[earlier terminal output is no longer buffered]\r\n")
+                write(base64.b64decode(got["data"], validate=True))
+                after = got["end"]
+                if got["status"] is not None:
+                    return got["status"]
+        finally:
+            termios.tcsetattr(0, termios.TCSANOW, original)
+            for sig, handler in old.items():
+                signal.signal(sig, handler)
+
+
 def main():
     import sys
+    if not os.getenv("LUCY_DAEMON_TERMINAL"):
+        return attach()
+    if os.getenv("LUCY_DAEMON_SESSION"):
+        return native(os.environ["LUCY_DAEMON_SESSION"])
     if (not os.getenv("TMUX") and shutil.which("tmux") and os.isatty(0)
             and os.get_terminal_size(0).lines>=10 and not os.getenv("LUCY_STANDALONE")):
         # Isolate standalone scrollback and key bindings from existing tmux sessions.

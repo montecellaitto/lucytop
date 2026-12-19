@@ -376,7 +376,13 @@ def _carried(db, a):
             note = out
         else:
             import lucytop.lucy.mcp as lucy_mcp
-            out = lucy_mcp.lazy_put(_command_text(a))
+            from lucytop.plane import api
+            try:
+                with api.Client(owner=True) as client:
+                    client.request("pty.draft", {"command":_command_text(a)})
+                out = "OK: handed to daemon Lazy without Enter"
+            except (FileNotFoundError, ConnectionRefusedError):
+                out = lucy_mcp.lazy_put(_command_text(a))
             if out.startswith("Error"):
                 raise ValueError(out.removeprefix("Error: "))
             out, note = "handed to Lazy: the owner's Enter runs it", "handed to Lazy"
@@ -412,7 +418,7 @@ def _check_for(db, a):
     return None
 
 
-MODEL_VERBS = ("load", "unload", "pull", "remove", "stop")   # what an approved model action may carry out (models/actions.py)
+MODEL_VERBS = ("load", "unload", "pull", "remove", "stop", "switch")   # what an approved model action may carry out (models/actions.py)
 LIBRARIAN_VERBS = ("reembed", "install")   # model actions the librarian carries out itself (knowledge/embed.py step_switch), never the
 MODEL_VERBS += LIBRARIAN_VERBS   # task runner: a re-embed of one or more kinds (plan 35 T3, design 26 §4.10); install: the
 # initialization consent's MiniLM download through core/install.py step_model (plan 35 T14, knowledge/init.py)

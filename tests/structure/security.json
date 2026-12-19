@@ -2061,6 +2061,7 @@
   "pull",
   "remove",
   "stop",
+  "switch",
   "reembed",
   "install"
  ],
@@ -2462,7 +2463,8 @@
   "SETTINGS_OWNER_ONLY": [
    "lucytop.yaml:initiative.*",
    "lucytop.yaml:stacks.*",
-   "lucytop.yaml:backup.*"
+   "lucytop.yaml:backup.*",
+   "lucytop.yaml:models.server_bases"
   ]
  },
  "stacks.git": {

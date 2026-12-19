@@ -615,7 +615,7 @@ class EnsureCollectorTests(unittest.TestCase):
         self.assertEqual([o[0] for o in order],["spawn","spawn","attach"])
         cmd,kw=order[0][1],order[0][2]
         self.assertTrue(kw.get("start_new_session"))
-        self.assertIn("ensure_collector",cmd[2])
+        self.assertIn("from lucytop.plane.api import ensure;ensure()",cmd[2])
         self.assertEqual(order[1][1][-1],"--control")
         self.assertTrue(order[1][2].get("start_new_session"))
         order.clear()
