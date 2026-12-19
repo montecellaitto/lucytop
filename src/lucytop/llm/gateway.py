@@ -702,3 +702,45 @@ def usage(since, host=None):
                           "GROUP BY provider, model ORDER BY COUNT(*) DESC, provider, model", (float(since),)).fetchall()
     return [{"provider": r[0], "model": r[1], "calls": r[2], "ok": r[3] or 0, "failed": r[2]-(r[3] or 0),
              "ms_avg": round(float(r[4] or 0), 1), "in_bytes": r[5] or 0, "out_bytes": r[6] or 0} for r in rows]
+
+
+# Stateful subscription sessions. Keep the stateless adapter's no-tools, no-resume contract separate.
+def voice_tools(voice):
+    from lucytop.llm import tools
+    if voice == "mike":
+        return ()
+    if voice not in ("lucy", "luke"):
+        raise ValueError("unknown voice")
+    return tuple(name.removeprefix(tools.PREFIX) for name in tools.allowed(voice)
+                 if name.removeprefix(tools.PREFIX) not in ("pin", "forget", "events"))
+
+
+def voice_argv(voice, system, sid, resume):
+    import json
+    from lucytop.lucy import panes
+    names = voice_tools(voice)
+    argv = [lucy_config.claude_cli() or "claude", "-p", "--verbose", "--input-format", "stream-json",
+            "--output-format", "stream-json", "--tools", "", "--restricted", "--strict-mcp-config",
+            "--setting-sources", "", "--disable-slash-commands", "--permission-prompts", "none",
+            "--system-prompt", system, "--resume" if resume else "--session-id", sid]
+    if names:
+        key = panes.LUCY if voice == "lucy" else panes.CONTROL
+        config = json.loads(panes.mcp_json(key))
+        config["mcpServers"]["lucytop"]["env"]["LUCY_HOSTED"] = "1"
+        hooks = {"PreToolUse": panes.journal_hooks(key)["PreToolUse"]}
+        argv += ["--mcp-config", json.dumps(config), "--allowedTools", ",".join("mcp__lucytop__"+n for n in names),
+                 "--settings", json.dumps({"hooks": hooks})]
+    return argv
+
+
+def start_voice(voice, system, sid, resume):
+    if _fenced(system, ""):
+        raise PermissionError("local-only system prompt")
+    cwd = lucy_config.data_dir()/"sessions"/voice
+    lucy_config.private_folder(cwd)
+    env = {k: v for k, v in os.environ.items() if k in (
+        "HOME", "USER", "PATH", "LANG", "TMPDIR", "XDG_DATA_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR",
+        "LUCYTOP_SOCKET", "LUCYTOP_COLLECTOR_LABEL")}
+    env.update(CLAUDE_CODE_DISABLE_AUTO_MEMORY="1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1")
+    return subprocess.Popen(voice_argv(voice, _masked(system), sid, resume), cwd=cwd, env=env,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)

@@ -96,3 +96,5 @@ store:           {family: plumbing, lane: live, from: [any], to: all, root: true
 backup:          {family: plumbing, lane: live, from: [collector], to: all, root: true, topics: [backup.*]}
 ui.freeze:       {family: plumbing, lane: live, from: [any], to: all, root: true}
 bus:             {family: plumbing, lane: live, from: [any], to: all, root: true, topics: [bus.*]}
+self.changed:    {family: control, lane: durable, from: [owner, session, librarian], to: all, since: M5}
+breaker.tripped: {family: control, lane: durable, from: [session, librarian], to: owner, since: M5}

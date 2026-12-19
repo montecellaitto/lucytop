@@ -2616,6 +2616,10 @@ def _on_bus(fn, kwargs):
     started this pane's turn. A server of no voice's pane has no turn to answer: it just runs."""
     import lucytop.plane.turns as lucy_turns
     key, voice = os.environ.get("LUCY_PANE") or "", _voice()
+    if os.environ.get("LUCY_HOSTED"):
+        if not voice or _task_paused():
+            return "Error: paused (F12)"
+        return lucy_turns.hosted(voice, fn.__name__, kwargs, lambda: fn(**kwargs))
     if voice is None:
         return fn(**kwargs)
     return lucy_turns.called(fn.__name__, kwargs, lambda: fn(**kwargs), src=f"session:{voice}", lead=lambda db: lucy_turns.cause(db, key))
@@ -2724,6 +2728,10 @@ def build(profile="lucy", grant=(), run=None):
     from mcp.server.fastmcp import FastMCP
     app = FastMCP({"lucy": "lucytop", "luke": "lucytop", "native": "lucytop-plane"}.get(profile, "lucytop-task"))
     for fn in (task_tools(grant, run) if profile == "task" else PROFILES[profile]()):
+        if os.environ.get("LUCY_HOSTED"):
+            from lucytop.llm.gateway import voice_tools
+            if fn.__name__ not in voice_tools(profile):
+                continue
         app.tool()(fn)
     return app
 
@@ -2760,6 +2768,9 @@ def start_chat_watch(key):
 
 if __name__ == "__main__":
     _profile = parse_args()
+    if os.environ.get("LUCY_HOSTED"):
+        build(*_profile).run()
+        sys.exit(0)
     if _profile[0] == "lucy" and os.environ.get("LUCY_PANE") == "C":
         start_handoff_watch()
     if _profile[0] in ("lucy", "luke") and _voice() == _profile[0]:

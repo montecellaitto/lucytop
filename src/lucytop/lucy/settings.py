@@ -22,7 +22,7 @@ OWNER_ONLY_REFUSAL = "owner-only — change it in Lucy Control"
 
 def owner_only(key) -> bool:
     import fnmatch
-    return any(fnmatch.fnmatchcase(str(key), pattern) for pattern in OWNER_ONLY)
+    return str(key).startswith("lucytop.yaml:session.") or any(fnmatch.fnmatchcase(str(key), pattern) for pattern in OWNER_ONLY)
 
 
 def voice_door() -> bool:
@@ -584,6 +584,10 @@ def set_file(name, text):
 
 
 def _check_prompt_name(name):
+    if voice_door():
+        from lucytop.knowledge import self as identity
+        if name in identity.HYPER:
+            raise ValueError(OWNER_ONLY_REFUSAL)
     if not isinstance(name, str) or not lucy_config._NAME.fullmatch(name):
         raise ValueError(f"bad prompt name: {name!r}")
     try:

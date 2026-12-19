@@ -103,7 +103,7 @@ class Entry(NamedTuple):
 # Values and argv ----------------------------------------------------------------------------------------------------
 
 def _author(who):
-    if who not in lucy_stacks.AUTHORS:
+    if who != "mike" and who not in lucy_stacks.AUTHORS:
         raise Refused(f"author must be one of {', '.join(lucy_stacks.AUTHORS)}, not {who!r}")
     return who
 
@@ -359,10 +359,14 @@ def commit(root, paths, *, author, message):
     rels = [_rel(root, p) for p in paths]
     if not rels:
         raise Refused("a commit needs at least one path")
+    if author == "mike" and set(rels)-{"self/mike.md", "self/dials.toml"}:
+        raise Refused("Mike may only commit his perceptions and watched dials")
     if author != lucy_stacks.OWNER:
         for rel in rels:
             parts = rel.split("/")
             kind = parts[1] if parts[0] == lucy_stacks.ARCHIVE and len(parts) > 1 else parts[0]
+            if kind == "self" and author not in ("mike","librarian"):
+                raise Refused("only the owner, Mike and the librarian version the self")
             if kind in lucy_stacks.OWNER_KINDS:
                 raise Refused(f"{kind}/ is owner-only: {author} never commits there")
     if not available():

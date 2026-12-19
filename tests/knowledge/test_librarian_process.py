@@ -174,7 +174,7 @@ def test_supervisor_starts_librarian_when_enabled(tmp_path, monkeypatch, setting
     monkeypatch.setattr(lucy_service, "argv", lambda scope="service", python=None: [sys.executable, "-c", code, scope])
     monkeypatch.setattr(collector, "supervise", collector.SUPERVISE)
     assert ("librarian", "knowledge.enabled") in [(n, k) for n, k in collector.CHILDREN]
-    settings(tasks__enabled=False, knowledge__enabled=True)
+    settings(session__enabled=False, tasks__enabled=False, knowledge__enabled=True)
     stop = threading.Event()
     children = collector.supervise(stop)
     try:

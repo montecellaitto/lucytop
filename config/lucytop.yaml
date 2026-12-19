@@ -1314,3 +1314,25 @@ panes:
   Rail: {persistent: false}
   Logs: {persistent: false}
   B: {persistent: false}
+
+session:
+  enabled: true
+  route_examples: 64
+  route_similarity: 0.6
+  restart_seconds: 5
+  restart_max_seconds: 300
+  timeout: 300
+  heartbeat: 5
+  poll_seconds: 0.5
+  ignition: 0.45
+  reserve: 0.5
+  murmur: 0.6
+  breaker: 4
+  subscriptions:
+    mike: {'*': hear, owner: speak, voice/mike: speak, kind/action.proposed: speak}
+    lucy: {'*': hear, topic/mind.surprise: speak, voice/lucy: speak, kind/idea.form: murmur, kind/exec.*: speak}
+    luke: {'*': hear, topic/mind.surprise: speak, voice/luke: speak, kind/idea.link: murmur, kind/idea.form: murmur}
+    librarian: {'*': murmur}
+  watch_days: 3
+  dials: {attention: 0.5, memory: 0.5, self_core: 0.5, murmur: 0.5, breaker: 0.5}
+  presets: {lessen_a_lot: -0.1, lessen: -0.025, hold: 0, strengthen: 0.025, strengthen_a_lot: 0.1}

@@ -3,7 +3,8 @@
 A plan is a Markdown file Luke writes under <data folder>/plans/<name>.md (a document, not a change: it needs no
 decision); its checklist lines (`- [ ]`, `- [x]`) are its steps. Luke hands work to Lucy with handoff(): a short brief
 (what, why, the plan, optionally a step) published on the bus as plan.handoff, journaled and queued (table handoffs,
-state pending; at most plans.max_held). Delivery has one path: Lucy's watcher (watch(), in her MCP server) calls
+state host for a hosted turn, pending for a pane). The host schedules hosted work on its original conversation.
+The pane queue holds at most plans.max_held. Lucy's watcher (watch(), in her pane MCP server) calls
 deliver(), which claims one handoff atomically and types it into her pane as one line plus Enter, only on positive
 evidence that she is idle at an empty prompt (see deliver); while F12 pauses the source handoff it holds them all. Lucy answers with result(), published as plan.result, which sets the step's state.
 
@@ -180,6 +181,14 @@ def handoff(what, why, plan, step=None, *, sender):
             stamp = _stamp(db, NAMES[pane])
             import lucytop.plane.chat as lucy_chat
             thread = lucy_chat.turn_thread(db, pane)   # the conversation the handoff came from, when known
+            hosted = os.environ.get("LUCY_HOSTED")
+            if hosted:
+                from lucytop.plane import turns
+                row = db.execute("SELECT json_extract(envelope,'$.conversation') FROM events WHERE id=? AND topic IN ('deliver','initiative.nudge')",
+                                 (turns.cause(db, "host.luke"),)).fetchone()
+                if not row or not row[0]:
+                    raise ValueError("handoff outside a scheduled turn")
+                thread = lucy_chat.tag_of(db, int(row[0]))
             i = lucy_store.publish(db, "plan.handoff", NAMES[pane], {"what": what, "why": why, "plan": name, "step": n,
                                                                       "from": NAMES[pane], **stamp,
                                                                       **({"thread": thread} if thread else {})}, commit=False)
@@ -188,8 +197,14 @@ def handoff(what, why, plan, step=None, *, sender):
             if n is not None:
                 _set_state(db, name, n, "handed")
             _table(db)
-            db.execute("INSERT INTO handoffs(id, at, state) VALUES(?,?,'pending')", (i, time.time()))
-            _cap_queue(db)
+            if hosted:
+                from lucytop.storage import message as bus
+                db.execute("INSERT INTO handoffs(id, at, state) VALUES(?,?,'host')", (i, time.time()))
+                with bus.work(i, conversation=row[0]):
+                    lucy_chat._queue(db, "host.lucy", "handoff", what, int(row[0]))
+            else:
+                db.execute("INSERT INTO handoffs(id, at, state) VALUES(?,?,'pending')", (i, time.time()))
+                _cap_queue(db)
     return i
 
 

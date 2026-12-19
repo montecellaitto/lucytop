@@ -140,7 +140,7 @@ Who sends your kinds, the lane, the size and the cause are checked each time a m
 **`say`**: durable; from `owner`; to everyone; wants one `response`; may start a chain.
 Topics: `stream.owner`.
 The owner's exact words.
-Body: `voice` string; `monologue` string; `from` string; `to` list of string; `door` string; `thread` thread; `ask` any; `text` **needed** string; `journal` integer; `filed` any; `mark` any; `statements` any.
+Body: `voice` string; `monologue` string; `from` string; `to` list of string; `door` string; `thread` thread; `ask` any; `text` **needed** string; `journal` integer; `filed` any; `correction` intent; `local_only` boolean; `mark` any; `statements` any.
 
 ```json
 {"voice": "owner", "monologue": "stream", "from": "owner", "to": ["lucy", "luke"], "door": "mind", "thread": {"id": 812, "topic": "disk space"}, "text": "what is filling the disk?", "journal": 812}
@@ -496,6 +496,20 @@ Body: `by` string; `voice` string or nothing; `ref` string or nothing; `kind` st
 {"by": "Lucy", "voice": "lucy", "ref": "projects/disk", "kind": "projects", "commit": "ab12cd"}
 ```
 
+**`self.changed`** (first used in M5): durable; from `owner`, `session`, `librarian`; to everyone.
+Body: `section` **needed** string; `revision` **needed** string; `why` **needed** string; `evidence` **needed** integer or nothing; `gauges` **needed** object.
+
+```json
+{"section": "perceptions", "revision": "a7b0089", "why": "owner feedback", "evidence": 4, "gauges": {"remaining": 0.8}}
+```
+
+**`breaker.tripped`** (first used in M5): durable; from `session`, `librarian`; to `owner`.
+Body: `chain` **needed** list of integer; `why` **needed** string.
+
+```json
+{"chain": [4, 9], "why": "no new idea, link or outcome"}
+```
+
 ### Plumbing: how the parts ask each other for things
 
 **`recall.query`**: durable; from any part; to `librarian:recall`; wants one `response`.
@@ -714,3 +728,5 @@ Body: an object whose fields aren't fixed; nothing of it is kept.
 ```
 
 <!-- end of the reference -->
+
+An explicit owner input-kind correction adds `correction` to the existing `say` body and the original journal references. Its value is the requested kind. Automatic and learned routing leave this field absent. The original words, journal link, owner source and conversation remain the provenance. A local-only owner line also marks its journal references and body `local_only`, so a local correction is excluded from routing examples. Erasing the original line removes that example through the existing erase path.

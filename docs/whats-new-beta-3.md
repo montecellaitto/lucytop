@@ -84,3 +84,43 @@ New voice lines are searchable by keyword while the librarian is still embedding
 New ideas that share a subject and words can get a weak “similar” link. Its log entry points back to the new idea.
 
 A focus change can bring related ideas to mind before a voice asks. LucyTop reuses a file it already checked if it hasn’t changed. The default search uses MiniLM and needs no Ollama installation.
+
+## M5. Mike and the session host
+
+Use `python3 lucytop.py --say "@luke @lucy compare the two options"` to give both voices a turn. The command prints an ask number. Use `--reply NUMBER` to read the updated answer and its sources. A correction such as `--kind plan --say "Compare two backup strategies"` is remembered for that line.
+
+`--say "What is going on?"` lists pending Decisions, tasks, plans and open loops. The owner still decides in Decisions. F12 holds delivery while the queue continues to accept lines. Shell input goes to the terminal for the owner's Enter.
+
+Read the shared pages with `--self show`, check the history with `--self log`, and use `--undo NUMBER` for a linked perception change while it is still the latest self revision. The self also supports named snapshots and restoration. See [session settings](../config/README.md#session-host-session-beta-3-m5).
+
+### M5 owner walkthrough
+
+Use an isolated test layout with its own data, socket and authorized subscription login. These examples use made-up information. Run from the test checkout in an owner shell outside a voice pane.
+
+```sh
+python3 lucytop.py --self add shared "We check our sources."
+python3 lucytop.py --self tag good
+python3 lucytop.py --say '$ pwd'
+python3 lucytop.py --say '?? list the largest folders'
+python3 lucytop.py --say 'Plan a comparison of two sample archives'
+python3 lucytop.py --say 'Check the disk summary'
+python3 lucytop.py --say 'Review the sample archives by Friday'
+python3 lucytop.py --say '@luke @lucy compare cost and reliability'
+python3 lucytop.py --say 'FYI the sample archive is offline today'
+python3 lucytop.py --say 'Write a prompt for checking the sample inventory'
+python3 lucytop.py --say 'Draft a prompt for summarizing a sample day'
+python3 lucytop.py --say 'Open the system map'
+python3 lucytop.py --say 'Which tasks ran?'
+python3 lucytop.py --kind answer --say 'The second one'
+python3 lucytop.py --say 'What if we kept both copies?'
+python3 lucytop.py --say 'hmm'
+python3 lucytop.py --say '@mike I prefer short summaries. What did you learn?'
+python3 lucytop.py --say 'explain_self'
+python3 lucytop.py --self gauges
+python3 lucytop.py --self log
+python3 lucytop.py --self show
+```
+
+For each line check its kind and destination. Use `python3 lucytop.py --reply 42` with the ask number printed for that line. The shell example waits for Enter. Check that each addressed voice contributes once and that the original wording survives. For an ambiguous answer, include the question number or loop ID.
+
+Inspect the two prompt drafts in Decisions and approve each only if its contents and target are right. Press F12, send another line to Lucy, confirm it stays queued, then resume. During the day check that the queue and the voices agree. After checking the self change and its evidence, run `python3 lucytop.py --self restore good` and compare `--self show` with the tagged version.

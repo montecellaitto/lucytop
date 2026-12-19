@@ -1,4 +1,7 @@
 {
+ "lucy_usage.py": ["choose", "hear", "join", "listen", "matching", "meter", "remaining", "replay", "start", "stuck", "threshold", "trip"],
+ "lucy_self.py": ["FILES", "GAUGES", "HYPER", "PROMPTS", "SECTIONS", "WATCH", "change", "command", "dials", "nudge", "restore", "tag", "wake", "watch"],
+ "lucy_session.py": ["Held", "Missing", "Offline", "Voice", "accept", "deliver", "finish", "listing", "online", "recover", "reflect", "respond", "response", "result", "resume", "run", "schedule", "step", "stream", "undo"],
  "lucy_fingerprint.py": ["cached", "look", "stamp"],
  "lucy_ladder.py": ["context", "exact", "extend", "stamp", "walk", "words"],
  "lucytop.py": [

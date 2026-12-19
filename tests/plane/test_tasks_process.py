@@ -103,7 +103,7 @@ def test_supervisor_restarts_child(tmp_path, settings):
 
 
 def test_supervisor_stops_child_with_collector(tmp_path, monkeypatch, settings):
-    settings(knowledge__enabled=False)   # the task runner alone (the librarian child: tests/knowledge/test_librarian_process.py)
+    settings(session__enabled=False, knowledge__enabled=False)   # the task runner alone (the librarian child: tests/knowledge/test_librarian_process.py)
     argv, pids = sleeper(tmp_path)
     monkeypatch.setattr(lucy_service, "argv", lambda scope="service", python=None: argv if scope == "tasks" else [])
     monkeypatch.setattr(collector, "supervise", collector.SUPERVISE)
@@ -126,7 +126,7 @@ def test_supervisor_stops_child_with_collector(tmp_path, monkeypatch, settings):
 
 
 def test_tasks_disabled_no_child(tmp_path, monkeypatch, settings):
-    settings(tasks__enabled=False, knowledge__enabled=False)
+    settings(session__enabled=False, tasks__enabled=False, knowledge__enabled=False)
     argv, pids = sleeper(tmp_path)
     monkeypatch.setattr(lucy_service, "argv", lambda scope="service", python=None: argv)
     monkeypatch.setattr(collector, "supervise", collector.SUPERVISE)
