@@ -6,6 +6,8 @@ LucyTop is a macOS terminal dashboard (Python curses + tmux) with an AI shell (L
 
 ## Commands
 
+Beta 3 M6: `python3 lucytop.py --daemon run|status|stop`, `--doctor`, `--models tier`, and `lazy` work without tmux. The daemon owns shells and supervised workers; closing a client leaves them running. Ctrl-] detaches Lazy. `plane/api.py` is the v1 Unix gateway, `plane/auth.py` binds owner capability, `plane/pty.py` owns terminal I/O, and `plane/models.py` owns model leases. Curses reads through `plane/readers.ApiSamples`; legacy store readers are retained for rollback. See `config/README.md` for protocol, owner boundary, optional WebSocket and dials. Never run the service transition on the live installation without the owner's go.
+
 ```sh
 python3 -m pytest -q                                   # default run, no slow tests (2025 tests, ~45s on xdist); run from the repo root
 LUCYTOP_FULL_TESTS=1 python3 -m pytest -q              # full run, the merge gate: every test: 2095 parallel (~85s), then 45 serial (~42s)

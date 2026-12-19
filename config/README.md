@@ -378,6 +378,27 @@ level (the owner's doors); no voice tool, task or selfmod can (`initiative.*` an
 - `ui.text.*`: wording of the text helpers: `more` ends a list item capped by `flow(limit=)`; `repeat` and
   `repeat_bare` fold repeats (`repeat_note`: `$n` times, first at `$since`).
 
+## Daemon transport (`daemon.*`, Beta 3 M6)
+
+`models.tier_memory_gb` gives the minimum RAM in GiB for suggested tiers T0 through T4. A suggestion never selects a local model or files an install/pull Decision. GPU and free disk readings accompany the suggestion; each requested model still needs its measured size and existing memory checks. `config/data/servers.yaml` holds loopback health URLs, code-allowlisted start argv and install metadata. Discovery adopts a server; metadata alone cannot prove ownership.
+
+`connect_seconds` bounds the first, versioned Unix-socket handshake (2 seconds); `request_seconds` bounds a response (120 seconds), and `start_seconds` bounds daemon discovery/startup (10 seconds). `pty_output_bytes` bounds each daemon shell's in-memory reconnect output (1 MiB); an older cursor receives an explicit gap. Disconnecting a reader does not close its shell. Output is not written to a transcript file. `lazy` attaches to the same shell; Ctrl-] detaches. Stopping the daemon closes its shells.
+
+Protocol version 1 accepts JSON-line `connect`, then `req` frames and interleaved `res`/`event` frames, bounded at 4 MiB per frame. Read clients can request `status`, `state` and one `subscribe` stream. Durable subscriptions resume by log id; clients must refresh live state from a snapshot after reconnect. Client-supplied owner names never grant authority.
+
+The daemon rotates `<data>/auth/owner.key` at startup (private directory 0700, file 0600). An owner client reads it and supplies `owner_key` only in `connect`; authority stays bound to that connection. Voice sandboxes deny reads of `auth/`, and tools never inherit a credential. Other unsandboxed code running as the owner is trusted by this mechanism. `say`, `act`, `decide`, pause, terminals and model changes reuse the existing authorization, Decision, argument/hash, confirmation and F12 checks. An approved command is drafted in Lazy and still needs Enter. `--decisions` lists pending items; `--decide ID VERB EXPECT` requires the exact confirmation shown for that item.
+
+`websocket.enabled` defaults to false; `websocket.port` defaults to 8765. Install the optional `desktop` extra (`mcp[ws]>=1,<2`) before enabling it. The bridge binds only 127.0.0.1, admits the two Tauri origins and requires the owner capability before forwarding the same protocol. Base installs never import WebSocket dependencies.
+
+`models.server_bases` is an owner-only map of server IDs to credential-free loopback HTTP URLs, shared by discovery, health checks, inference and managed starts. Use it to reserve a separate port in a scratch HOME. `models.start_seconds` bounds readiness (15 seconds); `models.idle_seconds` stops a proven managed server after its last lease (300 seconds). Discovery never grants stop authority, and adopted servers are never stopped automatically. Start is opt-in; model pulls and installs remain Decisions. A profile switch requires comparable M0 evals and a successful real catalog tool call before saving settings.
+
+`restart_seconds` and `restart_max_seconds` set the collector child's initial and maximum restart backoff. The login service runs `--daemon run`; the collector child performs machine collection, while lucyd owns bus fan-out, the outbox relay, other supervised workers and shells.
+
+`map_seconds` is the minimum interval between live `system.map` updates (0.25 seconds). Counts are messages per edge and messages directed to stores, not SQLite I/O counters. Map traffic excludes itself. `system.topology` changes only when structure or status changes; stale collector app/provider readings are marked stale, and unbuilt Insight sessions are absent.
+
+`lucytop --doctor` checks SQLite extension loading, the local MiniLM files, Claude CLI presence, hardware and stored server observations. It does not contact a provider, install, pull or file approvals. Repair execution remains behind owner Decisions.
+`--fix minilm|extensions|claude|SERVER` requests a repair Decision; approval drafts the command for review in Lazy. `--daemon run|status|stop` manages only the selected HOME's daemon. Local snapshots ask it for state, or show cached readings when it is absent; they never collect locally. Explicit-host legacy readers remain available for rollback.
+
 ## Session host (`session.*`, Beta 3 M5)
 
 The collector supervises one host for Mike, Luke and Lucy. Set `enabled` to false to use the previous pane delivery path. `restart_seconds` and `restart_max_seconds` set the supervisor's initial and maximum backoff. `heartbeat` and `poll_seconds` are seconds between health checks and queue checks. `timeout` bounds a single engine exchange in seconds.
